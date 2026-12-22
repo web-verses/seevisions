@@ -14,14 +14,13 @@
   <link rel="stylesheet" href="styles/variables.css">
   <link rel="stylesheet" href="styles/main.css">
 </head>
-<body>
+<body id="top">
 
   <!-- Top Navigation Header -->
   <header class="site-header">
     <div class="container header-inner">
-      <a href="index.html" class="brand" aria-label="Vespera Home">
+      <a href="#top" class="brand" aria-label="Vespera Home">
         <span class="brand-mark" aria-hidden="true">
-          <!-- Crisp geometric diamond emblem -->
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
             <polygon points="12 2 22 12 12 22 2 12 12 2"></polygon>
             <circle cx="12" cy="12" r="3"></circle>
@@ -34,38 +33,222 @@
       </a>
 
       <nav class="site-nav" aria-label="Main navigation">
-        <a href="index.html" class="nav-link active">Home</a>
-        <a href="#library" class="nav-link">Stories</a>
+        <a href="#top" class="nav-link active">Home</a>
+        <a href="#recent" class="nav-link">Recent</a>
+        <a href="#library" class="nav-link">Library</a>
         <a href="#about" class="nav-link">About</a>
       </nav>
     </div>
   </header>
 
-  <!-- Main Content Stage -->
+  <!-- Main Content -->
   <main class="site-main">
-    <section class="foundation-stage" aria-label="Platform Initialization">
-      <div class="foundation-card">
-        <span class="foundation-eyebrow">Step 1 &bull; Visual Identity</span>
-        <h1 class="foundation-title">
-          Worlds Shaped by <em>Your Choices</em>
-        </h1>
-        <p class="foundation-description">
-          Atmospheric interactive fiction, visual storytelling, and branching narrative games—crafted directly in your browser.
-        </p>
-        <div class="foundation-divider" aria-hidden="true"></div>
-        <div class="foundation-status">
-          <span class="status-dot" aria-hidden="true"></span>
-          <span>Platform shell initialized. Ready for Homepage content.</span>
+
+    <!-- Featured Story Hero Spotlight -->
+    <section class="hero-section" aria-label="Featured Story">
+      <div class="container">
+        <article class="hero-featured">
+          <img
+            src="assets/images/hero-cover.svg"
+            alt="Atmospheric cliffside observatory beneath a glowing ringed moon"
+            class="hero-bg-img"
+          >
+          <div class="hero-scrim" aria-hidden="true"></div>
+
+          <div class="hero-content">
+            <span class="hero-badge">
+              <span class="badge-dot" aria-hidden="true"></span>
+              Featured Story
+            </span>
+
+            <div class="hero-meta">
+              <span>Mystery &bull; Cosmic Noir</span>
+              <span class="meta-divider">&bull;</span>
+              <span>~20 Min Playtime</span>
+              <span class="meta-divider">&bull;</span>
+              <span>4 Endings</span>
+            </div>
+
+            <h1 class="hero-title">The Sunken Observatory</h1>
+
+            <p class="hero-synopsis">
+              Beneath a forgotten coastal cliff lies a flooded brass planetarium whose clockwork still tracks constellations that vanished centuries ago. Step inside before the rising tide seals the stairwell.
+            </p>
+
+            <div class="hero-actions">
+              <a href="#recent" class="btn btn-primary">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                  <polygon points="6 3 20 12 6 21 6 3"></polygon>
+                </svg>
+                Begin Story
+              </a>
+              <a href="#library" class="btn btn-secondary">
+                Browse Library
+              </a>
+            </div>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <!-- Recently Added Stories Section -->
+    <section id="recent" class="section" aria-labelledby="recent-heading">
+      <div class="container">
+        <div class="section-header">
+          <div>
+            <span class="section-kicker">New Arrivals</span>
+            <h2 id="recent-heading" class="section-title">Recently Added</h2>
+          </div>
+          <a href="#library" class="section-link">
+            Explore full library <span aria-hidden="true">&rarr;</span>
+          </a>
+        </div>
+
+        <div class="story-grid">
+          <!-- Preview Card 1 -->
+          <article class="story-card">
+            <div class="card-media">
+              <div class="card-art art-observatory">
+                <svg class="card-art-emblem" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.2">
+                  <circle cx="12" cy="12" r="9"></circle>
+                  <circle cx="12" cy="12" r="4"></circle>
+                  <line x1="12" y1="2" x2="12" y2="22"></line>
+                </svg>
+              </div>
+              <span class="card-genre">Mystery</span>
+            </div>
+            <div class="card-body">
+              <h3 class="card-title">The Sunken Observatory</h3>
+              <p class="card-desc">
+                Uncover the final logs of an astronomer who mapped an ocean beneath the stars.
+              </p>
+              <div class="card-footer">
+                <span class="card-playtime">~20 min &bull; 4 endings</span>
+                <a href="#library" class="card-action">Play <span aria-hidden="true">&rarr;</span></a>
+              </div>
+            </div>
+          </article>
+
+          <!-- Preview Card 2 -->
+          <article class="story-card">
+            <div class="card-media">
+              <div class="card-art art-archive">
+                <svg class="card-art-emblem" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.2">
+                  <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path>
+                  <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path>
+                </svg>
+              </div>
+              <span class="card-genre">Gothic Suspense</span>
+            </div>
+            <div class="card-body">
+              <h3 class="card-title">The Whispering Archive</h3>
+              <p class="card-desc">
+                Locked inside a midnight library where every unread volume alters your memories.
+              </p>
+              <div class="card-footer">
+                <span class="card-playtime">~25 min &bull; 3 endings</span>
+                <a href="#library" class="card-action">Play <span aria-hidden="true">&rarr;</span></a>
+              </div>
+            </div>
+          </article>
+
+          <!-- Preview Card 3 -->
+          <article class="story-card">
+            <div class="card-media">
+              <div class="card-art art-aurelia">
+                <svg class="card-art-emblem" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.2">
+                  <polygon points="12 2 15 9 22 9 16.5 14 18.5 21 12 17 5.5 21 7.5 14 2 9 9 9 12 2"></polygon>
+                </svg>
+              </div>
+              <span class="card-genre">Dark Fantasy</span>
+            </div>
+            <div class="card-body">
+              <h3 class="card-title">Embers of Aurelia</h3>
+              <p class="card-desc">
+                Carry the last hearth-flame across a frozen citadel as rival factions vie for survival.
+              </p>
+              <div class="card-footer">
+                <span class="card-playtime">~35 min &bull; 5 endings</span>
+                <a href="#library" class="card-action">Play <span aria-hidden="true">&rarr;</span></a>
+              </div>
+            </div>
+          </article>
         </div>
       </div>
     </section>
+
+    <!-- Story Library Section (Connected to Dynamic Catalog in Step 3) -->
+    <section id="library" class="section" aria-labelledby="library-heading">
+      <div class="container">
+        <div class="section-header">
+          <div>
+            <span class="section-kicker">Explore Collection</span>
+            <h2 id="library-heading" class="section-title">Story Library</h2>
+          </div>
+        </div>
+
+        <div class="filter-bar" role="group" aria-label="Story genre filters">
+          <button type="button" class="filter-pill active">All Stories</button>
+          <button type="button" class="filter-pill">Mystery</button>
+          <button type="button" class="filter-pill">Gothic Suspense</button>
+          <button type="button" class="filter-pill">Dark Fantasy</button>
+          <button type="button" class="filter-pill">Sci-Fi</button>
+        </div>
+
+        <div id="story-library-container" class="library-shell">
+          <h3 class="library-shell-title">Story Archive Ready</h3>
+          <p class="library-shell-text">
+            In Step 3, this catalog will dynamically load stories, artwork, genres, and saved progress directly from modular JSON story packages.
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <!-- About Platform Section -->
+    <section id="about" class="section" aria-labelledby="about-heading">
+      <div class="container">
+        <div class="section-header">
+          <div>
+            <span class="section-kicker">The Experience</span>
+            <h2 id="about-heading" class="section-title">Beyond Linear Pages</h2>
+          </div>
+        </div>
+
+        <div class="about-grid">
+          <div class="about-pillar">
+            <span class="pillar-number">01</span>
+            <h3 class="pillar-title">Cinematic Presentation</h3>
+            <p class="pillar-desc">
+              Full-bleed atmospheric scenes, expressive character dialogue, and unobtrusive interfaces designed for deep immersion.
+            </p>
+          </div>
+
+          <div class="about-pillar">
+            <span class="pillar-number">02</span>
+            <h3 class="pillar-title">Consequential Branches</h3>
+            <p class="pillar-desc">
+              Every decision leaves its mark—unlocking hidden scenes, shifting alliances, and leading to genuinely distinct endings.
+            </p>
+          </div>
+
+          <div class="about-pillar">
+            <span class="pillar-number">03</span>
+            <h3 class="pillar-title">Modular Worlds</h3>
+            <p class="pillar-desc">
+              Built to grow from pure visual novels into full narrative games featuring inventories, quests, relationships, and exploration.
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+
   </main>
 
   <!-- Platform Footer -->
   <footer class="site-footer">
     <div class="container footer-inner">
       <span>VESPERA &mdash; Interactive Narrative Platform</span>
-      <span class="footer-note">Powered by static web standards</span>
+      <span class="footer-note">Progress saves automatically in your browser</span>
     </div>
   </footer>
 
