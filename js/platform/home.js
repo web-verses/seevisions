@@ -13,7 +13,6 @@ import {
 
 let allStories = [];
 let activeGenre = 'All Stories';
-let toastTimer = null;
 
 /**
  * Safely escapes HTML characters from JSON strings before rendering.
@@ -61,8 +60,7 @@ function createStoryCardMarkup(story) {
           <span class="card-playtime">${escapeHtml(story.playtime)} &bull; ${escapeHtml(endingsLabel)}</span>
           <a
             href="player.html?story=${encodeURIComponent(story.id)}"
-            class="card-action js-launch-story"
-            data-story-id="${escapeHtml(story.id)}"
+            class="card-action"
           >
             ${actionLabel} <span aria-hidden="true">&rarr;</span>
           </a>
@@ -113,8 +111,7 @@ function renderFeatured(story) {
       <div class="hero-actions">
         <a
           href="player.html?story=${encodeURIComponent(story.id)}"
-          class="btn btn-primary js-launch-story"
-          data-story-id="${escapeHtml(story.id)}"
+          class="btn btn-primary"
         >
           <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
             <polygon points="6 3 20 12 6 21 6 3"></polygon>
@@ -207,40 +204,6 @@ function renderLibrary() {
 }
 
 /**
- * Displays a temporary bottom-right notification banner.
- */
-function showToast(message) {
-  const toast = document.getElementById('platform-toast');
-  if (!toast) return;
-
-  toast.textContent = message;
-  toast.classList.add('visible');
-
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => {
-    toast.classList.remove('visible');
-  }, 3500);
-}
-
-/**
- * Temporary Step 3 handler so clicking Play doesn't hit a 404 before Step 4.
- * (In Step 4, we will remove this interception so clicks open player.html!)
- */
-function setupTemporaryLaunchPreview() {
-  document.addEventListener('click', (event) => {
-    const launchBtn = event.target.closest('.js-launch-story');
-    if (!launchBtn) return;
-
-    event.preventDefault();
-    const storyId = launchBtn.dataset.storyId;
-    const story = allStories.find((item) => item.id === storyId);
-    const title = story ? story.title : storyId;
-
-    showToast(`Selected "${title}" — Story Player launches in Step 4.`);
-  });
-}
-
-/**
  * Initializes the Homepage and Story Library once the page is ready.
  */
 async function initHomepage() {
@@ -254,7 +217,6 @@ async function initHomepage() {
     renderRecent(allStories);
     renderFilters(getUniqueGenres(allStories));
     renderLibrary();
-    setupTemporaryLaunchPreview();
   } catch (error) {
     console.error(error);
     const errorMarkup = `
