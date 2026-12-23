@@ -1,0 +1,64 @@
+{
+  "stories": [
+    {
+      "id": "sunken-observatory",
+      "title": "The Sunken Observatory",
+      "genre": "Mystery",
+      "tags": ["Cosmic Noir", "Branching Paths"],
+      "playtime": "~20 min",
+      "endingsCount": 4,
+      "featured": true,
+      "addedDate": "2025-03-04",
+      "cover": "assets/images/hero-cover.svg",
+      "synopsis": "Beneath a forgotten coastal cliff lies a flooded brass planetarium whose clockwork still tracks constellations that vanished centuries ago. Step inside before the rising tide seals the stairwell.",
+      "shortDesc": "Uncover the final logs of an astronomer who mapped an ocean beneath the stars.",
+      "storyFile": "stories/sunken-observatory/story.json",
+      "modules": []
+    },
+    {
+      "id": "whispering-archive",
+      "title": "The Whispering Archive",
+      "genre": "Gothic Suspense",
+      "tags": ["Investigation", "Secrets"],
+      "playtime": "~25 min",
+      "endingsCount": 3,
+      "featured": false,
+      "addedDate": "2025-03-03",
+      "cover": "stories/whispering-archive/images/cover.svg",
+      "synopsis": "Locked inside a midnight library where every unread volume alters your memories, you have until dawn to find the cataloger's missing ledger.",
+      "shortDesc": "Locked inside a midnight library where every unread volume alters your memories.",
+      "storyFile": "stories/whispering-archive/story.json",
+      "modules": []
+    },
+    {
+      "id": "embers-of-aurelia",
+      "title": "Embers of Aurelia",
+      "genre": "Dark Fantasy",
+      "tags": ["Choices", "Multiple Endings"],
+      "playtime": "~35 min",
+      "endingsCount": 5,
+      "featured": false,
+      "addedDate": "2025-03-02",
+      "cover": "stories/embers-of-aurelia/images/cover.svg",
+      "synopsis": "Carry the last hearth-flame across a frozen citadel as rival factions vie for survival and forgotten oaths awaken.",
+      "shortDesc": "Carry the last hearth-flame across a frozen citadel as rival factions vie for survival.",
+      "storyFile": "stories/embers-of-aurelia/story.json",
+      "modules": []
+    },
+    {
+      "id": "signal-from-kepler",
+      "title": "Signal from Kepler-9",
+      "genre": "Sci-Fi",
+      "tags": ["Deep Space", "Tension"],
+      "playtime": "~30 min",
+      "endingsCount": 4,
+      "featured": false,
+      "addedDate": "2025-03-01",
+      "cover": "stories/signal-from-kepler/images/cover.svg",
+      "synopsis": "Alone aboard a silent relay station, your console intercepts a distress transmission carrying your own voice—recorded twelve years in the future.",
+      "shortDesc": "Intercept a deep-space distress signal carrying your own voice from twelve years ahead.",
+      "storyFile": "stories/signal-from-kepler/story.json",
+      "modules": []
+    }
+  ]
+}
