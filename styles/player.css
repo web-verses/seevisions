@@ -1,0 +1,359 @@
+/* ==========================================================================
+   VESPERA STORY PLAYER — CINEMATIC INTERFACE
+   Full-screen scene presentation, minimal HUD, dialogue dock, and error UI.
+   ========================================================================== */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body {
+  height: 100%;
+  background-color: #05060a;
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+}
+
+button,
+a {
+  font-family: inherit;
+  color: inherit;
+  text-decoration: none;
+}
+
+button {
+  cursor: pointer;
+  border: none;
+  background: none;
+}
+
+/* 1. Full-Screen Cinematic Stage */
+.player-stage {
+  position: relative;
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  background-color: #05060a;
+  overflow: hidden;
+}
+
+/* 2. Background Media Layer (Supports images now, video/FX later) */
+.scene-media {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background-color: #05060a;
+}
+
+.scene-bg-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center;
+  opacity: 1;
+  transition: opacity 0.45s ease, transform 12s ease-out;
+}
+
+.scene-bg-img.is-fading {
+  opacity: 0;
+}
+
+.scene-vignette {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(circle at 50% 42%, transparent 35%, rgba(5, 6, 10, 0.7) 100%),
+    linear-gradient(180deg, rgba(5, 6, 10, 0.82) 0%, transparent 22%, transparent 55%, rgba(5, 6, 10, 0.94) 100%);
+}
+
+/* 3. Unobtrusive Top HUD Bar */
+.player-hud {
+  position: relative;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 1.15rem clamp(1rem, 3vw, 2.25rem);
+}
+
+.hud-group {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.hud-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.5rem 0.95rem;
+  font-size: 0.84rem;
+  font-weight: 500;
+  color: var(--text-secondary);
+  background: rgba(12, 14, 22, 0.72);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-pill);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  transition: all var(--transition-fast);
+}
+
+.hud-btn:hover {
+  color: var(--text-primary);
+  border-color: var(--border-accent);
+  background: rgba(20, 24, 36, 0.9);
+}
+
+.hud-title-block {
+  text-align: center;
+  pointer-events: none;
+}
+
+.hud-story-title {
+  display: block;
+  font-family: var(--font-display);
+  font-size: 1.25rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: var(--text-primary);
+  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.8);
+}
+
+.hud-scene-title {
+  display: block;
+  font-size: 0.72rem;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--accent-primary);
+}
+
+.module-hud-dock {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+/* 4. Bottom Dialogue & Choice Dock */
+.dialogue-dock {
+  position: relative;
+  z-index: 20;
+  width: 100%;
+  max-width: 880px;
+  margin: 0 auto;
+  padding: 0 clamp(1rem, 3vw, 2rem) clamp(1.25rem, 3.5vw, 2.25rem);
+}
+
+.dialogue-box {
+  position: relative;
+  padding: clamp(1.35rem, 3vw, 2rem) clamp(1.35rem, 3.5vw, 2.25rem);
+  background: rgba(11, 13, 21, 0.86);
+  border: 1px solid var(--border-strong);
+  border-top-color: rgba(212, 163, 89, 0.35);
+  border-radius: var(--radius-lg);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.75);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  cursor: pointer;
+  user-select: none;
+  transition: border-color var(--transition-fast);
+}
+
+.dialogue-box:hover {
+  border-color: var(--border-accent);
+}
+
+.dialogue-box.is-narration .dialogue-text {
+  font-style: italic;
+  color: #e4e1ed;
+}
+
+/* Speaker Nameplate */
+.speaker-badge {
+  display: inline-block;
+  margin-bottom: 0.65rem;
+  padding: 0.25rem 0.85rem;
+  font-size: 0.78rem;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: #090a0f;
+  background: linear-gradient(135deg, var(--accent-primary-hover), var(--accent-primary));
+  border-radius: var(--radius-sm);
+  box-shadow: 0 4px 16px rgba(212, 163, 89, 0.25);
+}
+
+.speaker-badge.is-hidden {
+  display: none;
+}
+
+.dialogue-text {
+  min-height: 3.4em;
+  font-size: clamp(1rem, 1.5vw, 1.15rem);
+  line-height: 1.7;
+  color: var(--text-primary);
+}
+
+/* Controls Row Inside Dialogue Box */
+.dialogue-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-top: 1.15rem;
+  padding-top: 0.85rem;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.line-counter {
+  font-size: 0.78rem;
+  letter-spacing: 0.08em;
+  color: var(--text-muted);
+}
+
+.next-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.55rem 1.2rem;
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: var(--accent-primary);
+  background: var(--accent-glow);
+  border: 1px solid var(--border-accent);
+  border-radius: var(--radius-pill);
+  transition: all var(--transition-fast);
+}
+
+.next-btn:hover {
+  color: #090a0f;
+  background: var(--accent-primary);
+}
+
+.next-btn.is-hidden {
+  display: none;
+}
+
+/* Choices & Action Buttons Container (Expanded in Step 5) */
+.choices-container {
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+  margin-top: 1rem;
+}
+
+.choices-container.is-hidden {
+  display: none;
+}
+
+.choice-btn {
+  width: 100%;
+  text-align: left;
+  padding: 0.9rem 1.25rem;
+  font-size: 0.96rem;
+  font-weight: 500;
+  color: var(--text-primary);
+  background: rgba(20, 24, 36, 0.88);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  transition: all var(--transition-fast);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.choice-btn:hover {
+  background: rgba(212, 163, 89, 0.16);
+  border-color: var(--accent-primary);
+  transform: translateX(4px);
+}
+
+/* 5. Error / Coming Soon State Overlay */
+.player-error {
+  position: absolute;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-md);
+  background: rgba(8, 9, 14, 0.94);
+  backdrop-filter: blur(16px);
+}
+
+.player-error.is-hidden {
+  display: none;
+}
+
+.error-card {
+  max-width: 520px;
+  padding: 2.5rem;
+  text-align: center;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-deep);
+}
+
+.error-card h1 {
+  font-family: var(--font-display);
+  font-size: 2rem;
+  margin-bottom: 0.75rem;
+  color: var(--text-primary);
+}
+
+.error-card p {
+  color: var(--text-secondary);
+  margin-bottom: 1.5rem;
+}
+
+.error-return-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.8rem 1.5rem;
+  font-weight: 600;
+  color: #090a0f;
+  background: var(--accent-primary);
+  border-radius: var(--radius-sm);
+}
+
+.error-return-btn:hover {
+  background: var(--accent-primary-hover);
+}
+
+/* 6. Future Module Drawer Slot */
+.module-drawer {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  pointer-events: none;
+}
+
+/* 7. Responsive Mobile Adjustments */
+@media (max-width: 640px) {
+  .hud-title-block {
+    display: none;
+  }
+
+  .dialogue-text {
+    min-height: 4.5em;
+    font-size: 0.98rem;
+  }
+
+  .hud-btn span {
+    display: none;
+  }
+}
