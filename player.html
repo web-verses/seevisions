@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Story Player — VESPERA</title>
+
+  <!-- Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+
+  <!-- Player Styles -->
+  <link rel="stylesheet" href="styles/variables.css?v=4">
+  <link rel="stylesheet" href="styles/player.css?v=4">
+</head>
+<body>
+
+  <main id="player-stage" class="player-stage">
+
+    <!-- Background Scene Media Layer -->
+    <div id="scene-media" class="scene-media">
+      <img
+        id="scene-bg-img"
+        class="scene-bg-img is-fading"
+        src=""
+        alt="Current story scene"
+      >
+      <div class="scene-vignette" aria-hidden="true"></div>
+    </div>
+
+    <!-- Minimal Top HUD -->
+    <header class="player-hud">
+      <div class="hud-group">
+        <a href="index.html#library" class="hud-btn" title="Return to Main Menu">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="19" y1="12" x2="5" y2="12"></line>
+            <polyline points="12 19 5 12 12 5"></polyline>
+          </svg>
+          <span>Library</span>
+        </a>
+      </div>
+
+      <div class="hud-title-block">
+        <span id="hud-story-title" class="hud-story-title">Loading...</span>
+        <span id="hud-scene-title" class="hud-scene-title"></span>
+      </div>
+
+      <div class="hud-group">
+        <!-- Reserved Dock for Future Optional Modules (Inventory, Quests, Stats) -->
+        <div id="module-hud-dock" class="module-hud-dock"></div>
+
+        <button type="button" id="btn-restart" class="hud-btn" title="Restart Story">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="1 4 1 10 7 10"></polyline>
+            <path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"></path>
+          </svg>
+          <span>Restart</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Bottom Dialogue & Decision Dock -->
+    <section id="dialogue-dock" class="dialogue-dock" aria-label="Story narration and dialogue">
+      <div id="dialogue-box" class="dialogue-box" role="region" aria-live="polite">
+        <span id="speaker-badge" class="speaker-badge is-hidden"></span>
+        <p id="dialogue-text" class="dialogue-text"></p>
+
+        <div id="choices-container" class="choices-container is-hidden"></div>
+
+        <div id="dialogue-controls" class="dialogue-controls">
+          <span id="line-counter" class="line-counter"></span>
+          <button type="button" id="btn-next-line" class="next-btn">
+            Continue <span aria-hidden="true">&rarr;</span>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Future Module UI Overlay Container -->
+    <div id="module-drawer" class="module-drawer" aria-hidden="true"></div>
+
+    <!-- Clean Fallback / Error Overlay -->
+    <section id="player-error" class="player-error is-hidden" aria-label="Story Notice">
+      <div class="error-card">
+        <h1 id="error-title">Story Unavailable</h1>
+        <p id="error-message">We couldn't open this story right now.</p>
+        <a href="index.html#library" class="error-return-btn">
+          &larr; Return to Story Library
+        </a>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- Core Story Engine Entry -->
+  <script type="module" src="js/engine/Engine.js"></script>
+</body>
+</html>
