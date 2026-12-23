@@ -1,6 +1,6 @@
 /* ==========================================================================
    VESPERA PLATFORM — MAIN LAYOUT & VISUAL IDENTITY
-   Layout, header navigation, homepage hero, story cards, and footer.
+   Layout, navigation, hero spotlight, story cards, library, and footer.
    ========================================================================== */
 
 /* 1. Base Reset & Typography */
@@ -230,6 +230,7 @@ img {
   border-radius: var(--radius-lg);
   overflow: hidden;
   border: 1px solid var(--border-subtle);
+  background-color: var(--bg-secondary);
   box-shadow: var(--shadow-deep);
   animation: fadeUp var(--transition-cinematic) forwards;
 }
@@ -248,7 +249,6 @@ img {
   transform: scale(1.03);
 }
 
-/* Multi-layered gradient scrim so text always stays legible over artwork */
 .hero-scrim {
   position: absolute;
   inset: 0;
@@ -403,51 +403,19 @@ img {
   position: relative;
   aspect-ratio: 16 / 10;
   overflow: hidden;
-  background-color: var(--bg-secondary);
+  background: linear-gradient(145deg, #101423, #090b12);
 }
 
-/* Atmospheric Placeholder Card Art (Replaced by story covers in Step 3) */
-.card-art {
+.card-img {
   width: 100%;
   height: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  object-fit: cover;
+  object-position: center;
   transition: transform var(--transition-cinematic);
 }
 
-.story-card:hover .card-art {
+.story-card:hover .card-img {
   transform: scale(1.06);
-}
-
-.art-observatory {
-  background:
-    radial-gradient(circle at 75% 25%, rgba(212, 163, 89, 0.3), transparent 50%),
-    linear-gradient(145deg, #0c1324 0%, #162238 55%, #090b12 100%);
-}
-
-.art-archive {
-  background:
-    radial-gradient(circle at 30% 30%, rgba(114, 137, 218, 0.25), transparent 55%),
-    linear-gradient(145deg, #12101e 0%, #201a33 55%, #0a0910 100%);
-}
-
-.art-aurelia {
-  background:
-    radial-gradient(circle at 65% 70%, rgba(204, 96, 62, 0.28), transparent 55%),
-    linear-gradient(145deg, #1a0f12 0%, #2b181b 55%, #0b080a 100%);
-}
-
-.card-art-emblem {
-  width: 48px;
-  height: 48px;
-  color: rgba(255, 255, 255, 0.25);
-  transition: color var(--transition-smooth), transform var(--transition-smooth);
-}
-
-.story-card:hover .card-art-emblem {
-  color: rgba(212, 163, 89, 0.65);
-  transform: scale(1.08);
 }
 
 .card-genre {
@@ -455,15 +423,29 @@ img {
   top: 0.85rem;
   left: 0.85rem;
   padding: 0.25rem 0.7rem;
-  font-size: 0.72rem;
+  font-size: 0.7rem;
   font-weight: 600;
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--text-primary);
-  background: rgba(8, 9, 14, 0.75);
+  background: rgba(8, 9, 14, 0.78);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-pill);
   backdrop-filter: blur(8px);
+}
+
+.card-progress-badge {
+  position: absolute;
+  top: 0.85rem;
+  right: 0.85rem;
+  padding: 0.25rem 0.7rem;
+  font-size: 0.68rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #090a0f;
+  background: var(--accent-primary);
+  border-radius: var(--radius-pill);
 }
 
 .card-body {
@@ -479,14 +461,30 @@ img {
   font-weight: 600;
   line-height: 1.2;
   color: var(--text-primary);
-  margin-bottom: 0.55rem;
+  margin-bottom: 0.5rem;
 }
 
 .card-desc {
   flex: 1;
   font-size: 0.92rem;
   color: var(--text-secondary);
-  margin-bottom: 1.25rem;
+  margin-bottom: 1rem;
+}
+
+.card-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin-bottom: 1rem;
+}
+
+.card-tag {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  padding: 0.2rem 0.55rem;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
 }
 
 .card-footer {
@@ -516,12 +514,20 @@ img {
   gap: 0.6rem;
 }
 
-/* 9. Story Library Filter & Archive Shell */
+/* 9. Story Library Toolbar, Filters & State Panels */
+.library-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  margin-bottom: var(--space-md);
+}
+
 .filter-bar {
   display: flex;
   flex-wrap: wrap;
   gap: 0.65rem;
-  margin-bottom: var(--space-md);
 }
 
 .filter-pill {
@@ -547,26 +553,30 @@ img {
   font-weight: 600;
 }
 
-.library-shell {
+.library-count {
+  font-size: 0.85rem;
+  color: var(--text-muted);
+}
+
+.state-panel {
+  grid-column: 1 / -1;
   padding: var(--space-lg);
   text-align: center;
   background: var(--bg-surface);
   border: 1px dashed var(--border-strong);
   border-radius: var(--radius-md);
-}
-
-.library-shell-title {
-  font-family: var(--font-display);
-  font-size: 1.65rem;
-  color: var(--text-primary);
-  margin-bottom: 0.5rem;
-}
-
-.library-shell-text {
-  max-width: 560px;
-  margin: 0 auto;
-  font-size: 0.95rem;
   color: var(--text-secondary);
+}
+
+.state-panel h3 {
+  font-family: var(--font-display);
+  font-size: 1.5rem;
+  color: var(--text-primary);
+  margin-bottom: 0.4rem;
+}
+
+.state-error {
+  border-color: rgba(226, 108, 108, 0.4);
 }
 
 /* 10. About Platform Pillars */
@@ -605,7 +615,33 @@ img {
   color: var(--text-secondary);
 }
 
-/* 11. Footer */
+/* 11. Floating Notification Toast */
+.toast-notice {
+  position: fixed;
+  right: 1.5rem;
+  bottom: 1.5rem;
+  z-index: 200;
+  max-width: 380px;
+  padding: 0.9rem 1.25rem;
+  font-size: 0.88rem;
+  color: var(--text-primary);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-accent);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-deep);
+  backdrop-filter: blur(14px);
+  opacity: 0;
+  transform: translateY(14px);
+  pointer-events: none;
+  transition: opacity var(--transition-fast), transform var(--transition-smooth);
+}
+
+.toast-notice.visible {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+/* 12. Footer */
 .site-footer {
   border-top: 1px solid var(--border-subtle);
   padding: var(--space-md) 0;
@@ -626,7 +662,7 @@ img {
   letter-spacing: 0.03em;
 }
 
-/* 12. Animations */
+/* 13. Animations */
 @keyframes fadeUp {
   from {
     opacity: 0;
@@ -638,7 +674,7 @@ img {
   }
 }
 
-/* 13. Responsive Adjustments */
+/* 14. Responsive Adjustments */
 @media (max-width: 960px) {
   .story-grid,
   .about-grid {
@@ -679,5 +715,12 @@ img {
 
   .hero-actions .btn {
     width: 100%;
+  }
+
+  .toast-notice {
+    left: 1rem;
+    right: 1rem;
+    bottom: 1rem;
+    max-width: none;
   }
 }
