@@ -10,9 +10,9 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
 
-  <!-- Platform Stylesheets -->
-  <link rel="stylesheet" href="styles/variables.css">
-  <link rel="stylesheet" href="styles/main.css">
+  <!-- Platform Stylesheets (?v=3 ensures browsers load updated CSS cleanly) -->
+  <link rel="stylesheet" href="styles/variables.css?v=3">
+  <link rel="stylesheet" href="styles/main.css?v=3">
 </head>
 <body id="top">
 
@@ -44,54 +44,22 @@
   <!-- Main Content -->
   <main class="site-main">
 
-    <!-- Featured Story Hero Spotlight -->
+    <!-- Featured Story Hero Spotlight (Populated dynamically from catalog.json) -->
     <section class="hero-section" aria-label="Featured Story">
       <div class="container">
-        <article class="hero-featured">
-          <img
-            src="assets/images/hero-cover.svg"
-            alt="Atmospheric cliffside observatory beneath a glowing ringed moon"
-            class="hero-bg-img"
-          >
+        <article id="featured-hero" class="hero-featured">
           <div class="hero-scrim" aria-hidden="true"></div>
-
           <div class="hero-content">
             <span class="hero-badge">
               <span class="badge-dot" aria-hidden="true"></span>
-              Featured Story
+              Loading Featured Story...
             </span>
-
-            <div class="hero-meta">
-              <span>Mystery &bull; Cosmic Noir</span>
-              <span class="meta-divider">&bull;</span>
-              <span>~20 Min Playtime</span>
-              <span class="meta-divider">&bull;</span>
-              <span>4 Endings</span>
-            </div>
-
-            <h1 class="hero-title">The Sunken Observatory</h1>
-
-            <p class="hero-synopsis">
-              Beneath a forgotten coastal cliff lies a flooded brass planetarium whose clockwork still tracks constellations that vanished centuries ago. Step inside before the rising tide seals the stairwell.
-            </p>
-
-            <div class="hero-actions">
-              <a href="#recent" class="btn btn-primary">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                  <polygon points="6 3 20 12 6 21 6 3"></polygon>
-                </svg>
-                Begin Story
-              </a>
-              <a href="#library" class="btn btn-secondary">
-                Browse Library
-              </a>
-            </div>
           </div>
         </article>
       </div>
     </section>
 
-    <!-- Recently Added Stories Section -->
+    <!-- Recently Added Stories Section (Populated dynamically from catalog.json) -->
     <section id="recent" class="section" aria-labelledby="recent-heading">
       <div class="container">
         <div class="section-header">
@@ -104,80 +72,13 @@
           </a>
         </div>
 
-        <div class="story-grid">
-          <!-- Preview Card 1 -->
-          <article class="story-card">
-            <div class="card-media">
-              <div class="card-art art-observatory">
-                <svg class="card-art-emblem" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.2">
-                  <circle cx="12" cy="12" r="9"></circle>
-                  <circle cx="12" cy="12" r="4"></circle>
-                  <line x1="12" y1="2" x2="12" y2="22"></line>
-                </svg>
-              </div>
-              <span class="card-genre">Mystery</span>
-            </div>
-            <div class="card-body">
-              <h3 class="card-title">The Sunken Observatory</h3>
-              <p class="card-desc">
-                Uncover the final logs of an astronomer who mapped an ocean beneath the stars.
-              </p>
-              <div class="card-footer">
-                <span class="card-playtime">~20 min &bull; 4 endings</span>
-                <a href="#library" class="card-action">Play <span aria-hidden="true">&rarr;</span></a>
-              </div>
-            </div>
-          </article>
-
-          <!-- Preview Card 2 -->
-          <article class="story-card">
-            <div class="card-media">
-              <div class="card-art art-archive">
-                <svg class="card-art-emblem" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.2">
-                  <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path>
-                  <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path>
-                </svg>
-              </div>
-              <span class="card-genre">Gothic Suspense</span>
-            </div>
-            <div class="card-body">
-              <h3 class="card-title">The Whispering Archive</h3>
-              <p class="card-desc">
-                Locked inside a midnight library where every unread volume alters your memories.
-              </p>
-              <div class="card-footer">
-                <span class="card-playtime">~25 min &bull; 3 endings</span>
-                <a href="#library" class="card-action">Play <span aria-hidden="true">&rarr;</span></a>
-              </div>
-            </div>
-          </article>
-
-          <!-- Preview Card 3 -->
-          <article class="story-card">
-            <div class="card-media">
-              <div class="card-art art-aurelia">
-                <svg class="card-art-emblem" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.2">
-                  <polygon points="12 2 15 9 22 9 16.5 14 18.5 21 12 17 5.5 21 7.5 14 2 9 9 9 12 2"></polygon>
-                </svg>
-              </div>
-              <span class="card-genre">Dark Fantasy</span>
-            </div>
-            <div class="card-body">
-              <h3 class="card-title">Embers of Aurelia</h3>
-              <p class="card-desc">
-                Carry the last hearth-flame across a frozen citadel as rival factions vie for survival.
-              </p>
-              <div class="card-footer">
-                <span class="card-playtime">~35 min &bull; 5 endings</span>
-                <a href="#library" class="card-action">Play <span aria-hidden="true">&rarr;</span></a>
-              </div>
-            </div>
-          </article>
+        <div id="recent-stories-grid" class="story-grid">
+          <div class="state-panel">Loading recent stories...</div>
         </div>
       </div>
     </section>
 
-    <!-- Story Library Section (Connected to Dynamic Catalog in Step 3) -->
+    <!-- Story Library Section (Populated & Filtered dynamically from catalog.json) -->
     <section id="library" class="section" aria-labelledby="library-heading">
       <div class="container">
         <div class="section-header">
@@ -187,19 +88,13 @@
           </div>
         </div>
 
-        <div class="filter-bar" role="group" aria-label="Story genre filters">
-          <button type="button" class="filter-pill active">All Stories</button>
-          <button type="button" class="filter-pill">Mystery</button>
-          <button type="button" class="filter-pill">Gothic Suspense</button>
-          <button type="button" class="filter-pill">Dark Fantasy</button>
-          <button type="button" class="filter-pill">Sci-Fi</button>
+        <div class="library-toolbar">
+          <div id="library-filters" class="filter-bar" role="group" aria-label="Story genre filters"></div>
+          <span id="library-count" class="library-count"></span>
         </div>
 
-        <div id="story-library-container" class="library-shell">
-          <h3 class="library-shell-title">Story Archive Ready</h3>
-          <p class="library-shell-text">
-            In Step 3, this catalog will dynamically load stories, artwork, genres, and saved progress directly from modular JSON story packages.
-          </p>
+        <div id="story-library-grid" class="story-grid">
+          <div class="state-panel">Loading story catalog...</div>
         </div>
       </div>
     </section>
@@ -244,6 +139,9 @@
 
   </main>
 
+  <!-- Notification Toast -->
+  <div id="platform-toast" class="toast-notice" role="status" aria-live="polite"></div>
+
   <!-- Platform Footer -->
   <footer class="site-footer">
     <div class="container footer-inner">
@@ -252,5 +150,7 @@
     </div>
   </footer>
 
+  <!-- Platform JavaScript Entry -->
+  <script type="module" src="js/platform/home.js"></script>
 </body>
 </html>
