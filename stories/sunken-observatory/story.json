@@ -1,0 +1,63 @@
+{
+  "id": "sunken-observatory",
+  "title": "The Sunken Observatory",
+  "version": "1.0",
+  "modules": [],
+  "initialState": {
+    "flags": {}
+  },
+  "startScene": "cliffside_arrival",
+  "scenes": {
+    "cliffside_arrival": {
+      "title": "The Cliffside Descent",
+      "background": "assets/images/hero-cover.svg",
+      "mediaType": "image",
+      "lines": [
+        {
+          "type": "narration",
+          "text": "Cold Atlantic spray clings to the iron railing as you descend the forgotten spiral staircase carved into the basalt cliff."
+        },
+        {
+          "type": "dialogue",
+          "speaker": "Vesper (Radio)",
+          "text": "\"Signal's degrading fast, Elena. Whatever your grandfather sealed down there, recover the star charts before high tide.\""
+        },
+        {
+          "type": "dialogue",
+          "speaker": "Elena",
+          "text": "\"I'm at the lower threshold now. There's a brass dome submerged halfway in the surf—and warm light bleeding through the archway.\""
+        },
+        {
+          "type": "narration",
+          "text": "With a heave of your shoulder, the salt-crusted bronze door gives way, exhaling air untouched for forty years."
+        }
+      ],
+      "nextScene": "flooded_rotunda"
+    },
+    "flooded_rotunda": {
+      "title": "The Flooded Rotunda",
+      "background": "stories/sunken-observatory/images/scene-rotunda.svg",
+      "mediaType": "image",
+      "lines": [
+        {
+          "type": "narration",
+          "text": "Inside, black tidal water mirrors a vaulted ceiling painted with constellations you do not recognize."
+        },
+        {
+          "type": "narration",
+          "text": "Suspended above the central stone walkway hangs a colossal brass astrolabe. Its rings rotate silently on their own, casting amber light across the water."
+        },
+        {
+          "type": "dialogue",
+          "speaker": "Elena",
+          "text": "\"Incredible... the clockwork is still running. Wait—there's a control pedestal beside the astrolabe, and a sealed iron hatch near the eastern wall.\""
+        },
+        {
+          "type": "dialogue",
+          "speaker": "Vesper (Radio)",
+          "text": "\"Tide's rising faster than predicted. You only have time to investigate one before the stairwell floods!\""
+        }
+      ]
+    }
+  }
+}
