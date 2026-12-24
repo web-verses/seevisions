@@ -11,8 +11,8 @@
   <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
 
   <!-- Player Styles -->
-  <link rel="stylesheet" href="styles/variables.css?v=16">
-  <link rel="stylesheet" href="styles/player.css?v=16">
+  <link rel="stylesheet" href="styles/variables.css?v=17">
+  <link rel="stylesheet" href="styles/player.css?v=17">
 </head>
 <body>
   <a href="#dialogue-box" class="skip-link">Skip to story dialogue</a>
@@ -27,6 +27,16 @@
         src=""
         alt="Current story scene"
       >
+      <video
+        id="scene-bg-video"
+        class="scene-bg-video is-hidden is-fading"
+        autoplay
+        muted
+        loop
+        playsinline
+        aria-hidden="true"
+      ></video>
+      <canvas id="scene-fx-canvas" class="scene-fx-canvas" aria-hidden="true"></canvas>
       <div class="scene-vignette" aria-hidden="true"></div>
     </div>
 
@@ -260,6 +270,28 @@
               <button type="button" class="segment-btn" data-setting-font="medium" aria-pressed="true">Medium</button>
               <button type="button" class="segment-btn" data-setting-font="large" aria-pressed="false">Large</button>
             </div>
+          </div>
+
+          <div class="setting-row">
+            <div class="setting-info">
+              <label for="setting-scene-fx" class="setting-label">Animated Scene FX</label>
+              <p class="setting-desc">Display subtle weather, embers, and atmospheric particles.</p>
+            </div>
+            <label class="setting-switch">
+              <input type="checkbox" id="setting-scene-fx" checked>
+              <span class="setting-switch-track" aria-hidden="true"></span>
+            </label>
+          </div>
+
+          <div class="setting-row">
+            <div class="setting-info">
+              <label for="setting-sound" class="setting-label">Music, Ambient &amp; SFX</label>
+              <p class="setting-desc">Enable atmospheric soundscapes and story sound effects.</p>
+            </div>
+            <label class="setting-switch">
+              <input type="checkbox" id="setting-sound" checked>
+              <span class="setting-switch-track" aria-hidden="true"></span>
+            </label>
           </div>
         </div>
 

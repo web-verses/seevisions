@@ -9,7 +9,9 @@ const SETTINGS_STORAGE_KEY = 'vespera_settings';
 export const DEFAULT_SETTINGS = {
   typewriter: true,
   textSpeed: 'normal',
-  fontSize: 'medium'
+  fontSize: 'medium',
+  sceneFx: true,
+  soundEnabled: true
 };
 
 const SPEED_INTERVAL_MS = {
@@ -48,7 +50,13 @@ export class SettingsManager {
         : DEFAULT_SETTINGS.textSpeed,
       fontSize: validSizes.includes(candidate.fontSize)
         ? candidate.fontSize
-        : DEFAULT_SETTINGS.fontSize
+        : DEFAULT_SETTINGS.fontSize,
+      sceneFx: typeof candidate.sceneFx === 'boolean'
+        ? candidate.sceneFx
+        : DEFAULT_SETTINGS.sceneFx,
+      soundEnabled: typeof candidate.soundEnabled === 'boolean'
+        ? candidate.soundEnabled
+        : DEFAULT_SETTINGS.soundEnabled
     };
   }
 

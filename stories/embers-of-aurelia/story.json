@@ -1,8 +1,12 @@
 {
   "id": "embers-of-aurelia",
   "title": "Embers of Aurelia",
-  "version": "1.6",
-  "modules": ["inventory", "crafting", "quests", "character", "relationships", "exploration", "economy"],
+  "version": "1.7",
+  "modules": ["inventory", "crafting", "quests", "character", "relationships", "exploration", "economy", "audio"],
+  "audioConfig": {
+    "defaultMusic": "citadel",
+    "defaultAmbient": "wind"
+  },
   "inventoryConfig": {
     "capacity": 6,
     "items": {
@@ -55,7 +59,8 @@
           },
           "modifyStat": {
             "warmth": 10
-          }
+          },
+          "playSfx": "ember"
         },
         "onUseMessage": "You uncork the resin vial and strike a spark—warm golden flame clings to your lantern frame (+10% Warmth)!"
       },
@@ -127,7 +132,8 @@
           },
           "modifyStat": {
             "warmth": 15
-          }
+          },
+          "playSfx": "chime"
         },
         "onUseMessage": "The Frostfire Talisman hums with silver heat—golden sparks spiral upward (+15% Warmth)!"
       },
@@ -145,7 +151,8 @@
           "modifyStat": {
             "warmth": 20
           },
-          "gainXp": 10
+          "gainXp": 10,
+          "playSfx": "ember"
         },
         "onUseMessage": "The spiced tonic floods your veins with steady warmth (+20% Warmth, +10 XP)!"
       }
@@ -170,7 +177,8 @@
           "setFlags": {
             "tinder_ignited": true
           },
-          "gainXp": 40
+          "gainXp": 40,
+          "playSfx": "forge"
         },
         "onCraftMessage": "You lash the resin-soaked cloth to the ashwood stave and strike a bright golden flame (+40 XP)!"
       },
@@ -196,7 +204,8 @@
           "gainXp": 50,
           "modifyAttribute": {
             "craftsmanship": 1
-          }
+          },
+          "playSfx": "forge"
         },
         "onCraftMessage": "Silver filigree locks cleanly around the warm ashwood core (+50 XP, +1 Craftsmanship)!"
       }
@@ -633,6 +642,10 @@
       "title": "The Frozen Causeway",
       "background": "stories/embers-of-aurelia/images/cover.svg",
       "mediaType": "image",
+      "fx": "snow",
+      "music": "citadel",
+      "ambient": "wind",
+      "sfx": "ember",
       "onEnterEffects": {
         "giveItem": [
           { "itemId": "hearth_lantern", "quantity": 1 },
@@ -661,6 +674,9 @@
       "title": "The Icebound Gates",
       "background": "stories/embers-of-aurelia/images/scene-gates.svg",
       "mediaType": "image",
+      "fx": "snow",
+      "music": "citadel",
+      "ambient": "wind",
       "onEnterEffects": {
         "startQuest": "warden_craft"
       },
@@ -736,6 +752,8 @@
       "title": "The Warden's Cache",
       "background": "stories/embers-of-aurelia/images/scene-gates.svg",
       "mediaType": "image",
+      "fx": "dust",
+      "sfx": "coin",
       "onEnterEffects": {
         "setFlags": {
           "searched_gatehouse": true
@@ -768,6 +786,8 @@
       "title": "The Brazier Inscription",
       "background": "stories/embers-of-aurelia/images/scene-gates.svg",
       "mediaType": "image",
+      "fx": "embers",
+      "sfx": "chime",
       "lines": [
         {
           "type": "narration",
@@ -784,6 +804,10 @@
       "title": "The Shadowed Nave",
       "background": "stories/embers-of-aurelia/images/scene-hearth.svg",
       "mediaType": "image",
+      "fx": "embers",
+      "music": "tense",
+      "ambient": "cavern",
+      "sfx": "ember",
       "onEnterEffects": {
         "setFlags": {
           "entered_inner_citadel": true
@@ -871,6 +895,10 @@
       "title": "The Icebound Gallery",
       "background": "stories/embers-of-aurelia/images/scene-hearth.svg",
       "mediaType": "image",
+      "fx": "snow",
+      "music": "tense",
+      "ambient": "gale",
+      "sfx": "chime",
       "onEnterEffects": {
         "setFlags": {
           "entered_inner_citadel": true
@@ -915,6 +943,10 @@
       "title": "Swallowed by the Gale",
       "background": "stories/embers-of-aurelia/images/scene-gates.svg",
       "mediaType": "image",
+      "fx": "snow",
+      "music": "somber",
+      "ambient": "blizzard",
+      "sfx": "frost",
       "onEnterEffects": {
         "modifyStat": {
           "warmth": -65
@@ -941,6 +973,10 @@
       "title": "The Rekindled Citadel",
       "background": "stories/embers-of-aurelia/images/scene-hearth.svg",
       "mediaType": "image",
+      "fx": "embers",
+      "music": "triumph",
+      "ambient": "hearth",
+      "sfx": "levelup",
       "ending": {
         "id": "kindled",
         "number": 1,
@@ -979,6 +1015,10 @@
       "title": "Keepers of the Watchfire",
       "background": "stories/embers-of-aurelia/images/scene-hearth.svg",
       "mediaType": "image",
+      "fx": "embers",
+      "music": "dawn",
+      "ambient": "hearth",
+      "sfx": "chime",
       "ending": {
         "id": "oath",
         "number": 2,
@@ -998,6 +1038,10 @@
       "title": "Ashes Beneath the Snow",
       "background": "stories/embers-of-aurelia/images/cover.svg",
       "mediaType": "image",
+      "fx": "snow",
+      "music": "somber",
+      "ambient": "wind",
+      "sfx": "frost",
       "ending": {
         "id": "frost",
         "number": 3,

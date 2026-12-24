@@ -15,6 +15,7 @@ import { CharacterModule } from '../modules/CharacterModule.js';
 import { RelationshipModule } from '../modules/RelationshipModule.js';
 import { ExplorationModule } from '../modules/ExplorationModule.js';
 import { EconomyModule } from '../modules/EconomyModule.js';
+import { AudioModule } from '../modules/AudioModule.js';
 
 export class StoryEngine {
   constructor() {
@@ -37,16 +38,22 @@ export class StoryEngine {
     this.moduleManager.register('relationships', new RelationshipModule());
     this.moduleManager.register('exploration', new ExplorationModule());
     this.moduleManager.register('economy', new EconomyModule());
+    this.moduleManager.register('audio', new AudioModule());
 
     this.applyUserSettings();
     this.bindEvents();
   }
 
   applyUserSettings() {
+    const settings = this.settingsManager.getAll();
     this.renderer.applySettings(
-      this.settingsManager.getAll(),
+      settings,
       this.settingsManager.getTypingIntervalMs()
     );
+    const audioModule = this.moduleManager.getModule('audio');
+    if (audioModule && typeof audioModule.setEnabled === 'function') {
+      audioModule.setEnabled(settings.soundEnabled);
+    }
   }
 
   getStoryIdFromUrl() {
@@ -325,6 +332,11 @@ export class StoryEngine {
     this.isAwaitingChoice = false;
     this.activeChoices = [];
 
+    const audioModule = this.moduleManager.getModule('audio');
+    if (audioModule && typeof audioModule.playSfx === 'function') {
+      audioModule.playSfx(choice.sfx || 'choice');
+    }
+
     this.stateManager.addHistoryEntry({
       kind: 'choice',
       sceneId: currentSceneId,
@@ -449,6 +461,8 @@ export class StoryEngine {
     const closeSettingsBtn = document.getElementById('btn-close-settings');
     const settingsModal = document.getElementById('settings-modal');
     const typewriterToggle = document.getElementById('setting-typewriter');
+    const sceneFxToggle = document.getElementById('setting-scene-fx');
+    const soundToggle = document.getElementById('setting-sound');
     const resetSettingsBtn = document.getElementById('btn-reset-settings');
     const endingReplayBtn = document.getElementById('btn-ending-replay');
     const endingLogBtn = document.getElementById('btn-ending-log');
@@ -544,6 +558,20 @@ export class StoryEngine {
     if (typewriterToggle) {
       typewriterToggle.addEventListener('change', (event) => {
         this.settingsManager.update({ typewriter: Boolean(event.target.checked) });
+        this.applyUserSettings();
+      });
+    }
+
+    if (sceneFxToggle) {
+      sceneFxToggle.addEventListener('change', (event) => {
+        this.settingsManager.update({ sceneFx: Boolean(event.target.checked) });
+        this.applyUserSettings();
+      });
+    }
+
+    if (soundToggle) {
+      soundToggle.addEventListener('change', (event) => {
+        this.settingsManager.update({ soundEnabled: Boolean(event.target.checked) });
         this.applyUserSettings();
       });
     }

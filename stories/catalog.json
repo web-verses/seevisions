@@ -43,7 +43,7 @@
       "synopsis": "Carry the last hearth-flame across a frozen citadel as rival factions vie for survival and forgotten oaths awaken.",
       "shortDesc": "Carry the last hearth-flame across a frozen citadel as rival factions vie for survival.",
       "storyFile": "stories/embers-of-aurelia/story.json",
-      "modules": ["inventory", "crafting", "quests", "character", "relationships", "exploration", "economy"]
+      "modules": ["inventory", "crafting", "quests", "character", "relationships", "exploration", "economy", "audio"]
     },
     {
       "id": "signal-from-kepler",

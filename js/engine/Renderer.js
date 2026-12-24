@@ -6,6 +6,9 @@
 export class Renderer {
   constructor() {
     this.bgImg = document.getElementById('scene-bg-img');
+    this.bgVideo = document.getElementById('scene-bg-video');
+    this.fxCanvas = document.getElementById('scene-fx-canvas');
+    this.fxCtx = this.fxCanvas && this.fxCanvas.getContext ? this.fxCanvas.getContext('2d') : null;
     this.hudStoryTitle = document.getElementById('hud-story-title');
     this.hudSceneTitle = document.getElementById('hud-scene-title');
     this.dialogueBox = document.getElementById('dialogue-box');
@@ -33,10 +36,18 @@ export class Renderer {
     this.settingsModal = document.getElementById('settings-modal');
     this.settingTypewriterInput = document.getElementById('setting-typewriter');
     this.settingSpeedGroup = document.getElementById('setting-speed-group');
+    this.settingSceneFxInput = document.getElementById('setting-scene-fx');
+    this.settingSoundInput = document.getElementById('setting-sound');
     this.closeLogBtn = document.getElementById('btn-close-log');
     this.closeSettingsBtn = document.getElementById('btn-close-settings');
 
     this.currentBgSrc = '';
+    this.currentMediaType = 'image';
+    this.currentFxType = 'none';
+    this.sceneFxEnabled = true;
+    this.fxParticles = [];
+    this.fxAnimFrame = null;
+    this.fxResizeBound = false;
     this.typingTimer = null;
     this.isTyping = false;
     this.fullLineText = '';
@@ -60,6 +71,17 @@ export class Renderer {
     if (this.settingTypewriterInput) {
       this.settingTypewriterInput.checked = Boolean(settings.typewriter);
     }
+
+    if (this.settingSceneFxInput) {
+      this.settingSceneFxInput.checked = Boolean(settings.sceneFx);
+    }
+
+    if (this.settingSoundInput) {
+      this.settingSoundInput.checked = Boolean(settings.soundEnabled);
+    }
+
+    this.sceneFxEnabled = Boolean(settings.sceneFx);
+    this.updateSceneFxLoop();
 
     if (this.settingSpeedGroup) {
       this.settingSpeedGroup.classList.toggle('is-disabled', !settings.typewriter);
@@ -95,21 +117,65 @@ export class Renderer {
     }
   }
 
-  /**
-   * Transitions the background visual smoothly.
-   */
-  renderSceneMedia(scene) {
-    if (!this.bgImg || !scene.background) return;
+  isVideoSource(scene = {}) {
+    if (scene.mediaType === 'video') return true;
+    const src = String(scene.background || '').toLowerCase();
+    return /\.(mp4|webm|mov|ogg)(\?.*)?$/.test(src);
+  }
 
-    if (this.currentBgSrc === scene.background) {
-      this.bgImg.classList.remove('is-fading');
+  /**
+   * Transitions the background visual (image or <video>) and animated scene FX.
+   */
+  renderSceneMedia(scene = {}) {
+    const fxPreset = scene.fx || scene.sceneFx || 'none';
+    this.setSceneFx(fxPreset);
+
+    if (!scene.background) return;
+
+    const useVideo = this.isVideoSource(scene) && Boolean(this.bgVideo);
+    if (this.currentBgSrc === scene.background && this.currentMediaType === (useVideo ? 'video' : 'image')) {
+      if (useVideo && this.bgVideo) {
+        this.bgVideo.classList.remove('is-fading');
+      } else if (this.bgImg) {
+        this.bgImg.classList.remove('is-fading');
+      }
       return;
     }
 
     this.currentBgSrc = scene.background;
+    this.currentMediaType = useVideo ? 'video' : 'image';
+
+    if (useVideo && this.bgVideo) {
+      if (this.bgImg) {
+        this.bgImg.classList.add('is-fading');
+      }
+      this.bgVideo.classList.remove('is-hidden');
+      this.bgVideo.classList.add('is-fading');
+      setTimeout(() => {
+        if (!this.bgVideo) return;
+        this.bgVideo.poster = scene.poster || '';
+        this.bgVideo.src = scene.background;
+        this.bgVideo.onloadeddata = () => {
+          this.bgVideo.classList.remove('is-fading');
+          this.bgVideo.play().catch(() => {});
+        };
+        this.bgVideo.onerror = () => {
+          this.bgVideo.classList.remove('is-fading');
+        };
+      }, 220);
+      return;
+    }
+
+    if (this.bgVideo) {
+      this.bgVideo.pause();
+      this.bgVideo.classList.add('is-hidden', 'is-fading');
+    }
+
+    if (!this.bgImg) return;
     this.bgImg.classList.add('is-fading');
 
     setTimeout(() => {
+      if (!this.bgImg) return;
       this.bgImg.onload = () => {
         this.bgImg.classList.remove('is-fading');
       };
@@ -119,6 +185,180 @@ export class Renderer {
       this.bgImg.src = scene.background;
       this.bgImg.alt = scene.title || 'Story scene artwork';
     }, 220);
+  }
+
+  setSceneFx(fxType = 'none') {
+    const normalized = String(fxType || 'none').toLowerCase();
+    if (this.currentFxType !== normalized) {
+      this.currentFxType = normalized;
+      this.fxParticles = [];
+    }
+    this.updateSceneFxLoop();
+  }
+
+  prefersReducedMotion() {
+    return typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  }
+
+  resizeFxCanvas() {
+    if (!this.fxCanvas) return;
+    const width = window.innerWidth || 1280;
+    const height = window.innerHeight || 720;
+    if (this.fxCanvas.width !== width || this.fxCanvas.height !== height) {
+      this.fxCanvas.width = width;
+      this.fxCanvas.height = height;
+    }
+  }
+
+  createFxParticle(type, width, height, scatterY = true) {
+    if (type === 'embers' || type === 'sparks') {
+      return {
+        x: Math.random() * width,
+        y: scatterY ? Math.random() * height : height + 10,
+        r: 1.2 + Math.random() * 2.4,
+        vx: (Math.random() - 0.5) * 0.45,
+        vy: -(0.45 + Math.random() * 0.95),
+        alpha: 0.35 + Math.random() * 0.55,
+        twinkle: Math.random() * Math.PI * 2
+      };
+    }
+
+    if (type === 'snow' || type === 'frost') {
+      return {
+        x: Math.random() * width,
+        y: scatterY ? Math.random() * height : -10,
+        r: 1 + Math.random() * 2.2,
+        vx: -0.35 + Math.random() * 0.95,
+        vy: 0.65 + Math.random() * 1.15,
+        alpha: 0.28 + Math.random() * 0.45,
+        twinkle: Math.random() * Math.PI * 2
+      };
+    }
+
+    if (type === 'rain') {
+      return {
+        x: Math.random() * width,
+        y: scatterY ? Math.random() * height : -20,
+        len: 10 + Math.random() * 14,
+        vx: -1.4,
+        vy: 7 + Math.random() * 4,
+        alpha: 0.16 + Math.random() * 0.22
+      };
+    }
+
+    if (type === 'stars' || type === 'twinkle') {
+      return {
+        x: Math.random() * width,
+        y: Math.random() * (height * 0.72),
+        r: 0.8 + Math.random() * 1.5,
+        vx: 0,
+        vy: 0,
+        alpha: 0.2 + Math.random() * 0.5,
+        twinkle: Math.random() * Math.PI * 2
+      };
+    }
+
+    // Default: dust / motes
+    return {
+      x: Math.random() * width,
+      y: scatterY ? Math.random() * height : height + 8,
+      r: 1 + Math.random() * 1.8,
+      vx: (Math.random() - 0.5) * 0.28,
+      vy: -(0.12 + Math.random() * 0.28),
+      alpha: 0.2 + Math.random() * 0.35,
+      twinkle: Math.random() * Math.PI * 2
+    };
+  }
+
+  updateSceneFxLoop() {
+    if (!this.fxCanvas || !this.fxCtx) return;
+
+    const active = this.sceneFxEnabled &&
+      this.currentFxType !== 'none' &&
+      !this.prefersReducedMotion();
+
+    if (!active) {
+      if (this.fxAnimFrame) {
+        cancelAnimationFrame(this.fxAnimFrame);
+        this.fxAnimFrame = null;
+      }
+      this.fxCanvas.classList.add('is-hidden');
+      this.fxCtx.clearRect(0, 0, this.fxCanvas.width, this.fxCanvas.height);
+      return;
+    }
+
+    this.fxCanvas.classList.remove('is-hidden');
+    this.resizeFxCanvas();
+
+    if (!this.fxResizeBound && typeof window !== 'undefined') {
+      this.fxResizeBound = true;
+      window.addEventListener('resize', () => this.resizeFxCanvas());
+    }
+
+    const targetCount = this.currentFxType === 'rain' ? 75 : 42;
+    while (this.fxParticles.length < targetCount) {
+      this.fxParticles.push(
+        this.createFxParticle(this.currentFxType, this.fxCanvas.width, this.fxCanvas.height, true)
+      );
+    }
+
+    if (this.fxAnimFrame) return;
+
+    const step = () => {
+      if (!this.sceneFxEnabled || this.currentFxType === 'none' || this.prefersReducedMotion()) {
+        this.fxAnimFrame = null;
+        return;
+      }
+
+      const w = this.fxCanvas.width;
+      const h = this.fxCanvas.height;
+      this.fxCtx.clearRect(0, 0, w, h);
+
+      this.fxParticles.forEach((p, idx) => {
+        p.x += p.vx || 0;
+        p.y += p.vy || 0;
+        if (typeof p.twinkle === 'number') {
+          p.twinkle += 0.04;
+        }
+
+        if (this.currentFxType === 'embers' || this.currentFxType === 'sparks') {
+          const glowAlpha = Math.max(0.12, p.alpha * (0.75 + 0.25 * Math.sin(p.twinkle)));
+          this.fxCtx.fillStyle = `rgba(229, 178, 102, ${glowAlpha.toFixed(2)})`;
+          this.fxCtx.beginPath();
+          this.fxCtx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+          this.fxCtx.fill();
+        } else if (this.currentFxType === 'rain') {
+          this.fxCtx.strokeStyle = `rgba(183, 198, 230, ${p.alpha.toFixed(2)})`;
+          this.fxCtx.lineWidth = 1;
+          this.fxCtx.beginPath();
+          this.fxCtx.moveTo(p.x, p.y);
+          this.fxCtx.lineTo(p.x + p.vx * 1.4, p.y + p.len);
+          this.fxCtx.stroke();
+        } else if (this.currentFxType === 'stars' || this.currentFxType === 'twinkle') {
+          const starAlpha = Math.max(0.1, p.alpha * (0.55 + 0.45 * Math.sin(p.twinkle)));
+          this.fxCtx.fillStyle = `rgba(235, 224, 198, ${starAlpha.toFixed(2)})`;
+          this.fxCtx.beginPath();
+          this.fxCtx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+          this.fxCtx.fill();
+        } else {
+          this.fxCtx.fillStyle = `rgba(225, 232, 245, ${p.alpha.toFixed(2)})`;
+          this.fxCtx.beginPath();
+          this.fxCtx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+          this.fxCtx.fill();
+        }
+
+        const outOfBounds = p.y < -25 || p.y > h + 25 || p.x < -30 || p.x > w + 30;
+        if (outOfBounds && this.currentFxType !== 'stars' && this.currentFxType !== 'twinkle') {
+          this.fxParticles[idx] = this.createFxParticle(this.currentFxType, w, h, false);
+        }
+      });
+
+      this.fxAnimFrame = requestAnimationFrame(step);
+    };
+
+    this.fxAnimFrame = requestAnimationFrame(step);
   }
 
   stopTyping() {
