@@ -1,7 +1,7 @@
 {
   "id": "sunken-observatory",
   "title": "The Sunken Observatory",
-  "version": "1.0",
+  "version": "1.1",
   "modules": [],
   "initialState": {
     "flags": {}
@@ -50,12 +50,170 @@
         {
           "type": "dialogue",
           "speaker": "Elena",
-          "text": "\"Incredible... the clockwork is still running. Wait—there's a control pedestal beside the astrolabe, and a sealed iron hatch near the eastern wall.\""
+          "text": "\"Incredible... the clockwork is still running. There's an illuminated control pedestal right beneath the astrolabe, and a sealed iron hatch along the eastern wall.\""
         },
         {
           "type": "dialogue",
           "speaker": "Vesper (Radio)",
-          "text": "\"Tide's rising faster than predicted. You only have time to investigate one before the stairwell floods!\""
+          "text": "\"Water's rising against the lower steps, Elena. Where are you going first?\""
+        }
+      ],
+      "choicePrompt": "Choose your first move",
+      "choices": [
+        {
+          "label": "Examine the illuminated brass pedestal beneath the astrolabe",
+          "nextScene": "pedestal_inspection"
+        },
+        {
+          "label": "Wade toward the sealed iron hatch along the eastern wall",
+          "nextScene": "iron_hatch"
+        }
+      ]
+    },
+    "pedestal_inspection": {
+      "title": "The Star Dial Pedestal",
+      "background": "stories/sunken-observatory/images/scene-pedestal.svg",
+      "mediaType": "image",
+      "onEnterEffects": {
+        "setFlags": {
+          "has_star_key": true
+        }
+      },
+      "lines": [
+        {
+          "type": "narration",
+          "text": "Inlaid into the dark stone pedestal sits a rotating brass zodiac plate. At its center rests an eight-pointed star emblem glowing with residual warmth."
+        },
+        {
+          "type": "thought",
+          "text": "I recognize this symbol from Grandfather's notebooks... it isn't decorative. It's a key."
+        },
+        {
+          "type": "narration",
+          "text": "As you lift the brass Star Key from its cradle, hidden gears beneath the floor chime softly—and the water at your ankles ripples."
+        },
+        {
+          "type": "dialogue",
+          "speaker": "Elena",
+          "text": "\"Got it. I found a Star Key resting on the central dial.\""
+        }
+      ],
+      "choicePrompt": "What will you do with the Star Key?",
+      "choices": [
+        {
+          "label": "Carry the Star Key to the sealed eastern iron hatch",
+          "nextScene": "iron_hatch"
+        },
+        {
+          "label": "Look closely at the engraving inside the empty pedestal slot",
+          "nextScene": "pedestal_inscription"
+        }
+      ]
+    },
+    "pedestal_inscription": {
+      "title": "The Astronomer's Warning",
+      "background": "stories/sunken-observatory/images/scene-pedestal.svg",
+      "mediaType": "image",
+      "onEnterEffects": {
+        "setFlags": {
+          "read_warning": true
+        }
+      },
+      "lines": [
+        {
+          "type": "narration",
+          "text": "Beneath where the Star Key rested, a message is etched into silver plating: 'Do not turn the outer horizon ring until the tide peaks.'"
+        },
+        {
+          "type": "dialogue",
+          "speaker": "Vesper (Radio)",
+          "text": "\"Elena, static is cutting through—head for that hatch before the surge locks us out!\""
+        }
+      ],
+      "choicePrompt": "Proceed onward",
+      "choices": [
+        {
+          "label": "Hurry to the eastern iron hatch",
+          "nextScene": "iron_hatch"
+        }
+      ]
+    },
+    "iron_hatch": {
+      "title": "The Eastern Iron Hatch",
+      "background": "stories/sunken-observatory/images/scene-rotunda.svg",
+      "mediaType": "image",
+      "lines": [
+        {
+          "type": "narration",
+          "text": "Half-submerged in cold seawater, the heavy iron hatch bears an intricate eight-pointed star recess where a handle ought to be."
+        },
+        {
+          "type": "dialogue",
+          "speaker": "Elena",
+          "text": "\"This hatch leads into the inner chart room... but it won't budge without something that fits this star-shaped socket.\""
+        }
+      ],
+      "choicePrompt": "At the iron hatch",
+      "choices": [
+        {
+          "label": "Insert the Brass Star Key into the hatch recess",
+          "nextScene": "vault_opened_preview",
+          "conditions": [
+            { "type": "flag", "key": "has_star_key", "equals": true }
+          ],
+          "whenLocked": "disable",
+          "lockedReason": "Requires Brass Star Key"
+        },
+        {
+          "label": "Return to the central brass pedestal",
+          "nextScene": "pedestal_inspection",
+          "conditions": [
+            { "type": "notFlag", "key": "has_star_key" }
+          ]
+        },
+        {
+          "label": "Force the rusted wheel beside the hatch frame",
+          "nextScene": "hatch_forced_preview"
+        }
+      ]
+    },
+    "vault_opened_preview": {
+      "title": "The Chart Vault Threshold",
+      "background": "stories/sunken-observatory/images/scene-pedestal.svg",
+      "mediaType": "image",
+      "lines": [
+        {
+          "type": "narration",
+          "text": "The Brass Star Key slides effortlessly into the iron recess. With a resonant metallic clunk, twin locking bolts retract inside the bulkhead."
+        },
+        {
+          "type": "dialogue",
+          "speaker": "Elena",
+          "text": "\"I'm in, Vesper! The inner vault is dry—and there are dozens of glass star cylinders lined along the shelves.\""
+        },
+        {
+          "type": "narration",
+          "text": "You have reached the end of Step 5's branching preview. Deeper paths and 4 playable endings arrive in Steps 6 and 7!"
+        }
+      ]
+    },
+    "hatch_forced_preview": {
+      "title": "The Surge Valve",
+      "background": "stories/sunken-observatory/images/scene-rotunda.svg",
+      "mediaType": "image",
+      "lines": [
+        {
+          "type": "narration",
+          "text": "You brace both hands against the rusted valve and wrench it clockwise. Pipes groan overhead—and seawater begins pouring into the rotunda!"
+        },
+        {
+          "type": "dialogue",
+          "speaker": "Vesper (Radio)",
+          "text": "\"That wasn't a door release, Elena—that was a ballast intake! Move!\""
+        },
+        {
+          "type": "narration",
+          "text": "You have reached the end of Step 5's branching preview. Deeper paths and 4 playable endings arrive in Steps 6 and 7!"
         }
       ]
     }
