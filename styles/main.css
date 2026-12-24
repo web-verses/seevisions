@@ -53,6 +53,30 @@ img {
   max-width: 100%;
 }
 
+:focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 2px;
+}
+
+.skip-link {
+  position: fixed;
+  top: -100px;
+  left: 1rem;
+  z-index: 300;
+  padding: 0.7rem 1.1rem;
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: #090a0f;
+  background: var(--accent-primary);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-soft);
+  transition: top var(--transition-fast);
+}
+
+.skip-link:focus {
+  top: 1rem;
+}
+
 /* 2. Layout Container */
 .container {
   width: 100%;
@@ -717,10 +741,29 @@ img {
     width: 100%;
   }
 
+  .filter-pill {
+    min-height: 40px;
+  }
+
   .toast-notice {
     left: 1rem;
     right: 1rem;
     bottom: 1rem;
     max-width: none;
+  }
+}
+
+/* 15. Reduced Motion Accessibility */
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
   }
 }

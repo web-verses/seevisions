@@ -3,6 +3,9 @@
    Holds current scene position, flags, and isolated buckets for modules.
    ========================================================================== */
 
+const SAVE_KEY_PREFIX = 'vespera_save_';
+const ENDINGS_KEY_PREFIX = 'vespera_endings_';
+
 function cloneData(data) {
   return JSON.parse(JSON.stringify(data ?? {}));
 }
@@ -90,5 +93,107 @@ export class StateManager {
 
   exportState() {
     return cloneData(this.state);
+  }
+
+  getSaveKey() {
+    return `${SAVE_KEY_PREFIX}${this.storyId}`;
+  }
+
+  getEndingsKey() {
+    return `${ENDINGS_KEY_PREFIX}${this.storyId}`;
+  }
+
+  saveProgress(extraMeta = {}) {
+    if (!this.storyId || !this.state.currentSceneId) return;
+
+    try {
+      const payload = {
+        ...this.exportState(),
+        sceneTitle: extraMeta.sceneTitle || '',
+        updatedAt: Date.now()
+      };
+      localStorage.setItem(this.getSaveKey(), JSON.stringify(payload));
+    } catch (error) {
+      console.warn('Unable to save story progress to localStorage:', error);
+    }
+  }
+
+  loadSavedProgress() {
+    if (!this.storyId) return null;
+
+    try {
+      const raw = localStorage.getItem(this.getSaveKey());
+      if (!raw) return null;
+
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object' || !parsed.currentSceneId) {
+        return null;
+      }
+      if (parsed.storyId && parsed.storyId !== this.storyId) {
+        return null;
+      }
+      return parsed;
+    } catch (error) {
+      return null;
+    }
+  }
+
+  restoreState(savedData) {
+    if (!savedData || typeof savedData !== 'object') return;
+
+    this.state = {
+      storyId: this.storyId,
+      currentSceneId: savedData.currentSceneId || null,
+      lineIndex: Number.isInteger(savedData.lineIndex) && savedData.lineIndex >= 0
+        ? savedData.lineIndex
+        : 0,
+      flags: cloneData(savedData.flags || this.initialState.flags || {}),
+      visitedScenes: Array.isArray(savedData.visitedScenes)
+        ? cloneData(savedData.visitedScenes)
+        : [],
+      history: Array.isArray(savedData.history)
+        ? cloneData(savedData.history).slice(-150)
+        : [],
+      modules: cloneData(savedData.modules || this.initialState.modules || {})
+    };
+  }
+
+  clearSavedProgress() {
+    if (!this.storyId) return;
+
+    try {
+      localStorage.removeItem(this.getSaveKey());
+    } catch (error) {
+      console.warn('Unable to clear saved progress:', error);
+    }
+  }
+
+  loadUnlockedEndings() {
+    if (!this.storyId) return [];
+
+    try {
+      const raw = localStorage.getItem(this.getEndingsKey());
+      if (!raw) return [];
+
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed.filter((id) => typeof id === 'string') : [];
+    } catch (error) {
+      return [];
+    }
+  }
+
+  saveUnlockedEnding(endingId) {
+    const unlocked = new Set(this.loadUnlockedEndings());
+    if (endingId && typeof endingId === 'string') {
+      unlocked.add(endingId);
+    }
+
+    const list = Array.from(unlocked);
+    try {
+      localStorage.setItem(this.getEndingsKey(), JSON.stringify(list));
+    } catch (error) {
+      console.warn('Unable to save unlocked endings:', error);
+    }
+    return list;
   }
 }

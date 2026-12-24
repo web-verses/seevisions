@@ -5,6 +5,7 @@
 
 const CATALOG_URL = 'stories/catalog.json';
 const SAVE_KEY_PREFIX = 'vespera_save_';
+const ENDINGS_KEY_PREFIX = 'vespera_endings_';
 
 /**
  * Fetches and validates the master story catalog.
@@ -66,5 +67,18 @@ export function getSavedProgress(storyId) {
     return raw ? JSON.parse(raw) : null;
   } catch (error) {
     return null;
+  }
+}
+
+/**
+ * Checks LocalStorage for permanently unlocked endings for a story.
+ */
+export function getUnlockedEndings(storyId) {
+  try {
+    const raw = localStorage.getItem(`${ENDINGS_KEY_PREFIX}${storyId}`);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch (error) {
+    return [];
   }
 }

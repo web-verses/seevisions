@@ -8,7 +8,8 @@ import {
   getFeaturedStory,
   getRecentlyAdded,
   getUniqueGenres,
-  getSavedProgress
+  getSavedProgress,
+  getUnlockedEndings
 } from './catalog.js';
 
 let allStories = [];
@@ -28,10 +29,13 @@ function escapeHtml(text) {
  */
 function createStoryCardMarkup(story) {
   const saved = getSavedProgress(story.id);
+  const unlockedEndings = getUnlockedEndings(story.id);
   const hasProgress = Boolean(saved && saved.currentSceneId);
   const actionLabel = hasProgress ? 'Continue' : 'Play';
   const endingsLabel = story.endingsCount
-    ? `${story.endingsCount} ${story.endingsCount === 1 ? 'ending' : 'endings'}`
+    ? unlockedEndings.length > 0
+      ? `${unlockedEndings.length}/${story.endingsCount} endings`
+      : `${story.endingsCount} ${story.endingsCount === 1 ? 'ending' : 'endings'}`
     : 'Interactive';
 
   const tagsMarkup = Array.isArray(story.tags) && story.tags.length
@@ -78,8 +82,14 @@ function renderFeatured(story) {
   if (!heroContainer || !story) return;
 
   const saved = getSavedProgress(story.id);
+  const unlockedEndings = getUnlockedEndings(story.id);
   const hasProgress = Boolean(saved && saved.currentSceneId);
   const buttonLabel = hasProgress ? 'Continue Story' : 'Begin Story';
+  const endingsMeta = story.endingsCount
+    ? unlockedEndings.length > 0
+      ? `${unlockedEndings.length}/${story.endingsCount} Endings Unlocked`
+      : `${story.endingsCount} Endings`
+    : 'Interactive';
   const tagsLine = Array.isArray(story.tags) && story.tags.length
     ? `${escapeHtml(story.genre)} &bull; ${escapeHtml(story.tags[0])}`
     : escapeHtml(story.genre);
@@ -102,7 +112,7 @@ function renderFeatured(story) {
         <span class="meta-divider">&bull;</span>
         <span>${escapeHtml(story.playtime)} Playtime</span>
         <span class="meta-divider">&bull;</span>
-        <span>${escapeHtml(String(story.endingsCount || 1))} Endings</span>
+        <span>${escapeHtml(endingsMeta)}</span>
       </div>
 
       <h1 class="hero-title">${escapeHtml(story.title)}</h1>
@@ -146,12 +156,14 @@ function renderFilters(genres) {
 
   filterBar.innerHTML = genres
     .map((genre) => {
-      const isActive = genre === activeGenre ? 'active' : '';
+      const isSelected = genre === activeGenre;
+      const isActive = isSelected ? 'active' : '';
       return `
         <button
           type="button"
           class="filter-pill ${isActive}"
           data-genre="${escapeHtml(genre)}"
+          aria-pressed="${isSelected ? 'true' : 'false'}"
         >
           ${escapeHtml(genre)}
         </button>
@@ -166,7 +178,9 @@ function renderFilters(genres) {
     activeGenre = button.dataset.genre;
 
     filterBar.querySelectorAll('.filter-pill').forEach((btn) => {
-      btn.classList.toggle('active', btn.dataset.genre === activeGenre);
+      const isSelected = btn.dataset.genre === activeGenre;
+      btn.classList.toggle('active', isSelected);
+      btn.setAttribute('aria-pressed', isSelected ? 'true' : 'false');
     });
 
     renderLibrary();
@@ -231,3 +245,11 @@ async function initHomepage() {
 }
 
 document.addEventListener('DOMContentLoaded', initHomepage);
+
+window.addEventListener('pageshow', (event) => {
+  if (event.persisted && allStories.length) {
+    renderFeatured(getFeaturedStory(allStories));
+    renderRecent(allStories);
+    renderLibrary();
+  }
+});

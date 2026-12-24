@@ -7,20 +7,31 @@ import { StateManager } from './StateManager.js';
 import { ModuleManager } from './ModuleManager.js';
 import { ConditionEngine } from './ConditionEngine.js';
 import { Renderer } from './Renderer.js';
+import { SettingsManager } from './SettingsManager.js';
 
 export class StoryEngine {
   constructor() {
     this.renderer = new Renderer();
     this.moduleManager = new ModuleManager();
     this.conditionEngine = new ConditionEngine();
+    this.settingsManager = new SettingsManager();
     this.stateManager = null;
     this.story = null;
 
     this.activeChoices = [];
     this.isAwaitingChoice = false;
     this.discoveredEndings = new Set();
+    this.pendingSavedProgress = null;
 
+    this.applyUserSettings();
     this.bindEvents();
+  }
+
+  applyUserSettings() {
+    this.renderer.applySettings(
+      this.settingsManager.getAll(),
+      this.settingsManager.getTypingIntervalMs()
+    );
   }
 
   getStoryIdFromUrl() {
@@ -58,6 +69,7 @@ export class StoryEngine {
 
       this.story = await response.json();
       this.stateManager = new StateManager(this.story.id, this.story.initialState);
+      this.discoveredEndings = new Set(this.stateManager.loadUnlockedEndings());
 
       this.moduleManager.initForStory(this.story.modules || [], {
         engine: this,
@@ -67,11 +79,82 @@ export class StoryEngine {
       });
 
       this.renderer.setStoryHeader(this.story.title);
-      this.enterScene(this.story.startScene, 0);
+
+      const saved = this.stateManager.loadSavedProgress();
+      if (this.hasMeaningfulProgress(saved)) {
+        this.pendingSavedProgress = saved;
+        const savedScene = this.story.scenes[saved.currentSceneId];
+        this.renderer.setSceneTitle(savedScene.title || '');
+        this.renderer.renderSceneMedia(savedScene);
+        this.renderer.showResumePrompt({
+          storyTitle: this.story.title,
+          sceneTitle: savedScene.title || saved.sceneTitle || '',
+          updatedAt: saved.updatedAt,
+          unlockedCount: this.discoveredEndings.size,
+          totalEndings: Array.isArray(this.story.endings) ? this.story.endings.length : 0
+        });
+      } else {
+        this.enterScene(this.story.startScene, 0);
+      }
     } catch (error) {
       console.error(error);
       this.renderer.showError('Unable to Load Story', error.message);
     }
+  }
+
+  hasMeaningfulProgress(saved) {
+    if (!saved || !saved.currentSceneId || !this.story?.scenes?.[saved.currentSceneId]) {
+      return false;
+    }
+
+    return (
+      saved.currentSceneId !== this.story.startScene ||
+      (saved.lineIndex || 0) > 0 ||
+      Object.keys(saved.flags || {}).length > 0
+    );
+  }
+
+  persistProgressIfStarted() {
+    if (!this.story || !this.stateManager) return;
+
+    const { currentSceneId, lineIndex, flags, visitedScenes } = this.stateManager.state;
+    const hasProgressed =
+      currentSceneId !== this.story.startScene ||
+      lineIndex > 0 ||
+      visitedScenes.length > 1 ||
+      Object.keys(flags || {}).length > 0;
+
+    if (!hasProgressed) return;
+
+    const scene = this.story.scenes[currentSceneId];
+    this.stateManager.saveProgress({
+      sceneTitle: scene?.title || ''
+    });
+  }
+
+  resumeSavedProgress() {
+    if (!this.pendingSavedProgress || !this.stateManager) return;
+
+    const saved = this.pendingSavedProgress;
+    this.pendingSavedProgress = null;
+    this.renderer.hideResumePrompt();
+    this.stateManager.restoreState(saved);
+    this.enterScene(
+      this.stateManager.state.currentSceneId,
+      this.stateManager.state.lineIndex,
+      { isResume: true }
+    );
+  }
+
+  startFresh() {
+    if (!this.story || !this.stateManager) return;
+
+    this.pendingSavedProgress = null;
+    this.renderer.hideResumePrompt();
+    this.stateManager.clearSavedProgress();
+    this.stateManager.reset();
+    this.moduleManager.notify('onReset', { state: this.stateManager.state });
+    this.enterScene(this.story.startScene, 0);
   }
 
   getVisibleLines(scene, sceneId = this.stateManager?.state?.currentSceneId) {
@@ -105,12 +188,14 @@ export class StoryEngine {
     return target.nextScene || null;
   }
 
-  enterScene(sceneId, lineIndex = 0) {
+  enterScene(sceneId, lineIndex = 0, options = {}) {
     const scene = this.story?.scenes?.[sceneId];
     if (!scene) {
       this.renderer.showError('Missing Scene', `Could not find scene "${sceneId}".`);
       return;
     }
+
+    const isResume = Boolean(options.isResume);
 
     this.renderer.hideEndingScreen();
     this.activeChoices = [];
@@ -118,14 +203,14 @@ export class StoryEngine {
     this.stateManager.setScene(sceneId, lineIndex);
 
     // Apply automatic scene-entry effects (such as setting a discovery flag)
-    if (lineIndex === 0 && scene.onEnterEffects) {
+    if (!isResume && lineIndex === 0 && scene.onEnterEffects) {
       this.conditionEngine.applyEffects(scene.onEnterEffects, this.stateManager, {
         story: this.story,
         sceneId
       });
     }
 
-    if (lineIndex === 0) {
+    if (!isResume && lineIndex === 0) {
       this.stateManager.addHistoryEntry({
         kind: 'scene',
         sceneId,
@@ -136,8 +221,13 @@ export class StoryEngine {
     this.moduleManager.notify('onSceneEnter', {
       sceneId,
       scene,
-      state: this.stateManager.state
+      state: this.stateManager.state,
+      isResume
     });
+
+    if (!isResume) {
+      this.persistProgressIfStarted();
+    }
 
     this.renderer.setSceneTitle(scene.title || '');
     this.renderer.renderSceneMedia(scene);
@@ -232,12 +322,21 @@ export class StoryEngine {
     const destination = this.resolveDestination(choice, currentSceneId);
     if (destination) {
       this.enterScene(destination, 0);
+    } else {
+      this.persistProgressIfStarted();
     }
   }
 
   advance() {
     if (!this.story || !this.stateManager) return;
-    if (this.renderer.isLogOpen() || this.renderer.isEndingOpen()) return;
+    if (
+      this.renderer.isLogOpen() ||
+      this.renderer.isSettingsOpen() ||
+      this.renderer.isEndingOpen() ||
+      this.renderer.isResumeOpen()
+    ) {
+      return;
+    }
 
     if (this.renderer.isTyping) {
       this.renderer.completeTyping();
@@ -252,6 +351,7 @@ export class StoryEngine {
 
     if (lineIndex + 1 < lines.length) {
       this.stateManager.setLineIndex(lineIndex + 1);
+      this.persistProgressIfStarted();
       this.showCurrentLine();
       return;
     }
@@ -263,19 +363,21 @@ export class StoryEngine {
     }
 
     if (scene.ending) {
-      if (scene.ending.id) {
-        this.discoveredEndings.add(scene.ending.id);
-      }
-      const discoveredList = Array.from(this.discoveredEndings);
+      const persistedList = scene.ending.id
+        ? this.stateManager.saveUnlockedEnding(scene.ending.id)
+        : Array.from(this.discoveredEndings);
+      this.discoveredEndings = new Set(persistedList);
+      this.stateManager.clearSavedProgress();
+
       this.moduleManager.notify('onEndingReached', {
         ending: scene.ending,
-        discoveredEndings: discoveredList,
+        discoveredEndings: persistedList,
         state: this.stateManager.state
       });
       this.renderer.showEndingScreen(
         scene.ending,
         this.story.endings || [],
-        discoveredList
+        persistedList
       );
       return;
     }
@@ -298,10 +400,14 @@ export class StoryEngine {
   restart() {
     if (!this.story || !this.stateManager) return;
 
+    this.pendingSavedProgress = null;
     this.renderer.closeLog();
+    this.renderer.closeSettings();
     this.renderer.hideEndingScreen();
+    this.renderer.hideResumePrompt();
     this.activeChoices = [];
     this.isAwaitingChoice = false;
+    this.stateManager.clearSavedProgress();
     this.stateManager.reset();
     this.moduleManager.notify('onReset', { state: this.stateManager.state });
     this.enterScene(this.story.startScene, 0);
@@ -314,8 +420,15 @@ export class StoryEngine {
     const logBtn = document.getElementById('btn-log');
     const closeLogBtn = document.getElementById('btn-close-log');
     const logModal = document.getElementById('log-modal');
+    const settingsBtn = document.getElementById('btn-settings');
+    const closeSettingsBtn = document.getElementById('btn-close-settings');
+    const settingsModal = document.getElementById('settings-modal');
+    const typewriterToggle = document.getElementById('setting-typewriter');
+    const resetSettingsBtn = document.getElementById('btn-reset-settings');
     const endingReplayBtn = document.getElementById('btn-ending-replay');
     const endingLogBtn = document.getElementById('btn-ending-log');
+    const resumeSaveBtn = document.getElementById('btn-resume-save');
+    const startFreshBtn = document.getElementById('btn-start-fresh');
 
     if (dialogueBox) {
       dialogueBox.addEventListener('click', (event) => {
@@ -371,7 +484,75 @@ export class StoryEngine {
       });
     }
 
+    if (resumeSaveBtn) {
+      resumeSaveBtn.addEventListener('click', () => {
+        this.resumeSavedProgress();
+      });
+    }
+
+    if (startFreshBtn) {
+      startFreshBtn.addEventListener('click', () => {
+        this.startFresh();
+      });
+    }
+
+    if (settingsBtn) {
+      settingsBtn.addEventListener('click', () => {
+        this.renderer.openSettings();
+      });
+    }
+
+    if (closeSettingsBtn) {
+      closeSettingsBtn.addEventListener('click', () => {
+        this.renderer.closeSettings();
+      });
+    }
+
+    if (settingsModal) {
+      settingsModal.addEventListener('click', (event) => {
+        if (event.target === settingsModal) {
+          this.renderer.closeSettings();
+        }
+      });
+    }
+
+    if (typewriterToggle) {
+      typewriterToggle.addEventListener('change', (event) => {
+        this.settingsManager.update({ typewriter: Boolean(event.target.checked) });
+        this.applyUserSettings();
+      });
+    }
+
+    document.querySelectorAll('[data-setting-speed]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.settingsManager.update({ textSpeed: btn.dataset.settingSpeed });
+        this.applyUserSettings();
+      });
+    });
+
+    document.querySelectorAll('[data-setting-font]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.settingsManager.update({ fontSize: btn.dataset.settingFont });
+        this.applyUserSettings();
+      });
+    });
+
+    if (resetSettingsBtn) {
+      resetSettingsBtn.addEventListener('click', () => {
+        this.settingsManager.reset();
+        this.applyUserSettings();
+      });
+    }
+
     document.addEventListener('keydown', (event) => {
+      if (this.renderer.isSettingsOpen()) {
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          this.renderer.closeSettings();
+        }
+        return;
+      }
+
       if (this.renderer.isLogOpen()) {
         if (event.key === 'Escape') {
           event.preventDefault();
@@ -380,7 +561,7 @@ export class StoryEngine {
         return;
       }
 
-      if (this.renderer.isEndingOpen()) {
+      if (this.renderer.isEndingOpen() || this.renderer.isResumeOpen()) {
         return;
       }
 

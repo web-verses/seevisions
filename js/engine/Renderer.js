@@ -26,12 +26,60 @@ export class Renderer {
     this.endingEpilogue = document.getElementById('ending-epilogue');
     this.endingTrackerSummary = document.getElementById('ending-tracker-summary');
     this.endingTrackerList = document.getElementById('ending-tracker-list');
+    this.resumeModal = document.getElementById('resume-modal');
+    this.resumeStoryTitle = document.getElementById('resume-story-title');
+    this.resumeSceneInfo = document.getElementById('resume-scene-info');
+    this.resumeMeta = document.getElementById('resume-meta');
+    this.settingsModal = document.getElementById('settings-modal');
+    this.settingTypewriterInput = document.getElementById('setting-typewriter');
+    this.settingSpeedGroup = document.getElementById('setting-speed-group');
+    this.closeLogBtn = document.getElementById('btn-close-log');
+    this.closeSettingsBtn = document.getElementById('btn-close-settings');
 
     this.currentBgSrc = '';
     this.typingTimer = null;
     this.isTyping = false;
     this.fullLineText = '';
     this.onTypingComplete = null;
+    this.lastFocusedElement = null;
+    this.typingSettings = {
+      typewriter: true,
+      intervalMs: 18
+    };
+  }
+
+  applySettings(settings, intervalMs = 18) {
+    if (!settings) return;
+
+    document.body.dataset.fontSize = settings.fontSize || 'medium';
+    this.typingSettings = {
+      typewriter: Boolean(settings.typewriter),
+      intervalMs
+    };
+
+    if (this.settingTypewriterInput) {
+      this.settingTypewriterInput.checked = Boolean(settings.typewriter);
+    }
+
+    if (this.settingSpeedGroup) {
+      this.settingSpeedGroup.classList.toggle('is-disabled', !settings.typewriter);
+    }
+
+    document.querySelectorAll('[data-setting-speed]').forEach((btn) => {
+      const isSelected = btn.dataset.settingSpeed === settings.textSpeed;
+      btn.setAttribute('aria-pressed', isSelected ? 'true' : 'false');
+      btn.disabled = !settings.typewriter;
+    });
+
+    document.querySelectorAll('[data-setting-font]').forEach((btn) => {
+      const isSelected = btn.dataset.settingFont === settings.fontSize;
+      btn.setAttribute('aria-pressed', isSelected ? 'true' : 'false');
+    });
+
+    // If the user disables typewriter while a line is currently typing, reveal it immediately
+    if (!this.typingSettings.typewriter && this.isTyping) {
+      this.completeTyping();
+    }
   }
 
   setStoryHeader(title) {
@@ -141,6 +189,12 @@ export class Renderer {
     this.fullLineText = line.text || '';
     if (!this.dialogueText) return;
 
+    if (!this.typingSettings.typewriter || !this.fullLineText.length) {
+      this.dialogueText.textContent = this.fullLineText;
+      this.finishTyping();
+      return;
+    }
+
     this.dialogueText.textContent = '';
     let charIndex = 0;
     this.isTyping = true;
@@ -152,7 +206,7 @@ export class Renderer {
       if (charIndex >= this.fullLineText.length) {
         this.finishTyping();
       }
-    }, 18);
+    }, this.typingSettings.intervalMs);
   }
 
   /**
@@ -237,6 +291,7 @@ export class Renderer {
 
   openLog(history = []) {
     if (!this.logModal || !this.logEntries) return;
+    this.lastFocusedElement = document.activeElement;
 
     if (!Array.isArray(history) || history.length === 0) {
       this.logEntries.innerHTML = '<div class="log-empty">Your chronicle has just begun.</div>';
@@ -278,12 +333,43 @@ export class Renderer {
     this.logModal.classList.remove('is-hidden');
     this.logModal.setAttribute('aria-hidden', 'false');
     this.logEntries.scrollTop = this.logEntries.scrollHeight;
+    if (this.closeLogBtn) {
+      this.closeLogBtn.focus();
+    }
   }
 
   closeLog() {
-    if (!this.logModal) return;
+    if (!this.logModal || this.logModal.classList.contains('is-hidden')) return;
     this.logModal.classList.add('is-hidden');
     this.logModal.setAttribute('aria-hidden', 'true');
+    if (this.lastFocusedElement && typeof this.lastFocusedElement.focus === 'function') {
+      this.lastFocusedElement.focus();
+      this.lastFocusedElement = null;
+    }
+  }
+
+  isSettingsOpen() {
+    return Boolean(this.settingsModal && !this.settingsModal.classList.contains('is-hidden'));
+  }
+
+  openSettings() {
+    if (!this.settingsModal) return;
+    this.lastFocusedElement = document.activeElement;
+    this.settingsModal.classList.remove('is-hidden');
+    this.settingsModal.setAttribute('aria-hidden', 'false');
+    if (this.closeSettingsBtn) {
+      this.closeSettingsBtn.focus();
+    }
+  }
+
+  closeSettings() {
+    if (!this.settingsModal || this.settingsModal.classList.contains('is-hidden')) return;
+    this.settingsModal.classList.add('is-hidden');
+    this.settingsModal.setAttribute('aria-hidden', 'true');
+    if (this.lastFocusedElement && typeof this.lastFocusedElement.focus === 'function') {
+      this.lastFocusedElement.focus();
+      this.lastFocusedElement = null;
+    }
   }
 
   isEndingOpen() {
@@ -367,6 +453,48 @@ export class Renderer {
     if (!this.endingScreen) return;
     this.endingScreen.classList.add('is-hidden');
     this.endingScreen.setAttribute('aria-hidden', 'true');
+  }
+
+  isResumeOpen() {
+    return Boolean(this.resumeModal && !this.resumeModal.classList.contains('is-hidden'));
+  }
+
+  showResumePrompt({ storyTitle, sceneTitle, updatedAt, unlockedCount = 0, totalEndings = 0 }) {
+    if (!this.resumeModal) return;
+
+    if (this.resumeStoryTitle) {
+      this.resumeStoryTitle.textContent = storyTitle || 'Continue Story';
+    }
+    if (this.resumeSceneInfo) {
+      this.resumeSceneInfo.textContent = sceneTitle
+        ? `Checkpoint: ${sceneTitle}`
+        : 'Saved checkpoint available';
+    }
+    if (this.resumeMeta) {
+      const parts = [];
+      if (updatedAt) {
+        const formatted = new Date(updatedAt).toLocaleString([], {
+          month: 'short',
+          day: 'numeric',
+          hour: 'numeric',
+          minute: '2-digit'
+        });
+        parts.push(`Last played ${formatted}`);
+      }
+      if (totalEndings > 0 && unlockedCount > 0) {
+        parts.push(`${unlockedCount} of ${totalEndings} endings unlocked`);
+      }
+      this.resumeMeta.textContent = parts.join(' • ');
+    }
+
+    this.resumeModal.classList.remove('is-hidden');
+    this.resumeModal.setAttribute('aria-hidden', 'false');
+  }
+
+  hideResumePrompt() {
+    if (!this.resumeModal) return;
+    this.resumeModal.classList.add('is-hidden');
+    this.resumeModal.setAttribute('aria-hidden', 'true');
   }
 
   showError(title, message) {
