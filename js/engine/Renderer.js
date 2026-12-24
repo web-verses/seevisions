@@ -1,6 +1,6 @@
 /* ==========================================================================
    VESPERA CORE ENGINE — VISUAL & DIALOGUE RENDERER
-   Handles scene transitions, background presentation, and typewriter dialogue.
+   Handles scene transitions, dialogue/narration/thoughts, and choice UI.
    ========================================================================== */
 
 export class Renderer {
@@ -22,6 +22,7 @@ export class Renderer {
     this.typingTimer = null;
     this.isTyping = false;
     this.fullLineText = '';
+    this.onTypingComplete = null;
   }
 
   setStoryHeader(title) {
@@ -39,12 +40,10 @@ export class Renderer {
 
   /**
    * Transitions the background visual smoothly.
-   * Structured so video backgrounds or animated layers can plug in later.
    */
   renderSceneMedia(scene) {
     if (!this.bgImg || !scene.background) return;
 
-    // Future hook: if (scene.mediaType === 'video') { ... }
     if (this.currentBgSrc === scene.background) {
       this.bgImg.classList.remove('is-fading');
       return;
@@ -71,25 +70,34 @@ export class Renderer {
       this.typingTimer = null;
     }
     this.isTyping = false;
+    this.onTypingComplete = null;
+  }
+
+  finishTyping() {
+    const callback = this.onTypingComplete;
+    this.stopTyping();
+    if (typeof callback === 'function') {
+      callback();
+    }
   }
 
   /**
    * Instantly reveals the current line if the player clicks while it's typing.
    */
   completeTyping() {
-    this.stopTyping();
     if (this.dialogueText) {
       this.dialogueText.textContent = this.fullLineText;
     }
+    this.finishTyping();
   }
 
   /**
-   * Renders a single line of narration or character dialogue with typewriter pacing.
+   * Renders a single line of narration, dialogue, or thought with typewriter pacing.
    */
-  renderLine(line, index, totalLines) {
+  renderLine(line, index, totalLines, onComplete = null) {
     this.stopTyping();
+    this.onTypingComplete = onComplete;
 
-    // Hide choices container while advancing lines
     if (this.choicesContainer) {
       this.choicesContainer.classList.add('is-hidden');
       this.choicesContainer.innerHTML = '';
@@ -98,10 +106,12 @@ export class Renderer {
       this.nextBtn.classList.remove('is-hidden');
     }
 
-    // Narration vs Dialogue presentation
     const isDialogue = line.type === 'dialogue' && line.speaker;
+    const isThought = line.type === 'thought';
+
     if (this.dialogueBox) {
-      this.dialogueBox.classList.toggle('is-narration', !isDialogue);
+      this.dialogueBox.classList.toggle('is-narration', !isDialogue && !isThought);
+      this.dialogueBox.classList.toggle('is-thought', isThought);
     }
 
     if (this.speakerBadge) {
@@ -117,7 +127,6 @@ export class Renderer {
       this.lineCounter.textContent = `${index + 1} / ${totalLines}`;
     }
 
-    // Typewriter animation
     this.fullLineText = line.text || '';
     if (!this.dialogueText) return;
 
@@ -130,13 +139,60 @@ export class Renderer {
       this.dialogueText.textContent = this.fullLineText.slice(0, charIndex);
 
       if (charIndex >= this.fullLineText.length) {
-        this.stopTyping();
+        this.finishTyping();
       }
     }, 18);
   }
 
   /**
-   * Renders decision or end-of-chapter buttons below the dialogue text.
+   * Renders interactive choices (supporting unlocked and locked conditional states).
+   */
+  renderChoices(choices = [], onSelect, promptText = 'Choose your path') {
+    if (!this.choicesContainer) return;
+
+    if (this.nextBtn) {
+      this.nextBtn.classList.add('is-hidden');
+    }
+
+    this.choicesContainer.innerHTML = `<div class="choices-prompt">${this.escapeHtml(promptText)}</div>`;
+    this.choicesContainer.classList.remove('is-hidden');
+
+    choices.forEach((choice, idx) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = choice.isLocked ? 'choice-btn is-locked' : 'choice-btn';
+      btn.disabled = Boolean(choice.isLocked);
+
+      const trailingHtml = choice.isLocked
+        ? `<span class="choice-lock-badge">&#128274; ${this.escapeHtml(choice.lockedReason || 'Locked')}</span>`
+        : `<span class="choice-arrow" aria-hidden="true">&rarr;</span>`;
+
+      btn.innerHTML = `
+        <span class="choice-main">
+          <span class="choice-index">${idx + 1}</span>
+          <span>${this.escapeHtml(choice.label)}</span>
+        </span>
+        ${trailingHtml}
+      `;
+
+      if (!choice.isLocked) {
+        btn.addEventListener('click', (event) => {
+          event.stopPropagation();
+          onSelect(choice);
+        });
+      }
+
+      this.choicesContainer.appendChild(btn);
+    });
+
+    // Keep newly revealed choices scrolled into view on smaller screens
+    if (this.dialogueBox) {
+      this.dialogueBox.scrollTop = this.dialogueBox.scrollHeight;
+    }
+  }
+
+  /**
+   * Renders end-of-sequence utility buttons (Restart / Return to Library).
    */
   renderActions(buttons = []) {
     if (!this.choicesContainer) return;
@@ -154,7 +210,7 @@ export class Renderer {
       btn.className = 'choice-btn';
       btn.innerHTML = `
         <span>${this.escapeHtml(item.label)}</span>
-        <span aria-hidden="true">&rarr;</span>
+        <span class="choice-arrow" aria-hidden="true">&rarr;</span>
       `;
       btn.addEventListener('click', (event) => {
         event.stopPropagation();
