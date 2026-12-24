@@ -3,7 +3,7 @@
   "title": "Room 114",
   "genre": "Crime Drama",
   "startScene": "motel_parking_lot",
-  "modules": ["audio"],
+  "modules": ["audio", "driving3d"],
   "audioConfig": {
     "defaultMusic": "tension",
     "defaultAmbient": "rain"
@@ -260,13 +260,74 @@
           "text": "Under the pink glow of the vacancy sign, they head upstairs together—each keeping a different promise in the rain."
         }
       ],
+      "choicePrompt": "What next?",
+      "choices": [
+        {
+          "label": "Test 3D Night Drive (Visual Prototype)",
+          "nextScene": "motel_night_drive"
+        },
+        {
+          "label": "End Cinematics Pilot",
+          "nextScene": "pilot_outro"
+        }
+      ]
+    },
+    "motel_night_drive": {
+      "id": "motel_night_drive",
+      "title": "Midnight Boulevard — 3D Test",
+      "background": "stories/room-114/images/bg-motel-night.png",
+      "ambient": "rain",
+      "music": "tense",
+      "drive3d": {
+        "enabled": true,
+        "title": "Neon Moonlight Boulevard — 3D Visual Test",
+        "nextScene": "pilot_outro"
+      },
+      "lines": []
+    },
+    "pilot_outro": {
+      "id": "pilot_outro",
+      "title": "Room 114",
+      "background": "stories/room-114/images/bg-motel-night.png",
+      "fx": "rain",
+      "tint": "neon-motel",
+      "letterbox": true,
+      "camera": "wide",
+      "pov": "Taleel",
+      "characters": [
+        {
+          "id": "taleel",
+          "name": "Taleel",
+          "slot": "left",
+          "framing": "waistUp",
+          "frames": {
+            "idle": "stories/room-114/images/taleel-idle.png"
+          }
+        },
+        {
+          "id": "iris",
+          "name": "Iris",
+          "slot": "right",
+          "framing": "waistUp",
+          "frames": {
+            "idle": "stories/room-114/images/iris-idle.png"
+          }
+        }
+      ],
+      "lines": [
+        {
+          "type": "narration",
+          "camera": "wide",
+          "text": "The engine ticks cool in the motel lot. Back under the pink neon sign, the night is only getting started."
+        }
+      ],
       "ending": {
         "id": "pilot_silence",
         "number": 1,
         "total": 1,
         "title": "Quiet Before the Storm",
-        "subtitle": "Cinematics Pilot Complete",
-        "epilogue": "This vertical slice tests dual-character cutouts, speaker spotlighting, camera cuts, rain FX, and locked future branches. Next, we can expand Chapter 1, add blink/talk keyframes, and build QTE & driving sequences."
+        "subtitle": "Cinematics & 3D Drive Pilot Complete",
+        "epilogue": "You tested both the 2D graphic-novel cinematics and the cel-shaded 3D night-drive prototype. Let us know how the 3D look and feel fits Room 114's art direction!"
       }
     }
   }

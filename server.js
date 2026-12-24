@@ -13,6 +13,7 @@ const HOST = '0.0.0.0';
 for (const dir of ['assets', 'js', 'stories', 'styles']) {
   app.use(`/${dir}`, express.static(path.join(__dirname, dir)));
 }
+app.use('/vendor/three', express.static(path.join(__dirname, 'node_modules/three')));
 
 app.get('/', (_req, res) => {
   res.sendFile(path.join(__dirname, 'index.html'));

@@ -16,6 +16,7 @@ import { RelationshipModule } from '../modules/RelationshipModule.js';
 import { ExplorationModule } from '../modules/ExplorationModule.js';
 import { EconomyModule } from '../modules/EconomyModule.js';
 import { AudioModule } from '../modules/AudioModule.js';
+import { Driving3DModule } from '../modules/Driving3DModule.js';
 import { AccountService } from '../services/AccountService.js';
 
 export class StoryEngine {
@@ -40,6 +41,7 @@ export class StoryEngine {
     this.moduleManager.register('exploration', new ExplorationModule());
     this.moduleManager.register('economy', new EconomyModule());
     this.moduleManager.register('audio', new AudioModule());
+    this.moduleManager.register('driving3d', new Driving3DModule());
 
     this.applyUserSettings();
     this.bindEvents();
@@ -312,6 +314,9 @@ export class StoryEngine {
     const lines = this.getVisibleLines(scene, currentSceneId);
 
     if (!lines.length) {
+      if (scene.drive3d && scene.drive3d.enabled !== false) {
+        return;
+      }
       if (Array.isArray(scene.choices) && scene.choices.length > 0) {
         this.presentSceneChoices(scene);
       } else {

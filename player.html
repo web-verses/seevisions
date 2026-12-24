@@ -12,7 +12,15 @@
 
   <!-- Player Styles -->
   <link rel="stylesheet" href="styles/variables.css?v=18">
-  <link rel="stylesheet" href="styles/player.css?v=19">
+  <link rel="stylesheet" href="styles/player.css?v=22">
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "/vendor/three/build/three.module.js",
+        "three/addons/": "/vendor/three/examples/jsm/"
+      }
+    }
+  </script>
 </head>
 <body>
   <a href="#dialogue-box" class="skip-link">Skip to story dialogue</a>
@@ -51,6 +59,9 @@
     <div id="scene-flash" class="scene-flash" aria-hidden="true"></div>
     <div class="letterbox-bar letterbox-top" aria-hidden="true"></div>
     <div class="letterbox-bar letterbox-bottom" aria-hidden="true"></div>
+
+    <!-- Real-Time 3D Driving Stage (Mounted by Driving3DModule when active) -->
+    <div id="driving-stage" class="driving-stage is-hidden" aria-hidden="true"></div>
 
     <!-- Minimal Top HUD -->
     <header class="player-hud">
@@ -344,6 +355,6 @@
   </main>
 
   <!-- Core Story Engine Entry -->
-  <script type="module" src="js/engine/Engine.js"></script>
+  <script type="module" src="js/engine/Engine.js?v=22"></script>
 </body>
 </html>
