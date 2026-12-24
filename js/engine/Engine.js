@@ -18,6 +18,7 @@ export class StoryEngine {
 
     this.activeChoices = [];
     this.isAwaitingChoice = false;
+    this.discoveredEndings = new Set();
 
     this.bindEvents();
   }
@@ -111,6 +112,7 @@ export class StoryEngine {
       return;
     }
 
+    this.renderer.hideEndingScreen();
     this.activeChoices = [];
     this.isAwaitingChoice = false;
     this.stateManager.setScene(sceneId, lineIndex);
@@ -178,7 +180,10 @@ export class StoryEngine {
       ? () => this.presentSceneChoices(scene)
       : null;
 
-    this.renderer.renderLine(currentLine, safeIndex, lines.length, onComplete);
+    const isEndingFinalLine = isFinalLine && !hasChoices && Boolean(scene.ending);
+    this.renderer.renderLine(currentLine, safeIndex, lines.length, onComplete, {
+      nextLabel: isEndingFinalLine ? 'View Ending' : 'Continue'
+    });
   }
 
   presentSceneChoices(scene) {
@@ -232,7 +237,7 @@ export class StoryEngine {
 
   advance() {
     if (!this.story || !this.stateManager) return;
-    if (this.renderer.isLogOpen()) return;
+    if (this.renderer.isLogOpen() || this.renderer.isEndingOpen()) return;
 
     if (this.renderer.isTyping) {
       this.renderer.completeTyping();
@@ -257,7 +262,25 @@ export class StoryEngine {
       return;
     }
 
-    // Fallback actions if scene ends without choices or ending screen yet
+    if (scene.ending) {
+      if (scene.ending.id) {
+        this.discoveredEndings.add(scene.ending.id);
+      }
+      const discoveredList = Array.from(this.discoveredEndings);
+      this.moduleManager.notify('onEndingReached', {
+        ending: scene.ending,
+        discoveredEndings: discoveredList,
+        state: this.stateManager.state
+      });
+      this.renderer.showEndingScreen(
+        scene.ending,
+        this.story.endings || [],
+        discoveredList
+      );
+      return;
+    }
+
+    // Fallback actions if a non-ending scene has no outgoing choices or nextScene
     this.renderer.renderActions([
       {
         label: 'Restart Story',
@@ -276,6 +299,7 @@ export class StoryEngine {
     if (!this.story || !this.stateManager) return;
 
     this.renderer.closeLog();
+    this.renderer.hideEndingScreen();
     this.activeChoices = [];
     this.isAwaitingChoice = false;
     this.stateManager.reset();
@@ -290,6 +314,8 @@ export class StoryEngine {
     const logBtn = document.getElementById('btn-log');
     const closeLogBtn = document.getElementById('btn-close-log');
     const logModal = document.getElementById('log-modal');
+    const endingReplayBtn = document.getElementById('btn-ending-replay');
+    const endingLogBtn = document.getElementById('btn-ending-log');
 
     if (dialogueBox) {
       dialogueBox.addEventListener('click', (event) => {
@@ -332,12 +358,29 @@ export class StoryEngine {
       });
     }
 
+    if (endingReplayBtn) {
+      endingReplayBtn.addEventListener('click', () => {
+        this.restart();
+      });
+    }
+
+    if (endingLogBtn) {
+      endingLogBtn.addEventListener('click', () => {
+        if (!this.stateManager) return;
+        this.renderer.openLog(this.stateManager.state.history);
+      });
+    }
+
     document.addEventListener('keydown', (event) => {
       if (this.renderer.isLogOpen()) {
         if (event.key === 'Escape') {
           event.preventDefault();
           this.renderer.closeLog();
         }
+        return;
+      }
+
+      if (this.renderer.isEndingOpen()) {
         return;
       }
 

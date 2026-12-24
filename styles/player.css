@@ -575,7 +575,222 @@ button {
   color: var(--accent-primary);
 }
 
-/* 7. Future Module Drawer Slot */
+/* 7. Dedicated Ending Screen Overlay */
+.ending-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 42;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: clamp(1rem, 3vw, 2.25rem);
+  background: radial-gradient(circle at 50% 35%, rgba(20, 25, 42, 0.72), rgba(5, 6, 10, 0.92));
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  overflow-y: auto;
+  animation: choicesReveal 0.45s ease forwards;
+}
+
+.ending-screen.is-hidden {
+  display: none;
+}
+
+.ending-card {
+  width: 100%;
+  max-width: 680px;
+  padding: clamp(1.6rem, 4vw, 2.6rem);
+  background: rgba(11, 13, 21, 0.94);
+  border: 1px solid var(--border-strong);
+  border-top: 2px solid var(--accent-primary);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-deep);
+}
+
+.ending-badge-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+}
+
+.ending-number-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.3rem 0.85rem;
+  font-size: 0.74rem;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: #090a0f;
+  background: linear-gradient(135deg, var(--accent-primary-hover), var(--accent-primary));
+  border-radius: var(--radius-pill);
+}
+
+.ending-subtitle {
+  font-size: 0.78rem;
+  font-weight: 500;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+}
+
+.ending-title {
+  font-family: var(--font-display);
+  font-size: clamp(2rem, 4.2vw, 2.85rem);
+  font-weight: 600;
+  line-height: 1.12;
+  letter-spacing: 0.02em;
+  color: var(--text-primary);
+  margin-bottom: 1rem;
+}
+
+.ending-epilogue {
+  font-size: 1.02rem;
+  line-height: 1.72;
+  color: #d7d4e4;
+  padding-bottom: 1.5rem;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.ending-tracker {
+  margin-top: 1.4rem;
+}
+
+.ending-tracker-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 0.75rem;
+}
+
+.ending-tracker-label {
+  font-size: 0.74rem;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--accent-primary);
+}
+
+.ending-tracker-summary {
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+}
+
+.ending-tracker-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.65rem;
+}
+
+.ending-slot {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  padding: 0.65rem 0.85rem;
+  border-radius: var(--radius-md);
+  background: rgba(16, 19, 30, 0.75);
+  border: 1px solid var(--border-subtle);
+}
+
+.ending-slot.is-discovered {
+  border-color: rgba(212, 163, 89, 0.32);
+  background: rgba(24, 28, 43, 0.86);
+}
+
+.ending-slot.is-current {
+  border-color: var(--accent-primary);
+  background: rgba(212, 163, 89, 0.14);
+}
+
+.ending-slot-index {
+  flex-shrink: 0;
+  width: 24px;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.74rem;
+  font-weight: 600;
+  border-radius: var(--radius-sm);
+  color: var(--text-muted);
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border-subtle);
+}
+
+.ending-slot.is-discovered .ending-slot-index {
+  color: var(--accent-primary);
+  background: var(--accent-glow);
+  border-color: var(--border-accent);
+}
+
+.ending-slot-info {
+  min-width: 0;
+}
+
+.ending-slot-title {
+  display: block;
+  font-size: 0.86rem;
+  font-weight: 500;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ending-slot.is-locked .ending-slot-title {
+  color: var(--text-muted);
+  font-style: italic;
+}
+
+.ending-slot-meta {
+  display: block;
+  font-size: 0.7rem;
+  color: var(--text-secondary);
+}
+
+.ending-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  margin-top: 1.65rem;
+}
+
+.ending-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  padding: 0.75rem 1.3rem;
+  font-size: 0.9rem;
+  font-weight: 600;
+  border-radius: var(--radius-sm);
+  transition: all var(--transition-fast);
+}
+
+.ending-btn-primary {
+  color: #090a0f;
+  background: var(--accent-primary);
+}
+
+.ending-btn-primary:hover {
+  background: var(--accent-primary-hover);
+}
+
+.ending-btn-secondary {
+  color: var(--text-primary);
+  background: rgba(22, 26, 40, 0.9);
+  border: 1px solid var(--border-strong);
+}
+
+.ending-btn-secondary:hover {
+  border-color: var(--border-accent);
+  background: rgba(212, 163, 89, 0.14);
+}
+
+/* 8. Future Module Drawer Slot */
 .module-drawer {
   position: fixed;
   inset: 0;
@@ -594,8 +809,16 @@ button {
   }
 }
 
-/* 7. Responsive Mobile Adjustments */
+/* 9. Responsive Mobile Adjustments */
 @media (max-width: 640px) {
+  .ending-tracker-list {
+    grid-template-columns: 1fr;
+  }
+
+  .ending-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
   .hud-title-block {
     display: none;
   }

@@ -19,6 +19,13 @@ export class Renderer {
     this.errorMessage = document.getElementById('error-message');
     this.logModal = document.getElementById('log-modal');
     this.logEntries = document.getElementById('log-entries');
+    this.endingScreen = document.getElementById('ending-screen');
+    this.endingNumber = document.getElementById('ending-number');
+    this.endingSubtitle = document.getElementById('ending-subtitle');
+    this.endingTitle = document.getElementById('ending-title');
+    this.endingEpilogue = document.getElementById('ending-epilogue');
+    this.endingTrackerSummary = document.getElementById('ending-tracker-summary');
+    this.endingTrackerList = document.getElementById('ending-tracker-list');
 
     this.currentBgSrc = '';
     this.typingTimer = null;
@@ -96,7 +103,7 @@ export class Renderer {
   /**
    * Renders a single line of narration, dialogue, or thought with typewriter pacing.
    */
-  renderLine(line, index, totalLines, onComplete = null) {
+  renderLine(line, index, totalLines, onComplete = null, options = {}) {
     this.stopTyping();
     this.onTypingComplete = onComplete;
 
@@ -105,6 +112,8 @@ export class Renderer {
       this.choicesContainer.innerHTML = '';
     }
     if (this.nextBtn) {
+      const label = options.nextLabel || 'Continue';
+      this.nextBtn.innerHTML = `${this.escapeHtml(label)} <span aria-hidden="true">&rarr;</span>`;
       this.nextBtn.classList.remove('is-hidden');
     }
 
@@ -275,6 +284,89 @@ export class Renderer {
     if (!this.logModal) return;
     this.logModal.classList.add('is-hidden');
     this.logModal.setAttribute('aria-hidden', 'true');
+  }
+
+  isEndingOpen() {
+    return Boolean(this.endingScreen && !this.endingScreen.classList.contains('is-hidden'));
+  }
+
+  showEndingScreen(endingData, storyEndings = [], discoveredIds = []) {
+    if (!this.endingScreen || !endingData) return;
+
+    const totalCount = endingData.total || storyEndings.length || 1;
+    const endingNum = endingData.number || 1;
+    const discoveredSet = new Set(discoveredIds);
+    if (endingData.id) {
+      discoveredSet.add(endingData.id);
+    }
+
+    if (this.endingNumber) {
+      this.endingNumber.textContent = `Ending ${endingNum} of ${totalCount}`;
+    }
+    if (this.endingSubtitle) {
+      this.endingSubtitle.textContent = endingData.subtitle || '';
+    }
+    if (this.endingTitle) {
+      this.endingTitle.textContent = endingData.title || 'The End';
+    }
+    if (this.endingEpilogue) {
+      this.endingEpilogue.textContent = endingData.epilogue || '';
+    }
+
+    const slots = Array.isArray(storyEndings) && storyEndings.length
+      ? storyEndings
+      : Array.from({ length: totalCount }, (_, i) => ({
+          id: i + 1 === endingNum ? endingData.id : `ending_${i + 1}`,
+          number: i + 1,
+          title: i + 1 === endingNum ? endingData.title : 'Undiscovered Ending'
+        }));
+
+    const unlockedCount = slots.filter((slot) => discoveredSet.has(slot.id)).length;
+
+    if (this.endingTrackerSummary) {
+      this.endingTrackerSummary.textContent = `${unlockedCount} of ${slots.length} Unlocked`;
+    }
+
+    if (this.endingTrackerList) {
+      this.endingTrackerList.innerHTML = slots
+        .map((slot, idx) => {
+          const isDiscovered = discoveredSet.has(slot.id);
+          const isCurrent = slot.id === endingData.id;
+          const stateClass = isCurrent
+            ? 'is-discovered is-current'
+            : isDiscovered
+              ? 'is-discovered'
+              : 'is-locked';
+
+          const slotNumber = slot.number || idx + 1;
+          const titleText = isDiscovered ? (slot.title || `Ending ${slotNumber}`) : 'Undiscovered Ending';
+          const metaText = isCurrent
+            ? 'Current Ending'
+            : isDiscovered
+              ? (slot.subtitle || 'Unlocked')
+              : 'Locked';
+
+          return `
+            <div class="ending-slot ${stateClass}">
+              <span class="ending-slot-index">${slotNumber}</span>
+              <div class="ending-slot-info">
+                <span class="ending-slot-title">${this.escapeHtml(titleText)}</span>
+                <span class="ending-slot-meta">${this.escapeHtml(metaText)}</span>
+              </div>
+            </div>
+          `;
+        })
+        .join('');
+    }
+
+    this.endingScreen.classList.remove('is-hidden');
+    this.endingScreen.setAttribute('aria-hidden', 'false');
+  }
+
+  hideEndingScreen() {
+    if (!this.endingScreen) return;
+    this.endingScreen.classList.add('is-hidden');
+    this.endingScreen.setAttribute('aria-hidden', 'true');
   }
 
   showError(title, message) {

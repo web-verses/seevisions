@@ -1,11 +1,37 @@
 {
   "id": "sunken-observatory",
   "title": "The Sunken Observatory",
-  "version": "1.2",
+  "version": "1.3",
   "modules": [],
   "initialState": {
     "flags": {}
   },
+  "endings": [
+    {
+      "id": "beacon",
+      "number": 1,
+      "title": "The Meridian Beacon",
+      "subtitle": "True Alignment"
+    },
+    {
+      "id": "keeper",
+      "number": 2,
+      "title": "Keeper of the Lens",
+      "subtitle": "The Quiet Vigil"
+    },
+    {
+      "id": "escape",
+      "number": 3,
+      "title": "Above the Rising Tide",
+      "subtitle": "Survivor's Ascent"
+    },
+    {
+      "id": "depths",
+      "number": 4,
+      "title": "Into the Abyssal Current",
+      "subtitle": "Claimed by the Deep"
+    }
+  ],
   "startScene": "cliffside_arrival",
   "scenes": {
     "cliffside_arrival": {
@@ -505,6 +531,14 @@
       "title": "The Meridian Beacon",
       "background": "stories/sunken-observatory/images/scene-rotunda.svg",
       "mediaType": "image",
+      "ending": {
+        "id": "beacon",
+        "number": 1,
+        "total": 4,
+        "title": "The Meridian Beacon",
+        "subtitle": "Ending I — True Alignment",
+        "epilogue": "By uniting your grandfather's Star Key with the truth hidden in his logbook, you restored the subterranean tide-gate. For decades afterward, coastal vessels sailed beneath a steady amber shimmer rising from the cliff—never knowing the sea itself was held in balance below."
+      },
       "lines": [
         {
           "type": "narration",
@@ -529,6 +563,14 @@
       "title": "Above the Rising Tide",
       "background": "assets/images/hero-cover.svg",
       "mediaType": "image",
+      "ending": {
+        "id": "escape",
+        "number": 3,
+        "total": 4,
+        "title": "Above the Rising Tide",
+        "subtitle": "Ending III — Survivor's Ascent",
+        "epilogue": "You escaped the Atlantic surge with your life—and with fragments of a mystery that refuses to stay drowned. Whenever the moon pulls low along the basalt coast, faint brass chimes still echo beneath the surf, waiting for your return."
+      },
       "lines": [
         {
           "type": "narration",
@@ -549,6 +591,14 @@
       "title": "Keeper of the Lens",
       "background": "stories/sunken-observatory/images/scene-abyss.svg",
       "mediaType": "image",
+      "ending": {
+        "id": "keeper",
+        "number": 2,
+        "total": 4,
+        "title": "Keeper of the Lens",
+        "subtitle": "Ending II — The Quiet Vigil",
+        "epilogue": "On the cliffs above, Vesper eventually marked Elena Vance as lost to the tide. Far below the waves, inside a sanctuary of warm brass and bioluminescent currents, a steady hand keeps the Horizon Lens aligned through every turning season."
+      },
       "lines": [
         {
           "type": "narration",
@@ -568,10 +618,32 @@
       "title": "Into the Abyssal Current",
       "background": "stories/sunken-observatory/images/scene-abyss.svg",
       "mediaType": "image",
+      "ending": {
+        "id": "depths",
+        "number": 4,
+        "total": 4,
+        "title": "Into the Abyssal Current",
+        "subtitle": "Ending IV — Claimed by the Deep",
+        "epilogue": "With the tidal lock broken before its time, the ocean reclaimed its buried observatory in seconds. Only a faint static echo on Vesper's coastal band remained to hint at how close you came to the heart of the deep."
+      },
       "lines": [
         {
           "type": "narration",
           "text": "The uncalibrated tidal lock gives way with a hollow boom. Fractures race across the curved observation glass as the ocean claims the chamber in a single breathless rush."
+        },
+        {
+          "type": "thought",
+          "text": "I knew the pedestal's warning by heart—yet down here in the dark, I still turned the lock loose.",
+          "conditions": [
+            { "type": "flag", "key": "read_warning", "equals": true }
+          ]
+        },
+        {
+          "type": "thought",
+          "text": "Whatever safeguard Grandfather etched beneath that brass key... I never slowed down to read it.",
+          "conditions": [
+            { "type": "notFlag", "key": "read_warning" }
+          ]
         },
         {
           "type": "narration",

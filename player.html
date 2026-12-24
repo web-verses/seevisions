@@ -11,8 +11,8 @@
   <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
 
   <!-- Player Styles -->
-  <link rel="stylesheet" href="styles/variables.css?v=6">
-  <link rel="stylesheet" href="styles/player.css?v=6">
+  <link rel="stylesheet" href="styles/variables.css?v=7">
+  <link rel="stylesheet" href="styles/player.css?v=7">
 </head>
 <body>
 
@@ -87,6 +87,52 @@
 
     <!-- Future Module UI Overlay Container -->
     <div id="module-drawer" class="module-drawer" aria-hidden="true"></div>
+
+    <!-- Dedicated Ending Screen Overlay -->
+    <section
+      id="ending-screen"
+      class="ending-screen is-hidden"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="ending-title"
+      aria-hidden="true"
+    >
+      <div class="ending-card">
+        <div class="ending-badge-row">
+          <span id="ending-number" class="ending-number-pill">Ending 1 of 4</span>
+          <span id="ending-subtitle" class="ending-subtitle"></span>
+        </div>
+
+        <h1 id="ending-title" class="ending-title"></h1>
+        <p id="ending-epilogue" class="ending-epilogue"></p>
+
+        <div class="ending-tracker">
+          <div class="ending-tracker-header">
+            <span class="ending-tracker-label">Discovered Endings</span>
+            <span id="ending-tracker-summary" class="ending-tracker-summary"></span>
+          </div>
+          <div id="ending-tracker-list" class="ending-tracker-list"></div>
+        </div>
+
+        <div class="ending-actions">
+          <button type="button" id="btn-ending-replay" class="ending-btn ending-btn-primary">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="1 4 1 10 7 10"></polyline>
+              <path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"></path>
+            </svg>
+            <span>Play Again</span>
+          </button>
+
+          <button type="button" id="btn-ending-log" class="ending-btn ending-btn-secondary">
+            <span>Chronicle Log</span>
+          </button>
+
+          <a href="index.html#library" class="ending-btn ending-btn-secondary">
+            <span>Return to Library</span>
+          </a>
+        </div>
+      </div>
+    </section>
 
     <!-- Chronicle / Journey Log Modal -->
     <section
