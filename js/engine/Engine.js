@@ -8,6 +8,13 @@ import { ModuleManager } from './ModuleManager.js';
 import { ConditionEngine } from './ConditionEngine.js';
 import { Renderer } from './Renderer.js';
 import { SettingsManager } from './SettingsManager.js';
+import { InventoryModule } from '../modules/InventoryModule.js';
+import { CraftingModule } from '../modules/CraftingModule.js';
+import { QuestModule } from '../modules/QuestModule.js';
+import { CharacterModule } from '../modules/CharacterModule.js';
+import { RelationshipModule } from '../modules/RelationshipModule.js';
+import { ExplorationModule } from '../modules/ExplorationModule.js';
+import { EconomyModule } from '../modules/EconomyModule.js';
 
 export class StoryEngine {
   constructor() {
@@ -22,6 +29,14 @@ export class StoryEngine {
     this.isAwaitingChoice = false;
     this.discoveredEndings = new Set();
     this.pendingSavedProgress = null;
+
+    this.moduleManager.register('inventory', new InventoryModule());
+    this.moduleManager.register('crafting', new CraftingModule());
+    this.moduleManager.register('quests', new QuestModule());
+    this.moduleManager.register('character', new CharacterModule());
+    this.moduleManager.register('relationships', new RelationshipModule());
+    this.moduleManager.register('exploration', new ExplorationModule());
+    this.moduleManager.register('economy', new EconomyModule());
 
     this.applyUserSettings();
     this.bindEvents();
@@ -295,6 +310,14 @@ export class StoryEngine {
     );
   }
 
+  refreshActiveChoices() {
+    if (!this.isAwaitingChoice || !this.story || !this.stateManager) return;
+    const scene = this.story.scenes?.[this.stateManager.state.currentSceneId];
+    if (scene && Array.isArray(scene.choices) && scene.choices.length > 0) {
+      this.presentSceneChoices(scene);
+    }
+  }
+
   selectChoice(choice) {
     if (!choice || choice.isLocked) return;
 
@@ -330,6 +353,7 @@ export class StoryEngine {
   advance() {
     if (!this.story || !this.stateManager) return;
     if (
+      this.moduleManager.hasOpenOverlay() ||
       this.renderer.isLogOpen() ||
       this.renderer.isSettingsOpen() ||
       this.renderer.isEndingOpen() ||
@@ -401,6 +425,7 @@ export class StoryEngine {
     if (!this.story || !this.stateManager) return;
 
     this.pendingSavedProgress = null;
+    this.moduleManager.closeOpenOverlays();
     this.renderer.closeLog();
     this.renderer.closeSettings();
     this.renderer.hideEndingScreen();
@@ -545,6 +570,14 @@ export class StoryEngine {
     }
 
     document.addEventListener('keydown', (event) => {
+      if (this.moduleManager.hasOpenOverlay()) {
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          this.moduleManager.closeOpenOverlays();
+        }
+        return;
+      }
+
       if (this.renderer.isSettingsOpen()) {
         if (event.key === 'Escape') {
           event.preventDefault();

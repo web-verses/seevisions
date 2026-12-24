@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 720" preserveAspectRatio="xMidYMid slice">
+  <defs>
+    <linearGradient id="hearthBg" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#0c080c" />
+      <stop offset="55%" stop-color="#241316" />
+      <stop offset="100%" stop-color="#080609" />
+    </linearGradient>
+    <radialGradient id="coreFlameGlow" cx="50%" cy="52%" r="45%">
+      <stop offset="0%" stop-color="#ffca7a" stop-opacity="0.52" />
+      <stop offset="40%" stop-color="#d96b3b" stop-opacity="0.22" />
+      <stop offset="100%" stop-color="#080609" stop-opacity="0" />
+    </radialGradient>
+  </defs>
+
+  <rect width="1200" height="720" fill="url(#hearthBg)" />
+  <rect width="1200" height="720" fill="url(#coreFlameGlow)" />
+
+  <!-- Cathedral Vault Pillars -->
+  <g fill="#0c080d" stroke="#d4a359" stroke-opacity="0.2" stroke-width="2">
+    <rect x="130" y="0" width="70" height="720" />
+    <rect x="1000" y="0" width="70" height="720" />
+    <path d="M200,240 Q600,30 1000,240" fill="none" stroke-opacity="0.28" />
+  </g>
+
+  <!-- Central Sacred Hearth Basin -->
+  <g transform="translate(600, 460)">
+    <polygon points="-210,260 -150,45 150,45 210,260" fill="#120c10" stroke="#d4a359" stroke-opacity="0.4" stroke-width="2" />
+    <ellipse cx="0" cy="40" rx="165" ry="34" fill="#1c1215" stroke="#e5b973" stroke-opacity="0.55" stroke-width="2" />
+
+    <!-- Ancient Hearth Ring -->
+    <circle cx="0" cy="-95" r="115" fill="none" stroke="#d4a359" stroke-opacity="0.48" stroke-width="2" stroke-dasharray="10 7" />
+    <circle cx="0" cy="-95" r="82" fill="none" stroke="#ffbe76" stroke-opacity="0.35" stroke-width="1.5" />
+
+    <!-- Rising Ember Flame -->
+    <path d="M0,-145 C42,-82 48,-22 0,25 C-48,-22 -42,-82 0,-145 Z" fill="#f08f49" fill-opacity="0.82" />
+    <path d="M0,-112 C22,-65 24,-20 0,15 C-24,-20 -22,-65 0,-112 Z" fill="#ffe49e" fill-opacity="0.92" />
+  </g>
+
+  <!-- Floating Embers -->
+  <g fill="#ffcf87" opacity="0.85">
+    <circle cx="540" cy="240" r="2.5" />
+    <circle cx="655" cy="220" r="2.2" />
+    <circle cx="585" cy="175" r="2.8" />
+    <circle cx="625" cy="295" r="1.8" />
+    <circle cx="490" cy="310" r="1.6" />
+    <circle cx="715" cy="300" r="1.7" />
+  </g>
+</svg>

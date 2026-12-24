@@ -1,0 +1,146 @@
+{
+  "id": "your-story-id",
+  "title": "Your Story Title",
+  "version": "1.0",
+  "modules": [],
+  "initialState": {
+    "flags": {}
+  },
+  "endings": [
+    {
+      "id": "good_ending",
+      "number": 1,
+      "title": "First Ending Title",
+      "subtitle": "Ending I — Resolution"
+    },
+    {
+      "id": "secret_ending",
+      "number": 2,
+      "title": "Second Ending Title",
+      "subtitle": "Ending II — Hidden Truth"
+    }
+  ],
+  "startScene": "opening_scene",
+  "scenes": {
+    "opening_scene": {
+      "title": "Chapter 1 — The Arrival",
+      "background": "stories/your-story-id/images/scene-1.jpg",
+      "mediaType": "image",
+      "lines": [
+        {
+          "type": "narration",
+          "text": "Set the atmosphere in italic narration."
+        },
+        {
+          "type": "dialogue",
+          "speaker": "Guide",
+          "text": "\"Use dialogue lines with a speaker name to introduce characters.\""
+        },
+        {
+          "type": "thought",
+          "text": "Use thought lines for your protagonist's private reflections."
+        }
+      ],
+      "choicePrompt": "Choose your opening move",
+      "choices": [
+        {
+          "label": "Search the desk for a brass key",
+          "nextScene": "desk_scene"
+        },
+        {
+          "label": "Approach the locked archway directly",
+          "nextScene": "archway_scene"
+        }
+      ]
+    },
+    "desk_scene": {
+      "title": "The Scholar's Desk",
+      "background": "stories/your-story-id/images/scene-1.jpg",
+      "mediaType": "image",
+      "onEnterEffects": {
+        "setFlags": {
+          "found_key": true
+        }
+      },
+      "lines": [
+        {
+          "type": "narration",
+          "text": "Entering this scene automatically sets the 'found_key' flag to true."
+        }
+      ],
+      "nextScene": "archway_scene"
+    },
+    "archway_scene": {
+      "title": "The Sealed Archway",
+      "background": "stories/your-story-id/images/scene-2.jpg",
+      "mediaType": "image",
+      "lines": [
+        {
+          "type": "thought",
+          "text": "This conditional thought only appears if 'found_key' is true.",
+          "conditions": [
+            { "type": "flag", "key": "found_key", "equals": true }
+          ]
+        },
+        {
+          "type": "narration",
+          "text": "Before you stands the final threshold."
+        }
+      ],
+      "choicePrompt": "What will you do?",
+      "choices": [
+        {
+          "label": "Unlock the hidden chamber with the brass key",
+          "nextScene": "ending_secret",
+          "conditions": [
+            { "type": "flag", "key": "found_key", "equals": true }
+          ],
+          "whenLocked": "disable",
+          "lockedReason": "Requires Brass Key"
+        },
+        {
+          "label": "Step through the main corridor",
+          "nextScene": "ending_good"
+        }
+      ]
+    },
+    "ending_good": {
+      "title": "First Ending Title",
+      "background": "stories/your-story-id/images/scene-1.jpg",
+      "mediaType": "image",
+      "ending": {
+        "id": "good_ending",
+        "number": 1,
+        "total": 2,
+        "title": "First Ending Title",
+        "subtitle": "Ending I — Resolution",
+        "epilogue": "Summarize the consequences of the player's choices here."
+      },
+      "lines": [
+        {
+          "type": "narration",
+          "text": "Your journey concludes cleanly—click View Ending to open the Ending Screen."
+        }
+      ]
+    },
+    "ending_secret": {
+      "title": "Second Ending Title",
+      "background": "stories/your-story-id/images/scene-2.jpg",
+      "mediaType": "image",
+      "ending": {
+        "id": "secret_ending",
+        "number": 2,
+        "total": 2,
+        "title": "Second Ending Title",
+        "subtitle": "Ending II — Hidden Truth",
+        "epilogue": "A hidden ending unlocked by discovering the brass key."
+      },
+      "lines": [
+        {
+          "type": "narration",
+          "text": "You uncovered the secret chamber and unlocked the hidden ending."
+        }
+      ]
+    }
+  }
+}

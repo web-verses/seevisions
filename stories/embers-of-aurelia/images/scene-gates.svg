@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 720" preserveAspectRatio="xMidYMid slice">
+  <defs>
+    <linearGradient id="gateBg" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#09070e" />
+      <stop offset="52%" stop-color="#1e1218" />
+      <stop offset="100%" stop-color="#07060a" />
+    </linearGradient>
+    <radialGradient id="brazierWarmth" cx="50%" cy="62%" r="44%">
+      <stop offset="0%" stop-color="#f09b59" stop-opacity="0.4" />
+      <stop offset="48%" stop-color="#8b3f36" stop-opacity="0.18" />
+      <stop offset="100%" stop-color="#07060a" stop-opacity="0" />
+    </radialGradient>
+  </defs>
+
+  <rect width="1200" height="720" fill="url(#gateBg)" />
+  <rect width="1200" height="720" fill="url(#brazierWarmth)" />
+
+  <!-- Frozen Citadel Battlements & Archway -->
+  <path d="M0,720 L0,160 L330,160 L380,85 L440,160 L760,160 L820,85 L870,160 L1200,160 L1200,720 Z" fill="#0d090e" stroke="#4d6b8a" stroke-opacity="0.22" stroke-width="2" />
+  <path d="M430,720 L430,310 Q600,175 770,310 L770,720 Z" fill="#060509" stroke="#d4a359" stroke-opacity="0.38" stroke-width="2.5" />
+
+  <!-- Frost-Covered Iron Portcullis Bars -->
+  <g stroke="#7ca2c4" stroke-opacity="0.35" stroke-width="3">
+    <line x1="480" y1="255" x2="480" y2="720" />
+    <line x1="540" y1="225" x2="540" y2="720" />
+    <line x1="600" y1="215" x2="600" y2="720" />
+    <line x1="660" y1="225" x2="660" y2="720" />
+    <line x1="720" y1="255" x2="720" y2="720" />
+    <line x1="430" y1="390" x2="770" y2="390" />
+    <line x1="430" y1="510" x2="770" y2="510" />
+  </g>
+
+  <!-- Twin Unlit & Smoldering Gate Braziers -->
+  <g transform="translate(310, 520)">
+    <polygon points="-28,200 -18,30 18,30 28,200" fill="#130d12" stroke="#d4a359" stroke-opacity="0.32" />
+    <path d="M-42,0 L42,0 L28,30 L-28,30 Z" fill="#1b1216" stroke="#e5b973" stroke-opacity="0.45" />
+    <circle cx="0" cy="-14" r="14" fill="#ffae63" opacity="0.72" />
+  </g>
+  <g transform="translate(890, 520)">
+    <polygon points="-28,200 -18,30 18,30 28,200" fill="#130d12" stroke="#d4a359" stroke-opacity="0.32" />
+    <path d="M-42,0 L42,0 L28,30 L-28,30 Z" fill="#1b1216" stroke="#e5b973" stroke-opacity="0.45" />
+    <circle cx="0" cy="-14" r="14" fill="#ffae63" opacity="0.72" />
+  </g>
+
+  <!-- Falling Snow & Rising Embers -->
+  <g fill="#d6ebff" opacity="0.5">
+    <circle cx="160" cy="140" r="1.8" />
+    <circle cx="290" cy="240" r="1.5" />
+    <circle cx="960" cy="190" r="2" />
+    <circle cx="1060" cy="310" r="1.6" />
+    <circle cx="610" cy="110" r="1.4" />
+  </g>
+  <g fill="#ffbe76" opacity="0.8">
+    <circle cx="320" cy="440" r="2.2" />
+    <circle cx="880" cy="450" r="2" />
+    <circle cx="585" cy="520" r="2.4" />
+    <circle cx="625" cy="480" r="1.8" />
+  </g>
+</svg>

@@ -35,15 +35,15 @@
       "title": "Embers of Aurelia",
       "genre": "Dark Fantasy",
       "tags": ["Choices", "Multiple Endings"],
-      "playtime": "~35 min",
-      "endingsCount": 5,
+      "playtime": "~15 min",
+      "endingsCount": 3,
       "featured": false,
       "addedDate": "2025-03-02",
       "cover": "stories/embers-of-aurelia/images/cover.svg",
       "synopsis": "Carry the last hearth-flame across a frozen citadel as rival factions vie for survival and forgotten oaths awaken.",
       "shortDesc": "Carry the last hearth-flame across a frozen citadel as rival factions vie for survival.",
       "storyFile": "stories/embers-of-aurelia/story.json",
-      "modules": []
+      "modules": ["inventory", "crafting", "quests", "character", "relationships", "exploration", "economy"]
     },
     {
       "id": "signal-from-kepler",

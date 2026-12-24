@@ -1,0 +1,354 @@
+{
+  "id": "whispering-archive",
+  "title": "The Whispering Archive",
+  "version": "1.0",
+  "modules": [],
+  "initialState": {
+    "flags": {}
+  },
+  "endings": [
+    {
+      "id": "ledger",
+      "number": 1,
+      "title": "The Unwritten Ledger",
+      "subtitle": "Ending I — Keeper of Names"
+    },
+    {
+      "id": "dawn",
+      "number": 2,
+      "title": "Beyond the Midnight Gate",
+      "subtitle": "Ending II — Escaped at First Light"
+    },
+    {
+      "id": "memory",
+      "number": 3,
+      "title": "Echo in the Stacks",
+      "subtitle": "Ending III — Shelved Forever"
+    }
+  ],
+  "startScene": "foyer_lock",
+  "scenes": {
+    "foyer_lock": {
+      "title": "The Chained Reading Room",
+      "background": "stories/whispering-archive/images/cover.svg",
+      "mediaType": "image",
+      "lines": [
+        {
+          "type": "narration",
+          "text": "Twelve chimes of a distant bell die away as the oak doors of the Blackwood Archive latch behind you on their own."
+        },
+        {
+          "type": "dialogue",
+          "speaker": "Corin",
+          "text": "\"Every time I step past these pillars, another name slips from my mind. If we don't find the Cataloger's ledger before dawn, we won't remember why we came.\""
+        },
+        {
+          "type": "thought",
+          "text": "A brass candle flickers beside an open index tome—while a narrow iron stair winds deeper into the midnight stacks."
+        }
+      ],
+      "choicePrompt": "Where do you begin your search?",
+      "choices": [
+        {
+          "label": "Inspect the index tome and wax-sealed letter on the foyer pedestal",
+          "nextScene": "index_pedestal"
+        },
+        {
+          "label": "Follow the whispering drafts directly into the midnight stacks",
+          "nextScene": "midnight_stacks"
+        }
+      ]
+    },
+    "index_pedestal": {
+      "title": "The Index Pedestal",
+      "background": "stories/whispering-archive/images/cover.svg",
+      "mediaType": "image",
+      "onEnterEffects": {
+        "setFlags": {
+          "has_wax_seal": true
+        }
+      },
+      "lines": [
+        {
+          "type": "narration",
+          "text": "Tucked inside the margin of the index sits a heavy crimson wax signet stamped with an owl and a keyhole."
+        },
+        {
+          "type": "dialogue",
+          "speaker": "Corin",
+          "text": "\"That's the Head Cataloger's seal. Keep it—some of the upper alcoves won't open to anyone without a mark of office.\""
+        }
+      ],
+      "choicePrompt": "Before leaving the foyer",
+      "choices": [
+        {
+          "label": "Read the faded pencil marginalia beneath the candle",
+          "nextScene": "foyer_marginalia"
+        },
+        {
+          "label": "Head straight into the midnight stacks",
+          "nextScene": "midnight_stacks"
+        }
+      ]
+    },
+    "foyer_marginalia": {
+      "title": "The Penciled Warning",
+      "background": "stories/whispering-archive/images/cover.svg",
+      "mediaType": "image",
+      "onEnterEffects": {
+        "setFlags": {
+          "read_marginalia": true
+        }
+      },
+      "lines": [
+        {
+          "type": "narration",
+          "text": "In cramped handwriting across the endpaper, a previous visitor wrote: 'Never open the violet folio—it trades a memory for every page turned.'"
+        },
+        {
+          "type": "thought",
+          "text": "A violet folio... I'll remember that if we come across any unbound volumes upstairs."
+        }
+      ],
+      "nextScene": "midnight_stacks"
+    },
+    "midnight_stacks": {
+      "title": "The Whispering Stacks",
+      "background": "stories/whispering-archive/images/scene-stacks.svg",
+      "mediaType": "image",
+      "lines": [
+        {
+          "type": "narration",
+          "text": "Row upon row of ceiling-high shelves stretch into candlelit haze. Pages rustle without wind, murmuring half-remembered sentences in voices almost like your own."
+        },
+        {
+          "type": "dialogue",
+          "speaker": "Corin",
+          "text": "\"Look on that lectern ahead—a velvet-bound violet book is glowing faintly. And beyond the archway sits the sealed door to the Cataloger's Sanctum.\""
+        }
+      ],
+      "choicePrompt": "In the midnight stacks",
+      "choices": [
+        {
+          "label": "Examine the glowing violet folio on the lectern",
+          "nextScene": "violet_folio"
+        },
+        {
+          "label": "Present the Cataloger's Wax Seal at the Sanctum archway",
+          "nextScene": "sanctum_chamber",
+          "conditions": [
+            { "type": "flag", "key": "has_wax_seal", "equals": true }
+          ],
+          "whenLocked": "disable",
+          "lockedReason": "Requires Cataloger's Wax Seal"
+        },
+        {
+          "label": "Return to the foyer pedestal to search for a key or seal",
+          "nextScene": "index_pedestal",
+          "conditions": [
+            { "type": "notFlag", "key": "has_wax_seal" }
+          ]
+        }
+      ]
+    },
+    "violet_folio": {
+      "title": "The Violet Folio",
+      "background": "stories/whispering-archive/images/scene-stacks.svg",
+      "mediaType": "image",
+      "lines": [
+        {
+          "type": "narration",
+          "text": "Gold ink shimmers across the dark leather cover as you step close, beckoning you to turn the clasp."
+        },
+        {
+          "type": "thought",
+          "text": "The penciled warning in the foyer! Instead of opening the pages, I read the title mirrored along the spine's brass clasp.",
+          "conditions": [
+            { "type": "flag", "key": "read_marginalia", "equals": true }
+          ]
+        },
+        {
+          "type": "narration",
+          "text": "You undo the clasp and flip the first page open—and a chill sweeps through your mind as the name of your own hometown blurs into smoke.",
+          "conditions": [
+            { "type": "notFlag", "key": "read_marginalia" }
+          ]
+        }
+      ],
+      "conditionalNext": [
+        {
+          "conditions": [
+            { "type": "flag", "key": "read_marginalia", "equals": true }
+          ],
+          "nextScene": "folio_resisted"
+        }
+      ],
+      "nextScene": "folio_memory_loss"
+    },
+    "folio_resisted": {
+      "title": "The Mirrored Spine",
+      "background": "stories/whispering-archive/images/scene-stacks.svg",
+      "mediaType": "image",
+      "onEnterEffects": {
+        "setFlags": {
+          "kept_memory": true
+        }
+      },
+      "lines": [
+        {
+          "type": "narration",
+          "text": "Reflected in the brass clasp is the cipher to the Sanctum lock—won without surrendering a single memory."
+        },
+        {
+          "type": "dialogue",
+          "speaker": "Corin",
+          "text": "\"Clever! Come on—the sky beyond the high clerestory is already turning slate grey. Let's get into the Sanctum!\""
+        }
+      ],
+      "nextScene": "sanctum_chamber"
+    },
+    "folio_memory_loss": {
+      "title": "A Fading Name",
+      "background": "stories/whispering-archive/images/scene-stacks.svg",
+      "mediaType": "image",
+      "lines": [
+        {
+          "type": "narration",
+          "text": "You slam the folio shut, breathless. The corridor around you feels vast and unfamiliar, though a glowing key-glyph lingers in your mind."
+        },
+        {
+          "type": "dialogue",
+          "speaker": "Corin",
+          "text": "\"Hold onto my sleeve—don't let the shelves draw you back in. The Sanctum door is just ahead.\""
+        }
+      ],
+      "nextScene": "sanctum_chamber"
+    },
+    "sanctum_chamber": {
+      "title": "The Cataloger's Sanctum",
+      "background": "stories/whispering-archive/images/scene-sanctum.svg",
+      "mediaType": "image",
+      "lines": [
+        {
+          "type": "narration",
+          "text": "Pale pre-dawn light filters through a great rose window onto an iron-bound ledger resting open on a central lectern."
+        },
+        {
+          "type": "thought",
+          "text": "Every memory stolen by the library is written here in neat silver ink—and my own name is still blank on the final line.",
+          "conditions": [
+            { "type": "flag", "key": "kept_memory", "equals": true }
+          ]
+        },
+        {
+          "type": "thought",
+          "text": "Part of my own past is already etched onto that damp page... if I hesitate, the rest will follow.",
+          "conditions": [
+            { "type": "notFlag", "key": "kept_memory" }
+          ]
+        },
+        {
+          "type": "dialogue",
+          "speaker": "Corin",
+          "text": "\"First light's hitting the rose window! What do we do with the ledger?\""
+        }
+      ],
+      "choicePrompt": "At the dawn threshold",
+      "choices": [
+        {
+          "label": "Strike out every stolen entry with the wax seal and claim the ledger as its guardian",
+          "nextScene": "ending_ledger",
+          "conditions": [
+            { "type": "flag", "key": "kept_memory", "equals": true },
+            { "type": "flag", "key": "has_wax_seal", "equals": true }
+          ],
+          "whenLocked": "disable",
+          "lockedReason": "Requires intact memory & Wax Seal"
+        },
+        {
+          "label": "Tuck the ledger beneath your coat and unbar the dawn garden gate",
+          "nextScene": "ending_dawn"
+        },
+        {
+          "label": "Write your missing name onto the final line to restore what the violet folio took",
+          "nextScene": "ending_memory"
+        }
+      ]
+    },
+    "ending_ledger": {
+      "title": "The Unwritten Ledger",
+      "background": "stories/whispering-archive/images/scene-sanctum.svg",
+      "mediaType": "image",
+      "ending": {
+        "id": "ledger",
+        "number": 1,
+        "total": 3,
+        "title": "The Unwritten Ledger",
+        "subtitle": "Ending I — Keeper of Names",
+        "epilogue": "With your memory whole and the Head Cataloger's seal in hand, you broke the library's debt. When the oak doors swung open to morning sun, the whispering shelves fell peacefully silent under your stewardship."
+      },
+      "lines": [
+        {
+          "type": "narration",
+          "text": "You press the crimson owl signet across the final vellum page. Golden ink ripples outward through every line, dissolving the Archive's hold on every forgotten soul."
+        },
+        {
+          "type": "dialogue",
+          "speaker": "Corin",
+          "text": "\"The voices stopped... and look—the iron bolts on the oak doors just slid back on their own.\""
+        },
+        {
+          "type": "narration",
+          "text": "Sunlight pours across the rose window as you take up the cataloger's pen—not to trap memories, but to guard them safely at last."
+        }
+      ]
+    },
+    "ending_dawn": {
+      "title": "Beyond the Midnight Gate",
+      "background": "stories/whispering-archive/images/cover.svg",
+      "mediaType": "image",
+      "ending": {
+        "id": "dawn",
+        "number": 2,
+        "total": 3,
+        "title": "Beyond the Midnight Gate",
+        "subtitle": "Ending II — Escaped at First Light",
+        "epilogue": "You and Corin slipped out through the frost-covered garden gate with the ledger safely locked inside your satchel, leaving the Blackwood Archive sealed behind iron bars until another scholar dares read its pages."
+      },
+      "lines": [
+        {
+          "type": "narration",
+          "text": "You clasp the heavy ledger shut, throw back the iron bolt beneath the rose window, and step out into crisp morning air."
+        },
+        {
+          "type": "dialogue",
+          "speaker": "Corin",
+          "text": "\"We made it out before the final chime. Whatever secrets are still shelved in there, they can wait for daylight.\""
+        }
+      ]
+    },
+    "ending_memory": {
+      "title": "Echo in the Stacks",
+      "background": "stories/whispering-archive/images/scene-stacks.svg",
+      "mediaType": "image",
+      "ending": {
+        "id": "memory",
+        "number": 3,
+        "total": 3,
+        "title": "Echo in the Stacks",
+        "subtitle": "Ending III — Shelved Forever",
+        "epilogue": "The ink dried faster than sunrise. By the time Corin reached the garden gate alone, your voice had joined the quiet chorus drifting between the midnight shelves."
+      },
+      "lines": [
+        {
+          "type": "narration",
+          "text": "As your pen completes the final stroke of your name, the silver ink drinks the warmth from your fingertips—and binds you gently to the Archive itself."
+        },
+        {
+          "type": "narration",
+          "text": "Dawn passes beyond the rose window, while a fresh volume clicks quietly into place among the endless shelves."
+        }
+      ]
+    }
+  }
+}

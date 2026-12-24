@@ -27,6 +27,12 @@ export class ModuleManager {
       hudDock.innerHTML = '';
     }
 
+    const drawer = document.getElementById('module-drawer');
+    if (drawer) {
+      drawer.innerHTML = '';
+      drawer.classList.remove('is-active');
+    }
+
     moduleNames.forEach((name) => {
       const mod = this.registry.get(name);
       if (mod) {
@@ -36,6 +42,25 @@ export class ModuleManager {
         }
       } else {
         console.warn(`Module "${name}" is listed in story.json but not registered yet.`);
+      }
+    });
+  }
+
+  getModule(name) {
+    const mod = this.registry.get(name);
+    return this.activeModules.includes(mod) ? mod : null;
+  }
+
+  hasOpenOverlay() {
+    return this.activeModules.some(
+      (mod) => typeof mod.isOverlayOpen === 'function' && mod.isOverlayOpen()
+    );
+  }
+
+  closeOpenOverlays() {
+    this.activeModules.forEach((mod) => {
+      if (typeof mod.closeOverlay === 'function') {
+        mod.closeOverlay();
       }
     });
   }

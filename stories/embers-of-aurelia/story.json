@@ -1,0 +1,1017 @@
+{
+  "id": "embers-of-aurelia",
+  "title": "Embers of Aurelia",
+  "version": "1.6",
+  "modules": ["inventory", "crafting", "quests", "character", "relationships", "exploration", "economy"],
+  "inventoryConfig": {
+    "capacity": 6,
+    "items": {
+      "hearth_lantern": {
+        "id": "hearth_lantern",
+        "name": "Hearth-Lantern",
+        "category": "Relic Light",
+        "description": "A caged ember from Aurelia's last watchfire. Equip it in your light slot to drive back creeping frost and reveal warded oaths.",
+        "stackable": false,
+        "equippable": true,
+        "slot": "light",
+        "usable": false,
+        "droppable": false
+      },
+      "frost_cloak": {
+        "id": "frost_cloak",
+        "name": "Wolf-Fur Cloak",
+        "category": "Apparel",
+        "description": "Heavy fur-lined mantle of the Citadel Wardens. Equip it in your cloak slot to endure the icebound gallery wind (+20% Body Warmth).",
+        "stackable": false,
+        "equippable": true,
+        "slot": "cloak",
+        "usable": false,
+        "droppable": true,
+        "sellPrice": 18,
+        "equipEffects": {
+          "modifyStat": {
+            "warmth": 20
+          }
+        },
+        "unequipEffects": {
+          "modifyStat": {
+            "warmth": -20
+          }
+        }
+      },
+      "ember_tinder": {
+        "id": "ember_tinder",
+        "name": "Resin Tinder Vial",
+        "category": "Material / Consumable",
+        "description": "A sealed flask of pine-resin oil. Use it directly from your Pack to ignite a flame, or combine it with an Ashwood Stave in Craft to forge a Sunfire Torch.",
+        "stackable": true,
+        "usable": true,
+        "consumable": true,
+        "droppable": true,
+        "sellPrice": 8,
+        "useEffects": {
+          "setFlags": {
+            "tinder_ignited": true
+          },
+          "modifyStat": {
+            "warmth": 10
+          }
+        },
+        "onUseMessage": "You uncork the resin vial and strike a spark—warm golden flame clings to your lantern frame (+10% Warmth)!"
+      },
+      "warden_seal": {
+        "id": "warden_seal",
+        "name": "Warden's Oath Ring",
+        "category": "Key Relic",
+        "description": "An iron signet etched with the first vow of Aurelia. Opens the inner sanctum lock when presented at the High Hearth.",
+        "stackable": false,
+        "equippable": false,
+        "usable": false,
+        "droppable": false
+      },
+      "ashwood_stave": {
+        "id": "ashwood_stave",
+        "name": "Ashwood Stave",
+        "category": "Material",
+        "description": "Seasoned mountain ashwood wrapped in oiled hemp. Used as a core handle in Craft recipes.",
+        "stackable": true,
+        "usable": false,
+        "droppable": true,
+        "sellPrice": 5
+      },
+      "silver_filigree": {
+        "id": "silver_filigree",
+        "name": "Warden Silver Filigree",
+        "category": "Material",
+        "description": "Fine etched silver salvaged from the Warden's cache. Required to craft the Frostfire Talisman.",
+        "stackable": true,
+        "usable": false,
+        "droppable": true,
+        "sellPrice": 14
+      },
+      "sunfire_torch": {
+        "id": "sunfire_torch",
+        "name": "Sunfire Torch",
+        "category": "Crafted Gear",
+        "description": "A storm-proof ashwood torch bound in blazing pine resin. Equip it in your light slot (+1 Valor) to pierce the deepest citadel frost.",
+        "stackable": false,
+        "equippable": true,
+        "slot": "light",
+        "usable": false,
+        "droppable": false,
+        "equipEffects": {
+          "modifyAttribute": {
+            "valor": 1
+          }
+        },
+        "unequipEffects": {
+          "modifyAttribute": {
+            "valor": -1
+          }
+        }
+      },
+      "frostfire_talisman": {
+        "id": "frostfire_talisman",
+        "name": "Frostfire Talisman",
+        "category": "Crafted Relic",
+        "description": "An ancient Warden charm of silver filigree and oiled ashwood. Use it from your Pack to awaken steady watchfire sparks (+15% Warmth).",
+        "stackable": false,
+        "equippable": false,
+        "usable": true,
+        "consumable": false,
+        "droppable": false,
+        "useEffects": {
+          "setFlags": {
+            "tinder_ignited": true,
+            "talisman_blessed": true
+          },
+          "modifyStat": {
+            "warmth": 15
+          }
+        },
+        "onUseMessage": "The Frostfire Talisman hums with silver heat—golden sparks spiral upward (+15% Warmth)!"
+      },
+      "hearth_tonic": {
+        "id": "hearth_tonic",
+        "name": "Spiced Hearth-Tonic",
+        "category": "Consumable",
+        "description": "An outrider cordial brewed with mountain ginger and ember-bark. Use it from your Pack to restore +20% Body Warmth and gain +10 XP.",
+        "stackable": true,
+        "usable": true,
+        "consumable": true,
+        "droppable": true,
+        "sellPrice": 10,
+        "useEffects": {
+          "modifyStat": {
+            "warmth": 20
+          },
+          "gainXp": 10
+        },
+        "onUseMessage": "The spiced tonic floods your veins with steady warmth (+20% Warmth, +10 XP)!"
+      }
+    }
+  },
+  "craftingConfig": {
+    "recipes": [
+      {
+        "id": "craft_sunfire_torch",
+        "name": "Sunfire Torch",
+        "unlockedByDefault": true,
+        "description": "Bind a Resin Tinder Vial onto an Ashwood Stave to craft an equippable Sunfire Torch (+40 XP) and kindle your watchfire flame.",
+        "ingredients": [
+          { "itemId": "ashwood_stave", "quantity": 1 },
+          { "itemId": "ember_tinder", "quantity": 1 }
+        ],
+        "result": {
+          "itemId": "sunfire_torch",
+          "quantity": 1
+        },
+        "effects": {
+          "setFlags": {
+            "tinder_ignited": true
+          },
+          "gainXp": 40
+        },
+        "onCraftMessage": "You lash the resin-soaked cloth to the ashwood stave and strike a bright golden flame (+40 XP)!"
+      },
+      {
+        "id": "craft_frostfire_talisman",
+        "name": "Frostfire Talisman",
+        "unlockedByDefault": false,
+        "unlockHint": "Decipher the engraved brazier tablet at the Icebound Gates to uncover this Warden formula.",
+        "description": "Weave Warden Silver Filigree around a seasoned Ashwood Stave to forge a reusable Frostfire Talisman (+50 XP, +1 Craftsmanship).",
+        "ingredients": [
+          { "itemId": "silver_filigree", "quantity": 1 },
+          { "itemId": "ashwood_stave", "quantity": 1 }
+        ],
+        "result": {
+          "itemId": "frostfire_talisman",
+          "quantity": 1
+        },
+        "effects": {
+          "setFlags": {
+            "talisman_forged": true,
+            "tinder_ignited": true
+          },
+          "gainXp": 50,
+          "modifyAttribute": {
+            "craftsmanship": 1
+          }
+        },
+        "onCraftMessage": "Silver filigree locks cleanly around the warm ashwood core (+50 XP, +1 Craftsmanship)!"
+      }
+    ]
+  },
+  "questsConfig": {
+    "quests": [
+      {
+        "id": "breach_citadel",
+        "title": "Into the High Hearth",
+        "type": "main",
+        "startedByDefault": true,
+        "giver": "Sera (Scout)",
+        "summary": "Prepare your flame, recover the Warden's Oath Ring, and breach the inner sanctum of Aurelia before winter seals the spire.",
+        "objectives": [
+          {
+            "id": "claim_oath_ring",
+            "label": "Recover the Warden's Oath Ring from the gatehouse crate",
+            "conditions": [
+              { "type": "hasItem", "itemId": "warden_seal" }
+            ]
+          },
+          {
+            "id": "awaken_flame",
+            "label": "Awaken living fire (use Resin Tinder, craft Sunfire Torch, or forge Frostfire Talisman)",
+            "conditions": [
+              { "type": "flag", "key": "tinder_ignited", "equals": true }
+            ]
+          },
+          {
+            "id": "enter_inner_citadel",
+            "label": "Enter the Shadowed Nave or Icebound Gallery with equipped gear",
+            "conditions": [
+              { "type": "flag", "key": "entered_inner_citadel", "equals": true }
+            ]
+          }
+        ],
+        "autoComplete": true,
+        "rewardSummary": "+50 XP, +15 Citadel Watch reputation & marks expedition Prepared.",
+        "rewards": {
+          "setFlags": {
+            "hearth_prepared": true
+          },
+          "gainXp": 50,
+          "modifyReputation": {
+            "citadel_watch": 15
+          }
+        }
+      },
+      {
+        "id": "torchbearer_vow",
+        "title": "Flame Against the Gale",
+        "type": "side",
+        "startedByDefault": true,
+        "giver": "Sera (Scout)",
+        "summary": "Combine your starting materials at the Field Workbench to forge and equip a storm-proof Sunfire Torch.",
+        "objectives": [
+          {
+            "id": "forge_torch",
+            "label": "Craft a Sunfire Torch in Craft (Ashwood Stave + Resin Tinder Vial)",
+            "conditions": [
+              { "type": "hasCrafted", "recipeId": "craft_sunfire_torch" }
+            ]
+          },
+          {
+            "id": "wield_torch",
+            "label": "Equip the Sunfire Torch in your light slot via Pack",
+            "conditions": [
+              { "type": "hasEquipped", "itemId": "sunfire_torch", "slot": "light" }
+            ]
+          }
+        ],
+        "autoComplete": true,
+        "rewardSummary": "+60 XP, +25 Ember Shards, +25 Thane affinity & +15 Citadel Watch reputation.",
+        "rewards": {
+          "setFlags": {
+            "torchbearer_honored": true
+          },
+          "gainXp": 60,
+          "giveCurrency": 25,
+          "modifyAffinity": {
+            "thane": 25,
+            "citadel_watch": 15
+          }
+        }
+      },
+      {
+        "id": "warden_craft",
+        "title": "The Warden's Craft",
+        "type": "side",
+        "startedByDefault": false,
+        "giver": "Gatehouse Inscription",
+        "summary": "Salvage Warden materials around the Icebound Gates and unlock the ancient Frostfire Talisman formula.",
+        "objectives": [
+          {
+            "id": "search_crate",
+            "label": "Search the fallen Warden's gatehouse crate for supplies",
+            "conditions": [
+              { "type": "flag", "key": "searched_gatehouse", "equals": true }
+            ]
+          },
+          {
+            "id": "read_tablet",
+            "label": "Decipher the engraved brazier tablet beside the arch",
+            "conditions": [
+              { "type": "flag", "key": "read_brazier_tablet", "equals": true }
+            ]
+          },
+          {
+            "id": "forge_talisman",
+            "label": "Forge the Frostfire Talisman in Craft",
+            "conditions": [
+              { "type": "hasCrafted", "recipeId": "craft_frostfire_talisman" }
+            ]
+          }
+        ],
+        "autoComplete": true,
+        "rewardSummary": "+60 XP, +30 Ember Shards, +15 Sera affinity & bestows the Warden Artisan title.",
+        "rewards": {
+          "setFlags": {
+            "warden_artisan": true
+          },
+          "gainXp": 60,
+          "giveCurrency": 30,
+          "modifyAffinity": {
+            "sera": 15
+          }
+        }
+      }
+    ]
+  },
+  "characterConfig": {
+    "name": "Kael",
+    "title": "Watchfire Envoy",
+    "startingLevel": 1,
+    "xpPerLevel": 100,
+    "attributePointsPerLevel": 1,
+    "attributes": [
+      {
+        "id": "valor",
+        "name": "Valor",
+        "description": "Steadfast nerve in freezing darkness and direct parleys with watchmen.",
+        "value": 2,
+        "max": 10
+      },
+      {
+        "id": "craftsmanship",
+        "name": "Craftsmanship",
+        "description": "Mastery of Warden firecraft, field tools, and ancient carved smith-lore.",
+        "value": 2,
+        "max": 10
+      },
+      {
+        "id": "resolve",
+        "name": "Resolve",
+        "description": "Endurance against winter's bite and clarity under high-altitude gales.",
+        "value": 2,
+        "max": 10
+      }
+    ],
+    "stats": [
+      {
+        "id": "warmth",
+        "name": "Body Warmth",
+        "value": 80,
+        "max": 100,
+        "unit": "%"
+      }
+    ],
+    "skills": [
+      {
+        "id": "ember_focus",
+        "name": "Ember Focus",
+        "description": "Keep live sparks shielded from sleet while crossing exposed battlements.",
+        "level": 1,
+        "unlockLevel": 1
+      },
+      {
+        "id": "hearthbound_ward",
+        "name": "Hearthbound Ward",
+        "description": "Unlocks at Level 2. Radiates calm authority and unlocks Valor oaths at the High Hearth.",
+        "level": 1,
+        "unlockLevel": 2
+      }
+    ]
+  },
+  "relationshipsConfig": {
+    "characters": [
+      {
+        "id": "sera",
+        "name": "Sera",
+        "role": "Outrider Scout",
+        "description": "Guided you across the frozen mountain causeway and watches the gatehouse shadows at your side.",
+        "value": 15,
+        "min": -50,
+        "max": 100,
+        "tiers": [
+          { "min": -50, "label": "Strained" },
+          { "min": 0, "label": "Comrade" },
+          { "min": 30, "label": "Trusted Ally" },
+          { "min": 60, "label": "Sworn Bond" }
+        ],
+        "unlocks": [
+          {
+            "id": "sera_counsel",
+            "threshold": 30,
+            "label": "Sera's Watchfire Counsel",
+            "description": "Earned at 30+ affinity. Sera backs your word during tense inner-citadel encounters.",
+            "effects": {
+              "setFlags": {
+                "sera_trusted": true
+              }
+            }
+          }
+        ]
+      },
+      {
+        "id": "thane",
+        "name": "Commander Thane",
+        "role": "Garrison Commander",
+        "description": "Grizzled captain guarding the Shadowed Nave, fiercely skeptical of anyone lacking true Watchfire.",
+        "value": 0,
+        "min": -50,
+        "max": 100,
+        "tiers": [
+          { "min": -50, "label": "Hostile" },
+          { "min": 0, "label": "Guarded" },
+          { "min": 25, "label": "Respectful" },
+          { "min": 50, "label": "Steadfast Ally" }
+        ],
+        "unlocks": [
+          {
+            "id": "thane_parley",
+            "threshold": 25,
+            "label": "Garrison Salutation",
+            "description": "Earned at 25+ affinity. Thane lowers all halberds and lets you rally his watchmen directly."
+          }
+        ]
+      }
+    ],
+    "factions": [
+      {
+        "id": "citadel_watch",
+        "name": "Citadel Watch",
+        "role": "Aurelia Garrison",
+        "description": "Your collective standing among the surviving wardens and sentries of the frozen spire.",
+        "value": 0,
+        "min": -50,
+        "max": 100,
+        "tiers": [
+          { "min": -50, "label": "Distrusted" },
+          { "min": 0, "label": "Unproven" },
+          { "min": 25, "label": "Respected" },
+          { "min": 50, "label": "Vanguard Hero" }
+        ],
+        "unlocks": [
+          {
+            "id": "watch_banner",
+            "threshold": 25,
+            "label": "Watchman's Standard",
+            "description": "Earned at 25+ reputation. Citadel guards recognize your oath and rally to the High Hearth."
+          }
+        ]
+      }
+    ]
+  },
+  "explorationConfig": {
+    "locations": [
+      {
+        "id": "frozen_causeway",
+        "name": "The Frozen Causeway",
+        "region": "Outer Approach",
+        "description": "An ice-swept ridge bridging the mountain precipice and Aurelia's outer spires.",
+        "sceneIds": ["citadel_approach"],
+        "unlockedByDefault": true,
+        "secrets": [
+          {
+            "id": "watchfire_sparks",
+            "name": "Forged Watchfire Flame",
+            "hint": "Combine your starting Ashwood Stave and Resin Tinder Vial in Craft.",
+            "description": "Forging the Sunfire Torch proves the ancient watchfire resin can still burn through winter gales (+15 XP).",
+            "conditions": [
+              { "type": "hasCrafted", "recipeId": "craft_sunfire_torch" }
+            ],
+            "effects": {
+              "gainXp": 15
+            }
+          }
+        ]
+      },
+      {
+        "id": "icebound_gates",
+        "name": "The Icebound Gates",
+        "region": "Citadel Perimeter",
+        "description": "Twin iron portcullises flanked by a collapsed gatehouse and frost-rimmed braziers.",
+        "sceneIds": ["outer_gates", "gatehouse_supplies", "brazier_tablet"],
+        "unlockedByDefault": false,
+        "unlockHint": "Advance across the causeway to chart the outer citadel perimeter.",
+        "secrets": [
+          {
+            "id": "warden_cache",
+            "name": "Fallen Warden's Satchel",
+            "hint": "Search the collapsed gatehouse supply crate.",
+            "description": "Recovered a Wolf-Fur Cloak, Warden's Oath Ring, and Silver Filigree beneath the rime.",
+            "conditions": [
+              { "type": "flag", "key": "searched_gatehouse", "equals": true }
+            ]
+          },
+          {
+            "id": "brazier_runes",
+            "name": "Basalt Smith-Lore",
+            "hint": "Decipher the snow-dusted rune tablet beside the gatehouse arch.",
+            "description": "Uncovered the ancient Warden recipe for weaving Frostfire Talismans.",
+            "conditions": [
+              { "type": "flag", "key": "read_brazier_tablet", "equals": true }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "shadowed_nave",
+        "name": "The Shadowed Nave",
+        "region": "Inner Citadel",
+        "description": "Dark stone pillars guarding the approach to Commander Thane and the High Hearth.",
+        "sceneIds": ["shadowed_nave", "ending_kindled", "ending_oath"],
+        "unlockedByDefault": false,
+        "unlockHint": "Equip a Hearth-Lantern or Sunfire Torch in Pack to unseal this route.",
+        "unlockConditions": [
+          { "type": "hasEquipped", "slot": "light" }
+        ],
+        "secrets": [
+          {
+            "id": "pillar_oaths",
+            "name": "Gilded Pillar Oaths",
+            "hint": "Step inside the Shadowed Nave with an equipped light source.",
+            "description": "Lantern light revealed the First Watch's gilded vows carved into every pillar (+15 XP).",
+            "conditions": [
+              { "type": "visited", "sceneId": "shadowed_nave" }
+            ],
+            "effects": {
+              "gainXp": 15
+            }
+          }
+        ]
+      },
+      {
+        "id": "icebound_gallery",
+        "name": "The Icebound Gallery",
+        "region": "Upper Battlements",
+        "description": "A storm-whipped catwalk high above the nave leading straight to the High Hearth basin.",
+        "sceneIds": ["icebound_gallery"],
+        "unlockedByDefault": false,
+        "unlockHint": "Recover and equip the Wolf-Fur Cloak in Pack to brave the upper gallery.",
+        "unlockConditions": [
+          { "type": "hasEquipped", "itemId": "frost_cloak", "slot": "cloak" }
+        ],
+        "secrets": [
+          {
+            "id": "sanctum_thaw",
+            "name": "Thawed Basin Seal",
+            "hint": "Forge the Frostfire Talisman in Craft to awaken the Warden ward.",
+            "description": "Your crafted Frostfire Talisman resonated with the upper sanctum's ancient silver seals (+20 XP).",
+            "conditions": [
+              { "type": "hasCrafted", "recipeId": "craft_frostfire_talisman" }
+            ],
+            "effects": {
+              "gainXp": 20
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "economyConfig": {
+    "currencyName": "Ember Shards",
+    "currencyShort": "Shards",
+    "startingBalance": 25,
+    "shops": [
+      {
+        "id": "outrider_cart",
+        "name": "Sera's Supply Pack",
+        "keeper": "Sera (Outrider)",
+        "description": "Spare trail cordials, pine resin vials, and seasoned ashwood carried up from the lower watchpost.",
+        "unlockedByDefault": true,
+        "stock": [
+          { "itemId": "hearth_tonic", "price": 15, "quantity": 2 },
+          { "itemId": "ember_tinder", "price": 15, "quantity": 2 },
+          { "itemId": "ashwood_stave", "price": 10, "quantity": 2 }
+        ]
+      },
+      {
+        "id": "quartermaster_cache",
+        "name": "Garrison Reserve",
+        "keeper": "Citadel Quartermaster",
+        "description": "Discounted Warden supplies and etched silver reserved for allies of the Citadel Watch.",
+        "unlockedByDefault": false,
+        "unlockHint": "Earn 25+ Citadel Watch reputation to unlock Garrison Reserve trade.",
+        "unlockConditions": [
+          { "type": "reputationAtLeast", "targetId": "citadel_watch", "value": 25 }
+        ],
+        "stock": [
+          { "itemId": "silver_filigree", "price": 20, "quantity": 2 },
+          { "itemId": "hearth_tonic", "price": 12, "quantity": 2 }
+        ]
+      }
+    ]
+  },
+  "initialState": {
+    "flags": {}
+  },
+  "endings": [
+    {
+      "id": "kindled",
+      "number": 1,
+      "title": "The Rekindled Citadel",
+      "subtitle": "Ending I — Dawn of the First Oath"
+    },
+    {
+      "id": "oath",
+      "number": 2,
+      "title": "Keepers of the Watchfire",
+      "subtitle": "Ending II — Shared Flame"
+    },
+    {
+      "id": "frost",
+      "number": 3,
+      "title": "Ashes Beneath the Snow",
+      "subtitle": "Ending III — Claimed by Winter"
+    }
+  ],
+  "startScene": "citadel_approach",
+  "scenes": {
+    "citadel_approach": {
+      "title": "The Frozen Causeway",
+      "background": "stories/embers-of-aurelia/images/cover.svg",
+      "mediaType": "image",
+      "onEnterEffects": {
+        "giveItem": [
+          { "itemId": "hearth_lantern", "quantity": 1 },
+          { "itemId": "ember_tinder", "quantity": 1 },
+          { "itemId": "ashwood_stave", "quantity": 1 }
+        ]
+      },
+      "lines": [
+        {
+          "type": "narration",
+          "text": "Howling sleet sweeps across the high mountain causeway toward the black spires of Aurelia."
+        },
+        {
+          "type": "dialogue",
+          "speaker": "Sera (Scout)",
+          "text": "\"The outer watchfire died an hour ago, Kael. You've got your Hearth-Lantern, a Resin Tinder Vial, and an Ashwood Stave in your Pack—enough to forge a Sunfire Torch at the workbench if you need stronger light.\""
+        },
+        {
+          "type": "thought",
+          "text": "Open Pack, Craft, Quests, Hero, Bonds, Map, or Market in the top bar anytime to manage gear, trade Ember Shards, craft tools, track quests, and uncover secrets."
+        }
+      ],
+      "nextScene": "outer_gates"
+    },
+    "outer_gates": {
+      "title": "The Icebound Gates",
+      "background": "stories/embers-of-aurelia/images/scene-gates.svg",
+      "mediaType": "image",
+      "onEnterEffects": {
+        "startQuest": "warden_craft"
+      },
+      "lines": [
+        {
+          "type": "narration",
+          "text": "At the foot of the iron portcullis, frost coats twin guard braziers. Beside the collapsed gatehouse sits a fallen Warden's crate and a snow-dusted rune tablet."
+        },
+        {
+          "type": "dialogue",
+          "speaker": "Sera (Scout)",
+          "text": "\"Check that supply crate and the engraved tablet before we push inward—there may be Warden silver and forgotten craft formulas etched into the stone.\""
+        }
+      ],
+      "choicePrompt": "At the Citadel Gates",
+      "choices": [
+        {
+          "label": "Search the fallen Warden's gatehouse crate for supplies",
+          "nextScene": "gatehouse_supplies",
+          "conditions": [
+            { "type": "notFlag", "key": "searched_gatehouse" }
+          ]
+        },
+        {
+          "label": "Decipher the engraved brazier tablet beside the gatehouse arch",
+          "nextScene": "brazier_tablet",
+          "conditions": [
+            { "type": "notFlag", "key": "read_brazier_tablet" }
+          ],
+          "effects": {
+            "setFlags": {
+              "read_brazier_tablet": true
+            },
+            "unlockRecipe": "craft_frostfire_talisman",
+            "giveItem": [
+              { "itemId": "ashwood_stave", "quantity": 1 }
+            ],
+            "gainXp": 35,
+            "modifyAttribute": {
+              "craftsmanship": 1
+            },
+            "modifyAffinity": {
+              "sera": 10,
+              "citadel_watch": 10
+            }
+          }
+        },
+        {
+          "label": "Equip a light source and step through the darkened main portcullis",
+          "nextScene": "shadowed_nave",
+          "conditions": [
+            { "type": "hasEquipped", "slot": "light" }
+          ],
+          "whenLocked": "disable",
+          "lockedReason": "Equip Hearth-Lantern or Sunfire Torch in Pack"
+        },
+        {
+          "label": "Brave the gale through the Icebound Gallery",
+          "nextScene": "icebound_gallery",
+          "conditions": [
+            { "type": "hasEquipped", "itemId": "frost_cloak", "slot": "cloak" }
+          ],
+          "whenLocked": "disable",
+          "lockedReason": "Equip Wolf-Fur Cloak in Pack"
+        },
+        {
+          "label": "Attempt the darkened main portcullis without lighting your way",
+          "nextScene": "frost_ambush"
+        }
+      ]
+    },
+    "gatehouse_supplies": {
+      "title": "The Warden's Cache",
+      "background": "stories/embers-of-aurelia/images/scene-gates.svg",
+      "mediaType": "image",
+      "onEnterEffects": {
+        "setFlags": {
+          "searched_gatehouse": true
+        },
+        "giveItem": [
+          { "itemId": "frost_cloak", "quantity": 1 },
+          { "itemId": "warden_seal", "quantity": 1 },
+          { "itemId": "silver_filigree", "quantity": 1 }
+        ],
+        "gainXp": 30,
+        "giveCurrency": 20,
+        "modifyAffinity": {
+          "sera": 10,
+          "citadel_watch": 15
+        }
+      },
+      "lines": [
+        {
+          "type": "narration",
+          "text": "Beneath a crust of rime, you recover a thick Wolf-Fur Cloak, an iron Warden's Oath Ring, a coil of Warden Silver Filigree, and a pouch of Ember Shards (+30 XP, +20 Shards)."
+        },
+        {
+          "type": "thought",
+          "text": "Sera nods approvingly as you recover the fallen Warden's signet with care (+10 Sera affinity, +15 Citadel Watch reputation)."
+        }
+      ],
+      "nextScene": "outer_gates"
+    },
+    "brazier_tablet": {
+      "title": "The Brazier Inscription",
+      "background": "stories/embers-of-aurelia/images/scene-gates.svg",
+      "mediaType": "image",
+      "lines": [
+        {
+          "type": "narration",
+          "text": "Brushing sleet from the carved basalt tablet, you trace the old smith-ward for binding silver filigree to oiled ashwood (+35 XP, +1 Craftsmanship)—and pull an intact Ashwood Stave tucked behind the pedestal."
+        },
+        {
+          "type": "thought",
+          "text": "Recipe unlocked: Frostfire Talisman! Sera smiles at your sharp eye (+10 Sera affinity, +10 Citadel Watch reputation)."
+        }
+      ],
+      "nextScene": "outer_gates"
+    },
+    "shadowed_nave": {
+      "title": "The Shadowed Nave",
+      "background": "stories/embers-of-aurelia/images/scene-hearth.svg",
+      "mediaType": "image",
+      "onEnterEffects": {
+        "setFlags": {
+          "entered_inner_citadel": true
+        }
+      },
+      "lines": [
+        {
+          "type": "narration",
+          "text": "Your flickering lantern pushes back the freezing dark. Carved oaths along the pillars shimmer gold in its warm arc.",
+          "conditions": [
+            { "type": "hasEquipped", "itemId": "hearth_lantern", "slot": "light" }
+          ]
+        },
+        {
+          "type": "narration",
+          "text": "Your crafted Sunfire Torch roars cleanly against the draft, bathing the vaulted stone pillars in steady amber light.",
+          "conditions": [
+            { "type": "hasEquipped", "itemId": "sunfire_torch", "slot": "light" }
+          ]
+        },
+        {
+          "type": "dialogue",
+          "speaker": "Sera (Scout)",
+          "text": "\"Commander Thane—listen to Kael! Few alive still keep the old Warden discipline intact.\"",
+          "conditions": [
+            { "type": "affinityAtLeast", "targetId": "sera", "value": 30 }
+          ]
+        },
+        {
+          "type": "thought",
+          "text": "Your Hearthbound Ward steadies the trembling watchmen; lowered crossbows rise back to attention at your side.",
+          "conditions": [
+            { "type": "hasSkill", "skillId": "hearthbound_ward" }
+          ]
+        },
+        {
+          "type": "dialogue",
+          "speaker": "Commander Thane",
+          "text": "\"A true Sunfire Torch! Haven't seen resin forged that cleanly since the old watch. You have my full allegiance, Kael.\"",
+          "conditions": [
+            { "type": "questCompleted", "questId": "torchbearer_vow" }
+          ]
+        },
+        {
+          "type": "dialogue",
+          "speaker": "Commander Thane",
+          "text": "\"Hold! Few carry true ember-light anymore. Show us the Warden's Oath Ring—and bring living resin fire or Valor worthy of the First Watch.\""
+        }
+      ],
+      "choicePrompt": "Before the High Hearth",
+      "choices": [
+        {
+          "label": "Present the Warden's Oath Ring and unite both factions at the High Hearth",
+          "nextScene": "ending_kindled",
+          "conditions": [
+            { "type": "hasItem", "itemId": "warden_seal" },
+            { "type": "flag", "key": "tinder_ignited", "equals": true }
+          ],
+          "whenLocked": "disable",
+          "lockedReason": "Need Oath Ring & Resin/Crafted Flame"
+        },
+        {
+          "label": "Rally Thane's garrison through your trusted standing (Thane 25+ & Oath Ring)",
+          "nextScene": "ending_kindled",
+          "conditions": [
+            { "type": "hasItem", "itemId": "warden_seal" },
+            { "type": "affinityAtLeast", "targetId": "thane", "value": 25 }
+          ]
+        },
+        {
+          "label": "Invoke the First Watchman's Oath with your Valor (Valor 3+ & Oath Ring)",
+          "nextScene": "ending_kindled",
+          "conditions": [
+            { "type": "hasItem", "itemId": "warden_seal" },
+            { "type": "attributeAtLeast", "attributeId": "valor", "value": 3 }
+          ]
+        },
+        {
+          "label": "Share your flame with Thane's remaining watchmen",
+          "nextScene": "ending_oath"
+        }
+      ]
+    },
+    "icebound_gallery": {
+      "title": "The Icebound Gallery",
+      "background": "stories/embers-of-aurelia/images/scene-hearth.svg",
+      "mediaType": "image",
+      "onEnterEffects": {
+        "setFlags": {
+          "entered_inner_citadel": true
+        }
+      },
+      "lines": [
+        {
+          "type": "narration",
+          "text": "Wrapped in the Wolf-Fur Cloak, you cut cleanly through the shrieking wind along the high gallery—reaching the High Hearth untouched by rival patrols below."
+        },
+        {
+          "type": "narration",
+          "text": "Silver warmth radiates from the Frostfire Talisman you crafted, thawing the rimed basin lock before you even touch it.",
+          "conditions": [
+            { "type": "hasCrafted", "recipeId": "craft_frostfire_talisman" }
+          ]
+        },
+        {
+          "type": "thought",
+          "text": "The ancient basin awaits flame. If you haven't ignited your Resin Tinder Vial or crafted a Sunfire Torch or Frostfire Talisman yet, check Pack or Craft right now."
+        }
+      ],
+      "choicePrompt": "At the High Hearth Basin",
+      "choices": [
+        {
+          "label": "Cast your awakened flame into the basin and unlock the Hearth with the Oath Ring",
+          "nextScene": "ending_kindled",
+          "conditions": [
+            { "type": "hasItem", "itemId": "warden_seal" },
+            { "type": "flag", "key": "tinder_ignited", "equals": true }
+          ],
+          "whenLocked": "disable",
+          "lockedReason": "Need Oath Ring & Resin/Crafted Flame"
+        },
+        {
+          "label": "Set your flame inside the iron cradle to keep the watchfire alive",
+          "nextScene": "ending_oath"
+        }
+      ]
+    },
+    "frost_ambush": {
+      "title": "Swallowed by the Gale",
+      "background": "stories/embers-of-aurelia/images/scene-gates.svg",
+      "mediaType": "image",
+      "onEnterEffects": {
+        "modifyStat": {
+          "warmth": -65
+        },
+        "modifyAffinity": {
+          "sera": -15,
+          "citadel_watch": -15
+        }
+      },
+      "lines": [
+        {
+          "type": "narration",
+          "text": "Without an equipped light source or cloak to shield the ember, the freezing draft rushing through the iron portcullis drains your Body Warmth and snuffs your spark in a single heartbeat."
+        },
+        {
+          "type": "dialogue",
+          "speaker": "Sera (Scout)",
+          "text": "\"Kael! Why didn't you ready your lantern?! The flame—it's out!\""
+        }
+      ],
+      "nextScene": "ending_frost"
+    },
+    "ending_kindled": {
+      "title": "The Rekindled Citadel",
+      "background": "stories/embers-of-aurelia/images/scene-hearth.svg",
+      "mediaType": "image",
+      "ending": {
+        "id": "kindled",
+        "number": 1,
+        "total": 3,
+        "title": "The Rekindled Citadel",
+        "subtitle": "Ending I — Dawn of the First Oath",
+        "epilogue": "Through careful preparation—carrying the Warden's Oath Ring, forging fire and gear against the storm, and rallying Sera and Commander Thane—you ignited Aurelia's great hearth before winter claimed the spire."
+      },
+      "lines": [
+        {
+          "type": "narration",
+          "text": "Golden fire roars skyward from the ancient basin, melting rime from the cathedral vaults as warm light spills out across the mountain peaks."
+        },
+        {
+          "type": "narration",
+          "text": "The Frostfire Talisman rings like struck crystal as the citadel's ancient silver wards ignite in unison—honoring your Warden's Craft quest in full.",
+          "conditions": [
+            { "type": "questCompleted", "questId": "warden_craft" }
+          ]
+        },
+        {
+          "type": "narration",
+          "text": "Every secret of the citadel—from the frozen ridge to the sanctum wards—stands chronicled in your Atlas as Aurelia's bells ring across the valley.",
+          "conditions": [
+            { "type": "secretsCountAtLeast", "count": 4 }
+          ]
+        },
+        {
+          "type": "dialogue",
+          "speaker": "Sera (Scout)",
+          "text": "\"Look at the spires—Aurelia burns again!\""
+        }
+      ]
+    },
+    "ending_oath": {
+      "title": "Keepers of the Watchfire",
+      "background": "stories/embers-of-aurelia/images/scene-hearth.svg",
+      "mediaType": "image",
+      "ending": {
+        "id": "oath",
+        "number": 2,
+        "total": 3,
+        "title": "Keepers of the Watchfire",
+        "subtitle": "Ending II — Shared Flame",
+        "epilogue": "Though the great basin remained dimmed, your steady watchfire carried the citadel's survivors through the longest night until caravans arrived at thaw."
+      },
+      "lines": [
+        {
+          "type": "narration",
+          "text": "You set your glowing flame at the center of the stone ring. One by one, exhausted watchers gather into its warm circle."
+        }
+      ]
+    },
+    "ending_frost": {
+      "title": "Ashes Beneath the Snow",
+      "background": "stories/embers-of-aurelia/images/cover.svg",
+      "mediaType": "image",
+      "ending": {
+        "id": "frost",
+        "number": 3,
+        "total": 3,
+        "title": "Ashes Beneath the Snow",
+        "subtitle": "Ending III — Claimed by Winter",
+        "epilogue": "Unprepared for the bitter cold beyond the outer gates, the last ember guttered out in the dark—leaving Aurelia silent beneath drifting snow."
+      },
+      "lines": [
+        {
+          "type": "narration",
+          "text": "Snowflakes settle gently over cold brass as the frozen spires disappear into white mist."
+        }
+      ]
+    }
+  }
+}
