@@ -12,33 +12,45 @@
 
   <!-- Player Styles -->
   <link rel="stylesheet" href="styles/variables.css?v=18">
-  <link rel="stylesheet" href="styles/player.css?v=18">
+  <link rel="stylesheet" href="styles/player.css?v=19">
 </head>
 <body>
   <a href="#dialogue-box" class="skip-link">Skip to story dialogue</a>
 
   <main id="player-stage" class="player-stage">
 
-    <!-- Background Scene Media Layer -->
-    <div id="scene-media" class="scene-media">
-      <img
-        id="scene-bg-img"
-        class="scene-bg-img is-fading"
-        src=""
-        alt="Current story scene"
-      >
-      <video
-        id="scene-bg-video"
-        class="scene-bg-video is-hidden is-fading"
-        autoplay
-        muted
-        loop
-        playsinline
-        aria-hidden="true"
-      ></video>
-      <canvas id="scene-fx-canvas" class="scene-fx-canvas" aria-hidden="true"></canvas>
-      <div class="scene-vignette" aria-hidden="true"></div>
+    <!-- Cinematic Camera Rig (Background + Character Stage move together) -->
+    <div id="camera-rig" class="camera-rig">
+      <!-- Background Scene Media Layer -->
+      <div id="scene-media" class="scene-media">
+        <img
+          id="scene-bg-img"
+          class="scene-bg-img is-fading"
+          src=""
+          alt="Current story scene"
+        >
+        <video
+          id="scene-bg-video"
+          class="scene-bg-video is-hidden is-fading"
+          autoplay
+          muted
+          loop
+          playsinline
+          aria-hidden="true"
+        ></video>
+        <div id="scene-tint" class="scene-tint" aria-hidden="true"></div>
+      </div>
+
+      <!-- Layered Cutout Character Stage -->
+      <div id="character-stage" class="character-stage" aria-hidden="true"></div>
     </div>
+
+    <!-- Atmospheric Particle & Vignette Overlays -->
+    <canvas id="scene-fx-canvas" class="scene-fx-canvas" aria-hidden="true"></canvas>
+    <div class="scene-vignette" aria-hidden="true"></div>
+    <div id="scene-flash" class="scene-flash" aria-hidden="true"></div>
+    <div class="letterbox-bar letterbox-top" aria-hidden="true"></div>
+    <div class="letterbox-bar letterbox-bottom" aria-hidden="true"></div>
 
     <!-- Minimal Top HUD -->
     <header class="player-hud">
@@ -59,6 +71,7 @@
       <div class="hud-title-block">
         <span id="hud-story-title" class="hud-story-title">Loading...</span>
         <span id="hud-scene-title" class="hud-scene-title"></span>
+        <span id="hud-pov-badge" class="hud-pov-badge is-hidden"></span>
       </div>
 
       <div class="hud-group">

@@ -5,12 +5,18 @@
 
 export class Renderer {
   constructor() {
+    this.playerStage = document.getElementById('player-stage');
+    this.cameraRig = document.getElementById('camera-rig');
     this.bgImg = document.getElementById('scene-bg-img');
     this.bgVideo = document.getElementById('scene-bg-video');
+    this.sceneTint = document.getElementById('scene-tint');
+    this.characterStage = document.getElementById('character-stage');
+    this.sceneFlash = document.getElementById('scene-flash');
     this.fxCanvas = document.getElementById('scene-fx-canvas');
     this.fxCtx = this.fxCanvas && this.fxCanvas.getContext ? this.fxCanvas.getContext('2d') : null;
     this.hudStoryTitle = document.getElementById('hud-story-title');
     this.hudSceneTitle = document.getElementById('hud-scene-title');
+    this.hudPovBadge = document.getElementById('hud-pov-badge');
     this.dialogueBox = document.getElementById('dialogue-box');
     this.speakerBadge = document.getElementById('speaker-badge');
     this.dialogueText = document.getElementById('dialogue-text');
@@ -44,6 +50,14 @@ export class Renderer {
     this.currentBgSrc = '';
     this.currentMediaType = 'image';
     this.currentFxType = 'none';
+    this.currentCamera = 'wide';
+    this.currentCharacters = [];
+    this.characterNodes = new Map();
+    this.characterAnimTimers = new Map();
+    this.activeSpeakerName = '';
+    this.isCharacterTalking = false;
+    this.talkFrameToggle = false;
+    this.talkTimer = null;
     this.sceneFxEnabled = true;
     this.fxParticles = [];
     this.fxAnimFrame = null;
@@ -82,6 +96,7 @@ export class Renderer {
 
     this.sceneFxEnabled = Boolean(settings.sceneFx);
     this.updateSceneFxLoop();
+    this.refreshCharacterMotionState();
 
     if (this.settingSpeedGroup) {
       this.settingSpeedGroup.classList.toggle('is-disabled', !settings.typewriter);
@@ -117,6 +132,58 @@ export class Renderer {
     }
   }
 
+  setPovBadge(pov = '') {
+    if (!this.hudPovBadge) return;
+    const cleaned = String(pov || '').trim();
+    if (!cleaned) {
+      this.hudPovBadge.textContent = '';
+      this.hudPovBadge.classList.add('is-hidden');
+      return;
+    }
+    this.hudPovBadge.textContent = `POV: ${cleaned}`;
+    this.hudPovBadge.classList.remove('is-hidden');
+  }
+
+  setLetterbox(enabled = false) {
+    if (!this.playerStage) return;
+    this.playerStage.classList.toggle('has-letterbox', Boolean(enabled));
+  }
+
+  setSceneTint(tint = 'none') {
+    if (!this.sceneTint) return;
+    this.sceneTint.className = 'scene-tint';
+    const cleaned = String(tint || 'none').trim();
+    if (cleaned && cleaned !== 'none') {
+      this.sceneTint.classList.add(`tint-${cleaned}`);
+    }
+  }
+
+  setCamera(cameraMode = 'wide', { kenburns = false } = {}) {
+    if (!this.cameraRig) return;
+    const validModes = ['wide', 'pushIn', 'closeupLeft', 'closeupRight', 'closeupCenter', 'panLeft', 'panRight', 'impact'];
+    const mode = validModes.includes(cameraMode) ? cameraMode : 'wide';
+    this.currentCamera = mode;
+
+    validModes.forEach((m) => this.cameraRig.classList.remove(`cam-${m}`));
+    this.cameraRig.classList.add(`cam-${mode}`);
+    this.cameraRig.classList.toggle('is-kenburns', Boolean(kenburns) && this.sceneFxEnabled && !this.prefersReducedMotion());
+  }
+
+  triggerShake() {
+    if (!this.cameraRig || this.prefersReducedMotion()) return;
+    this.cameraRig.classList.remove('is-shaking');
+    void this.cameraRig.offsetWidth;
+    this.cameraRig.classList.add('is-shaking');
+  }
+
+  triggerFlash(color = 'white') {
+    if (!this.sceneFlash || this.prefersReducedMotion()) return;
+    const safeColor = ['white', 'amber', 'red'].includes(color) ? color : 'white';
+    this.sceneFlash.className = `scene-flash flash-${safeColor}`;
+    void this.sceneFlash.offsetWidth;
+    this.sceneFlash.classList.add('is-flashing');
+  }
+
   isVideoSource(scene = {}) {
     if (scene.mediaType === 'video') return true;
     const src = String(scene.background || '').toLowerCase();
@@ -129,6 +196,9 @@ export class Renderer {
   renderSceneMedia(scene = {}) {
     const fxPreset = scene.fx || scene.sceneFx || 'none';
     this.setSceneFx(fxPreset);
+    this.setSceneTint(scene.tint || 'none');
+    this.setLetterbox(Boolean(scene.letterbox));
+    this.setCamera(scene.camera || 'wide', { kenburns: Boolean(scene.kenburns) });
 
     if (!scene.background) return;
 
@@ -185,6 +255,184 @@ export class Renderer {
       this.bgImg.src = scene.background;
       this.bgImg.alt = scene.title || 'Story scene artwork';
     }, 220);
+  }
+
+  /**
+   * Renders layered transparent character cutouts with speaker spotlighting,
+   * idle breathing motion, and optional blink/talk keyframe frame swapping.
+   */
+  renderCharacters(characters = [], activeSpeaker = '') {
+    if (!this.characterStage) return;
+    const list = Array.isArray(characters) ? characters : [];
+    this.currentCharacters = list;
+    this.activeSpeakerName = String(activeSpeaker || '').trim().toLowerCase();
+
+    const activeIds = new Set(list.map((c, idx) => String(c.id || c.name || `char_${idx}`)));
+
+    // Remove characters no longer on stage
+    this.characterNodes.forEach((entry, id) => {
+      if (!activeIds.has(id)) {
+        this.clearCharacterTimers(id);
+        entry.el.remove();
+        this.characterNodes.delete(id);
+      }
+    });
+
+    const motionEnabled = this.sceneFxEnabled && !this.prefersReducedMotion();
+
+    list.forEach((char, idx) => {
+      const id = String(char.id || char.name || `char_${idx}`);
+      const slot = ['left', 'center', 'right'].includes(char.slot) ? char.slot : 'center';
+      const framing = ['full', 'waistUp', 'closeup'].includes(char.framing) ? char.framing : 'waistUp';
+      const idleSrc = char.frames?.idle || char.src || '';
+      if (!idleSrc) return;
+
+      let entry = this.characterNodes.get(id);
+      let isNew = false;
+
+      if (!entry) {
+        isNew = true;
+        const slotEl = document.createElement('div');
+        slotEl.className = `character-slot slot-${slot} framing-${framing} is-entering`;
+
+        const motionEl = document.createElement('div');
+        motionEl.className = 'character-motion';
+
+        const imgEl = document.createElement('img');
+        imgEl.className = 'character-img';
+        imgEl.alt = char.name || id;
+        imgEl.src = idleSrc;
+
+        motionEl.appendChild(imgEl);
+        slotEl.appendChild(motionEl);
+        this.characterStage.appendChild(slotEl);
+
+        entry = { el: slotEl, motionEl, imgEl, data: char };
+        this.characterNodes.set(id, entry);
+
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => {
+            slotEl.classList.remove('is-entering');
+          });
+        });
+      }
+
+      entry.data = char;
+      const { el, imgEl } = entry;
+
+      el.classList.remove('slot-left', 'slot-center', 'slot-right', 'framing-full', 'framing-waistUp', 'framing-closeup');
+      el.classList.add(`slot-${slot}`, `framing-${framing}`);
+      el.classList.toggle('is-flipped', Boolean(char.flip));
+      el.classList.toggle('has-idle-motion', motionEnabled && char.idle !== false);
+
+      if (char.scale && Number.isFinite(Number(char.scale))) {
+        entry.motionEl.style.transform = `scale(${Number(char.scale)})`;
+      } else {
+        entry.motionEl.style.transform = '';
+      }
+
+      const charNameLower = String(char.name || id).trim().toLowerCase();
+      const charIdLower = id.toLowerCase();
+      const hasSpeaker = Boolean(this.activeSpeakerName);
+      const isSpeaking = hasSpeaker && (this.activeSpeakerName === charNameLower || this.activeSpeakerName === charIdLower);
+
+      el.classList.toggle('is-speaking', isSpeaking);
+      el.classList.toggle('is-dimmed', hasSpeaker && !isSpeaking);
+      el.classList.toggle('is-neutral', !hasSpeaker);
+
+      if (!isNew && imgEl.getAttribute('data-idle-src') !== idleSrc) {
+        imgEl.src = idleSrc;
+      }
+      imgEl.setAttribute('data-idle-src', idleSrc);
+
+      this.scheduleBlinkLoop(id, entry);
+    });
+
+    this.refreshCharacterMotionState();
+  }
+
+  scheduleBlinkLoop(id, entry) {
+    this.clearCharacterTimers(id);
+    const blinkSrc = entry?.data?.frames?.blink;
+    const idleSrc = entry?.data?.frames?.idle || entry?.data?.src;
+    if (!blinkSrc || !idleSrc || !this.sceneFxEnabled || this.prefersReducedMotion()) return;
+
+    const queueNextBlink = () => {
+      const delay = 2800 + Math.floor(Math.random() * 2600);
+      const waitTimer = setTimeout(() => {
+        if (!this.characterNodes.has(id)) return;
+        if (!this.isCharacterTalking || !entry.el.classList.contains('is-speaking')) {
+          entry.imgEl.src = blinkSrc;
+          const restoreTimer = setTimeout(() => {
+            if (this.characterNodes.has(id)) {
+              entry.imgEl.src = idleSrc;
+            }
+            queueNextBlink();
+          }, 125);
+          this.characterAnimTimers.set(`${id}_restore`, restoreTimer);
+        } else {
+          queueNextBlink();
+        }
+      }, delay);
+      this.characterAnimTimers.set(id, waitTimer);
+    };
+
+    queueNextBlink();
+  }
+
+  clearCharacterTimers(id) {
+    const t1 = this.characterAnimTimers.get(id);
+    const t2 = this.characterAnimTimers.get(`${id}_restore`);
+    if (t1) clearTimeout(t1);
+    if (t2) clearTimeout(t2);
+    this.characterAnimTimers.delete(id);
+    this.characterAnimTimers.delete(`${id}_restore`);
+  }
+
+  refreshCharacterMotionState() {
+    const motionEnabled = this.sceneFxEnabled && !this.prefersReducedMotion();
+    this.characterNodes.forEach((entry, id) => {
+      entry.el.classList.toggle('has-idle-motion', motionEnabled && entry.data?.idle !== false);
+      const isSpeaker = entry.el.classList.contains('is-speaking');
+      entry.el.classList.toggle('is-talking', motionEnabled && this.isCharacterTalking && isSpeaker);
+      if (!motionEnabled) {
+        this.clearCharacterTimers(id);
+        const idleSrc = entry.data?.frames?.idle || entry.data?.src;
+        if (idleSrc) entry.imgEl.src = idleSrc;
+      }
+    });
+  }
+
+  setCharacterTalking(active) {
+    this.isCharacterTalking = Boolean(active);
+    if (this.talkTimer) {
+      clearInterval(this.talkTimer);
+      this.talkTimer = null;
+    }
+
+    const motionEnabled = this.sceneFxEnabled && !this.prefersReducedMotion();
+    this.refreshCharacterMotionState();
+
+    if (!this.isCharacterTalking || !motionEnabled) {
+      this.characterNodes.forEach((entry) => {
+        const idleSrc = entry.data?.frames?.idle || entry.data?.src;
+        if (idleSrc) entry.imgEl.src = idleSrc;
+      });
+      return;
+    }
+
+    this.talkFrameToggle = false;
+    this.talkTimer = setInterval(() => {
+      this.talkFrameToggle = !this.talkFrameToggle;
+      this.characterNodes.forEach((entry) => {
+        if (!entry.el.classList.contains('is-speaking')) return;
+        const idleSrc = entry.data?.frames?.idle || entry.data?.src;
+        const talkSrc = entry.data?.frames?.talk;
+        if (talkSrc && idleSrc) {
+          entry.imgEl.src = this.talkFrameToggle ? talkSrc : idleSrc;
+        }
+      });
+    }, 135);
   }
 
   setSceneFx(fxType = 'none') {
@@ -367,6 +615,7 @@ export class Renderer {
       this.typingTimer = null;
     }
     this.isTyping = false;
+    this.setCharacterTalking(false);
     this.onTypingComplete = null;
   }
 
@@ -438,6 +687,7 @@ export class Renderer {
     this.dialogueText.textContent = '';
     let charIndex = 0;
     this.isTyping = true;
+    this.setCharacterTalking(Boolean(isDialogue));
 
     this.typingTimer = setInterval(() => {
       charIndex += 1;

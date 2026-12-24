@@ -300,7 +300,9 @@ export class StoryEngine {
     }
 
     this.renderer.setSceneTitle(scene.title || '');
+    this.renderer.setPovBadge(scene.pov || '');
     this.renderer.renderSceneMedia(scene);
+    this.renderer.renderCharacters(scene.characters || [], '');
     this.showCurrentLine();
   }
 
@@ -325,6 +327,50 @@ export class StoryEngine {
     const currentLine = lines[safeIndex];
     const isFinalLine = safeIndex === lines.length - 1;
     const hasChoices = Array.isArray(scene.choices) && scene.choices.length > 0;
+
+    // Apply per-line cinematic direction (camera, lighting, POV, characters, SFX, voice)
+    const activeCharacters = Array.isArray(currentLine.characters)
+      ? currentLine.characters
+      : (scene.characters || []);
+    const activeSpeaker = currentLine.type === 'dialogue' ? (currentLine.speaker || '') : '';
+    this.renderer.renderCharacters(activeCharacters, activeSpeaker);
+
+    const lineCamera = currentLine.camera || scene.camera || 'wide';
+    const lineKenburns = currentLine.kenburns !== undefined ? Boolean(currentLine.kenburns) : Boolean(scene.kenburns);
+    this.renderer.setCamera(lineCamera, { kenburns: lineKenburns });
+
+    if (currentLine.tint !== undefined) {
+      this.renderer.setSceneTint(currentLine.tint);
+    } else {
+      this.renderer.setSceneTint(scene.tint || 'none');
+    }
+
+    if (currentLine.pov !== undefined) {
+      this.renderer.setPovBadge(currentLine.pov);
+    } else {
+      this.renderer.setPovBadge(scene.pov || '');
+    }
+
+    if (currentLine.shake) {
+      this.renderer.triggerShake();
+    }
+    if (currentLine.flash) {
+      this.renderer.triggerFlash(typeof currentLine.flash === 'string' ? currentLine.flash : 'white');
+    }
+
+    const audioModule = this.moduleManager.getModule('audio');
+    if (audioModule) {
+      if (currentLine.sfx && typeof audioModule.playSfx === 'function') {
+        audioModule.playSfx(currentLine.sfx);
+      }
+      if (typeof audioModule.playVoice === 'function') {
+        if (currentLine.voice) {
+          audioModule.playVoice(currentLine.voice);
+        } else if (typeof audioModule.stopVoice === 'function') {
+          audioModule.stopVoice();
+        }
+      }
+    }
 
     this.stateManager.addHistoryEntry({
       kind: 'line',

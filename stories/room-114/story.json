@@ -1,0 +1,273 @@
+{
+  "id": "room-114",
+  "title": "Room 114",
+  "genre": "Crime Drama",
+  "startScene": "motel_parking_lot",
+  "modules": ["audio"],
+  "audioConfig": {
+    "defaultMusic": "tension",
+    "defaultAmbient": "rain"
+  },
+  "initialState": {
+    "flags": {
+      "unlock_confession_route": false
+    }
+  },
+  "endings": [
+    {
+      "id": "pilot_silence",
+      "number": 1,
+      "title": "Quiet Before the Storm",
+      "subtitle": "Cinematics Pilot Complete",
+      "epilogue": "Taleel keeps the stash buried out of sight while Iris watches the rain—both of them knowing survival just got complicated."
+    }
+  ],
+  "scenes": {
+    "motel_parking_lot": {
+      "id": "motel_parking_lot",
+      "title": "Neon Moonlight Motel",
+      "background": "stories/room-114/images/bg-motel-night.png",
+      "fx": "rain",
+      "tint": "neon-motel",
+      "letterbox": true,
+      "camera": "wide",
+      "kenburns": true,
+      "pov": "Taleel",
+      "ambient": "rain",
+      "music": "tension",
+      "characters": [
+        {
+          "id": "taleel",
+          "name": "Taleel",
+          "slot": "left",
+          "framing": "waistUp",
+          "frames": {
+            "idle": "stories/room-114/images/taleel-idle.png"
+          }
+        }
+      ],
+      "lines": [
+        {
+          "type": "narration",
+          "camera": "wide",
+          "text": "Past midnight, the neon sign buzzes over wet asphalt. Room 114 smells like damp carpet and cheap coffee—the only roof Taleel and Iris have left."
+        },
+        {
+          "type": "thought",
+          "camera": "closeupLeft",
+          "text": "Fired by noon. Rent due Friday. And somewhere in the trunk behind me sits a bag I never should have touched."
+        },
+        {
+          "type": "narration",
+          "camera": "pushIn",
+          "characters": [
+            {
+              "id": "taleel",
+              "name": "Taleel",
+              "slot": "left",
+              "framing": "waistUp",
+              "frames": {
+                "idle": "stories/room-114/images/taleel-idle.png"
+              }
+            },
+            {
+              "id": "iris",
+              "name": "Iris",
+              "slot": "right",
+              "framing": "waistUp",
+              "frames": {
+                "idle": "stories/room-114/images/iris-idle.png"
+              }
+            }
+          ],
+          "text": "A latch clicks on the second-floor walkway. Iris steps down toward the car, arms crossed against the night air."
+        },
+        {
+          "type": "dialogue",
+          "speaker": "Iris",
+          "camera": "closeupRight",
+          "pov": "Iris",
+          "characters": [
+            {
+              "id": "taleel",
+              "name": "Taleel",
+              "slot": "left",
+              "framing": "waistUp",
+              "frames": {
+                "idle": "stories/room-114/images/taleel-idle.png"
+              }
+            },
+            {
+              "id": "iris",
+              "name": "Iris",
+              "slot": "right",
+              "framing": "waistUp",
+              "frames": {
+                "idle": "stories/room-114/images/iris-idle.png"
+              }
+            }
+          ],
+          "text": "\"You were supposed to be back an hour ago, Taleel. My mom texted twice—same speech about throwing my life away.\""
+        },
+        {
+          "type": "dialogue",
+          "speaker": "Taleel",
+          "camera": "closeupLeft",
+          "pov": "Taleel",
+          "characters": [
+            {
+              "id": "taleel",
+              "name": "Taleel",
+              "slot": "left",
+              "framing": "waistUp",
+              "frames": {
+                "idle": "stories/room-114/images/taleel-idle.png"
+              }
+            },
+            {
+              "id": "iris",
+              "name": "Iris",
+              "slot": "right",
+              "framing": "waistUp",
+              "frames": {
+                "idle": "stories/room-114/images/iris-idle.png"
+              }
+            }
+          ],
+          "text": "\"Yeah, well... we're not asking her for a dime. We're gonna figure this out on our own.\""
+        },
+        {
+          "type": "narration",
+          "camera": "impact",
+          "shake": true,
+          "flash": "amber",
+          "sfx": "danger",
+          "characters": [
+            {
+              "id": "taleel",
+              "name": "Taleel",
+              "slot": "left",
+              "framing": "waistUp",
+              "frames": {
+                "idle": "stories/room-114/images/taleel-idle.png"
+              }
+            },
+            {
+              "id": "iris",
+              "name": "Iris",
+              "slot": "right",
+              "framing": "waistUp",
+              "frames": {
+                "idle": "stories/room-114/images/iris-idle.png"
+              }
+            }
+          ],
+          "text": "Distant thunder rolls across the lot. Headlights sweep the far fence and disappear—leaving Iris's eyes fixed on Taleel's clenched jaw."
+        },
+        {
+          "type": "dialogue",
+          "speaker": "Iris",
+          "camera": "pushIn",
+          "pov": "Iris",
+          "characters": [
+            {
+              "id": "taleel",
+              "name": "Taleel",
+              "slot": "left",
+              "framing": "waistUp",
+              "frames": {
+                "idle": "stories/room-114/images/taleel-idle.png"
+              }
+            },
+            {
+              "id": "iris",
+              "name": "Iris",
+              "slot": "right",
+              "framing": "waistUp",
+              "frames": {
+                "idle": "stories/room-114/images/iris-idle.png"
+              }
+            }
+          ],
+          "text": "\"Don't shut me out when things get ugly. Whatever happened tonight—talk to me.\""
+        }
+      ],
+      "choicePrompt": "What does Taleel do?",
+      "choices": [
+        {
+          "label": "Tell Iris what you stumbled onto",
+          "nextScene": "kept_quiet",
+          "conditions": [
+            { "type": "flag", "key": "unlock_confession_route", "equals": true }
+          ],
+          "lockedReason": "Coming in Full Chapter 1"
+        },
+        {
+          "label": "Keep it to yourself for tonight — \"Everything's handled.\"",
+          "nextScene": "kept_quiet",
+          "effects": {
+            "setFlags": {
+              "kept_stash_secret": true
+            }
+          }
+        }
+      ]
+    },
+    "kept_quiet": {
+      "id": "kept_quiet",
+      "title": "Behind Closed Doors",
+      "background": "stories/room-114/images/bg-motel-night.png",
+      "fx": "rain",
+      "tint": "neon-motel",
+      "letterbox": true,
+      "camera": "pushIn",
+      "pov": "Iris",
+      "characters": [
+        {
+          "id": "taleel",
+          "name": "Taleel",
+          "slot": "left",
+          "framing": "waistUp",
+          "frames": {
+            "idle": "stories/room-114/images/taleel-idle.png"
+          }
+        },
+        {
+          "id": "iris",
+          "name": "Iris",
+          "slot": "right",
+          "framing": "waistUp",
+          "frames": {
+            "idle": "stories/room-114/images/iris-idle.png"
+          }
+        }
+      ],
+      "lines": [
+        {
+          "type": "dialogue",
+          "speaker": "Taleel",
+          "camera": "closeupLeft",
+          "text": "\"I got a lead on fast cash. Nothing sloppy. Just give me a couple days and we won't have to stress Friday's rent.\""
+        },
+        {
+          "type": "thought",
+          "camera": "closeupRight",
+          "text": "He's lying to keep me safe—I can see it in his shoulders. He forgets we left everything behind so we wouldn't have to carry weight alone."
+        },
+        {
+          "type": "narration",
+          "camera": "wide",
+          "text": "Under the pink glow of the vacancy sign, they head upstairs together—each keeping a different promise in the rain."
+        }
+      ],
+      "ending": {
+        "id": "pilot_silence",
+        "number": 1,
+        "total": 1,
+        "title": "Quiet Before the Storm",
+        "subtitle": "Cinematics Pilot Complete",
+        "epilogue": "This vertical slice tests dual-character cutouts, speaker spotlighting, camera cuts, rain FX, and locked future branches. Next, we can expand Chapter 1, add blink/talk keyframes, and build QTE & driving sequences."
+      }
+    }
+  }
+}

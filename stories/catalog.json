@@ -1,13 +1,28 @@
 {
   "stories": [
     {
+      "id": "room-114",
+      "title": "Room 114",
+      "genre": "Crime Drama",
+      "tags": ["Dual POV", "Cinematics Pilot"],
+      "playtime": "~3 min",
+      "endingsCount": 1,
+      "featured": true,
+      "addedDate": "2026-12-24",
+      "cover": "stories/room-114/images/bg-motel-night.png",
+      "synopsis": "Living out of a rain-soaked motel with everything closing in fast, Taleel and Iris stand at the edge of a choice that could either buy their freedom or pull them under.",
+      "shortDesc": "Taleel and Iris face a turning point outside a neon-lit motel in this cinematics pilot.",
+      "storyFile": "stories/room-114/story.json",
+      "modules": ["audio"]
+    },
+    {
       "id": "sunken-observatory",
       "title": "The Sunken Observatory",
       "genre": "Mystery",
       "tags": ["Cosmic Noir", "Branching Paths"],
       "playtime": "~20 min",
       "endingsCount": 4,
-      "featured": true,
+      "featured": false,
       "addedDate": "2025-03-04",
       "cover": "assets/images/hero-cover.svg",
       "synopsis": "Beneath a forgotten coastal cliff lies a flooded brass planetarium whose clockwork still tracks constellations that vanished centuries ago. Step inside before the rising tide seals the stairwell.",

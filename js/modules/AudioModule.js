@@ -26,6 +26,7 @@ export class AudioModule {
     this.activeAmbientNodes = null;
     this.activeMusicEl = null;
     this.activeAmbientEl = null;
+    this.activeVoiceEl = null;
 
     this.isUnlocked = false;
     this.gestureBound = false;
@@ -73,6 +74,7 @@ export class AudioModule {
     if (!active) {
       this.stopChannel('music', false);
       this.stopChannel('ambient', false);
+      this.stopVoice();
     } else {
       const audioState = this.getState();
       if (audioState.music) {
@@ -143,6 +145,7 @@ export class AudioModule {
     audioState.ambient = null;
     this.stopChannel('music', true);
     this.stopChannel('ambient', true);
+    this.stopVoice();
     this.refreshUI();
   }
 
@@ -321,9 +324,35 @@ export class AudioModule {
     }
   }
 
+  stopVoice() {
+    if (this.activeVoiceEl) {
+      try {
+        this.activeVoiceEl.pause();
+        this.activeVoiceEl.src = '';
+      } catch (_err) {}
+      this.activeVoiceEl = null;
+    }
+  }
+
+  playVoice(spec) {
+    this.stopVoice();
+    if (!spec || !this.isSoundEnabled() || typeof Audio === 'undefined') return;
+    const src = typeof spec === 'string' ? spec.trim() : spec?.src;
+    if (!src) return;
+
+    try {
+      const voiceEl = new Audio(src);
+      const vol = typeof spec === 'object' && Number.isFinite(spec.volume) ? spec.volume : 0.9;
+      voiceEl.volume = Math.max(0, Math.min(1, vol));
+      this.activeVoiceEl = voiceEl;
+      voiceEl.play().catch(() => {});
+    } catch (_err) {}
+  }
+
   cleanupActiveAudio() {
     this.stopChannel('music', true);
     this.stopChannel('ambient', true);
+    this.stopVoice();
   }
 
   disposeSynthNodes(bundle) {

@@ -71,7 +71,56 @@ button {
   overflow: hidden;
 }
 
-/* 2. Background Media Layer */
+/* 2. Cinematic Camera Rig, Background & Layered Character Stage */
+.camera-rig {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  transform-origin: center center;
+  transition: transform 1.15s cubic-bezier(0.22, 1, 0.36, 1), filter 0.6s ease;
+  will-change: transform;
+}
+
+.camera-rig.cam-wide {
+  transform: scale(1) translate3d(0, 0, 0);
+}
+
+.camera-rig.cam-pushIn {
+  transform: scale(1.07) translate3d(0, 1.2%, 0);
+}
+
+.camera-rig.cam-closeupLeft {
+  transform: scale(1.16) translate3d(7.5%, 3%, 0);
+}
+
+.camera-rig.cam-closeupRight {
+  transform: scale(1.16) translate3d(-7.5%, 3%, 0);
+}
+
+.camera-rig.cam-closeupCenter {
+  transform: scale(1.16) translate3d(0, 3%, 0);
+}
+
+.camera-rig.cam-panLeft {
+  transform: scale(1.06) translate3d(2.5%, 0, 0);
+}
+
+.camera-rig.cam-panRight {
+  transform: scale(1.06) translate3d(-2.5%, 0, 0);
+}
+
+.camera-rig.cam-impact {
+  transform: scale(1.11) translate3d(0, 0.5%, 0);
+}
+
+.camera-rig.is-kenburns .scene-bg-img:not(.is-fading) {
+  animation: kenBurnsDrift 22s ease-in-out infinite alternate;
+}
+
+.camera-rig.is-shaking {
+  animation: cameraShake 0.42s cubic-bezier(0.36, 0.07, 0.19, 0.97);
+}
+
 .scene-media {
   position: absolute;
   inset: 0;
@@ -111,13 +160,156 @@ button {
   opacity: 0;
 }
 
+.scene-tint {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.6s ease, background 0.6s ease;
+}
+
+.scene-tint.tint-neon-motel {
+  opacity: 1;
+  background:
+    radial-gradient(circle at 82% 24%, rgba(226, 72, 186, 0.16) 0%, transparent 48%),
+    radial-gradient(circle at 18% 72%, rgba(62, 146, 204, 0.14) 0%, transparent 52%);
+}
+
+.scene-tint.tint-amber-heat {
+  opacity: 1;
+  background:
+    radial-gradient(circle at 50% 30%, rgba(212, 163, 89, 0.16) 0%, transparent 58%);
+}
+
+.scene-tint.tint-danger {
+  opacity: 1;
+  background:
+    radial-gradient(circle at 50% 50%, rgba(190, 42, 58, 0.18) 0%, rgba(18, 5, 10, 0.4) 100%);
+}
+
+/* Layered Cutout Character Stage */
+.character-stage {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.character-slot {
+  position: absolute;
+  bottom: 0;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  height: min(86dvh, 880px);
+  width: clamp(240px, 36vw, 540px);
+  transform-origin: bottom center;
+  transition:
+    transform 0.55s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.42s ease,
+    filter 0.38s ease,
+    left 0.55s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform, opacity, filter;
+}
+
+.character-slot.slot-left {
+  left: clamp(2%, 12vw, 18%);
+  transform: translate3d(0, 0, 0);
+}
+
+.character-slot.slot-center {
+  left: 50%;
+  transform: translate3d(-50%, 0, 0);
+}
+
+.character-slot.slot-right {
+  left: auto;
+  right: clamp(2%, 12vw, 18%);
+  transform: translate3d(0, 0, 0);
+}
+
+.character-slot.framing-waistUp {
+  height: min(104dvh, 1060px);
+  bottom: -24dvh;
+}
+
+.character-slot.framing-closeup {
+  height: min(122dvh, 1240px);
+  bottom: -40dvh;
+}
+
+.character-slot.is-entering.slot-left {
+  opacity: 0;
+  transform: translate3d(-44px, 0, 0);
+}
+
+.character-slot.is-entering.slot-right {
+  opacity: 0;
+  transform: translate3d(44px, 0, 0);
+}
+
+.character-slot.is-entering.slot-center {
+  opacity: 0;
+  transform: translate3d(-50%, 24px, 0);
+}
+
+.character-slot.is-speaking {
+  z-index: 4;
+  filter: brightness(1.04) contrast(1.03) drop-shadow(0 20px 36px rgba(0, 0, 0, 0.72));
+}
+
+.character-slot.is-dimmed {
+  z-index: 2;
+  filter: brightness(0.68) saturate(0.84) drop-shadow(0 16px 28px rgba(0, 0, 0, 0.65));
+}
+
+.character-slot.is-neutral {
+  z-index: 3;
+  filter: brightness(0.92) drop-shadow(0 18px 30px rgba(0, 0, 0, 0.68));
+}
+
+.character-motion {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  transform-origin: bottom center;
+}
+
+.character-slot.has-idle-motion .character-motion {
+  animation: charBreath 4.4s ease-in-out infinite;
+}
+
+.character-slot.is-talking .character-motion {
+  animation: charTalk 0.34s ease-in-out infinite alternate;
+}
+
+.character-img {
+  max-width: 100%;
+  max-height: 100%;
+  width: auto;
+  height: 100%;
+  object-fit: contain;
+  object-position: bottom center;
+  user-select: none;
+  -webkit-user-drag: none;
+  transition: transform 0.35s ease;
+}
+
+.character-slot.is-flipped .character-img {
+  transform: scaleX(-1);
+}
+
 .scene-fx-canvas {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
   pointer-events: none;
-  z-index: 2;
+  z-index: 4;
 }
 
 .scene-fx-canvas.is-hidden {
@@ -127,10 +319,58 @@ button {
 .scene-vignette {
   position: absolute;
   inset: 0;
+  z-index: 5;
   pointer-events: none;
   background:
     radial-gradient(circle at 50% 42%, transparent 35%, rgba(5, 6, 10, 0.72) 100%),
-    linear-gradient(180deg, rgba(5, 6, 10, 0.84) 0%, transparent 22%, transparent 50%, rgba(5, 6, 10, 0.95) 100%);
+    linear-gradient(180deg, rgba(5, 6, 10, 0.84) 0%, transparent 22%, transparent 50%, rgba(5, 6, 10, 0.96) 100%);
+}
+
+.scene-flash {
+  position: absolute;
+  inset: 0;
+  z-index: 15;
+  pointer-events: none;
+  opacity: 0;
+}
+
+.scene-flash.is-flashing {
+  animation: screenFlash 0.45s ease-out forwards;
+}
+
+.scene-flash.flash-white {
+  background: rgba(255, 255, 255, 0.72);
+}
+
+.scene-flash.flash-amber {
+  background: rgba(235, 175, 92, 0.55);
+}
+
+.scene-flash.flash-red {
+  background: rgba(210, 44, 62, 0.55);
+}
+
+.letterbox-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 0;
+  background: #040508;
+  z-index: 16;
+  pointer-events: none;
+  transition: height 0.55s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.letterbox-top {
+  top: 0;
+}
+
+.letterbox-bottom {
+  bottom: 0;
+}
+
+.player-stage.has-letterbox .letterbox-bar {
+  height: clamp(18px, 3.2dvh, 38px);
 }
 
 /* 3. Unobtrusive Top HUD Bar */
@@ -195,6 +435,24 @@ button {
   letter-spacing: 0.16em;
   text-transform: uppercase;
   color: var(--accent-primary);
+}
+
+.hud-pov-badge {
+  display: inline-block;
+  margin-top: 0.3rem;
+  padding: 0.16rem 0.65rem;
+  font-size: 0.66rem;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--text-primary);
+  background: rgba(15, 18, 28, 0.82);
+  border: 1px solid rgba(212, 163, 89, 0.38);
+  border-radius: var(--radius-pill);
+}
+
+.hud-pov-badge.is-hidden {
+  display: none;
 }
 
 .module-hud-dock {
@@ -1995,6 +2253,64 @@ body[data-font-size='large'] .choice-btn {
   .settings-panel,
   .inventory-panel {
     max-height: 90dvh;
+  }
+}
+
+@keyframes kenBurnsDrift {
+  from {
+    transform: scale(1) translate3d(0, 0, 0);
+  }
+  to {
+    transform: scale(1.045) translate3d(-0.8%, -0.5%, 0);
+  }
+}
+
+@keyframes cameraShake {
+  0%, 100% { transform: translate3d(0, 0, 0); }
+  15% { transform: translate3d(-8px, 4px, 0) scale(1.02); }
+  30% { transform: translate3d(7px, -5px, 0) scale(1.02); }
+  45% { transform: translate3d(-6px, -3px, 0) scale(1.015); }
+  60% { transform: translate3d(5px, 4px, 0) scale(1.01); }
+  75% { transform: translate3d(-3px, 2px, 0); }
+}
+
+@keyframes charBreath {
+  0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
+  50% { transform: translate3d(0, -3px, 0) scale(1.008); }
+}
+
+@keyframes charTalk {
+  0% { transform: translate3d(0, 0, 0) scale(1.012); }
+  100% { transform: translate3d(0, -4px, 0) scale(1.016); }
+}
+
+@keyframes screenFlash {
+  0% { opacity: 0.9; }
+  100% { opacity: 0; }
+}
+
+@media (max-width: 640px) {
+  .character-slot {
+    width: clamp(190px, 52vw, 310px);
+    height: min(72dvh, 620px);
+  }
+
+  .character-slot.slot-left {
+    left: -2%;
+  }
+
+  .character-slot.slot-right {
+    right: -2%;
+  }
+
+  .character-slot.framing-waistUp {
+    height: min(88dvh, 760px);
+    bottom: -16dvh;
+  }
+
+  .character-slot.framing-closeup {
+    height: min(104dvh, 900px);
+    bottom: -28dvh;
   }
 }
 
