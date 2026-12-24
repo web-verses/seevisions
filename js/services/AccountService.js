@@ -317,12 +317,17 @@ class AccountServiceClass {
       const result = await this.sdk.authMod.signInWithPopup(this.auth, this.googleProvider);
       return result.user;
     } catch (error) {
-      if (error?.code === 'auth/popup-closed-by-user') {
+      if (error?.code === 'auth/popup-closed-by-user' || error?.code === 'auth/cancelled-popup-request') {
         return null;
       }
-      this.lastError = error?.message || 'Sign-in failed. Please try again.';
+      const friendlyMessage = error?.code === 'auth/popup-blocked'
+        ? 'Sign-in popup was blocked by your browser. Please allow popups for this site and try again.'
+        : error?.code === 'auth/unauthorized-domain'
+          ? 'This domain is not authorized for sign-in yet.'
+          : 'Google sign-in could not complete. Please try again.';
+      this.lastError = friendlyMessage;
       this.notify();
-      throw error;
+      throw new Error(friendlyMessage);
     }
   }
 

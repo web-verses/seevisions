@@ -413,14 +413,24 @@ function bindEvents() {
 
   if (googleSignInBtn) {
     googleSignInBtn.addEventListener('click', async () => {
+      const hint = document.getElementById('account-auth-hint');
+      if (hint) {
+        hint.textContent = '';
+        hint.classList.add('is-hidden');
+      }
       try {
         const user = await AccountService.signInWithGoogle();
         if (user) {
           closeAccountModal();
           showToast(`Signed in as ${user.displayName || 'Traveler'}`);
         }
-      } catch (_err) {
-        showToast('Google sign-in could not complete.');
+      } catch (err) {
+        const message = err?.message || 'Google sign-in could not complete.';
+        if (hint) {
+          hint.textContent = message;
+          hint.classList.remove('is-hidden');
+        }
+        showToast(message);
       }
     });
   }

@@ -66,9 +66,11 @@ export class StoryEngine {
       if (desc) {
         desc.textContent = signedIn
           ? `Signed in as ${displayName}${acc.user?.email ? ` (${acc.user.email})` : ''} — Cloud Sync Active.`
-          : acc.available
-            ? 'Playing as Guest (saves stored in this browser). Sign in to sync across devices.'
-            : 'Playing offline/local mode (saves stored in this browser).';
+          : acc.lastError
+            ? acc.lastError
+            : acc.available
+              ? 'Playing as Guest (saves stored in this browser). Sign in to sync across devices.'
+              : 'Playing offline/local mode (saves stored in this browser).';
       }
       if (signInBtn) {
         signInBtn.classList.toggle('is-hidden', signedIn || !acc.available);
@@ -672,7 +674,12 @@ export class StoryEngine {
           if (this.story && this.stateManager) {
             this.persistProgressIfStarted({ immediate: true });
           }
-        } catch (_err) {}
+        } catch (err) {
+          const desc = document.getElementById('setting-account-desc');
+          if (desc && err?.message) {
+            desc.textContent = err.message;
+          }
+        }
       });
     }
 
