@@ -1,0 +1,255 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Public-safe player profile settings and story library watchlist for an authenticated VESPERA user.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID owning this profile.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Player display name shown in the portal header and profile card.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "avatarUrl": {
+          "type": "string",
+          "description": "Optional profile avatar URL.",
+          "maxLength": 500
+        },
+        "wishlistStoryIds": {
+          "type": "array",
+          "description": "Bounded list of story IDs saved to the user's My List."
+        },
+        "favoriteGenres": {
+          "type": "array",
+          "description": "Bounded list of preferred story genres."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp."
+        }
+      },
+      "required": ["uid", "displayName", "wishlistStoryIds", "favoriteGenres", "createdAt", "updatedAt"]
+    },
+    "UserPrivateInfo": {
+      "title": "UserPrivateInfo",
+      "description": "Isolated private account metadata containing PII such as email.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified account email address.",
+          "maxLength": 254
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp."
+        }
+      },
+      "required": ["uid", "email", "createdAt", "updatedAt"]
+    },
+    "UserPreferences": {
+      "title": "UserPreferences",
+      "description": "Synced reading, scene FX, and audio preferences for the story player.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "typewriter": {
+          "type": "boolean",
+          "description": "Whether typewriter dialogue animation is enabled."
+        },
+        "textSpeed": {
+          "type": "string",
+          "enum": ["slow", "normal", "fast"],
+          "description": "Dialogue typewriter speed preset.",
+          "maxLength": 16
+        },
+        "fontSize": {
+          "type": "string",
+          "enum": ["small", "medium", "large"],
+          "description": "Dialogue font size preset.",
+          "maxLength": 16
+        },
+        "sceneFx": {
+          "type": "boolean",
+          "description": "Whether atmospheric canvas FX are enabled."
+        },
+        "soundEnabled": {
+          "type": "boolean",
+          "description": "Whether music, ambient audio, and SFX are enabled."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp."
+        }
+      },
+      "required": ["userId", "typewriter", "textSpeed", "fontSize", "sceneFx", "soundEnabled", "createdAt", "updatedAt"]
+    },
+    "StorySave": {
+      "title": "StorySave",
+      "description": "Per-story cloud checkpoint containing scene pointer, flags, history, and optional module states.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID owning this checkpoint.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "storyId": {
+          "type": "string",
+          "description": "Story identifier matching document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "storyTitle": {
+          "type": "string",
+          "description": "Human-readable title of the story.",
+          "maxLength": 160
+        },
+        "sceneTitle": {
+          "type": "string",
+          "description": "Title of the checkpointed scene.",
+          "maxLength": 160
+        },
+        "currentSceneId": {
+          "type": "string",
+          "description": "Current scene identifier.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "lineIndex": {
+          "type": "integer",
+          "description": "Current line index within the active scene."
+        },
+        "flags": {
+          "type": "object",
+          "description": "Story boolean/scalar flags map."
+        },
+        "visitedScenes": {
+          "type": "array",
+          "description": "Bounded list of visited scene IDs."
+        },
+        "history": {
+          "type": "array",
+          "description": "Bounded list of recent chronicle entries."
+        },
+        "modules": {
+          "type": "object",
+          "description": "Active module states keyed by module name."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp."
+        }
+      },
+      "required": ["userId", "storyId", "storyTitle", "sceneTitle", "currentSceneId", "lineIndex", "flags", "visitedScenes", "history", "modules", "createdAt", "updatedAt"]
+    },
+    "StoryEndings": {
+      "title": "StoryEndings",
+      "description": "Persistent unlocked ending IDs per story for the signed-in user.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID owning these endings.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "storyId": {
+          "type": "string",
+          "description": "Story identifier matching document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "endingIds": {
+          "type": "array",
+          "description": "Bounded list of unlocked ending identifiers."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp."
+        }
+      },
+      "required": ["userId", "storyId", "endingIds", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Authenticated user's profile and saved My List watchlist."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivateInfo" },
+      "description": "Owner-only private PII document (docId == 'account') storing verified email."
+    },
+    "/users/{userId}/preferences/{docId}": {
+      "schema": { "$ref": "#/entities/UserPreferences" },
+      "description": "Owner-only reader and audio/FX preferences (docId == 'reader')."
+    },
+    "/users/{userId}/saves/{storyId}": {
+      "schema": { "$ref": "#/entities/StorySave" },
+      "description": "Owner-only per-story cloud save checkpoints."
+    },
+    "/users/{userId}/endings/{storyId}": {
+      "schema": { "$ref": "#/entities/StoryEndings" },
+      "description": "Owner-only per-story permanently unlocked endings."
+    }
+  }
+}

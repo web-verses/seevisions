@@ -26,6 +26,10 @@ app.get('/player.html', (_req, res) => {
   res.sendFile(path.join(__dirname, 'player.html'));
 });
 
+app.get('/firebase-applet-config.json', (_req, res) => {
+  res.sendFile(path.join(__dirname, 'firebase-applet-config.json'));
+});
+
 app.get('/favicon.ico', (_req, res) => {
   res.status(204).end();
 });

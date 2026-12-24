@@ -4,6 +4,8 @@
    in localStorage.
    ========================================================================== */
 
+import { AccountService } from '../services/AccountService.js';
+
 const SETTINGS_STORAGE_KEY = 'vespera_settings';
 
 export const DEFAULT_SETTINGS = {
@@ -75,12 +77,19 @@ export class SettingsManager {
   update(patch = {}) {
     this.settings = this.sanitize({ ...this.settings, ...patch });
     this.save();
+    AccountService.savePreferences(this.settings).catch(() => {});
+    return this.getAll();
+  }
+
+  reload() {
+    this.settings = this.load();
     return this.getAll();
   }
 
   reset() {
     this.settings = { ...DEFAULT_SETTINGS };
     this.save();
+    AccountService.savePreferences(this.settings).catch(() => {});
     return this.getAll();
   }
 

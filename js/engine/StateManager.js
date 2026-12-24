@@ -3,6 +3,8 @@
    Holds current scene position, flags, and isolated buckets for modules.
    ========================================================================== */
 
+import { AccountService } from '../services/AccountService.js';
+
 const SAVE_KEY_PREFIX = 'vespera_save_';
 const ENDINGS_KEY_PREFIX = 'vespera_endings_';
 
@@ -109,10 +111,14 @@ export class StateManager {
     try {
       const payload = {
         ...this.exportState(),
+        storyTitle: extraMeta.storyTitle || '',
         sceneTitle: extraMeta.sceneTitle || '',
         updatedAt: Date.now()
       };
       localStorage.setItem(this.getSaveKey(), JSON.stringify(payload));
+      AccountService.saveStoryProgress(this.storyId, payload, {
+        immediate: Boolean(extraMeta.immediate)
+      });
     } catch (error) {
       console.warn('Unable to save story progress to localStorage:', error);
     }
@@ -163,6 +169,7 @@ export class StateManager {
 
     try {
       localStorage.removeItem(this.getSaveKey());
+      AccountService.clearStoryProgress(this.storyId).catch(() => {});
     } catch (error) {
       console.warn('Unable to clear saved progress:', error);
     }
@@ -191,6 +198,7 @@ export class StateManager {
     const list = Array.from(unlocked);
     try {
       localStorage.setItem(this.getEndingsKey(), JSON.stringify(list));
+      AccountService.saveUnlockedEndings(this.storyId, list).catch(() => {});
     } catch (error) {
       console.warn('Unable to save unlocked endings:', error);
     }

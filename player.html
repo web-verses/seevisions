@@ -11,8 +11,8 @@
   <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
 
   <!-- Player Styles -->
-  <link rel="stylesheet" href="styles/variables.css?v=17">
-  <link rel="stylesheet" href="styles/player.css?v=17">
+  <link rel="stylesheet" href="styles/variables.css?v=18">
+  <link rel="stylesheet" href="styles/player.css?v=18">
 </head>
 <body>
   <a href="#dialogue-box" class="skip-link">Skip to story dialogue</a>
@@ -42,7 +42,7 @@
 
     <!-- Minimal Top HUD -->
     <header class="player-hud">
-      <div class="hud-group">
+      <div class="hud-group hud-group-left">
         <a href="index.html#library" class="hud-btn" title="Return to Main Menu">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <line x1="19" y1="12" x2="5" y2="12"></line>
@@ -50,6 +50,10 @@
           </svg>
           <span>Library</span>
         </a>
+        <button type="button" id="btn-player-account" class="hud-btn hud-btn-account" title="Cloud Account & Sync">
+          <span class="hud-account-dot" aria-hidden="true"></span>
+          <span id="player-account-label">Guest</span>
+        </button>
       </div>
 
       <div class="hud-title-block">
@@ -292,6 +296,17 @@
               <input type="checkbox" id="setting-sound" checked>
               <span class="setting-switch-track" aria-hidden="true"></span>
             </label>
+          </div>
+
+          <div class="setting-row setting-row-stacked" id="setting-account-row">
+            <div class="setting-info">
+              <span class="setting-label">Cloud Account &amp; Sync</span>
+              <p class="setting-desc" id="setting-account-desc">Playing as Guest (saves stored in this browser).</p>
+            </div>
+            <div class="setting-account-actions">
+              <button type="button" id="btn-settings-signin" class="settings-account-btn is-primary">Sign In with Google</button>
+              <button type="button" id="btn-settings-signout" class="settings-account-btn is-hidden">Sign Out</button>
+            </div>
           </div>
         </div>
 

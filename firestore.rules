@@ -1,0 +1,265 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core primitives
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidStringList(listVal, maxCount) {
+      return listVal is list && listVal.size() <= maxCount && (listVal.size() == 0 || listVal[0] is string);
+    }
+
+    function hasParentUser(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId));
+    }
+
+    // Validation blueprints
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'wishlistStoryIds', 'favoriteGenres', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'avatarUrl', 'wishlistStoryIds', 'favoriteGenres', 'createdAt', 'updatedAt'])
+        && data.uid == request.auth.uid
+        && data.uid == userId
+        && isValidId(data.uid)
+        && isValidString(data.displayName, 1, 80)
+        && (!('avatarUrl' in data) || (data.avatarUrl is string && data.avatarUrl.size() <= 500))
+        && isValidStringList(data.wishlistStoryIds, 50)
+        && isValidStringList(data.favoriteGenres, 10)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPrivateInfo(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'createdAt', 'updatedAt'])
+        && data.uid == request.auth.uid
+        && data.uid == userId
+        && isValidId(data.uid)
+        && isValidString(data.email, 3, 254)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPreferences(data, userId) {
+      return data.keys().hasAll(['userId', 'typewriter', 'textSpeed', 'fontSize', 'sceneFx', 'soundEnabled', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'typewriter', 'textSpeed', 'fontSize', 'sceneFx', 'soundEnabled', 'createdAt', 'updatedAt'])
+        && data.userId == request.auth.uid
+        && data.userId == userId
+        && isValidId(data.userId)
+        && data.typewriter is bool
+        && data.sceneFx is bool
+        && data.soundEnabled is bool
+        && data.textSpeed is string
+        && data.textSpeed.size() <= 16
+        && data.textSpeed in ['slow', 'normal', 'fast']
+        && data.fontSize is string
+        && data.fontSize.size() <= 16
+        && data.fontSize in ['small', 'medium', 'large']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStorySave(data, userId, storyId) {
+      return data.keys().hasAll([
+        'userId', 'storyId', 'storyTitle', 'sceneTitle', 'currentSceneId',
+        'lineIndex', 'flags', 'visitedScenes', 'history', 'modules',
+        'createdAt', 'updatedAt'
+      ])
+        && data.keys().hasOnly([
+          'userId', 'storyId', 'storyTitle', 'sceneTitle', 'currentSceneId',
+          'lineIndex', 'flags', 'visitedScenes', 'history', 'modules',
+          'createdAt', 'updatedAt'
+        ])
+        && data.userId == request.auth.uid
+        && data.userId == userId
+        && isValidId(data.userId)
+        && data.storyId == storyId
+        && isValidId(data.storyId)
+        && isValidString(data.storyTitle, 0, 160)
+        && isValidString(data.sceneTitle, 0, 160)
+        && isValidId(data.currentSceneId)
+        && data.lineIndex is int
+        && data.lineIndex >= 0
+        && data.lineIndex <= 500
+        && data.flags is map
+        && data.flags.keys().size() <= 200
+        && isValidStringList(data.visitedScenes, 120)
+        && data.history is list
+        && data.history.size() <= 120
+        && (data.history.size() == 0 || data.history[0] is map)
+        && data.modules is map
+        && data.modules.keys().size() <= 16
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStoryEndings(data, userId, storyId) {
+      return data.keys().hasAll(['userId', 'storyId', 'endingIds', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'storyId', 'endingIds', 'createdAt', 'updatedAt'])
+        && data.userId == request.auth.uid
+        && data.userId == userId
+        && isValidId(data.userId)
+        && data.storyId == storyId
+        && isValidId(data.storyId)
+        && isValidStringList(data.endingIds, 32)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // User profile documents (PII excluded)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isVerifiedUser()
+        && isOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'avatarUrl', 'wishlistStoryIds', 'favoriteGenres', 'updatedAt']);
+      allow delete: if isVerifiedUser() && isOwner(userId) && isValidId(userId);
+
+      // Private PII isolation
+      match /private/{docId} {
+        allow get: if isValidId(userId) && isValidId(docId) && docId == 'account' && isOwner(userId);
+        allow list: if false;
+        allow create: if isVerifiedUser()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(docId)
+          && docId == 'account'
+          && isValidPrivateInfo(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasParentUser(userId);
+        allow update: if isVerifiedUser()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(docId)
+          && docId == 'account'
+          && isValidPrivateInfo(incoming(), userId)
+          && incoming().uid == existing().uid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'updatedAt']);
+        allow delete: if isVerifiedUser() && isOwner(userId) && isValidId(userId) && isValidId(docId) && docId == 'account';
+      }
+
+      // Synced player settings
+      match /preferences/{docId} {
+        allow get: if isValidId(userId) && isValidId(docId) && docId == 'reader' && isOwner(userId);
+        allow list: if false;
+        allow create: if isVerifiedUser()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(docId)
+          && docId == 'reader'
+          && isValidPreferences(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasParentUser(userId);
+        allow update: if isVerifiedUser()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(docId)
+          && docId == 'reader'
+          && isValidPreferences(incoming(), userId)
+          && incoming().userId == existing().userId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['typewriter', 'textSpeed', 'fontSize', 'sceneFx', 'soundEnabled', 'updatedAt']);
+        allow delete: if isVerifiedUser() && isOwner(userId) && isValidId(userId) && isValidId(docId) && docId == 'reader';
+      }
+
+      // Per-story cloud saves
+      match /saves/{storyId} {
+        allow get: if isValidId(userId) && isValidId(storyId) && isOwner(userId);
+        allow list: if isOwner(userId) && resource.data.userId == request.auth.uid;
+        allow create: if isVerifiedUser()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(storyId)
+          && isValidStorySave(incoming(), userId, storyId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasParentUser(userId);
+        allow update: if isVerifiedUser()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(storyId)
+          && isValidStorySave(incoming(), userId, storyId)
+          && incoming().userId == existing().userId
+          && incoming().storyId == existing().storyId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'storyTitle', 'sceneTitle', 'currentSceneId', 'lineIndex',
+            'flags', 'visitedScenes', 'history', 'modules', 'updatedAt'
+          ]);
+        allow delete: if isVerifiedUser() && isOwner(userId) && isValidId(userId) && isValidId(storyId);
+      }
+
+      // Permanently unlocked endings per story
+      match /endings/{storyId} {
+        allow get: if isValidId(userId) && isValidId(storyId) && isOwner(userId);
+        allow list: if isOwner(userId) && resource.data.userId == request.auth.uid;
+        allow create: if isVerifiedUser()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(storyId)
+          && isValidStoryEndings(incoming(), userId, storyId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasParentUser(userId);
+        allow update: if isVerifiedUser()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(storyId)
+          && isValidStoryEndings(incoming(), userId, storyId)
+          && incoming().userId == existing().userId
+          && incoming().storyId == existing().storyId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['endingIds', 'updatedAt']);
+        allow delete: if isVerifiedUser() && isOwner(userId) && isValidId(userId) && isValidId(storyId);
+      }
+    }
+  }
+}

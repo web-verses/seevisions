@@ -1,0 +1,22 @@
+# VESPERA Firestore Security Specification (Phase 0)
+
+## 1. Data Invariants
+1. Every document under `/users/{userId}` and its subcollections (`private`, `preferences`, `saves`, `endings`) belongs strictly to the verified authenticated user whose `request.auth.uid == userId`.
+2. Verified email (`request.auth.token.email_verified == true`) is required on all writes; guest/unauthenticated access is denied in Firestore and handled locally via `localStorage`.
+3. Subcollection documents (`private/account`, `preferences/reader`, `saves/{storyId}`, `endings/{storyId}`) require the parent `/users/{userId}` profile document to exist on create (Master Gate) and enforce immutable ownership (`uid`/`userId`), path ID binding (`storyId == incoming().storyId`), and strict `request.time` timestamps (`createdAt` immutable, `updatedAt == request.time`).
+4. PII (`email`) is isolated inside `/users/{userId}/private/account` and never placed on `/users/{userId}`.
+5. Every string, map, and array enforces strict size limits to prevent resource exhaustion attacks, and blanket collection listing on `/users` is disabled.
+
+## 2. "Dirty Dozen" Adversarial Payloads (Must Return PERMISSION_DENIED)
+1. **Unauthenticated read/write** on `/users/{uid}` -> denied (`request.auth == null`).
+2. **Unverified email write** (`email_verified: false`) on `/users/{uid}` -> denied.
+3. **Cross-user profile read or update** (`auth.uid != userId`) -> denied.
+4. **Users collection scrape (`list` on `/users`)** -> denied (`allow list: if false`).
+5. **Cross-user subcollection read/list** (`auth.uid != userId` on `saves`/`endings`/`private`/`preferences`) -> denied.
+6. **Shadow/Ghost field injection on create** (e.g., `role: 'admin'`, `isAdmin: true`) -> denied by `keys().hasOnly(...)`.
+7. **Shadow/Ghost field injection on update** -> denied by `affectedKeys().hasOnly(...)`.
+8. **Ownership spoofing** (`incoming().uid != request.auth.uid` or `incoming().userId != request.auth.uid`) -> denied.
+9. **Path/Payload ID mismatch** (`saves/{storyId}` where `incoming().storyId != storyId`) -> denied.
+10. **Client-forged timestamps** (`createdAt != request.time` or `updatedAt != request.time` or mutating `createdAt` on update) -> denied.
+11. **Oversized/Poisoned string or array** (`displayName.size() > 80`, `wishlistStoryIds.size() > 50`, invalid ID pattern in `{storyId}`) -> denied.
+12. **Orphaned subcollection create** (creating `/users/{uid}/saves/embers-of-aurelia` before `/users/{uid}` exists) -> denied by Master Gate `exists(...)`.

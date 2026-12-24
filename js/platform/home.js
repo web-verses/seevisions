@@ -1,6 +1,7 @@
 /* ==========================================================================
    VESPERA PLATFORM — HOMEPAGE & STORY LIBRARY CONTROLLER
-   Populates Featured Hero, Recently Added, and filterable Story Library.
+   Populates Featured Hero, Recently Added, My List, Account Profile,
+   and filterable Story Library.
    ========================================================================== */
 
 import {
@@ -11,27 +12,38 @@ import {
   getSavedProgress,
   getUnlockedEndings
 } from './catalog.js';
+import { AccountService } from '../services/AccountService.js';
 
 let allStories = [];
 let activeGenre = 'All Stories';
+let accountState = AccountService.getState();
+let toastTimer = null;
 
-/**
- * Safely escapes HTML characters from JSON strings before rendering.
- */
 function escapeHtml(text) {
   const div = document.createElement('div');
   div.textContent = text ?? '';
   return div.innerHTML;
 }
 
-/**
- * Builds the HTML markup for a single Story Card.
- */
+function showToast(message) {
+  const toast = document.getElementById('platform-toast');
+  if (!toast || !message) return;
+
+  toast.textContent = message;
+  toast.classList.add('visible');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    toast.classList.remove('visible');
+  }, 2800);
+}
+
 function createStoryCardMarkup(story) {
   const saved = getSavedProgress(story.id);
   const unlockedEndings = getUnlockedEndings(story.id);
   const hasProgress = Boolean(saved && saved.currentSceneId);
   const actionLabel = hasProgress ? 'Continue' : 'Play';
+  const isSavedToList = AccountService.isWishlisted(story.id);
+
   const endingsLabel = story.endingsCount
     ? unlockedEndings.length > 0
       ? `${unlockedEndings.length}/${story.endingsCount} endings`
@@ -54,6 +66,15 @@ function createStoryCardMarkup(story) {
           loading="lazy"
         >
         <span class="card-genre">${escapeHtml(story.genre)}</span>
+        <button
+          type="button"
+          class="wishlist-card-btn ${isSavedToList ? 'is-saved' : ''}"
+          data-wishlist-id="${escapeHtml(story.id)}"
+          aria-pressed="${isSavedToList ? 'true' : 'false'}"
+          title="${isSavedToList ? 'Remove from My List' : 'Save to My List'}"
+        >
+          ${isSavedToList ? '&#10003; My List' : '+ My List'}
+        </button>
         ${hasProgress ? '<span class="card-progress-badge">In Progress</span>' : ''}
       </div>
       <div class="card-body">
@@ -74,9 +95,6 @@ function createStoryCardMarkup(story) {
   `;
 }
 
-/**
- * Updates the Featured Story Hero section.
- */
 function renderFeatured(story) {
   const heroContainer = document.getElementById('featured-hero');
   if (!heroContainer || !story) return;
@@ -85,6 +103,8 @@ function renderFeatured(story) {
   const unlockedEndings = getUnlockedEndings(story.id);
   const hasProgress = Boolean(saved && saved.currentSceneId);
   const buttonLabel = hasProgress ? 'Continue Story' : 'Begin Story';
+  const isSavedToList = AccountService.isWishlisted(story.id);
+
   const endingsMeta = story.endingsCount
     ? unlockedEndings.length > 0
       ? `${unlockedEndings.length}/${story.endingsCount} Endings Unlocked`
@@ -128,6 +148,14 @@ function renderFeatured(story) {
           </svg>
           ${buttonLabel}
         </a>
+        <button
+          type="button"
+          class="btn btn-secondary"
+          data-wishlist-id="${escapeHtml(story.id)}"
+          aria-pressed="${isSavedToList ? 'true' : 'false'}"
+        >
+          ${isSavedToList ? '&#10003; In My List' : '+ My List'}
+        </button>
         <a href="#library" class="btn btn-secondary">
           Browse Library
         </a>
@@ -136,9 +164,6 @@ function renderFeatured(story) {
   `;
 }
 
-/**
- * Populates the Recently Added Stories grid.
- */
 function renderRecent(stories) {
   const recentGrid = document.getElementById('recent-stories-grid');
   if (!recentGrid) return;
@@ -147,14 +172,20 @@ function renderRecent(stories) {
   recentGrid.innerHTML = recentStories.map(createStoryCardMarkup).join('');
 }
 
-/**
- * Populates the Genre Filter bar and attaches click events.
- */
 function renderFilters(genres) {
   const filterBar = document.getElementById('library-filters');
   if (!filterBar) return;
 
-  filterBar.innerHTML = genres
+  const wishlist = accountState.profile?.wishlistStoryIds || [];
+  const allPills = wishlist.length > 0
+    ? ['All Stories', 'My List', ...genres.filter((g) => g !== 'All Stories')]
+    : genres;
+
+  if (!allPills.includes(activeGenre)) {
+    activeGenre = 'All Stories';
+  }
+
+  filterBar.innerHTML = allPills
     .map((genre) => {
       const isSelected = genre === activeGenre;
       const isActive = isSelected ? 'active' : '';
@@ -170,34 +201,19 @@ function renderFilters(genres) {
       `;
     })
     .join('');
-
-  filterBar.addEventListener('click', (event) => {
-    const button = event.target.closest('.filter-pill');
-    if (!button) return;
-
-    activeGenre = button.dataset.genre;
-
-    filterBar.querySelectorAll('.filter-pill').forEach((btn) => {
-      const isSelected = btn.dataset.genre === activeGenre;
-      btn.classList.toggle('active', isSelected);
-      btn.setAttribute('aria-pressed', isSelected ? 'true' : 'false');
-    });
-
-    renderLibrary();
-  });
 }
 
-/**
- * Renders the filtered Story Library grid and updates the story counter.
- */
 function renderLibrary() {
   const libraryGrid = document.getElementById('story-library-grid');
   const countLabel = document.getElementById('library-count');
   if (!libraryGrid) return;
 
+  const wishlist = accountState.profile?.wishlistStoryIds || [];
   const filtered = activeGenre === 'All Stories'
     ? allStories
-    : allStories.filter((story) => story.genre === activeGenre);
+    : activeGenre === 'My List'
+      ? allStories.filter((story) => wishlist.includes(story.id))
+      : allStories.filter((story) => story.genre === activeGenre);
 
   if (countLabel) {
     const noun = filtered.length === 1 ? 'story' : 'stories';
@@ -217,20 +233,240 @@ function renderLibrary() {
   libraryGrid.innerHTML = filtered.map(createStoryCardMarkup).join('');
 }
 
-/**
- * Initializes the Homepage and Story Library once the page is ready.
- */
+function renderAllCatalogViews() {
+  if (!allStories.length) return;
+  renderFeatured(getFeaturedStory(allStories));
+  renderRecent(allStories);
+  renderFilters(getUniqueGenres(allStories));
+  renderLibrary();
+}
+
+function renderAvatar(container, profile, user) {
+  if (!container) return;
+  const photoUrl = profile?.avatarUrl || user?.photoURL || '';
+  const name = profile?.displayName || user?.displayName || 'Traveler';
+  const initial = escapeHtml(name.trim().charAt(0).toUpperCase() || 'T');
+
+  if (photoUrl) {
+    container.innerHTML = `<img src="${escapeHtml(photoUrl)}" alt="${escapeHtml(name)}">`;
+  } else {
+    container.textContent = initial;
+  }
+}
+
+function renderAccountUI(state) {
+  accountState = state;
+  const accountBtn = document.getElementById('btn-account');
+  const headerAvatar = document.getElementById('header-account-avatar');
+  const headerLabel = document.getElementById('header-account-label');
+  const footerNote = document.getElementById('footer-sync-note');
+
+  const signedOutView = document.getElementById('account-signedout-view');
+  const signedInView = document.getElementById('account-signedin-view');
+  const modalAvatar = document.getElementById('modal-account-avatar');
+  const modalName = document.getElementById('modal-account-name');
+  const modalEmail = document.getElementById('modal-account-email');
+  const displayNameInput = document.getElementById('account-display-name');
+  const statSaves = document.getElementById('stat-saves-count');
+  const statEndings = document.getElementById('stat-endings-count');
+  const statWishlist = document.getElementById('stat-wishlist-count');
+
+  const signedIn = Boolean(state.user);
+  const displayName = state.profile?.displayName || state.user?.displayName || 'Traveler';
+
+  if (accountBtn) {
+    accountBtn.classList.toggle('is-signed-in', signedIn);
+  }
+  if (headerLabel) {
+    headerLabel.textContent = signedIn ? displayName : 'Sign In';
+  }
+  if (headerAvatar) {
+    if (signedIn) {
+      renderAvatar(headerAvatar, state.profile, state.user);
+    } else {
+      headerAvatar.innerHTML = `
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
+          <circle cx="12" cy="7" r="4"></circle>
+        </svg>
+      `;
+    }
+  }
+
+  if (footerNote) {
+    footerNote.textContent = signedIn
+      ? `Cloud Sync Active (${displayName}) — progress synced across devices`
+      : 'Guest mode — progress saves locally in your browser';
+  }
+
+  if (signedOutView) signedOutView.classList.toggle('is-hidden', signedIn);
+  if (signedInView) signedInView.classList.toggle('is-hidden', !signedIn);
+
+  if (signedIn) {
+    renderAvatar(modalAvatar, state.profile, state.user);
+    if (modalName) modalName.textContent = displayName;
+    if (modalEmail) modalEmail.textContent = state.user?.email || '';
+    if (displayNameInput && document.activeElement !== displayNameInput) {
+      displayNameInput.value = displayName;
+    }
+
+    const totalEndings = Object.values(state.endingsByStory || {}).reduce(
+      (sum, arr) => sum + (Array.isArray(arr) ? arr.length : 0),
+      0
+    );
+    if (statSaves) statSaves.textContent = String(Object.keys(state.savesByStory || {}).length);
+    if (statEndings) statEndings.textContent = String(totalEndings);
+    if (statWishlist) {
+      statWishlist.textContent = String((state.profile?.wishlistStoryIds || []).length);
+    }
+  }
+
+  renderAllCatalogViews();
+}
+
+function openAccountModal(hintMessage = '') {
+  const modal = document.getElementById('account-modal');
+  const hint = document.getElementById('account-auth-hint');
+  if (!modal) return;
+
+  if (hint) {
+    if (hintMessage) {
+      hint.textContent = hintMessage;
+      hint.classList.remove('is-hidden');
+    } else {
+      hint.textContent = '';
+      hint.classList.add('is-hidden');
+    }
+  }
+
+  modal.classList.remove('is-hidden');
+  modal.setAttribute('aria-hidden', 'false');
+}
+
+function closeAccountModal() {
+  const modal = document.getElementById('account-modal');
+  if (!modal) return;
+  modal.classList.add('is-hidden');
+  modal.setAttribute('aria-hidden', 'true');
+}
+
+function bindEvents() {
+  const filterBar = document.getElementById('library-filters');
+  if (filterBar) {
+    filterBar.addEventListener('click', (event) => {
+      const button = event.target.closest('.filter-pill');
+      if (!button) return;
+
+      activeGenre = button.dataset.genre;
+      filterBar.querySelectorAll('.filter-pill').forEach((btn) => {
+        const isSelected = btn.dataset.genre === activeGenre;
+        btn.classList.toggle('active', isSelected);
+        btn.setAttribute('aria-pressed', isSelected ? 'true' : 'false');
+      });
+      renderLibrary();
+    });
+  }
+
+  document.addEventListener('click', async (event) => {
+    const wishlistBtn = event.target.closest('[data-wishlist-id]');
+    if (!wishlistBtn) return;
+
+    event.preventDefault();
+    event.stopPropagation();
+
+    const storyId = wishlistBtn.dataset.wishlistId;
+    if (!accountState.user) {
+      openAccountModal('Sign in with Google to save stories to My List across your devices.');
+      return;
+    }
+
+    try {
+      const added = await AccountService.toggleWishlist(storyId);
+      showToast(added ? 'Added to My List' : 'Removed from My List');
+    } catch (_err) {
+      showToast('Could not update My List right now.');
+    }
+  });
+
+  const accountBtn = document.getElementById('btn-account');
+  const closeAccountBtn = document.getElementById('btn-close-account');
+  const guestBtn = document.getElementById('btn-account-guest');
+  const modal = document.getElementById('account-modal');
+  const googleSignInBtn = document.getElementById('btn-google-signin');
+  const signOutBtn = document.getElementById('btn-account-signout');
+  const nameForm = document.getElementById('account-name-form');
+
+  if (accountBtn) {
+    accountBtn.addEventListener('click', () => openAccountModal());
+  }
+  if (closeAccountBtn) {
+    closeAccountBtn.addEventListener('click', closeAccountModal);
+  }
+  if (guestBtn) {
+    guestBtn.addEventListener('click', closeAccountModal);
+  }
+  if (modal) {
+    modal.addEventListener('click', (event) => {
+      if (event.target === modal) closeAccountModal();
+    });
+  }
+
+  if (googleSignInBtn) {
+    googleSignInBtn.addEventListener('click', async () => {
+      try {
+        const user = await AccountService.signInWithGoogle();
+        if (user) {
+          closeAccountModal();
+          showToast(`Signed in as ${user.displayName || 'Traveler'}`);
+        }
+      } catch (_err) {
+        showToast('Google sign-in could not complete.');
+      }
+    });
+  }
+
+  if (signOutBtn) {
+    signOutBtn.addEventListener('click', async () => {
+      await AccountService.signOutUser();
+      closeAccountModal();
+      showToast('Signed out — local guest saves remain active.');
+    });
+  }
+
+  if (nameForm) {
+    nameForm.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const input = document.getElementById('account-display-name');
+      const nextName = input?.value?.trim();
+      if (!nextName) return;
+
+      try {
+        await AccountService.updateDisplayName(nextName);
+        showToast('Display name updated');
+      } catch (_err) {
+        showToast('Could not update display name.');
+      }
+    });
+  }
+
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') {
+      closeAccountModal();
+    }
+  });
+}
+
 async function initHomepage() {
   const libraryGrid = document.getElementById('story-library-grid');
   const recentGrid = document.getElementById('recent-stories-grid');
 
+  bindEvents();
+  AccountService.init();
+  AccountService.onChange(renderAccountUI);
+
   try {
     allStories = await fetchCatalog();
-
-    renderFeatured(getFeaturedStory(allStories));
-    renderRecent(allStories);
-    renderFilters(getUniqueGenres(allStories));
-    renderLibrary();
+    renderAllCatalogViews();
   } catch (error) {
     console.error(error);
     const errorMarkup = `
@@ -248,8 +484,6 @@ document.addEventListener('DOMContentLoaded', initHomepage);
 
 window.addEventListener('pageshow', (event) => {
   if (event.persisted && allStories.length) {
-    renderFeatured(getFeaturedStory(allStories));
-    renderRecent(allStories);
-    renderLibrary();
+    renderAllCatalogViews();
   }
 });

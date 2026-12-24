@@ -16,6 +16,7 @@ import { RelationshipModule } from '../modules/RelationshipModule.js';
 import { ExplorationModule } from '../modules/ExplorationModule.js';
 import { EconomyModule } from '../modules/EconomyModule.js';
 import { AudioModule } from '../modules/AudioModule.js';
+import { AccountService } from '../services/AccountService.js';
 
 export class StoryEngine {
   constructor() {
@@ -42,6 +43,45 @@ export class StoryEngine {
 
     this.applyUserSettings();
     this.bindEvents();
+    this.bindAccountState();
+  }
+
+  bindAccountState() {
+    AccountService.onChange((acc) => {
+      const playerAccBtn = document.getElementById('btn-player-account');
+      const playerAccLabel = document.getElementById('player-account-label');
+      const desc = document.getElementById('setting-account-desc');
+      const signInBtn = document.getElementById('btn-settings-signin');
+      const signOutBtn = document.getElementById('btn-settings-signout');
+
+      const signedIn = Boolean(acc.user);
+      const displayName = acc.profile?.displayName || acc.user?.displayName || 'Traveler';
+
+      if (playerAccBtn) {
+        playerAccBtn.classList.toggle('is-signed-in', signedIn);
+      }
+      if (playerAccLabel) {
+        playerAccLabel.textContent = signedIn ? displayName : 'Sign In';
+      }
+      if (desc) {
+        desc.textContent = signedIn
+          ? `Signed in as ${displayName}${acc.user?.email ? ` (${acc.user.email})` : ''} — Cloud Sync Active.`
+          : acc.available
+            ? 'Playing as Guest (saves stored in this browser). Sign in to sync across devices.'
+            : 'Playing offline/local mode (saves stored in this browser).';
+      }
+      if (signInBtn) {
+        signInBtn.classList.toggle('is-hidden', signedIn || !acc.available);
+      }
+      if (signOutBtn) {
+        signOutBtn.classList.toggle('is-hidden', !signedIn);
+      }
+
+      if (signedIn && acc.preferences && this.settingsManager) {
+        this.settingsManager.reload();
+        this.applyUserSettings();
+      }
+    });
   }
 
   applyUserSettings() {
@@ -90,6 +130,10 @@ export class StoryEngine {
       }
 
       this.story = await response.json();
+      await AccountService.waitForInitialSync(1600);
+      this.settingsManager.reload();
+      this.applyUserSettings();
+
       this.stateManager = new StateManager(this.story.id, this.story.initialState);
       this.discoveredEndings = new Set(this.stateManager.loadUnlockedEndings());
 
@@ -136,7 +180,7 @@ export class StoryEngine {
     );
   }
 
-  persistProgressIfStarted() {
+  persistProgressIfStarted(options = {}) {
     if (!this.story || !this.stateManager) return;
 
     const { currentSceneId, lineIndex, flags, visitedScenes } = this.stateManager.state;
@@ -150,7 +194,9 @@ export class StoryEngine {
 
     const scene = this.story.scenes[currentSceneId];
     this.stateManager.saveProgress({
-      sceneTitle: scene?.title || ''
+      storyTitle: this.story.title || '',
+      sceneTitle: scene?.title || '',
+      immediate: Boolean(options.immediate)
     });
   }
 
@@ -248,7 +294,7 @@ export class StoryEngine {
     });
 
     if (!isResume) {
-      this.persistProgressIfStarted();
+      this.persistProgressIfStarted({ immediate: true });
     }
 
     this.renderer.setSceneTitle(scene.title || '');
@@ -594,6 +640,45 @@ export class StoryEngine {
       resetSettingsBtn.addEventListener('click', () => {
         this.settingsManager.reset();
         this.applyUserSettings();
+      });
+    }
+
+    const playerAccBtn = document.getElementById('btn-player-account');
+    const settingsSignInBtn = document.getElementById('btn-settings-signin');
+    const settingsSignOutBtn = document.getElementById('btn-settings-signout');
+
+    if (playerAccBtn) {
+      playerAccBtn.addEventListener('click', async () => {
+        const acc = AccountService.getState();
+        if (!acc.user && acc.available) {
+          try {
+            await AccountService.signInWithGoogle();
+            if (this.story && this.stateManager) {
+              this.persistProgressIfStarted({ immediate: true });
+            }
+          } catch (_err) {
+            this.renderer.openSettings();
+          }
+        } else {
+          this.renderer.openSettings();
+        }
+      });
+    }
+
+    if (settingsSignInBtn) {
+      settingsSignInBtn.addEventListener('click', async () => {
+        try {
+          await AccountService.signInWithGoogle();
+          if (this.story && this.stateManager) {
+            this.persistProgressIfStarted({ immediate: true });
+          }
+        } catch (_err) {}
+      });
+    }
+
+    if (settingsSignOutBtn) {
+      settingsSignOutBtn.addEventListener('click', async () => {
+        await AccountService.signOutUser();
       });
     }
 

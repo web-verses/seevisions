@@ -1209,6 +1209,59 @@ body[data-font-size='large'] .choice-btn {
   border-color: var(--border-subtle);
 }
 
+.hud-group-left {
+  justify-content: flex-start;
+}
+
+.hud-account-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--text-muted);
+}
+
+.hud-btn-account.is-signed-in {
+  border-color: var(--border-accent);
+  color: var(--text-primary);
+}
+
+.hud-btn-account.is-signed-in .hud-account-dot {
+  background: #6ee7b7;
+  box-shadow: 0 0 8px rgba(110, 231, 183, 0.65);
+}
+
+.setting-account-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+
+.settings-account-btn {
+  padding: 0.55rem 1rem;
+  font-size: 0.84rem;
+  font-weight: 500;
+  color: var(--text-primary);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  transition: all var(--transition-fast);
+}
+
+.settings-account-btn.is-primary {
+  color: #090a0f;
+  font-weight: 600;
+  background: var(--accent-primary);
+  border-color: var(--accent-primary);
+}
+
+.settings-account-btn:hover {
+  filter: brightness(1.08);
+}
+
+.settings-account-btn.is-hidden {
+  display: none;
+}
+
 .inventory-backdrop {
   position: fixed;
   inset: 0;
