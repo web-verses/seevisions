@@ -21,6 +21,7 @@ export class StateManager {
       lineIndex: 0,
       flags: cloneData(this.initialState.flags || {}),
       visitedScenes: [],
+      history: [],
       modules: cloneData(this.initialState.modules || {})
     };
   }
@@ -44,6 +45,37 @@ export class StateManager {
 
   getFlag(key) {
     return this.state.flags[key];
+  }
+
+  /**
+   * Records a scene transition, dialogue line, or player choice in the journey log.
+   * Prevents consecutive duplicate entries and caps history at 150 items.
+   */
+  addHistoryEntry(entry) {
+    if (!entry || typeof entry !== 'object') return;
+    if (!Array.isArray(this.state.history)) {
+      this.state.history = [];
+    }
+
+    const last = this.state.history[this.state.history.length - 1];
+    if (
+      last &&
+      last.kind === entry.kind &&
+      last.sceneId === entry.sceneId &&
+      last.lineIndex === entry.lineIndex &&
+      last.speaker === entry.speaker &&
+      last.text === entry.text &&
+      last.label === entry.label &&
+      last.title === entry.title
+    ) {
+      return;
+    }
+
+    this.state.history.push(cloneData(entry));
+
+    if (this.state.history.length > 150) {
+      this.state.history = this.state.history.slice(-150);
+    }
   }
 
   /**

@@ -1,7 +1,7 @@
 {
   "id": "sunken-observatory",
   "title": "The Sunken Observatory",
-  "version": "1.1",
+  "version": "1.2",
   "modules": [],
   "initialState": {
     "flags": {}
@@ -125,6 +125,10 @@
           "text": "Beneath where the Star Key rested, a message is etched into silver plating: 'Do not turn the outer horizon ring until the tide peaks.'"
         },
         {
+          "type": "thought",
+          "text": "An outer horizon ring... Grandfather left this here as a safeguard for whoever followed him."
+        },
+        {
           "type": "dialogue",
           "speaker": "Vesper (Radio)",
           "text": "\"Elena, static is cutting through—head for that hatch before the surge locks us out!\""
@@ -157,7 +161,7 @@
       "choices": [
         {
           "label": "Insert the Brass Star Key into the hatch recess",
-          "nextScene": "vault_opened_preview",
+          "nextScene": "vault_threshold",
           "conditions": [
             { "type": "flag", "key": "has_star_key", "equals": true }
           ],
@@ -173,47 +177,405 @@
         },
         {
           "label": "Force the rusted wheel beside the hatch frame",
-          "nextScene": "hatch_forced_preview"
+          "nextScene": "hatch_forced"
         }
       ]
     },
-    "vault_opened_preview": {
+    "vault_threshold": {
       "title": "The Chart Vault Threshold",
-      "background": "stories/sunken-observatory/images/scene-pedestal.svg",
+      "background": "stories/sunken-observatory/images/scene-vault.svg",
       "mediaType": "image",
+      "onEnterEffects": {
+        "setFlags": {
+          "visited_vault": true
+        }
+      },
       "lines": [
         {
           "type": "narration",
           "text": "The Brass Star Key slides effortlessly into the iron recess. With a resonant metallic clunk, twin locking bolts retract inside the bulkhead."
         },
         {
-          "type": "dialogue",
-          "speaker": "Elena",
-          "text": "\"I'm in, Vesper! The inner vault is dry—and there are dozens of glass star cylinders lined along the shelves.\""
+          "type": "narration",
+          "text": "Beyond the doorway lies an untouched sanctum. Tall archive shelves hold dozens of luminous glass star cylinders, flanking an oak desk lit by a lingering brass lantern."
         },
         {
-          "type": "narration",
-          "text": "You have reached the end of Step 5's branching preview. Deeper paths and 4 playable endings arrive in Steps 6 and 7!"
+          "type": "thought",
+          "text": "Look at the concentric ring engraved around the shelf locks—that must be the outer horizon ring from Grandfather's silver warning.",
+          "conditions": [
+            { "type": "flag", "key": "read_warning", "equals": true }
+          ]
+        },
+        {
+          "type": "dialogue",
+          "speaker": "Elena",
+          "text": "\"I'm inside the Inner Chart Vault, Vesper. The air is dry, and there's an open logbook on the desk beside rows of glowing cylinders.\""
+        }
+      ],
+      "choicePrompt": "Inside the Inner Chart Vault",
+      "choices": [
+        {
+          "label": "Read the scholar's open logbook on the desk first",
+          "nextScene": "vault_logbook"
+        },
+        {
+          "label": "Reach immediately for the glowing star cylinders on the shelf",
+          "nextScene": "vault_cylinder_rush"
         }
       ]
     },
-    "hatch_forced_preview": {
+    "vault_logbook": {
+      "title": "The Astronomer's Logbook",
+      "background": "stories/sunken-observatory/images/scene-vault.svg",
+      "mediaType": "image",
+      "onEnterEffects": {
+        "setFlags": {
+          "knows_secret_truth": true
+        }
+      },
+      "lines": [
+        {
+          "type": "narration",
+          "text": "Your fingers trace neat, urgent ink across yellowed vellum. The final entry is dated the night your grandfather vanished."
+        },
+        {
+          "type": "thought",
+          "text": "He wasn't charting stars in the sky at all... Those vanished constellations are tidal beacons mapped to an abyssal fault beneath the coast."
+        },
+        {
+          "type": "narration",
+          "text": "A marginal diagram reveals a counterweight lock beneath the desk—and a floor grate descending directly toward a submerged chamber called the Horizon Lens."
+        },
+        {
+          "type": "dialogue",
+          "speaker": "Elena",
+          "text": "\"Vesper, these aren't ordinary charts. The observatory was built as a pressure regulator—and the Horizon Lens below is waiting to be tuned.\""
+        }
+      ],
+      "choicePrompt": "With the truth uncovered",
+      "choices": [
+        {
+          "label": "Follow the margin diagram to safely disengage the master cylinder lock",
+          "nextScene": "vault_stabilized"
+        },
+        {
+          "label": "Open the brass floor grate and descend toward the Horizon Lens",
+          "nextScene": "abyssal_lens"
+        }
+      ]
+    },
+    "vault_cylinder_rush": {
+      "title": "The Horizon Ring Lock",
+      "background": "stories/sunken-observatory/images/scene-vault.svg",
+      "mediaType": "image",
+      "lines": [
+        {
+          "type": "narration",
+          "text": "Eager to beat the rising sea, you grip the nearest star cylinder and pull. A brass collar around the shelf clicks—demanding a quarter-turn of the outer ring to release."
+        },
+        {
+          "type": "thought",
+          "text": "Wait—'Do not turn the outer horizon ring until the tide peaks!' I pull my hand back just before the collar snaps into place.",
+          "conditions": [
+            { "type": "flag", "key": "read_warning", "equals": true }
+          ]
+        },
+        {
+          "type": "narration",
+          "text": "Instead of forcing the outer bezel, you press the inner tidal release catch beside the lantern—and the cylinder cradle eases open.",
+          "conditions": [
+            { "type": "flag", "key": "read_warning", "equals": true }
+          ]
+        },
+        {
+          "type": "narration",
+          "text": "Without hesitation, you twist the outer brass bezel clockwise until it locks with a sharp, echoing crack.",
+          "conditions": [
+            { "type": "notFlag", "key": "read_warning" }
+          ]
+        }
+      ],
+      "conditionalNext": [
+        {
+          "conditions": [
+            { "type": "flag", "key": "read_warning", "equals": true }
+          ],
+          "nextScene": "vault_stabilized"
+        }
+      ],
+      "nextScene": "vault_trap_triggered"
+    },
+    "vault_stabilized": {
+      "title": "The Secured Archive",
+      "background": "stories/sunken-observatory/images/scene-vault.svg",
+      "mediaType": "image",
+      "lines": [
+        {
+          "type": "narration",
+          "text": "A soft harmonic chime hums through the shelves as the master star cylinder slides cleanly into your satchel, warm as an ember."
+        },
+        {
+          "type": "thought",
+          "text": "Now that I know what the meridian beacon truly governs, I can either ignite the observatory's dormant sky-map or leave the secret buried.",
+          "conditions": [
+            { "type": "flag", "key": "knows_secret_truth", "equals": true }
+          ]
+        },
+        {
+          "type": "dialogue",
+          "speaker": "Vesper (Radio)",
+          "text": "\"The tide's cresting at the outer archway, Elena. You have one window to choose what happens next.\""
+        }
+      ],
+      "choicePrompt": "Decide the fate of the archive",
+      "choices": [
+        {
+          "label": "Calibrate the vault's master console to awaken the meridian beacon",
+          "nextScene": "ending_beacon",
+          "conditions": [
+            { "type": "flag", "key": "knows_secret_truth", "equals": true }
+          ],
+          "whenLocked": "disable",
+          "lockedReason": "Requires Logbook Truth"
+        },
+        {
+          "label": "Descend the vault's spiral grate to inspect the sunken Horizon Lens",
+          "nextScene": "abyssal_lens"
+        },
+        {
+          "label": "Seal the vault behind you and ascend the cliffside stairs with the charts",
+          "nextScene": "ending_escape"
+        }
+      ]
+    },
+    "vault_trap_triggered": {
+      "title": "The Broken Seal",
+      "background": "stories/sunken-observatory/images/scene-vault.svg",
+      "mediaType": "image",
+      "lines": [
+        {
+          "type": "narration",
+          "text": "Deep beneath the flagstones, an ancient shear-pin snaps. Heavy floodgates drop across the upper stairwell as freezing seawater erupts through the floor vents."
+        },
+        {
+          "type": "dialogue",
+          "speaker": "Vesper (Radio)",
+          "text": "\"Elena! Pressure sensors just spiked off the scale—the cliff stairs are cut off! Get out of that room!\""
+        },
+        {
+          "type": "narration",
+          "text": "You snatch your satchel and burst back into the rotunda as swirling currents rise past your waist."
+        }
+      ],
+      "nextScene": "surge_escape_decision"
+    },
+    "hatch_forced": {
       "title": "The Surge Valve",
       "background": "stories/sunken-observatory/images/scene-rotunda.svg",
       "mediaType": "image",
       "lines": [
         {
           "type": "narration",
-          "text": "You brace both hands against the rusted valve and wrench it clockwise. Pipes groan overhead—and seawater begins pouring into the rotunda!"
+          "text": "You brace both hands against the rusted wheel and wrench it clockwise. Overhead pipes shudder violently—and dark seawater pours into the rotunda!"
         },
         {
           "type": "dialogue",
           "speaker": "Vesper (Radio)",
-          "text": "\"That wasn't a door release, Elena—that was a ballast intake! Move!\""
+          "text": "\"That wasn't a door release, Elena—that was a ballast intake! The lower stairwell is flooding fast!\""
+        }
+      ],
+      "nextScene": "surge_escape_decision"
+    },
+    "surge_escape_decision": {
+      "title": "Against the Rising Tide",
+      "background": "stories/sunken-observatory/images/scene-rotunda.svg",
+      "mediaType": "image",
+      "lines": [
+        {
+          "type": "narration",
+          "text": "Churning foam climbs the central walkway. Above you, the iron ribs of the great dome lead toward a storm skylight; below, a shattered glass archway glows with eerie blue light."
+        },
+        {
+          "type": "dialogue",
+          "speaker": "Elena",
+          "text": "\"I can't go back the way I came. Either I climb the astrolabe rigging into the dome, or dive through that lit archway!\""
+        }
+      ],
+      "choicePrompt": "Choose your route through the surge",
+      "choices": [
+        {
+          "label": "Scale the bronze astrolabe ribs toward the upper observation dome",
+          "nextScene": "dome_climb"
+        },
+        {
+          "label": "Dive through the shattered glass archway toward the submerged light",
+          "nextScene": "abyssal_lens"
+        }
+      ]
+    },
+    "dome_climb": {
+      "title": "The Upper Dome Rigging",
+      "background": "stories/sunken-observatory/images/scene-rotunda.svg",
+      "mediaType": "image",
+      "lines": [
+        {
+          "type": "narration",
+          "text": "Slick with sea spray, you haul yourself hand over hand up the curved brass ribs while the flooded rotunda roars beneath your boots."
         },
         {
           "type": "narration",
-          "text": "You have reached the end of Step 5's branching preview. Deeper paths and 4 playable endings arrive in Steps 6 and 7!"
+          "text": "Near the crown of the dome, a salt-rusted skylight rattles against the gale—and just beside it sits an upper maintenance door bearing an eight-pointed star lock."
+        },
+        {
+          "type": "thought",
+          "text": "My Brass Star Key will fit this upper hatch—it looks like an emergency gallery straight back into the Chart Vault.",
+          "conditions": [
+            { "type": "flag", "key": "has_star_key", "equals": true }
+          ]
+        }
+      ],
+      "choicePrompt": "At the crown of the dome",
+      "choices": [
+        {
+          "label": "Use the Brass Star Key on the upper gallery hatch into the Chart Vault",
+          "nextScene": "vault_threshold",
+          "conditions": [
+            { "type": "flag", "key": "has_star_key", "equals": true }
+          ],
+          "whenLocked": "disable",
+          "lockedReason": "Requires Brass Star Key"
+        },
+        {
+          "label": "Kick open the storm skylight and climb onto the cliffside rocks",
+          "nextScene": "ending_escape"
+        }
+      ]
+    },
+    "abyssal_lens": {
+      "title": "The Sunken Horizon Lens",
+      "background": "stories/sunken-observatory/images/scene-abyss.svg",
+      "mediaType": "image",
+      "lines": [
+        {
+          "type": "narration",
+          "text": "You emerge inside a vast underwater glass chamber. Bioluminescent currents swirl around a suspended optical globe—the Horizon Lens—hovering silently above an abyssal trench."
+        },
+        {
+          "type": "thought",
+          "text": "Grandfather's logbook was right. Every star reflected in this lens corresponds to a tectonic seam beneath the ocean floor.",
+          "conditions": [
+            { "type": "flag", "key": "knows_secret_truth", "equals": true }
+          ]
+        },
+        {
+          "type": "thought",
+          "text": "And the outer gimbal ring is aligned with the peak tide—just as the silver engraving foretold.",
+          "conditions": [
+            { "type": "flag", "key": "read_warning", "equals": true }
+          ]
+        },
+        {
+          "type": "narration",
+          "text": "The radio has gone dead beneath the water's weight. Only the low, crystalline hum of the Horizon Lens answers your breathing."
+        }
+      ],
+      "choicePrompt": "Before the Horizon Lens",
+      "choices": [
+        {
+          "label": "Insert the Star Key to ignite the meridian beacon across the ocean",
+          "nextScene": "ending_beacon",
+          "conditions": [
+            { "type": "flag", "key": "has_star_key", "equals": true },
+            { "type": "flag", "key": "knows_secret_truth", "equals": true }
+          ],
+          "whenLocked": "disable",
+          "lockedReason": "Requires Star Key & Logbook Truth"
+        },
+        {
+          "label": "Take your grandfather's seat at the optical cradle and keep the lens balanced",
+          "nextScene": "ending_keeper"
+        },
+        {
+          "label": "Release the brass tidal lock and surrender to the abyssal current",
+          "nextScene": "ending_depths"
+        }
+      ]
+    },
+    "ending_beacon": {
+      "title": "The Meridian Beacon",
+      "background": "stories/sunken-observatory/images/scene-rotunda.svg",
+      "mediaType": "image",
+      "lines": [
+        {
+          "type": "narration",
+          "text": "As the final alignment locks into place, a column of golden starlight pierces upward through the flooded rotunda and shatters the storm clouds above the cliff."
+        },
+        {
+          "type": "narration",
+          "text": "Across the vaulted ceiling, the forgotten constellations flare to life in unison—anchoring the subterranean tide-gate as the surging ocean gently recedes down the basalt steps."
+        },
+        {
+          "type": "dialogue",
+          "speaker": "Vesper (Radio)",
+          "text": "\"Elena! Every coastal instrument just lit up like daylight—whatever you turned on down there, it just calmed the entire shelf!\""
+        },
+        {
+          "type": "narration",
+          "text": "Standing dry beside the humming astrolabe with your grandfather's charts in hand, you watch the ancient observatory breathe once more as guardian of the sea."
+        }
+      ]
+    },
+    "ending_escape": {
+      "title": "Above the Rising Tide",
+      "background": "assets/images/hero-cover.svg",
+      "mediaType": "image",
+      "lines": [
+        {
+          "type": "narration",
+          "text": "Cold rain lashes your face as you pull yourself clear of the cliffside threshold just before a thunderous wave seals the bronze archway beneath foam."
+        },
+        {
+          "type": "dialogue",
+          "speaker": "Vesper (Radio)",
+          "text": "\"Visual confirmed—we see your flare on the ridge. Hold tight, recovery team is two minutes out.\""
+        },
+        {
+          "type": "narration",
+          "text": "Behind you, the sunken dome vanishes beneath the Atlantic swell, keeping its deeper mysteries locked away until the next low tide—and leaving you alive to decipher what you brought back."
+        }
+      ]
+    },
+    "ending_keeper": {
+      "title": "Keeper of the Lens",
+      "background": "stories/sunken-observatory/images/scene-abyss.svg",
+      "mediaType": "image",
+      "lines": [
+        {
+          "type": "narration",
+          "text": "You step onto the submerged brass platform and rest your palms against the warm optical rings. Instantly, the chaotic currents outside the glass slow into luminous spirals."
+        },
+        {
+          "type": "thought",
+          "text": "This is why Grandfather never climbed back up the stairs. Someone has to guide the Horizon Lens while the stars turn overhead."
+        },
+        {
+          "type": "narration",
+          "text": "Sealed safely within the dry air pocket of the optical dome, you watch constellations drift across the deep water, taking up the quiet vigil of the Sunken Observatory."
+        }
+      ]
+    },
+    "ending_depths": {
+      "title": "Into the Abyssal Current",
+      "background": "stories/sunken-observatory/images/scene-abyss.svg",
+      "mediaType": "image",
+      "lines": [
+        {
+          "type": "narration",
+          "text": "The uncalibrated tidal lock gives way with a hollow boom. Fractures race across the curved observation glass as the ocean claims the chamber in a single breathless rush."
+        },
+        {
+          "type": "narration",
+          "text": "Swept past the glowing Horizon Lens by ribbons of bioluminescent current, your lantern flickers out—leaving only a trail of golden sparks drifting into the uncharted deep."
         }
       ]
     }

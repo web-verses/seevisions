@@ -73,6 +73,37 @@ export class StoryEngine {
     }
   }
 
+  getVisibleLines(scene, sceneId = this.stateManager?.state?.currentSceneId) {
+    const rawLines = Array.isArray(scene?.lines) ? scene.lines : [];
+    return rawLines.filter((line) =>
+      this.conditionEngine.evaluateAll(line.conditions, this.stateManager.state, {
+        story: this.story,
+        sceneId
+      })
+    );
+  }
+
+  resolveDestination(target, sceneId = this.stateManager?.state?.currentSceneId) {
+    if (!target) return null;
+
+    if (Array.isArray(target.conditionalNext)) {
+      const matched = target.conditionalNext.find((branch) =>
+        branch &&
+        branch.nextScene &&
+        this.conditionEngine.evaluateAll(branch.conditions, this.stateManager.state, {
+          story: this.story,
+          sceneId
+        })
+      );
+
+      if (matched) {
+        return matched.nextScene;
+      }
+    }
+
+    return target.nextScene || null;
+  }
+
   enterScene(sceneId, lineIndex = 0) {
     const scene = this.story?.scenes?.[sceneId];
     if (!scene) {
@@ -92,6 +123,14 @@ export class StoryEngine {
       });
     }
 
+    if (lineIndex === 0) {
+      this.stateManager.addHistoryEntry({
+        kind: 'scene',
+        sceneId,
+        title: scene.title || sceneId
+      });
+    }
+
     this.moduleManager.notify('onSceneEnter', {
       sceneId,
       scene,
@@ -106,20 +145,40 @@ export class StoryEngine {
   showCurrentLine() {
     const { currentSceneId, lineIndex } = this.stateManager.state;
     const scene = this.story.scenes[currentSceneId];
-    const lines = scene.lines || [];
+    const lines = this.getVisibleLines(scene, currentSceneId);
 
-    if (!lines.length) return;
+    if (!lines.length) {
+      if (Array.isArray(scene.choices) && scene.choices.length > 0) {
+        this.presentSceneChoices(scene);
+      } else {
+        const nextSceneId = this.resolveDestination(scene, currentSceneId);
+        if (nextSceneId) {
+          this.enterScene(nextSceneId, 0);
+        }
+      }
+      return;
+    }
 
-    const currentLine = lines[lineIndex];
-    const isFinalLine = lineIndex === lines.length - 1;
+    const safeIndex = Math.min(lineIndex, lines.length - 1);
+    const currentLine = lines[safeIndex];
+    const isFinalLine = safeIndex === lines.length - 1;
     const hasChoices = Array.isArray(scene.choices) && scene.choices.length > 0;
+
+    this.stateManager.addHistoryEntry({
+      kind: 'line',
+      sceneId: currentSceneId,
+      lineIndex: safeIndex,
+      lineType: currentLine.type || 'narration',
+      speaker: currentLine.speaker || '',
+      text: currentLine.text || ''
+    });
 
     // On the final line of a scene with choices, reveal choices automatically once typing finishes
     const onComplete = isFinalLine && hasChoices
       ? () => this.presentSceneChoices(scene)
       : null;
 
-    this.renderer.renderLine(currentLine, lineIndex, lines.length, onComplete);
+    this.renderer.renderLine(currentLine, safeIndex, lines.length, onComplete);
   }
 
   presentSceneChoices(scene) {
@@ -144,13 +203,20 @@ export class StoryEngine {
   selectChoice(choice) {
     if (!choice || choice.isLocked) return;
 
+    const currentSceneId = this.stateManager.state.currentSceneId;
     this.isAwaitingChoice = false;
     this.activeChoices = [];
+
+    this.stateManager.addHistoryEntry({
+      kind: 'choice',
+      sceneId: currentSceneId,
+      label: choice.label
+    });
 
     if (choice.effects) {
       this.conditionEngine.applyEffects(choice.effects, this.stateManager, {
         story: this.story,
-        sceneId: this.stateManager.state.currentSceneId
+        sceneId: currentSceneId
       });
       this.moduleManager.notify('onEffectsApplied', {
         effects: choice.effects,
@@ -158,13 +224,15 @@ export class StoryEngine {
       });
     }
 
-    if (choice.nextScene) {
-      this.enterScene(choice.nextScene, 0);
+    const destination = this.resolveDestination(choice, currentSceneId);
+    if (destination) {
+      this.enterScene(destination, 0);
     }
   }
 
   advance() {
     if (!this.story || !this.stateManager) return;
+    if (this.renderer.isLogOpen()) return;
 
     if (this.renderer.isTyping) {
       this.renderer.completeTyping();
@@ -175,7 +243,7 @@ export class StoryEngine {
 
     const { currentSceneId, lineIndex } = this.stateManager.state;
     const scene = this.story.scenes[currentSceneId];
-    const lines = scene.lines || [];
+    const lines = this.getVisibleLines(scene, currentSceneId);
 
     if (lineIndex + 1 < lines.length) {
       this.stateManager.setLineIndex(lineIndex + 1);
@@ -183,8 +251,9 @@ export class StoryEngine {
       return;
     }
 
-    if (scene.nextScene) {
-      this.enterScene(scene.nextScene, 0);
+    const nextSceneId = this.resolveDestination(scene, currentSceneId);
+    if (nextSceneId) {
+      this.enterScene(nextSceneId, 0);
       return;
     }
 
@@ -206,6 +275,7 @@ export class StoryEngine {
   restart() {
     if (!this.story || !this.stateManager) return;
 
+    this.renderer.closeLog();
     this.activeChoices = [];
     this.isAwaitingChoice = false;
     this.stateManager.reset();
@@ -217,6 +287,9 @@ export class StoryEngine {
     const dialogueBox = document.getElementById('dialogue-box');
     const nextBtn = document.getElementById('btn-next-line');
     const restartBtn = document.getElementById('btn-restart');
+    const logBtn = document.getElementById('btn-log');
+    const closeLogBtn = document.getElementById('btn-close-log');
+    const logModal = document.getElementById('log-modal');
 
     if (dialogueBox) {
       dialogueBox.addEventListener('click', (event) => {
@@ -238,7 +311,36 @@ export class StoryEngine {
       });
     }
 
+    if (logBtn) {
+      logBtn.addEventListener('click', () => {
+        if (!this.stateManager) return;
+        this.renderer.openLog(this.stateManager.state.history);
+      });
+    }
+
+    if (closeLogBtn) {
+      closeLogBtn.addEventListener('click', () => {
+        this.renderer.closeLog();
+      });
+    }
+
+    if (logModal) {
+      logModal.addEventListener('click', (event) => {
+        if (event.target === logModal) {
+          this.renderer.closeLog();
+        }
+      });
+    }
+
     document.addEventListener('keydown', (event) => {
+      if (this.renderer.isLogOpen()) {
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          this.renderer.closeLog();
+        }
+        return;
+      }
+
       // Number keys 1-9 select visible unlocked choices
       if (this.isAwaitingChoice && !this.renderer.isTyping) {
         const num = Number(event.key);

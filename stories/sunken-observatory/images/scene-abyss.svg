@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 720" preserveAspectRatio="xMidYMid slice">
+  <defs>
+    <linearGradient id="abyssBg" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#030814" />
+      <stop offset="48%" stop-color="#081a2d" />
+      <stop offset="100%" stop-color="#02050b" />
+    </linearGradient>
+    <radialGradient id="lensGlow" cx="50%" cy="54%" r="42%">
+      <stop offset="0%" stop-color="#7cd4f5" stop-opacity="0.45" />
+      <stop offset="35%" stop-color="#e5b973" stop-opacity="0.28" />
+      <stop offset="75%" stop-color="#194263" stop-opacity="0.16" />
+      <stop offset="100%" stop-color="#02050b" stop-opacity="0" />
+    </radialGradient>
+    <radialGradient id="lensCore" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#e9f9ff" stop-opacity="0.92" />
+      <stop offset="45%" stop-color="#69b8db" stop-opacity="0.55" />
+      <stop offset="100%" stop-color="#0c2238" stop-opacity="0.85" />
+    </radialGradient>
+  </defs>
+
+  <!-- Deep Underwater Observation Chamber -->
+  <rect width="1200" height="720" fill="url(#abyssBg)" />
+  <rect width="1200" height="720" fill="url(#lensGlow)" />
+
+  <!-- Curved Glass Dome Frame Panels -->
+  <g fill="none" stroke="#689cc2" stroke-opacity="0.24" stroke-width="2">
+    <path d="M60,720 Q150,110 600,40 Q1050,110 1140,720" />
+    <path d="M220,720 Q300,150 600,40 Q900,150 980,720" />
+    <path d="M400,720 Q460,190 600,40 Q740,190 800,720" />
+    <path d="M120,280 Q600,210 1080,280" />
+    <path d="M75,450 Q600,380 1125,450" />
+  </g>
+
+  <!-- Swirling Bioluminescent Currents -->
+  <g fill="none" stroke-linecap="round">
+    <path d="M-40,210 C210,140 340,310 610,240 C860,175 1010,290 1240,220" stroke="#6cd4ee" stroke-opacity="0.28" stroke-width="3" />
+    <path d="M-40,255 C240,185 380,350 640,280 C900,210 1030,335 1240,265" stroke="#e5b973" stroke-opacity="0.2" stroke-width="1.6" />
+    <path d="M-40,560 C190,625 380,475 615,540 C860,605 1020,490 1240,550" stroke="#53b9db" stroke-opacity="0.26" stroke-width="2.5" />
+    <path d="M-40,595 C210,650 400,510 635,575 C885,640 1040,520 1240,585" stroke="#9ee6f7" stroke-opacity="0.16" stroke-width="1.4" />
+  </g>
+
+  <!-- Sunken Horizon Lens Cradle & Rings -->
+  <g transform="translate(600, 390)">
+    <!-- Submerged Pedestal Mount -->
+    <polygon points="-145,330 -95,95 95,95 145,330" fill="#07111e" stroke="#4d6b8a" stroke-opacity="0.45" stroke-width="2" />
+    <rect x="-118" y="82" width="236" height="22" rx="4" fill="#0b1a2d" stroke="#d4a359" stroke-opacity="0.4" stroke-width="1.5" />
+
+    <!-- Outer Brass & Slate Gimbal Rings -->
+    <circle cx="0" cy="0" r="142" fill="none" stroke="#d4a359" stroke-opacity="0.58" stroke-width="3" />
+    <circle cx="0" cy="0" r="118" fill="none" stroke="#7cd4f5" stroke-opacity="0.42" stroke-width="1.5" stroke-dasharray="10 7" />
+    <ellipse cx="0" cy="0" rx="142" ry="42" transform="rotate(-18)" fill="none" stroke="#e5b973" stroke-opacity="0.42" stroke-width="1.6" />
+    <ellipse cx="0" cy="0" rx="142" ry="42" transform="rotate(24)" fill="none" stroke="#69b8db" stroke-opacity="0.45" stroke-width="1.6" />
+
+    <!-- Glowing Optical Horizon Lens -->
+    <circle cx="0" cy="0" r="78" fill="url(#lensCore)" stroke="#d4a359" stroke-opacity="0.75" stroke-width="2.5" />
+    <circle cx="0" cy="0" r="36" fill="none" stroke="#ffffff" stroke-opacity="0.45" stroke-width="1.2" />
+    <polygon points="0,-24 6,-6 24,0 6,6 0,24 -6,6 -24,0 -6,-6" fill="#fff3d1" fill-opacity="0.75" />
+  </g>
+
+  <!-- Bioluminescent Plankton & Rising Bubbles -->
+  <g fill="#8ee5ff" opacity="0.7">
+    <circle cx="235" cy="180" r="2.2" />
+    <circle cx="320" cy="340" r="1.6" />
+    <circle cx="445" cy="245" r="2" />
+    <circle cx="775" cy="230" r="2.1" />
+    <circle cx="890" cy="370" r="1.7" />
+    <circle cx="965" cy="195" r="2.3" />
+    <circle cx="280" cy="510" r="1.8" />
+    <circle cx="920" cy="520" r="2" />
+  </g>
+  <g fill="#ffe6b0" opacity="0.6">
+    <circle cx="515" cy="295" r="1.5" />
+    <circle cx="695" cy="290" r="1.4" />
+    <circle cx="545" cy="485" r="1.6" />
+    <circle cx="660" cy="480" r="1.4" />
+  </g>
+</svg>

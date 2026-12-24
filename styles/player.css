@@ -405,7 +405,177 @@ button {
   background: var(--accent-primary-hover);
 }
 
-/* 6. Future Module Drawer Slot */
+/* 6. Chronicle / Journey Log Modal */
+.log-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 45;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: clamp(1rem, 3vw, 2rem);
+  background: rgba(5, 6, 10, 0.78);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  animation: choicesReveal 0.25s ease forwards;
+}
+
+.log-modal.is-hidden {
+  display: none;
+}
+
+.log-panel {
+  width: 100%;
+  max-width: 760px;
+  max-height: min(82dvh, 720px);
+  display: flex;
+  flex-direction: column;
+  background: rgba(11, 13, 21, 0.92);
+  border: 1px solid var(--border-strong);
+  border-top-color: rgba(212, 163, 89, 0.4);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-deep);
+  overflow: hidden;
+}
+
+.log-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 1.15rem 1.5rem;
+  border-bottom: 1px solid var(--border-subtle);
+  background: rgba(16, 19, 30, 0.85);
+}
+
+.log-kicker {
+  display: block;
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--accent-primary);
+  margin-bottom: 0.15rem;
+}
+
+.log-title {
+  font-family: var(--font-display);
+  font-size: 1.55rem;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  color: var(--text-primary);
+}
+
+.log-close-btn {
+  width: 36px;
+  height: 36px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-secondary);
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-pill);
+  transition: all var(--transition-fast);
+}
+
+.log-close-btn:hover {
+  color: var(--text-primary);
+  border-color: var(--border-accent);
+  background: var(--accent-glow);
+}
+
+.log-entries {
+  flex: 1;
+  overflow-y: auto;
+  padding: 1.25rem 1.5rem 1.6rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+.log-empty {
+  text-align: center;
+  padding: 2.5rem 1rem;
+  color: var(--text-muted);
+  font-style: italic;
+}
+
+.log-scene-marker {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin-top: 0.5rem;
+  padding: 0.35rem 0;
+  font-size: 0.74rem;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--accent-primary);
+}
+
+.log-scene-marker::before,
+.log-scene-marker::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--border-accent), transparent);
+}
+
+.log-entry {
+  padding: 0.75rem 1rem;
+  border-radius: var(--radius-md);
+  background: rgba(18, 22, 34, 0.65);
+  border: 1px solid var(--border-subtle);
+  line-height: 1.6;
+  font-size: 0.94rem;
+}
+
+.log-entry.is-narration {
+  color: #e4e1ed;
+  font-style: italic;
+}
+
+.log-entry.is-thought {
+  color: #b7c6e6;
+  font-style: italic;
+  border-left: 2px solid var(--accent-cool);
+}
+
+.log-entry.is-dialogue {
+  color: var(--text-primary);
+}
+
+.log-speaker {
+  display: inline-block;
+  margin-bottom: 0.35rem;
+  padding: 0.15rem 0.55rem;
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: #090a0f;
+  background: linear-gradient(135deg, var(--accent-primary-hover), var(--accent-primary));
+  border-radius: var(--radius-sm);
+}
+
+.log-entry.is-choice {
+  background: rgba(212, 163, 89, 0.12);
+  border-color: var(--border-accent);
+  color: var(--text-primary);
+}
+
+.log-choice-tag {
+  display: inline-block;
+  margin-right: 0.5rem;
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--accent-primary);
+}
+
+/* 7. Future Module Drawer Slot */
 .module-drawer {
   position: fixed;
   inset: 0;

@@ -17,6 +17,8 @@ export class Renderer {
     this.errorOverlay = document.getElementById('player-error');
     this.errorTitle = document.getElementById('error-title');
     this.errorMessage = document.getElementById('error-message');
+    this.logModal = document.getElementById('log-modal');
+    this.logEntries = document.getElementById('log-entries');
 
     this.currentBgSrc = '';
     this.typingTimer = null;
@@ -218,6 +220,61 @@ export class Renderer {
       });
       this.choicesContainer.appendChild(btn);
     });
+  }
+
+  isLogOpen() {
+    return Boolean(this.logModal && !this.logModal.classList.contains('is-hidden'));
+  }
+
+  openLog(history = []) {
+    if (!this.logModal || !this.logEntries) return;
+
+    if (!Array.isArray(history) || history.length === 0) {
+      this.logEntries.innerHTML = '<div class="log-empty">Your chronicle has just begun.</div>';
+    } else {
+      this.logEntries.innerHTML = history
+        .map((entry) => {
+          if (entry.kind === 'scene') {
+            return `<div class="log-scene-marker">${this.escapeHtml(entry.title || entry.sceneId)}</div>`;
+          }
+
+          if (entry.kind === 'choice') {
+            return `
+              <div class="log-entry is-choice">
+                <span class="log-choice-tag">Decision</span>
+                <span>${this.escapeHtml(entry.label)}</span>
+              </div>
+            `;
+          }
+
+          if (entry.lineType === 'dialogue' && entry.speaker) {
+            return `
+              <div class="log-entry is-dialogue">
+                <div><span class="log-speaker">${this.escapeHtml(entry.speaker)}</span></div>
+                <p>${this.escapeHtml(entry.text)}</p>
+              </div>
+            `;
+          }
+
+          const lineClass = entry.lineType === 'thought' ? 'is-thought' : 'is-narration';
+          return `
+            <div class="log-entry ${lineClass}">
+              <p>${this.escapeHtml(entry.text)}</p>
+            </div>
+          `;
+        })
+        .join('');
+    }
+
+    this.logModal.classList.remove('is-hidden');
+    this.logModal.setAttribute('aria-hidden', 'false');
+    this.logEntries.scrollTop = this.logEntries.scrollHeight;
+  }
+
+  closeLog() {
+    if (!this.logModal) return;
+    this.logModal.classList.add('is-hidden');
+    this.logModal.setAttribute('aria-hidden', 'true');
   }
 
   showError(title, message) {
