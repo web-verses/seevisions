@@ -56,6 +56,11 @@ import {
 } from './DriveCustomsBuilder.js?v=3';
 import { MultiplayerService } from '../services/MultiplayerService.js?v=32';
 import { AccountService } from '../services/AccountService.js?v=30';
+import {
+  buildCharacterPlaytestStage,
+  setCharacterFoodItem,
+  updateCharacterRigAnimation
+} from './DriveCharacterBuilder.js?v=1';
 
 const THREE_JSDELIVR_BASE = 'https://cdn.jsdelivr.net/npm/three@0.188.0';
 const THREE_ESMSH_BASE = 'https://esm.sh/three@0.188.0';
@@ -1061,6 +1066,19 @@ export class Driving3DModule {
     this.lastNetSyncMs = 0;
     this.hasMovedFromSpawn = false;
     this.netConnected = false;
+    this.isInCharPlaytest = false;
+    this.charPlaytestFromStory = false;
+    this.charPlaytestFocus = 'both';
+    this.charPlaytestAnim = 'hold_food';
+    this.charPlaytestFood = 'noodles';
+    this.charPlaytestCamPreset = 'full';
+    this.charPlaytestYaw = 0.14;
+    this.charPlaytestPitch = 0.14;
+    this.charPlaytestRadius = 3.1;
+    this.charPlaytestDragging = false;
+    this.charPlaytestDragLast = { x: 0, y: 0 };
+    this.charPlaytestStage = null;
+    this.charPlaytestBasePos = { x: 26, y: 0.08, z: 36 };
     this.driveAudio = new DriveAudioSynth({
       isSoundEnabled: () => this.context?.engine?.settingsManager?.getAll?.()?.soundEnabled !== false
     });
@@ -1126,6 +1144,10 @@ export class Driving3DModule {
 
     this.bindInputs();
     this.initDriveMultiplayer(config, myToken);
+
+    if (config?.mode === 'characterPlaytest') {
+      this.enterCharacterPlaytestMode({ fromStory: true });
+    }
 
     const audio = this.context?.engine?.moduleManager?.getModule?.('audio');
     if (audio && typeof audio.playSfx === 'function') {
@@ -1322,6 +1344,7 @@ export class Driving3DModule {
     this.isActive = false;
     this.isInsideBuilding = false;
     this.isInCustomsGarage = false;
+    this.isInCharPlaytest = false;
     this.insideZone = null;
     this.activeConfig = null;
     this.cleanupDriveMultiplayerListeners();
@@ -1641,6 +1664,9 @@ export class Driving3DModule {
             <button type="button" class="driving-btn driving-btn-refuel is-hidden" id="btn-drive-refuel" title="Hold or tap to refuel beside a gas pump (F)">
               Refuel (F)
             </button>
+            <button type="button" class="driving-btn driving-btn-upload" id="btn-drive-char-playtest" title="Inspect 3D Iris &amp; Taleel models and Eat Food animation">
+              3D Characters
+            </button>
             <button type="button" class="driving-btn driving-btn-upload" id="btn-drive-swap-toggle">
               3D Studio
             </button>
@@ -1804,6 +1830,70 @@ export class Driving3DModule {
               No Changes ($0)
             </button>
           </div>
+        </div>
+      </section>
+
+      <section class="driving-customs-panel driving-char-panel is-hidden" id="driving-char-panel" role="dialog" aria-label="3D Character &amp; Eat Animation Play-Test">
+        <div class="customs-header">
+          <div class="customs-brand">
+            <span class="customs-kicker">3D Rig Experiment &middot; Drag Viewport to Orbit &middot; Scroll to Zoom</span>
+            <h2 class="customs-title">Iris &amp; Taleel — Character Play-Test</h2>
+          </div>
+          <div class="customs-header-right">
+            <button type="button" class="driving-btn driving-btn-sm" id="btn-char-to-drive">
+              Free Drive
+            </button>
+            <button type="button" class="driving-btn driving-btn-sm" id="btn-char-to-story">
+              Back to Story
+            </button>
+          </div>
+        </div>
+
+        <div class="char-playtest-rows">
+          <div class="char-playtest-group">
+            <span class="customs-sublabel">Character</span>
+            <div class="char-playtest-btns" id="char-focus-btns">
+              <button type="button" class="customs-cam-btn is-active" data-char-focus="both">Both</button>
+              <button type="button" class="customs-cam-btn" data-char-focus="iris">Iris</button>
+              <button type="button" class="customs-cam-btn" data-char-focus="taleel">Taleel</button>
+            </div>
+          </div>
+
+          <div class="char-playtest-group">
+            <span class="customs-sublabel">Camera</span>
+            <div class="char-playtest-btns" id="char-cam-btns">
+              <button type="button" class="customs-cam-btn is-active" data-char-cam="full">Full Body</button>
+              <button type="button" class="customs-cam-btn" data-char-cam="face">Face &amp; Hair</button>
+              <button type="button" class="customs-cam-btn" data-char-cam="food">Food &amp; Hands</button>
+            </div>
+          </div>
+
+          <div class="char-playtest-group">
+            <span class="customs-sublabel">Food Item in Hand</span>
+            <div class="char-playtest-btns" id="char-food-btns">
+              <button type="button" class="customs-cam-btn is-active" data-char-food="noodles">Noodle Box</button>
+              <button type="button" class="customs-cam-btn" data-char-food="bowl">Rice Bowl</button>
+              <button type="button" class="customs-cam-btn" data-char-food="soda">Iced Drink</button>
+              <button type="button" class="customs-cam-btn" data-char-food="none">No Food</button>
+            </div>
+          </div>
+
+          <div class="char-playtest-group">
+            <span class="customs-sublabel">Animation</span>
+            <div class="char-playtest-btns" id="char-anim-btns">
+              <button type="button" class="customs-cam-btn" data-char-anim="idle">Idle</button>
+              <button type="button" class="customs-cam-btn" data-char-anim="walk">Walk</button>
+              <button type="button" class="customs-cam-btn" data-char-anim="talk">Talk</button>
+              <button type="button" class="customs-cam-btn is-active" data-char-anim="hold_food">Hold Food</button>
+              <button type="button" class="driving-btn driving-btn-enter char-eat-btn" id="btn-char-eat-food" data-char-anim="eat">
+                Eat Food
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div class="char-playtest-status" id="char-playtest-status">
+          Inspecting Iris (box braids &amp; laid edges) and Taleel — select Eat Food to trigger the eating animation.
         </div>
       </section>
     `;
@@ -2209,7 +2299,11 @@ export class Driving3DModule {
         this.driveAudio?.unlock();
         this._pointerDownPos.x = e.clientX;
         this._pointerDownPos.y = e.clientY;
-        if (this.isInCustomsGarage) {
+        if (this.isInCharPlaytest) {
+          this.charPlaytestDragging = true;
+          this.charPlaytestDragLast.x = e.clientX;
+          this.charPlaytestDragLast.y = e.clientY;
+        } else if (this.isInCustomsGarage) {
           this.customsOrbitDragging = true;
           this.customsAutoOrbit = false;
           this.customsDragLast.x = e.clientX;
@@ -2217,6 +2311,15 @@ export class Driving3DModule {
         }
       });
       this.canvasWrapEl.addEventListener('pointermove', (e) => {
+        if (this.isInCharPlaytest && this.charPlaytestDragging) {
+          const dx = e.clientX - this.charPlaytestDragLast.x;
+          const dy = e.clientY - this.charPlaytestDragLast.y;
+          this.charPlaytestDragLast.x = e.clientX;
+          this.charPlaytestDragLast.y = e.clientY;
+          this.charPlaytestYaw -= dx * 0.0085;
+          this.charPlaytestPitch = Math.max(-0.28, Math.min(1.05, this.charPlaytestPitch + dy * 0.0065));
+          return;
+        }
         if (!this.isInCustomsGarage || !this.customsOrbitDragging) return;
         const dx = e.clientX - this.customsDragLast.x;
         const dy = e.clientY - this.customsDragLast.y;
@@ -2228,18 +2331,24 @@ export class Driving3DModule {
       });
       const stopCustomsDrag = () => {
         this.customsOrbitDragging = false;
+        this.charPlaytestDragging = false;
       };
       this.canvasWrapEl.addEventListener('pointerup', (e) => {
         stopCustomsDrag();
         const dx = Math.abs(e.clientX - this._pointerDownPos.x);
         const dy = Math.abs(e.clientY - this._pointerDownPos.y);
-        if (dx <= 6 && dy <= 6 && this.swapDrawerOpen && !this.isInCustomsGarage) {
+        if (dx <= 6 && dy <= 6 && this.swapDrawerOpen && !this.isInCustomsGarage && !this.isInCharPlaytest) {
           this.handleViewportPick(e);
         }
       });
       this.canvasWrapEl.addEventListener('pointercancel', stopCustomsDrag);
       this.canvasWrapEl.addEventListener('pointerleave', stopCustomsDrag);
       this.canvasWrapEl.addEventListener('wheel', (e) => {
+        if (this.isInCharPlaytest) {
+          e.preventDefault();
+          this.charPlaytestRadius = Math.max(0.62, Math.min(5.2, this.charPlaytestRadius + Math.sign(e.deltaY) * 0.22));
+          return;
+        }
         if (!this.isInCustomsGarage) return;
         e.preventDefault();
         this.customsOrbitRadius = Math.max(2.3, Math.min(7.8, this.customsOrbitRadius + Math.sign(e.deltaY) * 0.35));
@@ -2323,6 +2432,7 @@ export class Driving3DModule {
     });
 
     this.initCustomsPanelBindings();
+    this.initCharPlaytestPanelBindings();
     this.refreshSwapUI();
   }
 
@@ -3272,6 +3382,36 @@ export class Driving3DModule {
     this.buildTireSmokePool();
     this.buildBackfireSystem();
     this.buildUnderglowSystem();
+    this.charPlaytestStage = buildCharacterPlaytestStage(THREE);
+    if (this.charPlaytestStage?.stageGroup) {
+      this.charPlaytestStage.stageGroup.position.set(
+        this.charPlaytestBasePos.x,
+        this.charPlaytestBasePos.y,
+        this.charPlaytestBasePos.z
+      );
+      scene.add(this.charPlaytestStage.stageGroup);
+      const onBite = (rig) => {
+        if (!this.isInCharPlaytest) return;
+        const isDrink = this.charPlaytestFood === 'soda';
+        if (isDrink) {
+          this.thirst = Math.min(100, this.thirst + 14);
+        } else {
+          this.hunger = Math.min(100, this.hunger + 16);
+        }
+        this.saveVitals({ hunger: this.hunger, thirst: this.thirst }, false);
+        this.updateFuelAndStatusUI();
+        const audio = this.context?.engine?.moduleManager?.getModule?.('audio');
+        if (audio && typeof audio.playSfx === 'function') {
+          audio.playSfx('choice');
+        }
+        if (this.charPlaytestStatusEl && rig?.id) {
+          const name = rig.id === 'iris' ? 'Iris' : 'Taleel';
+          this.charPlaytestStatusEl.textContent = `${name} enjoyed a bite! Hunger ${Math.round(this.hunger)}% · Thirst ${Math.round(this.thirst)}%`;
+        }
+      };
+      this.charPlaytestStage.irisRig.onEatCycleDone = onBite;
+      this.charPlaytestStage.taleelRig.onEatCycleDone = onBite;
+    }
 
     const supportsFloatTarget = Boolean(
       !this.isSoftwareGl &&
@@ -9860,6 +10000,14 @@ export class Driving3DModule {
     if (!this.isActive) return;
     this.driveAudio?.unlock();
 
+    if (this.isInCharPlaytest) {
+      if (e.code === 'Escape') {
+        e.preventDefault();
+        this.exitCharacterPlaytestMode();
+      }
+      return;
+    }
+
     if (this.isInCustomsGarage) {
       if (e.code === 'KeyE' || e.code === 'Escape') {
         e.preventDefault();
@@ -10317,6 +10465,25 @@ export class Driving3DModule {
   }
 
   updatePhysics(dt) {
+    if (this.isInCharPlaytest) {
+      this.forwardSpeed = 0;
+      this.lateralSpeed = 0;
+      this.speed = 0;
+      this.gearMode = 'P';
+      this.isParked = true;
+      this.driveAudio?.update({
+        speed: 0,
+        throttle: false,
+        boost: false,
+        isReverse: false,
+        slip: 0,
+        isRefueling: false,
+        outOfFuel: false
+      });
+      this.updateFuelAndStatusUI();
+      return;
+    }
+
     if (this.isInCustomsGarage && this.customsBay) {
       const bay = this.customsBay;
       this.forwardSpeed = 0;
@@ -10788,14 +10955,22 @@ export class Driving3DModule {
     this._worldFrame = (this._worldFrame + 1) & 0x7fffffff;
     this.updateWorldStreaming(false);
 
+    if (this.charPlaytestStage) {
+      updateCharacterRigAnimation(this.charPlaytestStage.irisRig, this.charPlaytestAnim, dt);
+      updateCharacterRigAnimation(this.charPlaytestStage.taleelRig, this.charPlaytestAnim, dt);
+    }
+
     // Keep texel-snapped directional shadow frustum centered around the player anywhere in city & countryside
     if (this.lightingRefs.moonKey && this.lightingRefs.moonKey.target) {
+      const focusX = this.isInCharPlaytest ? this.charPlaytestBasePos.x : this.carX;
+      const focusY = this.isInCharPlaytest ? this.charPlaytestBasePos.y : this.carY;
+      const focusZ = this.isInCharPlaytest ? this.charPlaytestBasePos.z : this.carZ;
       const shadowRes = this.lightingRefs.moonKey.shadow?.mapSize?.x || 1024;
       const texelSize = 52 / shadowRes;
-      const snapX = Math.round(this.carX / texelSize) * texelSize;
-      const snapZ = Math.round(this.carZ / texelSize) * texelSize;
-      this.lightingRefs.moonKey.position.set(snapX - 24, this.carY + 38, snapZ - 24);
-      this.lightingRefs.moonKey.target.position.set(snapX, this.carY, snapZ);
+      const snapX = Math.round(focusX / texelSize) * texelSize;
+      const snapZ = Math.round(focusZ / texelSize) * texelSize;
+      this.lightingRefs.moonKey.position.set(snapX - 24, focusY + 38, snapZ - 24);
+      this.lightingRefs.moonKey.target.position.set(snapX, focusY, snapZ);
     }
 
     // Animate Vespera Customs automatic sectional bay door
@@ -11092,6 +11267,56 @@ export class Driving3DModule {
 
   updateCamera(dt) {
     if (!this.camera || !this._vecA || !this._vecB || !this._camLookPos) return;
+
+    if (this.isInCharPlaytest && this.charPlaytestStage) {
+      const targetFov = this.charPlaytestCamPreset === 'face' || this.charPlaytestCamPreset === 'food' ? 40 : 48;
+      const fovBlend = 1 - Math.exp(-6.0 * dt);
+      if (Math.abs(targetFov - this.camera.fov) > 0.02) {
+        this.camera.fov += (targetFov - this.camera.fov) * fovBlend;
+        this.camera.updateProjectionMatrix();
+      }
+
+      const base = this.charPlaytestBasePos;
+      let focusX = base.x;
+      if (this.charPlaytestFocus === 'iris') {
+        focusX = base.x + this.charPlaytestStage.irisRig.root.position.x;
+      } else if (this.charPlaytestFocus === 'taleel') {
+        focusX = base.x + this.charPlaytestStage.taleelRig.root.position.x;
+      }
+
+      let focusY = base.y + 1.02;
+      if (this.charPlaytestCamPreset === 'face') {
+        focusY = base.y + 1.56;
+      } else if (this.charPlaytestCamPreset === 'food') {
+        focusY = base.y + 1.12;
+      }
+
+      this._vecB.set(focusX, focusY, base.z + 0.12);
+
+      const cosP = Math.cos(this.charPlaytestPitch);
+      const offX = Math.sin(this.charPlaytestYaw) * cosP * this.charPlaytestRadius;
+      const offY = Math.sin(this.charPlaytestPitch) * this.charPlaytestRadius;
+      const offZ = Math.cos(this.charPlaytestYaw) * cosP * this.charPlaytestRadius;
+      this._vecA.set(
+        this._vecB.x + offX,
+        Math.max(base.y + 0.32, this._vecB.y + offY),
+        this._vecB.z + offZ
+      );
+
+      const posBlend = 1 - Math.exp(-9.0 * dt);
+      if (this._camLookPos.lengthSq() < 0.0001) {
+        this._camLookPos.copy(this._vecB);
+      } else {
+        this._camLookPos.lerp(this._vecB, posBlend);
+      }
+      this.camera.position.lerp(this._vecA, posBlend);
+      this.camera.lookAt(this._camLookPos);
+
+      if (this.skyDomeMesh) {
+        this.skyDomeMesh.position.set(this.camera.position.x, 0, this.camera.position.z);
+      }
+      return;
+    }
 
     if (this.isInCustomsGarage) {
       const targetFov = this.customsCamPreset === 'rim' ? 46 : 52;
@@ -11497,6 +11722,8 @@ export class Driving3DModule {
     this.customsBay = null;
     this.customsDoorOpenRatio = 0;
     this.isInCustomsGarage = false;
+    this.isInCharPlaytest = false;
+    this.charPlaytestStage = null;
 
     this.scene = null;
     this.camera = null;
@@ -13064,5 +13291,215 @@ export class Driving3DModule {
         this.customsApplyBtnEl.textContent = 'Installed';
       }
     }
+  }
+
+  enterCharacterPlaytestMode({ fromStory = false } = {}) {
+    if (!this.isActive || !this.charPlaytestStage) return;
+    if (this.isInCustomsGarage) {
+      this.exitCustomsGarage();
+    }
+    if (this.isInsideBuilding) {
+      this.closeStoreInterior();
+    }
+    if (this.swapDrawerOpen) {
+      this.toggleSwapDrawer();
+    }
+
+    this.isInCharPlaytest = true;
+    this.charPlaytestFromStory = Boolean(fromStory);
+    this.resetInputs();
+    this.syncInteriorCameraVisuals(false);
+
+    this.hudDockEl?.classList.add('is-hidden');
+    this.collapsedControlsEl?.classList.add('is-hidden');
+    this.customsPanelEl?.classList.add('is-hidden');
+    this.vitalsHudEl?.classList.remove('is-hidden');
+    this.charPlaytestPanelEl?.classList.remove('is-hidden');
+
+    this.applyCharPlaytestCamPreset(this.charPlaytestCamPreset || 'full');
+    this.applyCharPlaytestFocus(this.charPlaytestFocus || 'both');
+    this.applyCharPlaytestFood(this.charPlaytestFood || 'noodles');
+    this.applyCharPlaytestAnim(this.charPlaytestAnim || 'hold_food');
+    this.updateWorldStreaming(true);
+    this.stageEl?.focus({ preventScroll: true });
+  }
+
+  exitCharacterPlaytestMode() {
+    if (!this.isInCharPlaytest) return;
+    this.isInCharPlaytest = false;
+    this.charPlaytestDragging = false;
+    this.charPlaytestPanelEl?.classList.add('is-hidden');
+
+    if (this.hudDockEl) {
+      this.hudDockEl.classList.remove('is-hidden');
+      this.hudDockEl.classList.toggle('is-bar-hidden', Boolean(this.hudCollapsed));
+    }
+    this.collapsedControlsEl?.classList.toggle('is-hidden', !this.hudCollapsed);
+    this.syncInteriorCameraVisuals(CAMERA_MODES[this.cameraModeIndex] === 'interior');
+    this.updateWorldStreaming(true);
+    this.stageEl?.focus({ preventScroll: true });
+    this.updateFuelAndStatusUI();
+  }
+
+  applyCharPlaytestFocus(focusId = 'both') {
+    this.charPlaytestFocus = focusId;
+    if (this.charPlaytestStage) {
+      const { irisRig, taleelRig } = this.charPlaytestStage;
+      if (focusId === 'iris') {
+        irisRig.root.visible = true;
+        taleelRig.root.visible = false;
+        irisRig.root.position.set(0, 0, 0.12);
+        irisRig.root.rotation.y = 0;
+      } else if (focusId === 'taleel') {
+        irisRig.root.visible = false;
+        taleelRig.root.visible = true;
+        taleelRig.root.position.set(0, 0, 0.12);
+        taleelRig.root.rotation.y = 0;
+      } else {
+        irisRig.root.visible = true;
+        taleelRig.root.visible = true;
+        irisRig.root.position.set(0.54, 0, 0.12);
+        irisRig.root.rotation.y = -0.22;
+        taleelRig.root.position.set(-0.54, 0, 0.12);
+        taleelRig.root.rotation.y = 0.22;
+      }
+    }
+    this.stageEl?.querySelectorAll('[data-char-focus]').forEach((btn) => {
+      btn.classList.toggle('is-active', btn.dataset.charFocus === focusId);
+    });
+  }
+
+  applyCharPlaytestCamPreset(presetId = 'full') {
+    this.charPlaytestCamPreset = presetId;
+    if (presetId === 'face') {
+      if (this.charPlaytestFocus === 'both') {
+        this.applyCharPlaytestFocus('iris');
+      }
+      this.charPlaytestYaw = 0.12;
+      this.charPlaytestPitch = 0.06;
+      this.charPlaytestRadius = 0.96;
+    } else if (presetId === 'food') {
+      if (this.charPlaytestFocus === 'both') {
+        this.applyCharPlaytestFocus('iris');
+      }
+      this.charPlaytestYaw = 0.34;
+      this.charPlaytestPitch = 0.16;
+      this.charPlaytestRadius = 1.18;
+    } else {
+      this.charPlaytestYaw = 0.14;
+      this.charPlaytestPitch = 0.14;
+      this.charPlaytestRadius = this.charPlaytestFocus === 'both' ? 3.1 : 2.45;
+    }
+    this.stageEl?.querySelectorAll('[data-char-cam]').forEach((btn) => {
+      btn.classList.toggle('is-active', btn.dataset.charCam === presetId);
+    });
+  }
+
+  applyCharPlaytestFood(foodType = 'noodles') {
+    this.charPlaytestFood = foodType;
+    if (this.charPlaytestStage && this.THREE) {
+      setCharacterFoodItem(this.THREE, this.charPlaytestStage.irisRig, foodType);
+      setCharacterFoodItem(this.THREE, this.charPlaytestStage.taleelRig, foodType);
+    }
+    if (foodType === 'none' && (this.charPlaytestAnim === 'eat' || this.charPlaytestAnim === 'hold_food')) {
+      this.applyCharPlaytestAnim('idle');
+    }
+    this.stageEl?.querySelectorAll('[data-char-food]').forEach((btn) => {
+      btn.classList.toggle('is-active', btn.dataset.charFood === foodType);
+    });
+    if (this.charPlaytestStatusEl) {
+      const foodLabelMap = {
+        noodles: 'Night Market Noodle Box + Chopsticks',
+        bowl: 'Teriyaki Rice Bowl',
+        soda: 'Iced Neon Soda Cup',
+        none: 'Empty Hands'
+      };
+      this.charPlaytestStatusEl.textContent = `Equipped in hand: ${foodLabelMap[foodType] || foodType}`;
+    }
+  }
+
+  applyCharPlaytestAnim(animId = 'hold_food') {
+    if ((animId === 'eat' || animId === 'hold_food') && this.charPlaytestFood === 'none') {
+      this.applyCharPlaytestFood('noodles');
+    }
+    this.charPlaytestAnim = animId;
+    if (this.charPlaytestStage) {
+      this.charPlaytestStage.irisRig.eatTimer = 0;
+      this.charPlaytestStage.taleelRig.eatTimer = 0;
+    }
+    this.stageEl?.querySelectorAll('[data-char-anim]').forEach((btn) => {
+      btn.classList.toggle('is-active', btn.dataset.charAnim === animId);
+    });
+    if (this.charPlaytestStatusEl) {
+      const labelMap = {
+        idle: 'Playing Idle (breathing, natural blinking & braid sway)',
+        walk: 'Playing Walk Cycle (coordinated gait & steady food carry)',
+        talk: 'Playing Talk Animation (jaw lip-sync & hand gestures)',
+        hold_food: 'Holding takeout food in hand — press Eat Food to take a bite!',
+        eat: 'Playing Eat Food Animation (raise food -> bite -> chew -> hunger boost)'
+      };
+      this.charPlaytestStatusEl.textContent = labelMap[animId] || '';
+    }
+  }
+
+  initCharPlaytestPanelBindings() {
+    this.charPlaytestPanelEl = document.getElementById('driving-char-panel');
+    this.charPlaytestStatusEl = document.getElementById('char-playtest-status');
+
+    const openBtn = document.getElementById('btn-drive-char-playtest');
+    const toDriveBtn = document.getElementById('btn-char-to-drive');
+    const toStoryBtn = document.getElementById('btn-char-to-story');
+    const eatBtn = document.getElementById('btn-char-eat-food');
+
+    if (openBtn) {
+      openBtn.addEventListener('click', () => {
+        this.enterCharacterPlaytestMode({ fromStory: false });
+        openBtn.blur();
+      });
+    }
+    if (toDriveBtn) {
+      toDriveBtn.addEventListener('click', () => {
+        this.exitCharacterPlaytestMode();
+        toDriveBtn.blur();
+      });
+    }
+    if (toStoryBtn) {
+      toStoryBtn.addEventListener('click', () => {
+        this.stopDrive({ navigateNext: true });
+        toStoryBtn.blur();
+      });
+    }
+    if (eatBtn) {
+      eatBtn.addEventListener('click', () => {
+        this.applyCharPlaytestAnim('eat');
+        eatBtn.blur();
+      });
+    }
+
+    this.stageEl?.querySelectorAll('[data-char-focus]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.applyCharPlaytestFocus(btn.dataset.charFocus);
+        btn.blur();
+      });
+    });
+    this.stageEl?.querySelectorAll('[data-char-cam]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.applyCharPlaytestCamPreset(btn.dataset.charCam);
+        btn.blur();
+      });
+    });
+    this.stageEl?.querySelectorAll('[data-char-food]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.applyCharPlaytestFood(btn.dataset.charFood);
+        btn.blur();
+      });
+    });
+    this.stageEl?.querySelectorAll('[data-char-anim]').forEach((btn) => {
+      if (btn.id === 'btn-char-eat-food') return;
+      btn.addEventListener('click', () => {
+        this.applyCharPlaytestAnim(btn.dataset.charAnim);
+        btn.blur();
+      });
+    });
   }
 }

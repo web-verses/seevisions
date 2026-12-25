@@ -16,7 +16,7 @@ import { RelationshipModule } from '../modules/RelationshipModule.js';
 import { ExplorationModule } from '../modules/ExplorationModule.js';
 import { EconomyModule } from '../modules/EconomyModule.js';
 import { AudioModule } from '../modules/AudioModule.js';
-import { Driving3DModule } from '../modules/Driving3DModule.js?v=36';
+import { Driving3DModule } from '../modules/Driving3DModule.js?v=37';
 import { AccountService } from '../services/AccountService.js?v=30';
 
 export class StoryEngine {

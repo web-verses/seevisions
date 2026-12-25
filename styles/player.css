@@ -304,6 +304,43 @@ button {
   transform: scaleX(-1);
 }
 
+.character-slot.pres-portrait {
+  bottom: auto;
+  top: clamp(74px, 10dvh, 108px);
+  height: min(56dvh, 520px);
+  width: clamp(190px, 27vw, 370px);
+  transform-origin: center center;
+}
+
+.character-slot.pres-portrait.slot-left {
+  left: clamp(4%, 8vw, 13%);
+}
+
+.character-slot.pres-portrait.slot-right {
+  right: clamp(4%, 8vw, 13%);
+}
+
+.character-slot.pres-portrait .character-motion {
+  border-radius: 14px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: #0d1018;
+  box-shadow: 0 22px 46px rgba(0, 0, 0, 0.78);
+  transition: border-color 0.3s ease, box-shadow 0.3s ease;
+}
+
+.character-slot.pres-portrait.is-speaking .character-motion {
+  border-color: rgba(255, 96, 178, 0.78);
+  box-shadow: 0 0 26px rgba(255, 64, 158, 0.34), 0 22px 46px rgba(0, 0, 0, 0.85);
+}
+
+.character-slot.pres-portrait .character-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 14%;
+}
+
 .scene-fx-canvas {
   position: absolute;
   inset: 0;
@@ -4169,6 +4206,49 @@ body[data-font-size='large'] .choice-btn {
 .customs-footer-actions button:disabled {
   opacity: 0.5;
   cursor: not-allowed;
+}
+
+.driving-char-panel {
+  max-height: none;
+  gap: 0.48rem;
+}
+
+.char-playtest-rows {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.52rem 0.9rem;
+}
+
+.char-playtest-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.24rem;
+}
+
+.char-playtest-btns {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.28rem;
+}
+
+.char-eat-btn {
+  padding: 0.34rem 0.85rem;
+  font-size: 0.72rem;
+}
+
+.char-eat-btn.is-active {
+  box-shadow:
+    0 0 18px rgba(255, 42, 149, 0.9),
+    0 0 36px rgba(255, 42, 149, 0.55);
+}
+
+.char-playtest-status {
+  font-size: 0.72rem;
+  color: #dfe8f8;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.9);
 }
 
 @media (max-width: 640px) {

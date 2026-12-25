@@ -263,14 +263,275 @@
       "choicePrompt": "What next?",
       "choices": [
         {
-          "label": "Test 3D Night Drive (Visual Prototype)",
+          "label": "Go Pick Up Food to Eat Together (2D Story Panels)",
+          "nextScene": "food_run_depart"
+        },
+        {
+          "label": "Open 3D Character & Eat Animation Play-Test",
+          "nextScene": "character_3d_playtest"
+        },
+        {
+          "label": "Inspect 2D Painterly Character Portraits (Iris & Taleel)",
+          "nextScene": "character_2d_test"
+        },
+        {
+          "label": "Test 3D Night Drive (Open World)",
+          "nextScene": "motel_night_drive"
+        }
+      ]
+    },
+    "food_run_depart": {
+      "id": "food_run_depart",
+      "title": "Empty Fridge — Midnight Food Run",
+      "background": "stories/room-114/images/bg-motel-night.png",
+      "fx": "rain",
+      "tint": "neon-motel",
+      "letterbox": true,
+      "camera": "pushIn",
+      "pov": "Iris",
+      "ambient": "rain",
+      "music": "tension",
+      "characters": [
+        {
+          "id": "taleel",
+          "name": "Taleel",
+          "slot": "left",
+          "presentation": "portrait",
+          "frames": {
+            "idle": "stories/room-114/images/taleel-painterly-test.jpg"
+          }
+        },
+        {
+          "id": "iris",
+          "name": "Iris",
+          "slot": "right",
+          "presentation": "portrait",
+          "frames": {
+            "idle": "stories/room-114/images/iris-painterly-test.jpg"
+          }
+        }
+      ],
+      "lines": [
+        {
+          "type": "narration",
+          "camera": "wide",
+          "text": "Inside Room 114, the mini-fridge hums with nothing inside except two warm sodas and half a packet of crackers. Neither of them has eaten since morning."
+        },
+        {
+          "type": "dialogue",
+          "speaker": "Iris",
+          "camera": "closeupRight",
+          "pov": "Iris",
+          "text": "\"If you're going to act like everything's fine, the least you can do is keep us from starving. Night Market Noodles closes in twenty minutes.\""
+        },
+        {
+          "type": "dialogue",
+          "speaker": "Taleel",
+          "camera": "closeupLeft",
+          "pov": "Taleel",
+          "text": "\"Stay here—I'll grab two bowls and be right back.\""
+        },
+        {
+          "type": "dialogue",
+          "speaker": "Iris",
+          "camera": "pushIn",
+          "pov": "Iris",
+          "text": "\"Not happening. Last time you 'ran an errand,' you vanished for two hours. Grab your keys—we're both going.\""
+        }
+      ],
+      "choicePrompt": "Head out for takeout:",
+      "choices": [
+        {
+          "label": "Walk Into Night Market Noodles (2D Story Panels)",
+          "nextScene": "takeout_pickup_scene"
+        },
+        {
+          "label": "Drive There Yourself in 3D",
+          "nextScene": "motel_night_drive"
+        }
+      ]
+    },
+    "takeout_pickup_scene": {
+      "id": "takeout_pickup_scene",
+      "title": "Night Market Takeout — Order Up",
+      "background": "stories/room-114/images/panel-takeout-pickup.jpg",
+      "fx": "none",
+      "tint": "none",
+      "letterbox": true,
+      "camera": "wide",
+      "kenburns": true,
+      "pov": "Taleel",
+      "ambient": "rain",
+      "music": "tension",
+      "characters": [],
+      "lines": [
+        {
+          "type": "narration",
+          "camera": "wide",
+          "text": "Red neon bleeds across rain-slick glass as the bell over the takeout door chimes. Steam pours out of the kitchen pass-through."
+        },
+        {
+          "type": "dialogue",
+          "speaker": "Taleel",
+          "camera": "closeupLeft",
+          "pov": "Taleel",
+          "text": "\"Order for T. Two spicy noodle boxes, teriyaki bowl, and the iced sodas.\""
+        },
+        {
+          "type": "dialogue",
+          "speaker": "Iris",
+          "camera": "closeupRight",
+          "pov": "Iris",
+          "text": "\"Wait—why'd they ring up two extra dumplings? Did you tip with cash from the car?\""
+        },
+        {
+          "type": "dialogue",
+          "speaker": "Taleel",
+          "camera": "pushIn",
+          "pov": "Taleel",
+          "text": "\"My last twenty from yesterday's shift. Eat while it's hot before the rain gets heavier.\""
+        }
+      ],
+      "nextScene": "eating_together_scene"
+    },
+    "eating_together_scene": {
+      "id": "eating_together_scene",
+      "title": "Room 114 — Midnight Takeout",
+      "background": "stories/room-114/images/panel-eating-together.jpg",
+      "fx": "none",
+      "tint": "none",
+      "letterbox": true,
+      "camera": "wide",
+      "kenburns": true,
+      "pov": "Iris",
+      "ambient": "rain",
+      "music": "tension",
+      "characters": [],
+      "lines": [
+        {
+          "type": "narration",
+          "camera": "wide",
+          "text": "Pink motel neon cuts through the Venetian blinds while rain streaks the windowpane. Cardboard takeout boxes steam between them on the bed."
+        },
+        {
+          "type": "dialogue",
+          "speaker": "Iris",
+          "camera": "closeupRight",
+          "pov": "Iris",
+          "text": "\"Okay, I take it back—the spicy sesame noodles are actually unreal. Try a bite before you inhale your whole rice bowl.\""
+        },
+        {
+          "type": "dialogue",
+          "speaker": "Taleel",
+          "camera": "closeupLeft",
+          "pov": "Taleel",
+          "text": "\"I haven't sat still long enough to eat real food in days. Kinda forgot how quiet it gets in here when we're not panicking.\""
+        },
+        {
+          "type": "thought",
+          "camera": "pushIn",
+          "pov": "Iris",
+          "text": "For five minutes, the rent due Friday and whatever's locked in that trunk fade behind warm soy glaze, rain, and the easiest laugh he's cracked all week."
+        }
+      ],
+      "choicePrompt": "What do you want to test next?",
+      "choices": [
+        {
+          "label": "Open 3D Character & Eat Animation Play-Test",
+          "nextScene": "character_3d_playtest"
+        },
+        {
+          "label": "Inspect 2D Painterly Character Portraits",
+          "nextScene": "character_2d_test"
+        },
+        {
+          "label": "Head Out in the Car (3D Night Drive)",
           "nextScene": "motel_night_drive"
         },
         {
-          "label": "End Cinematics Pilot",
+          "label": "Finish Pilot Chapter",
           "nextScene": "pilot_outro"
         }
       ]
+    },
+    "character_2d_test": {
+      "id": "character_2d_test",
+      "title": "2D Art Direction Test — Painterly Realism",
+      "background": "stories/room-114/images/bg-motel-night.png",
+      "fx": "rain",
+      "tint": "neon-motel",
+      "letterbox": true,
+      "camera": "wide",
+      "pov": "Visual Test",
+      "characters": [
+        {
+          "id": "taleel",
+          "name": "Taleel",
+          "slot": "left",
+          "presentation": "portrait",
+          "frames": {
+            "idle": "stories/room-114/images/taleel-painterly-test.jpg"
+          }
+        },
+        {
+          "id": "iris",
+          "name": "Iris",
+          "slot": "right",
+          "presentation": "portrait",
+          "frames": {
+            "idle": "stories/room-114/images/iris-painterly-test.jpg"
+          }
+        }
+      ],
+      "lines": [
+        {
+          "type": "dialogue",
+          "speaker": "Iris",
+          "camera": "closeupRight",
+          "text": "Painterly 2D portrait test: parted knotless box braids, laid baby-hair edges, realistic hazel-brown irises, layered streetwear zip hoodie, and takeout noodles."
+        },
+        {
+          "type": "dialogue",
+          "speaker": "Taleel",
+          "camera": "closeupLeft",
+          "text": "Painterly 2D portrait test: realistic bone structure, curly taper fade, silver chain, heavyweight streetwear tee, cargo pants, takeout bag & cold drink."
+        }
+      ],
+      "choicePrompt": "Where to next?",
+      "choices": [
+        {
+          "label": "Launch 3D Character & Eat Animation Play-Test",
+          "nextScene": "character_3d_playtest"
+        },
+        {
+          "label": "Replay Food Run 2D Story Panels",
+          "nextScene": "takeout_pickup_scene"
+        },
+        {
+          "label": "Test 3D Night Drive (Open World)",
+          "nextScene": "motel_night_drive"
+        }
+      ]
+    },
+    "character_3d_playtest": {
+      "id": "character_3d_playtest",
+      "title": "3D Character & Food Eat Play-Test",
+      "background": "stories/room-114/images/panel-eating-together.jpg",
+      "ambient": "rain",
+      "music": "tension",
+      "drive3d": {
+        "enabled": true,
+        "mode": "characterPlaytest",
+        "title": "3D Character Studio & Eat Food Play-Test",
+        "carModelUrl": "assets/ac_-_bmw_1m_free.glb",
+        "carModelName": "BMW 1M Coupe",
+        "carModelRotDeg": 180,
+        "trafficModelUrl": "assets/nissan_silvia_s14.glb",
+        "trafficModelName": "Nissan Silvia S14",
+        "trafficModelRotDeg": 180,
+        "nextScene": "eating_together_scene"
+      },
+      "lines": []
     },
     "motel_night_drive": {
       "id": "motel_night_drive",
@@ -307,18 +568,18 @@
           "id": "taleel",
           "name": "Taleel",
           "slot": "left",
-          "framing": "waistUp",
+          "presentation": "portrait",
           "frames": {
-            "idle": "stories/room-114/images/taleel-idle.png"
+            "idle": "stories/room-114/images/taleel-painterly-test.jpg"
           }
         },
         {
           "id": "iris",
           "name": "Iris",
           "slot": "right",
-          "framing": "waistUp",
+          "presentation": "portrait",
           "frames": {
-            "idle": "stories/room-114/images/iris-idle.png"
+            "idle": "stories/room-114/images/iris-painterly-test.jpg"
           }
         }
       ],
@@ -333,11 +594,19 @@
           "speaker": "Iris",
           "camera": "closeupRight",
           "pov": "Iris",
-          "text": "\"Keys are still on the table if you need to run back out across Miami tonight—just say when.\""
+          "text": "\"Keys are still on the table—and if you grabbed takeout on the way back, let's actually sit down and eat.\""
         }
       ],
       "choicePrompt": "What do you want to do?",
       "choices": [
+        {
+          "label": "Go Pick Up Food Together (2D Story Panels)",
+          "nextScene": "takeout_pickup_scene"
+        },
+        {
+          "label": "Open 3D Character & Eat Animation Play-Test",
+          "nextScene": "character_3d_playtest"
+        },
         {
           "label": "Head Back Out to the Car",
           "nextScene": "motel_night_drive"
@@ -362,18 +631,18 @@
           "id": "taleel",
           "name": "Taleel",
           "slot": "left",
-          "framing": "waistUp",
+          "presentation": "portrait",
           "frames": {
-            "idle": "stories/room-114/images/taleel-idle.png"
+            "idle": "stories/room-114/images/taleel-painterly-test.jpg"
           }
         },
         {
           "id": "iris",
           "name": "Iris",
           "slot": "right",
-          "framing": "waistUp",
+          "presentation": "portrait",
           "frames": {
-            "idle": "stories/room-114/images/iris-idle.png"
+            "idle": "stories/room-114/images/iris-painterly-test.jpg"
           }
         }
       ],
@@ -389,8 +658,8 @@
         "number": 1,
         "total": 1,
         "title": "Quiet Before the Storm",
-        "subtitle": "Cinematics & 3D Drive Pilot Complete",
-        "epilogue": "You tested both the 2D graphic-novel cinematics and the cel-shaded 3D night-drive prototype. Let us know how the 3D look and feel fits Room 114's art direction!"
+        "subtitle": "2D Painterly & 3D Character Pilot Complete",
+        "epilogue": "You tested the grounded 2D painterly story panels, the takeout food-run sequence, and the 3D articulated character models with food-eating animations."
       }
     }
   }
