@@ -29,6 +29,14 @@ import {
   buildRestaurantBuilding,
   buildDetailedMidriseTower
 } from './DriveArchitectureBuilder.js?v=1';
+import {
+  COUNTRYSIDE_MIN_X,
+  COUNTRYSIDE_MAX_Z,
+  getCountrysideTerrainY,
+  createCountrysideTextures,
+  buildCountrysideHighways,
+  buildCountrysideLandscapeAndVegetation
+} from './DriveCountrysideBuilder.js?v=1';
 import { MultiplayerService } from '../services/MultiplayerService.js?v=32';
 import { AccountService } from '../services/AccountService.js?v=30';
 
@@ -284,6 +292,9 @@ export class Driving3DModule {
     this.propsAreProcedural = true;
     this.sidePropSpacing = DEFAULT_PROP_SPACING;
     this.trafficCars = [];
+    this.countryHighwayIndex = null;
+    this.countryTexPack = null;
+    this.creekWaterMat = null;
     this.trafficFleet = [];
     this.activeTrafficFleetIndex = 0;
     this.trafficIsProcedural = true;
@@ -2562,7 +2573,7 @@ export class Driving3DModule {
     scene.fog = new THREE.FogExp2(preset.fogColor, preset.fogDensity);
     this.scene = scene;
 
-    const camera = new THREE.PerspectiveCamera(60, width / height, 0.1, 640);
+    const camera = new THREE.PerspectiveCamera(60, width / height, 0.1, 980);
     camera.position.set(this.carX, 2.25, this.carZ + 6.4);
     this.camera = camera;
 
@@ -2726,7 +2737,7 @@ export class Driving3DModule {
     const THREE = this.THREE;
     this.skyDomeMat = createAaaSkyShaderMaterial(THREE, preset, this.skyState);
     const skyDome = new THREE.Mesh(
-      new THREE.SphereGeometry(420, 32, 20),
+      new THREE.SphereGeometry(620, 32, 20),
       this.skyDomeMat
     );
     skyDome.frustumCulled = false;
@@ -2749,12 +2760,11 @@ export class Driving3DModule {
     const winCyanMat = new THREE.MeshBasicMaterial({ color: 0x38f2e8 });
     const spireMat = new THREE.MeshStandardMaterial({ color: 0x7c8aa8, roughness: 0.35, metalness: 0.72 });
 
-    // North, South & West Urban Miami Skyline Backdrop (stepped Art Deco setbacks + spires + window grids)
-    const ringOffsets = [-190, -135, -80, -25, 30, 85, 140, 195];
+    // North & South Urban Miami Skyline Backdrop (east of x = -175 so West Countryside & Highway stay open)
+    const ringOffsets = [-150, -95, -40, 15, 70, 125, 180];
     const sides = [
       { axis: 'z', val: -252, rotY: 0, nZ: 1, nX: 0 },
-      { axis: 'z', val: 252, rotY: Math.PI, nZ: -1, nX: 0 },
-      { axis: 'x', val: -252, rotY: Math.PI / 2, nZ: 0, nX: 1 }
+      { axis: 'z', val: 252, rotY: Math.PI, nZ: -1, nX: 0 }
     ];
     sides.forEach((s, sIdx) => {
       ringOffsets.forEach((coord, idx) => {
@@ -2858,6 +2868,7 @@ export class Driving3DModule {
     this.roadCurves = [];
     this.roadCorridorSamples = [];
     this.elevatedCurveSamples = [];
+    this.countryHighwayIndex = null;
     this.bayWaterMat = null;
   }
 
@@ -3066,8 +3077,8 @@ export class Driving3DModule {
       }
     }
 
-    // 4. Rolling Elevated Curved Boulevards
-    let bestY = 0;
+    // 4. Rolling Elevated Curved Boulevards & Countryside Highways
+    let bestY = null;
     let bestDistSq = Infinity;
     for (let i = 0; i < this.elevatedCurveSamples.length; i += 1) {
       const s = this.elevatedCurveSamples[i];
@@ -3079,7 +3090,15 @@ export class Driving3DModule {
         bestY = s.y;
       }
     }
-    return bestY;
+    if (bestY !== null) {
+      return bestY + (x < -206 ? 0.011 : 0);
+    }
+
+    // 5. Rolling Natural Countryside Terrain (west of city edge x < -208)
+    if (x < -208.0) {
+      return getCountrysideTerrainY(x, z, this.countryHighwayIndex);
+    }
+    return 0;
   }
 
   isNearCurvedRoad(x, z, extraMargin = 0) {
@@ -3219,9 +3238,9 @@ export class Driving3DModule {
       mesh.userData = { editSlot: 'road', editTarget: 'shoulder' };
       root.add(mesh);
     };
-    addGroundPanel(-296.5, 223.5, -310, 48.0);     // North of Underpass Trench
-    addGroundPanel(-296.5, 223.5, 92.5, 310);      // South of Underpass Trench (covers South Blvd & B1 Garage top)
-    addGroundPanel(-296.5, -58.6, 48.0, 92.5);     // West of Underpass Trench
+    addGroundPanel(-212.0, 223.5, -310, 48.0);     // North of Underpass Trench
+    addGroundPanel(-212.0, 223.5, 92.5, 310);      // South of Underpass Trench (covers South Blvd & B1 Garage top)
+    addGroundPanel(-212.0, -58.6, 48.0, 92.5);     // West of Underpass Trench
     addGroundPanel(-45.4, 223.5, 48.0, 92.5);      // East of Underpass Trench
 
     // Biscayne Bay Nocturnal Ocean Water along East Coastline (x > 222)
@@ -3231,16 +3250,16 @@ export class Driving3DModule {
     bayWater.position.set(342, -0.42, 0);
     root.add(bayWater);
 
-    // 1. Interior Straight Avenues & Crosstown Boulevards (connecting into Ocean Drive East curve)
+    // 1. Interior Straight Avenues & Crosstown Boulevards (connecting into Ocean Drive East & West Highways)
     const avenues = [
       { x: -100, w: 14 },
       { x: 0, w: ROAD_WIDTH },
       { x: 100, w: 14 }
     ];
     const streets = [
-      { z: -100, w: 14, minX: -195, maxX: 207 },
-      { z: 0, w: 16, minX: -195, maxX: 214 },
-      { z: 100, w: 14, minX: -195, maxX: 207 }
+      { z: -100, w: 14, minX: -202, maxX: 207 },
+      { z: 0, w: 16, minX: -202, maxX: 214 },
+      { z: 100, w: 14, minX: -202, maxX: 207 }
     ];
 
     avenues.forEach((av) => {
@@ -3516,10 +3535,19 @@ export class Driving3DModule {
       nsWalk.userData = { editSlot: 'road', editTarget: 'sidewalk' };
       root.add(nsWalk);
     });
-    const westWalk = new THREE.Mesh(new THREE.BoxGeometry(10, 0.16, outerSpan), sidewalkMat);
-    westWalk.position.set(-207.8, 0.08, 0);
-    westWalk.userData = { editSlot: 'road', editTarget: 'sidewalk' };
-    root.add(westWalk);
+    // Split West Perimeter Walkway cleanly around Highway Exits at z = -100, 0, +100
+    [[-175, -112], [-88, -14], [14, 88], [112, 175]].forEach(([z0, z1]) => {
+      const westWalkSeg = new THREE.Mesh(new THREE.BoxGeometry(10, 0.16, z1 - z0), sidewalkMat);
+      westWalkSeg.position.set(-207.8, 0.08, (z0 + z1) * 0.5);
+      westWalkSeg.userData = { editSlot: 'road', editTarget: 'sidewalk' };
+      root.add(westWalkSeg);
+    });
+
+    // 6. Westbound Divided 4-Lane Interstate Highway Network into the Countryside
+    if (!this.countryTexPack) {
+      this.countryTexPack = createCountrysideTextures(THREE, this.maxAnisotropy || 4);
+    }
+    this.countryHighwayIndex = buildCountrysideHighways(this, root, curbMat, this.countryTexPack);
 
     this.scene.add(root);
     this.roadSegments.push(root);
@@ -3551,6 +3579,7 @@ export class Driving3DModule {
     this.curbAreas = [];
     this.parkedCarSpots = [];
     this.trafficSignalMats = null;
+    this.creekWaterMat = null;
   }
 
   addCityCollider(minX, maxX, minZ, maxZ, minY = -8.0, maxY = 12.0) {
@@ -5525,6 +5554,12 @@ export class Driving3DModule {
     // 5. 3D Cantilevered Traffic Lights at all 9 major city intersections
     this.buildTrafficLights(root, mats);
 
+    // 6. Natural Countryside Rolling Terrain, Silver Creek, Farmstead, Gantries, Grass & Trees
+    if (!this.countryTexPack) {
+      this.countryTexPack = createCountrysideTextures(THREE, this.maxAnisotropy || 4);
+    }
+    buildCountrysideLandscapeAndVegetation(this, root, this.countryHighwayIndex, mats, this.countryTexPack);
+
     this.scene.add(root);
     this.sideProps.push(root);
     this.rebuildParkedCars();
@@ -5904,7 +5939,16 @@ export class Driving3DModule {
       { routeType: 'curve', curveId: 'ocean_drive', sFrac: 0.68, dir: 1, laneOffset: 3.5, speed: 19 },
       { routeType: 'curve', curveId: 'ocean_drive', sFrac: 0.22, dir: -1, laneOffset: -3.5, speed: 20 },
       { routeType: 'curve', curveId: 'ocean_drive', sFrac: 0.54, dir: -1, laneOffset: -3.5, speed: 22 },
-      { routeType: 'curve', curveId: 'ocean_drive', sFrac: 0.86, dir: -1, laneOffset: -3.5, speed: 19 }
+      { routeType: 'curve', curveId: 'ocean_drive', sFrac: 0.86, dir: -1, laneOffset: -3.5, speed: 19 },
+      // Countryside 4-Lane Interstate Highway Fast Cruising Traffic
+      { routeType: 'curve', curveId: 'country_highway_loop', sFrac: 0.12, dir: 1, laneOffset: 5.2, speed: 28 },
+      { routeType: 'curve', curveId: 'country_highway_loop', sFrac: 0.38, dir: 1, laneOffset: 5.2, speed: 30 },
+      { routeType: 'curve', curveId: 'country_highway_loop', sFrac: 0.65, dir: 1, laneOffset: 5.2, speed: 27 },
+      { routeType: 'curve', curveId: 'country_highway_loop', sFrac: 0.25, dir: -1, laneOffset: -5.2, speed: 29 },
+      { routeType: 'curve', curveId: 'country_highway_loop', sFrac: 0.52, dir: -1, laneOffset: -5.2, speed: 31 },
+      { routeType: 'curve', curveId: 'country_highway_loop', sFrac: 0.82, dir: -1, laneOffset: -5.2, speed: 28 },
+      { routeType: 'curve', curveId: 'country_highway_north', sFrac: 0.28, dir: 1, laneOffset: 5.2, speed: 27 },
+      { routeType: 'curve', curveId: 'country_highway_north', sFrac: 0.66, dir: -1, laneOffset: -5.2, speed: 29 }
     ];
   }
 
@@ -8250,19 +8294,24 @@ export class Driving3DModule {
     this.carX += (fwdX * this.forwardSpeed + rightX * this.lateralSpeed) * dt;
     this.carZ += (fwdZ * this.forwardSpeed + rightZ * this.lateralSpeed) * dt;
 
-    // Outer city boundary clamp
-    if (this.carX < -CITY_HALF_EXTENT) {
-      this.carX = -CITY_HALF_EXTENT;
+    // Outer city & countryside valley boundary clamp
+    const inCountryside = this.carX < -218.0;
+    const minWorldX = COUNTRYSIDE_MIN_X;
+    const maxWorldX = Math.abs(this.carZ) > CITY_HALF_EXTENT ? -220.0 : CITY_HALF_EXTENT;
+    const maxAbsZ = inCountryside ? COUNTRYSIDE_MAX_Z : CITY_HALF_EXTENT;
+
+    if (this.carX < minWorldX) {
+      this.carX = minWorldX;
       this.forwardSpeed *= 0.7;
-    } else if (this.carX > CITY_HALF_EXTENT) {
-      this.carX = CITY_HALF_EXTENT;
+    } else if (this.carX > maxWorldX) {
+      this.carX = maxWorldX;
       this.forwardSpeed *= 0.7;
     }
-    if (this.carZ < -CITY_HALF_EXTENT) {
-      this.carZ = -CITY_HALF_EXTENT;
+    if (this.carZ < -maxAbsZ) {
+      this.carZ = -maxAbsZ;
       this.forwardSpeed *= 0.7;
-    } else if (this.carZ > CITY_HALF_EXTENT) {
-      this.carZ = CITY_HALF_EXTENT;
+    } else if (this.carZ > maxAbsZ) {
+      this.carZ = maxAbsZ;
       this.forwardSpeed *= 0.7;
     }
 
@@ -8382,16 +8431,19 @@ export class Driving3DModule {
   }
 
   updateWorld(dt) {
-    // Keep directional shadow frustum centered around the player anywhere in the city
+    // Keep directional shadow frustum centered around the player anywhere in city & countryside
     if (this.lightingRefs.moonKey && this.lightingRefs.moonKey.target) {
-      this.lightingRefs.moonKey.position.set(this.carX - 24, 38, this.carZ - 24);
-      this.lightingRefs.moonKey.target.position.set(this.carX, 0, this.carZ);
+      this.lightingRefs.moonKey.position.set(this.carX - 24, this.carY + 38, this.carZ - 24);
+      this.lightingRefs.moonKey.target.position.set(this.carX, this.carY, this.carZ);
     }
 
-    // Advance Miami traffic lights & shimmer Biscayne Bay water
+    // Advance Miami traffic lights & shimmer Biscayne Bay + Silver Creek water
     this.updateTrafficLights(dt);
     if (this.bayWaterMat) {
       this.bayWaterMat.uniforms.uTime.value += dt;
+    }
+    if (this.creekWaterMat) {
+      this.creekWaterMat.uniforms.uTime.value += dt;
     }
 
     const carFwdX = -Math.sin(this.carYaw);
@@ -8768,7 +8820,8 @@ export class Driving3DModule {
           this.parkingLotTex,
           this.forecourtTex,
           this.crosswalkTex,
-          this.smokeTex
+          this.smokeTex,
+          ...Object.values(this.countryTexPack || {})
         ].filter(Boolean))
       : null;
 
@@ -8870,6 +8923,13 @@ export class Driving3DModule {
         this[prop] = null;
       }
     });
+
+    if (this.countryTexPack) {
+      Object.values(this.countryTexPack).forEach((tex) => tex?.dispose?.());
+      this.countryTexPack = null;
+    }
+    this.countryHighwayIndex = null;
+    this.creekWaterMat = null;
 
     if (this.resizeObserver) {
       this.resizeObserver.disconnect();

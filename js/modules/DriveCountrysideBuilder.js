@@ -1,0 +1,1466 @@
+/* ==========================================================================
+   VESPERA 3D COUNTRYSIDE, INTERSTATE HIGHWAY & NATURAL VEGETATION BUILDER
+   Provides:
+   - Continuous analytical countryside terrain heightfield (rolling meadow
+     hills, Silver Creek valley, graded highway cut/fill embankments, perimeter
+     forest ridges) synced identically with vehicle elevation physics.
+   - Interconnected 4-lane divided Interstate Highway loops exiting the city's
+     west edge (z = -100, 0, +100), with Silver Creek Concrete Bridge, Jersey
+     median barriers, W-beam steel guardrails, overhead green highway gantries,
+     and cobra-head highway lighting.
+   - Instanced natural vegetation: thousands of meadow grass & wildflower
+     tufts, multi-tier pine conifers, branched broadleaf oak trees, shrubs,
+     mossy creek boulders, and Oakwood Farmstead (barn, silo, fences, hay).
+   ========================================================================== */
+
+export const HIGHWAY_WIDTH = 20.4;
+export const COUNTRYSIDE_MIN_X = -655.0;
+export const COUNTRYSIDE_MAX_Z = 350.0;
+
+function smoothstep(edge0, edge1, x) {
+  const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
+  return t * t * (3 - 2 * t);
+}
+
+function deterministicRand(seed) {
+  const s = Math.sin(seed * 127.1 + 311.7) * 43758.5453123;
+  return s - Math.floor(s);
+}
+
+function mergeSimpleGeometries(THREE, geometries) {
+  const parts = geometries.map((g) => (g.index ? g.toNonIndexed() : g.clone()));
+  let totalVerts = 0;
+  parts.forEach((g) => {
+    totalVerts += g.attributes.position.count;
+  });
+
+  const positions = new Float32Array(totalVerts * 3);
+  const normals = new Float32Array(totalVerts * 3);
+  const uvs = new Float32Array(totalVerts * 2);
+
+  let vOffset = 0;
+  parts.forEach((g) => {
+    const posAttr = g.attributes.position;
+    if (!g.attributes.normal) g.computeVertexNormals();
+    const normAttr = g.attributes.normal;
+    const uvAttr = g.attributes.uv;
+    const count = posAttr.count;
+
+    positions.set(posAttr.array, vOffset * 3);
+    normals.set(normAttr.array, vOffset * 3);
+    if (uvAttr) {
+      uvs.set(uvAttr.array, vOffset * 2);
+    }
+    vOffset += count;
+    g.dispose();
+  });
+
+  const merged = new THREE.BufferGeometry();
+  merged.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  merged.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+  merged.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  return merged;
+}
+
+function createCanvasTex(THREE, width, height, drawFn, {
+  maxAnisotropy = 4,
+  repeatX = 1,
+  repeatY = 1,
+  wrap = true
+} = {}) {
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (ctx) drawFn(ctx, width, height);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = maxAnisotropy;
+  if (wrap) {
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(repeatX, repeatY);
+  } else {
+    tex.wrapS = THREE.ClampToEdgeWrapping;
+    tex.wrapT = THREE.ClampToEdgeWrapping;
+  }
+  return tex;
+}
+
+export function getSilverCreekCenterX(z) {
+  return -402.0 + Math.sin(z * 0.015) * 24.0 + Math.cos(z * 0.008) * 12.0;
+}
+
+export function getHighwayCurveSpecs() {
+  return [
+    {
+      id: 'country_highway_loop',
+      width: HIGHWAY_WIDTH,
+      segments: 210,
+      pts: [
+        [-195, 0.0, 0],
+        [-232, 0.22, -2],
+        [-295, 1.25, -24],
+        [-362, 2.85, -42],
+        [-438, 3.75, -22],
+        [-516, 2.45, 36],
+        [-572, 1.85, 130],
+        [-534, 2.15, 228],
+        [-425, 2.65, 256],
+        [-318, 1.55, 206],
+        [-248, 0.48, 122],
+        [-214, 0.06, 102],
+        [-195, 0.0, 100]
+      ]
+    },
+    {
+      id: 'country_highway_north',
+      width: HIGHWAY_WIDTH,
+      segments: 160,
+      pts: [
+        [-195, 0.0, -100],
+        [-232, 0.28, -104],
+        [-306, 1.55, -148],
+        [-415, 3.15, -222],
+        [-532, 2.75, -214],
+        [-584, 2.05, -110],
+        [-555, 2.22, -18],
+        [-516, 2.45, 36]
+      ]
+    }
+  ];
+}
+
+export function createCountrysideHighwayIndex(THREE) {
+  const specs = getHighwayCurveSpecs();
+  const curves = [];
+  const samples = [];
+  const cellSize = 24;
+  const buckets = new Map();
+
+  specs.forEach((spec) => {
+    const curve = new THREE.CatmullRomCurve3(
+      spec.pts.map(([x, y, z]) => new THREE.Vector3(x, y, z)),
+      false,
+      'centripetal',
+      0.35
+    );
+    const len = curve.getLength();
+    const count = Math.max(120, Math.ceil(len / 3.2));
+    curves.push({ spec, curve, totalLength: len });
+
+    for (let i = 0; i <= count; i += 1) {
+      const t = i / count;
+      const pt = curve.getPointAt(t);
+      const tan = curve.getTangentAt(t);
+      const tx = tan.x;
+      const tz = tan.z;
+      const tLen = Math.hypot(tx, tz) || 1;
+      const nTx = tx / tLen;
+      const nTz = tz / tLen;
+      const rx = -nTz;
+      const rz = nTx;
+      const creekDist = Math.abs(pt.x - getSilverCreekCenterX(pt.z));
+      const isBridge = spec.id === 'country_highway_loop' && pt.z > -62 && pt.z < 12 && creekDist < 17;
+      const sampleIdx = samples.length;
+      samples.push({
+        curveId: spec.id,
+        t,
+        x: pt.x,
+        y: pt.y,
+        z: pt.z,
+        tx: nTx,
+        tz: nTz,
+        rx,
+        rz,
+        isBridge
+      });
+
+      const gx = Math.floor(pt.x / cellSize);
+      const gz = Math.floor(pt.z / cellSize);
+      for (let ox = -1; ox <= 1; ox += 1) {
+        for (let oz = -1; oz <= 1; oz += 1) {
+          const key = `${gx + ox}:${gz + oz}`;
+          if (!buckets.has(key)) buckets.set(key, []);
+          buckets.get(key).push(sampleIdx);
+        }
+      }
+    }
+  });
+
+  return {
+    curves,
+    samples,
+    cellSize,
+    buckets
+  };
+}
+
+export function getClosestHighwaySample(index, x, z) {
+  if (!index || !index.buckets) return null;
+  const gx = Math.floor(x / index.cellSize);
+  const gz = Math.floor(z / index.cellSize);
+  const bucket = index.buckets.get(`${gx}:${gz}`);
+  if (!bucket || bucket.length === 0) return null;
+
+  let best = null;
+  let bestDistSq = Infinity;
+  for (let i = 0; i < bucket.length; i += 1) {
+    const s = index.samples[bucket[i]];
+    const dx = x - s.x;
+    const dz = z - s.z;
+    const dSq = dx * dx + dz * dz;
+    if (dSq < bestDistSq) {
+      bestDistSq = dSq;
+      best = s;
+    }
+  }
+  if (!best) return null;
+  return {
+    sample: best,
+    dist: Math.sqrt(bestDistSq)
+  };
+}
+
+/**
+ * Continuous terrain height function shared identically between the rendered
+ * 3D terrain mesh, foliage placement, and vehicle off-road suspension physics.
+ */
+export function getCountrysideTerrainY(x, z, highwayIndex = null) {
+  if (x >= -208.0) return 0;
+
+  // Smooth transition from flat city ground (x = -208..-240) into rolling valley
+  const westBlend = smoothstep(-208.0, -242.0, x);
+
+  // Rolling meadow & valley FBM waves
+  const w1 = Math.sin(x * 0.0115 + 0.45) * Math.cos(z * 0.0125 - 0.32) * 3.8;
+  const w2 = Math.sin(x * 0.023 - z * 0.019 + 1.1) * 1.9;
+  const w3 = Math.cos(x * 0.041 + z * 0.037 - 0.7) * 0.85;
+  let hillY = (w1 + w2 + w3 + 2.55) * 0.72;
+
+  // Natural perimeter forested mountain/ridge framing (west & north/south edges)
+  const westRidge = smoothstep(-588.0, -688.0, x) * (15.5 + Math.sin(z * 0.035) * 3.6);
+  const nsRidge = smoothstep(262.0, 385.0, Math.abs(z)) * (11.5 + Math.cos(x * 0.03) * 2.8);
+  const cityBorderBerm = smoothstep(214.0, 268.0, Math.abs(z)) * smoothstep(-255.0, -216.0, x) * 5.2;
+  hillY += westRidge + nsRidge + cityBorderBerm;
+
+  // Flatten Oakwood Farmstead pasture plateau around (-452, 174)
+  const farmDist = Math.hypot(x - (-452), z - 174);
+  if (farmDist < 48) {
+    const farmFlat = smoothstep(48, 22, farmDist);
+    hillY = hillY * (1 - farmFlat) + 2.25 * farmFlat;
+  }
+
+  // Flatten Scenic Overlook Turnout around (-356, 206)
+  const lookDist = Math.hypot(x - (-356), z - 206);
+  if (lookDist < 22) {
+    const lookFlat = smoothstep(22, 10, lookDist);
+    hillY = hillY * (1 - lookFlat) + 1.75 * lookFlat;
+  }
+
+  // Carve winding Silver Creek channel through the meadow valley
+  const creekX = getSilverCreekCenterX(z);
+  const creekDist = Math.abs(x - creekX);
+  let y = hillY * westBlend;
+  if (creekDist < 20.0) {
+    const carve = smoothstep(20.0, 4.5, creekDist);
+    const bedY = -2.05 + Math.sin(z * 0.06) * 0.14;
+    y = y * (1 - carve) + bedY * carve;
+  }
+
+  // Grade highway roadbeds cleanly (skip grading inside creek bridge canyon!)
+  if (highwayIndex) {
+    const hit = getClosestHighwaySample(highwayIndex, x, z);
+    if (hit && hit.dist < 22.5) {
+      const { sample, dist } = hit;
+      if (!sample.isBridge) {
+        const hwHalf = HIGHWAY_WIDTH * 0.5;
+        const gradeBlend = dist <= hwHalf + 1.6
+          ? 1.0
+          : smoothstep(hwHalf + 11.8, hwHalf + 1.6, dist);
+        const targetRoadBedY = sample.y - 0.10;
+        y = y * (1 - gradeBlend) + targetRoadBedY * gradeBlend;
+      }
+    }
+  }
+
+  return y;
+}
+
+export function createCountrysideTextures(THREE, maxAnisotropy = 4) {
+  // 1. 4-Lane Divided Interstate Highway Asphalt Texture
+  const highwayAsphaltTex = createCanvasTex(THREE, 512, 512, (ctx, w, h) => {
+    ctx.fillStyle = '#181c26';
+    ctx.fillRect(0, 0, w, h);
+
+    // Subtle open-road asphalt aggregate noise
+    for (let i = 0; i < 6500; i += 1) {
+      const nx = (i * 173 + (i % 13) * 19) % w;
+      const ny = (i * 293 + (i % 11) * 23) % h;
+      ctx.fillStyle = i % 3 === 0 ? 'rgba(255,255,255,0.045)' : 'rgba(5,7,12,0.16)';
+      ctx.fillRect(nx, ny, 2, 2);
+    }
+
+    // Dark worn tire tracks in all 4 lanes
+    ctx.fillStyle = 'rgba(8, 10, 16, 0.24)';
+    [0.18, 0.36, 0.64, 0.82].forEach((u) => {
+      ctx.fillRect(w * u - 14, 0, 28, h);
+    });
+
+    // Paved outer rumble shoulders
+    ctx.fillStyle = 'rgba(30, 34, 46, 0.55)';
+    ctx.fillRect(0, 0, w * 0.075, h);
+    ctx.fillRect(w * 0.925, 0, w * 0.075, h);
+    for (let y = 0; y < h; y += 16) {
+      ctx.fillStyle = 'rgba(0,0,0,0.35)';
+      ctx.fillRect(w * 0.03, y, w * 0.03, 6);
+      ctx.fillRect(w * 0.94, y, w * 0.03, 6);
+    }
+
+    // Solid white outer fog lines
+    ctx.fillStyle = '#dde5f2';
+    ctx.fillRect(w * 0.085, 0, 6, h);
+    ctx.fillRect(w * 0.915 - 6, 0, 6, h);
+
+    // Dashed white lane dividers (between lane 1 & 2 on each side)
+    ctx.fillStyle = 'rgba(232, 238, 248, 0.85)';
+    for (let y = 18; y < h; y += 84) {
+      ctx.fillRect(w * 0.275 - 3, y, 6, 42);
+      ctx.fillRect(w * 0.725 - 3, y, 6, 42);
+    }
+
+    // Double yellow center divider flanking the concrete Jersey median
+    ctx.fillStyle = '#f2b830';
+    ctx.fillRect(w * 0.465 - 3, 0, 5, h);
+    ctx.fillRect(w * 0.535 - 2, 0, 5, h);
+  }, { maxAnisotropy, repeatX: 1, repeatY: 1 });
+
+  // 2. Natural Meadow Grass & Loam Ground Texture + Bump
+  const meadowTex = createCanvasTex(THREE, 512, 512, (ctx, w, h) => {
+    ctx.fillStyle = '#335c31';
+    ctx.fillRect(0, 0, w, h);
+
+    // Organic soil/moss mottling patches
+    for (let i = 0; i < 420; i += 1) {
+      const px = (deterministicRand(i * 1.3) * w);
+      const py = (deterministicRand(i * 2.7 + 9) * h);
+      const r = 10 + deterministicRand(i * 3.1) * 28;
+      ctx.fillStyle = i % 3 === 0
+        ? 'rgba(78, 124, 58, 0.28)'
+        : (i % 3 === 1 ? 'rgba(34, 66, 36, 0.28)' : 'rgba(90, 96, 56, 0.18)');
+      ctx.beginPath();
+      ctx.arc(px, py, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Fine directional grass blade strokes
+    for (let i = 0; i < 7200; i += 1) {
+      const gx = deterministicRand(i * 5.7) * w;
+      const gy = deterministicRand(i * 8.3 + 4) * h;
+      const len = 3 + deterministicRand(i * 1.9) * 6;
+      const lean = (deterministicRand(i * 4.1) - 0.5) * 3;
+      ctx.strokeStyle = i % 4 === 0
+        ? 'rgba(122, 166, 78, 0.44)'
+        : (i % 2 === 0 ? 'rgba(64, 112, 52, 0.45)' : 'rgba(32, 62, 34, 0.46)');
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(gx, gy);
+      ctx.lineTo(gx + lean, gy - len);
+      ctx.stroke();
+    }
+  }, { maxAnisotropy, repeatX: 34, repeatY: 34 });
+
+  const meadowBumpCanvas = document.createElement('canvas');
+  meadowBumpCanvas.width = 256;
+  meadowBumpCanvas.height = 256;
+  const mbCtx = meadowBumpCanvas.getContext('2d');
+  if (mbCtx) {
+    mbCtx.fillStyle = '#808080';
+    mbCtx.fillRect(0, 0, 256, 256);
+    for (let i = 0; i < 4500; i += 1) {
+      const bx = deterministicRand(i * 3.3) * 256;
+      const by = deterministicRand(i * 7.1) * 256;
+      const v = 90 + Math.floor(deterministicRand(i * 2.1) * 85);
+      mbCtx.fillStyle = `rgb(${v},${v},${v})`;
+      mbCtx.fillRect(bx, by, 2, 3);
+    }
+  }
+  const meadowBumpTex = new THREE.CanvasTexture(meadowBumpCanvas);
+  meadowBumpTex.wrapS = THREE.RepeatWrapping;
+  meadowBumpTex.wrapT = THREE.RepeatWrapping;
+  meadowBumpTex.repeat.set(34, 34);
+
+  // 3. Grass Tuft & Meadow Wildflower Cutout Texture (transparent PNG-style Canvas)
+  const grassCanvas = document.createElement('canvas');
+  grassCanvas.width = 256;
+  grassCanvas.height = 256;
+  const gCtx = grassCanvas.getContext('2d');
+  if (gCtx) {
+    gCtx.clearRect(0, 0, 256, 256);
+    const bladeCount = 34;
+    for (let i = 0; i < bladeCount; i += 1) {
+      const t = i / (bladeCount - 1);
+      const baseX = 24 + t * 208 + (deterministicRand(i * 3.1) - 0.5) * 10;
+      const tipX = baseX + (t - 0.5) * 56 + (deterministicRand(i * 7.7) - 0.5) * 26;
+      const tipY = 24 + deterministicRand(i * 5.3) * 88;
+      const bw = 4.2 + deterministicRand(i * 2.9) * 3.2;
+
+      const grad = gCtx.createLinearGradient(baseX, 254, tipX, tipY);
+      grad.addColorStop(0, '#6a7c66');
+      grad.addColorStop(0.45, '#b6cca8');
+      grad.addColorStop(1, '#f2fae4');
+      gCtx.fillStyle = grad;
+
+      gCtx.beginPath();
+      gCtx.moveTo(baseX - bw, 256);
+      gCtx.quadraticCurveTo((baseX + tipX) * 0.5 - bw * 0.3, (256 + tipY) * 0.5, tipX, tipY);
+      gCtx.quadraticCurveTo((baseX + tipX) * 0.5 + bw * 0.3, (256 + tipY) * 0.5, baseX + bw, 256);
+      gCtx.closePath();
+      gCtx.fill();
+
+      // Subtle meadow wildflower specks on select tall blades
+      if (i === 7 || i === 19 || i === 27) {
+        gCtx.fillStyle = i === 19 ? '#ffe899' : '#ffffff';
+        gCtx.beginPath();
+        gCtx.arc(tipX, tipY + 4, 4.8, 0, Math.PI * 2);
+        gCtx.fill();
+      }
+    }
+  }
+  const grassBladeTex = new THREE.CanvasTexture(grassCanvas);
+  grassBladeTex.colorSpace = THREE.SRGBColorSpace;
+  grassBladeTex.anisotropy = maxAnisotropy;
+
+  // 4. Bark, Pine Needles, Broadleaf Canopy & Barn Siding Textures
+  const barkTex = createCanvasTex(THREE, 128, 256, (ctx, w, h) => {
+    ctx.fillStyle = '#473429';
+    ctx.fillRect(0, 0, w, h);
+    for (let i = 0; i < 48; i += 1) {
+      const x = deterministicRand(i * 4.3) * w;
+      const bw = 2 + deterministicRand(i * 2.1) * 5;
+      ctx.fillStyle = i % 2 === 0 ? '#2c1e17' : '#5e4536';
+      ctx.fillRect(x, 0, bw, h);
+    }
+  }, { maxAnisotropy, repeatX: 1, repeatY: 2 });
+
+  const foliageTex = createCanvasTex(THREE, 256, 256, (ctx, w, h) => {
+    ctx.fillStyle = '#bcccb4';
+    ctx.fillRect(0, 0, w, h);
+    for (let i = 0; i < 950; i += 1) {
+      const x = deterministicRand(i * 3.9) * w;
+      const y = deterministicRand(i * 6.1) * h;
+      const r = 4 + deterministicRand(i * 1.7) * 9;
+      ctx.fillStyle = i % 3 === 0
+        ? 'rgba(235, 248, 224, 0.55)'
+        : (i % 3 === 1 ? 'rgba(130, 152, 126, 0.58)' : 'rgba(248, 252, 232, 0.35)');
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }, { maxAnisotropy, repeatX: 2, repeatY: 2 });
+
+  const barnWoodTex = createCanvasTex(THREE, 256, 256, (ctx, w, h) => {
+    ctx.fillStyle = '#7d2621';
+    ctx.fillRect(0, 0, w, h);
+    const boards = 12;
+    const bw = w / boards;
+    for (let b = 0; b < boards; b += 1) {
+      ctx.fillStyle = b % 2 === 0 ? '#872c26' : '#73211c';
+      ctx.fillRect(b * bw, 0, bw - 2, h);
+      ctx.fillStyle = '#42120f';
+      ctx.fillRect((b + 1) * bw - 2, 0, 2, h);
+    }
+  }, { maxAnisotropy, repeatX: 2, repeatY: 2 });
+
+  const createHighwaySignTex = (routeText, line1, line2, arrowText) =>
+    createCanvasTex(THREE, 512, 192, (ctx, w, h) => {
+      ctx.fillStyle = '#0c4e31';
+      ctx.fillRect(0, 0, w, h);
+
+      ctx.strokeStyle = '#eef4ee';
+      ctx.lineWidth = 6;
+      ctx.strokeRect(10, 10, w - 20, h - 20);
+
+      // Interstate route badge on left
+      ctx.fillStyle = '#133a7c';
+      ctx.fillRect(26, 30, 88, 68);
+      ctx.fillStyle = '#b42230';
+      ctx.fillRect(26, 30, 88, 20);
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 3;
+      ctx.strokeRect(26, 30, 88, 68);
+
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '700 13px Inter, system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('INTERSTATE', 70, 44);
+      ctx.font = '800 32px Inter, system-ui, sans-serif';
+      ctx.fillText(routeText, 70, 79);
+
+      ctx.textAlign = 'left';
+      ctx.font = '800 32px Inter, system-ui, sans-serif';
+      ctx.fillText(line1, 134, 62);
+      ctx.font = '600 24px Inter, system-ui, sans-serif';
+      ctx.fillStyle = '#d8f0de';
+      ctx.fillText(line2, 134, 106);
+
+      ctx.textAlign = 'center';
+      ctx.font = '800 26px Inter, system-ui, sans-serif';
+      ctx.fillStyle = '#ffe58a';
+      ctx.fillText(arrowText, w * 0.56, 152);
+    }, { maxAnisotropy, wrap: false });
+
+  return {
+    highwayAsphaltTex,
+    meadowTex,
+    meadowBumpTex,
+    grassBladeTex,
+    barkTex,
+    foliageTex,
+    barnWoodTex,
+    signGatewayTex: createHighwaySignTex('95', 'WEST VALLEY PKWY', 'PINE RIDGE · MEADOWS', '↑   2 LANES WEST'),
+    signBridgeTex: createHighwaySignTex('95', 'SILVER CREEK BRIDGE', 'SCENIC OVERLOOK AHEAD', '↗   KEEP RIGHT'),
+    signFarmTex: createHighwaySignTex('95', 'OAKWOOD FARMS', 'CITY CENTER EAST', '→   LOOP RETURN'),
+    signNorthTex: createHighwaySignTex('95', 'PINE RIDGE PASS', 'NORTH VALLEY HWY', '↑   EXPRESSWAY')
+  };
+}
+
+function createSilverCreekWaterMaterial(THREE) {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 }
+    },
+    vertexShader: `
+      varying vec2 vWorldXZ;
+      void main() {
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorldXZ = wp.xz;
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      varying vec2 vWorldXZ;
+      void main() {
+        float flow = sin(vWorldXZ.y * 0.42 - uTime * 2.1 + sin(vWorldXZ.x * 0.5) * 1.4);
+        float ripple = cos(vWorldXZ.x * 0.75 + vWorldXZ.y * 0.25 - uTime * 1.5);
+        float glint = pow(max(0.0, flow * 0.5 + ripple * 0.5), 4.0);
+        vec3 deepCreek = vec3(0.03, 0.11, 0.15);
+        vec3 shallowCreek = vec3(0.07, 0.20, 0.22);
+        vec3 col = mix(deepCreek, shallowCreek, 0.5 + 0.5 * ripple) + vec3(0.28, 0.52, 0.58) * glint * 0.55;
+        gl_FragColor = vec4(col, 1.0);
+      }
+    `
+  });
+}
+
+function createJerseyBarrierGeo(THREE, curve, segments = 160) {
+  const count = segments + 1;
+  // Cross-section profile: halfBase=0.34, halfTop=0.14, h=0.82
+  const positions = new Float32Array(count * 4 * 3);
+  const indices = [];
+
+  for (let i = 0; i <= segments; i += 1) {
+    const t = i / segments;
+    const pt = curve.getPointAt(t);
+    const tan = curve.getTangentAt(t);
+    const lenXZ = Math.hypot(tan.x, tan.z) || 1;
+    const rx = -tan.z / lenXZ;
+    const rz = tan.x / lenXZ;
+
+    const yBot = pt.y - 0.02;
+    const yTop = pt.y + 0.80;
+    const hb = 0.32;
+    const ht = 0.14;
+    const b = i * 4;
+
+    // 0: Left Bot, 1: Left Top, 2: Right Top, 3: Right Bot
+    positions[b * 3] = pt.x - rx * hb;
+    positions[b * 3 + 1] = yBot;
+    positions[b * 3 + 2] = pt.z - rz * hb;
+
+    positions[(b + 1) * 3] = pt.x - rx * ht;
+    positions[(b + 1) * 3 + 1] = yTop;
+    positions[(b + 1) * 3 + 2] = pt.z - rz * ht;
+
+    positions[(b + 2) * 3] = pt.x + rx * ht;
+    positions[(b + 2) * 3 + 1] = yTop;
+    positions[(b + 2) * 3 + 2] = pt.z + rz * ht;
+
+    positions[(b + 3) * 3] = pt.x + rx * hb;
+    positions[(b + 3) * 3 + 1] = yBot;
+    positions[(b + 3) * 3 + 2] = pt.z + rz * hb;
+
+    if (i < segments) {
+      const i0 = b;
+      const i1 = b + 4;
+      // Left side, Top cap, Right side
+      indices.push(i0, i0 + 1, i1 + 1, i0, i1 + 1, i1);
+      indices.push(i0 + 1, i0 + 2, i1 + 2, i0 + 1, i1 + 2, i1 + 1);
+      indices.push(i0 + 2, i0 + 3, i1 + 3, i0 + 2, i1 + 3, i1 + 2);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * Builds the 4-lane divided Interstate Highway network connected to the city's
+ * west edge (z = -100, 0, +100), with curved asphalt ribbons, Jersey barriers,
+ * embankments, and Silver Creek Bridge piers.
+ */
+export function buildCountrysideHighways(moduleRef, root, curbMat, texPack) {
+  const THREE = moduleRef.THREE;
+  const highwayIndex = createCountrysideHighwayIndex(THREE);
+
+  const highwayRoadMat = new THREE.MeshPhysicalMaterial({
+    map: texPack.highwayAsphaltTex,
+    roughnessMap: moduleRef.roadRoughnessTex || null,
+    bumpMap: moduleRef.roadBumpTex || null,
+    bumpScale: 0.026,
+    roughness: 0.34,
+    metalness: 0.12,
+    clearcoat: 0.38,
+    clearcoatRoughness: 0.22,
+    envMapIntensity: 1.4
+  });
+
+  const barrierConcreteMat = new THREE.MeshStandardMaterial({
+    color: 0x5c6374,
+    roughness: 0.84,
+    metalness: 0.06
+  });
+
+  const junctionMat = new THREE.MeshPhysicalMaterial({
+    color: 0x161a24,
+    roughness: 0.36,
+    metalness: 0.12,
+    clearcoat: 0.36
+  });
+
+  highwayIndex.curves.forEach(({ spec, curve }) => {
+    const ribbon = new THREE.Mesh(
+      moduleRef.createCurvedRoadRibbonGeo(curve, spec.width, spec.segments),
+      highwayRoadMat
+    );
+    ribbon.position.y = 0.011;
+    ribbon.receiveShadow = !moduleRef.isSoftwareGl;
+    ribbon.userData = { editSlot: 'road', editTarget: 'asphalt' };
+    root.add(ribbon);
+
+    const emb = new THREE.Mesh(
+      moduleRef.createCurvedEmbankmentGeo(curve, spec.width, spec.segments),
+      curbMat
+    );
+    emb.userData = { editSlot: 'road', editTarget: 'curb' };
+    root.add(emb);
+
+    // Concrete Jersey median barrier (leaving open entry/exit ramps near city gates & merge)
+    const barrierCurvePts = [];
+    const totalPts = 96;
+    for (let i = 0; i <= totalPts; i += 1) {
+      const t = i / totalPts;
+      if (t >= 0.06 && t <= 0.94) {
+        barrierCurvePts.push(curve.getPointAt(t));
+      }
+    }
+    if (barrierCurvePts.length > 6) {
+      const bCurve = new THREE.CatmullRomCurve3(barrierCurvePts, false, 'centripetal', 0.3);
+      const barrierMesh = new THREE.Mesh(createJerseyBarrierGeo(THREE, bCurve, 120), barrierConcreteMat);
+      barrierMesh.castShadow = !moduleRef.isSoftwareGl;
+      barrierMesh.userData = { editSlot: 'road', editTarget: 'curb' };
+      root.add(barrierMesh);
+    }
+
+    moduleRef.registerCurvedRoadCorridor(spec.id, curve, spec.width, false);
+  });
+
+  // Smooth merge apron where North Highway meets Main Highway at (-516, 2.45, 36)
+  const mergeCap = new THREE.Mesh(new THREE.CircleGeometry(13.5, 24), junctionMat);
+  mergeCap.rotation.x = -Math.PI / 2;
+  mergeCap.position.set(-516, 2.46, 36);
+  mergeCap.userData = { editSlot: 'road', editTarget: 'asphalt' };
+  root.add(mergeCap);
+
+  // Silver Creek Concrete Bridge Support Piers & Parapet Walls (around x = -402, z = -34)
+  highwayIndex.samples.forEach((s, idx) => {
+    if (!s.isBridge) return;
+    if (idx % 4 === 0) {
+      [-6.2, 6.2].forEach((sideOff) => {
+        const px = s.x + s.rx * sideOff;
+        const pz = s.z + s.rz * sideOff;
+        const pier = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 0.85, 6.6, 10), barrierConcreteMat);
+        pier.position.set(px, s.y - 3.35, pz);
+        pier.castShadow = !moduleRef.isSoftwareGl;
+        root.add(pier);
+      });
+    }
+    if (idx % 2 === 0) {
+      [-HIGHWAY_WIDTH * 0.5 + 0.15, HIGHWAY_WIDTH * 0.5 - 0.15].forEach((edgeOff) => {
+        const wx = s.x + s.rx * edgeOff;
+        const wz = s.z + s.rz * edgeOff;
+        const wall = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.95, 6.6), barrierConcreteMat);
+        wall.position.set(wx, s.y + 0.45, wz);
+        wall.rotation.y = Math.atan2(s.tx, s.tz);
+        root.add(wall);
+        moduleRef.addCityCollider(wx - 0.55, wx + 0.55, wz - 0.55, wz + 0.55, s.y - 1.0, s.y + 2.5);
+      });
+    }
+  });
+
+  return highwayIndex;
+}
+
+function buildOverheadHighwayGantry(THREE, moduleRef, root, sample, signTex, mats) {
+  const grp = new THREE.Group();
+  grp.position.set(sample.x, sample.y, sample.z);
+  grp.rotation.y = Math.atan2(sample.tx, sample.tz);
+
+  const halfSpan = HIGHWAY_WIDTH * 0.5 + 1.1;
+  const height = 7.4;
+
+  [-halfSpan, halfSpan].forEach((lx) => {
+    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.3, height, 10), mats.poleMat);
+    leg.position.set(lx, height * 0.5, 0);
+    grp.add(leg);
+
+    const worldX = sample.x + sample.rx * lx;
+    const worldZ = sample.z + sample.rz * lx;
+    moduleRef.addCityCollider(worldX - 0.45, worldX + 0.45, worldZ - 0.45, worldZ + 0.45, sample.y - 1, sample.y + height);
+  });
+
+  const topBeam = new THREE.Mesh(new THREE.BoxGeometry(halfSpan * 2 + 0.8, 0.48, 0.48), mats.poleMat);
+  topBeam.position.set(0, height - 0.1, 0);
+  grp.add(topBeam);
+
+  const signMat = new THREE.MeshStandardMaterial({
+    map: signTex,
+    emissiveMap: signTex,
+    emissive: new THREE.Color(0xffffff),
+    emissiveIntensity: 0.42,
+    roughness: 0.35,
+    metalness: 0.08
+  });
+
+  const signBoard = new THREE.Mesh(new THREE.BoxGeometry(10.8, 3.6, 0.24), [
+    mats.poleMat, mats.poleMat, mats.poleMat, mats.poleMat, signMat, signMat
+  ]);
+  signBoard.position.set(0, height - 1.5, 0);
+  grp.add(signBoard);
+
+  root.add(grp);
+}
+
+function buildOakwoodFarmstead(THREE, moduleRef, root, cx, cz, baseY, texPack, mats) {
+  const grp = new THREE.Group();
+  grp.position.set(cx, baseY, cz);
+  grp.rotation.y = 0.22;
+
+  const barnWallMat = new THREE.MeshStandardMaterial({
+    map: texPack.barnWoodTex,
+    roughness: 0.86,
+    metalness: 0.04
+  });
+  const trimWhiteMat = new THREE.MeshStandardMaterial({
+    color: 0xe6e4dc,
+    roughness: 0.72,
+    metalness: 0.04
+  });
+  const roofMetalMat = new THREE.MeshStandardMaterial({
+    color: 0x394352,
+    roughness: 0.46,
+    metalness: 0.58
+  });
+  const stoneMat = new THREE.MeshStandardMaterial({
+    color: 0x454954,
+    roughness: 0.88,
+    metalness: 0.05
+  });
+  const hayMat = new THREE.MeshStandardMaterial({
+    color: 0xa68542,
+    roughness: 0.94,
+    metalness: 0.02
+  });
+  const fenceWoodMat = new THREE.MeshStandardMaterial({
+    color: 0x5c432d,
+    roughness: 0.9,
+    metalness: 0.02
+  });
+  const lanternMat = new THREE.MeshBasicMaterial({ color: 0xffcb78 });
+
+  // 1. Stone Foundation & Red Barn Body
+  const barnW = 13.5;
+  const barnD = 18.0;
+  const barnH = 5.4;
+
+  const foundation = new THREE.Mesh(new THREE.BoxGeometry(barnW + 0.5, 0.5, barnD + 0.5), stoneMat);
+  foundation.position.set(0, 0.25, 0);
+  grp.add(foundation);
+
+  const barnBody = new THREE.Mesh(new THREE.BoxGeometry(barnW, barnH, barnD), barnWallMat);
+  barnBody.position.set(0, 0.5 + barnH * 0.5, 0);
+  barnBody.castShadow = !moduleRef.isSoftwareGl;
+  barnBody.receiveShadow = !moduleRef.isSoftwareGl;
+  grp.add(barnBody);
+
+  // Gambrel / Pitched Barn Roof using ExtrudeGeometry
+  const gambrelShape = new THREE.Shape();
+  const hw = (barnW + 1.1) * 0.5;
+  gambrelShape.moveTo(-hw, 0);
+  gambrelShape.lineTo(-hw * 0.72, 2.3);
+  gambrelShape.lineTo(0, 3.8);
+  gambrelShape.lineTo(hw * 0.72, 2.3);
+  gambrelShape.lineTo(hw, 0);
+  gambrelShape.closePath();
+
+  const roofGeo = new THREE.ExtrudeGeometry(gambrelShape, {
+    depth: barnD + 1.2,
+    bevelEnabled: false,
+    steps: 1
+  });
+  roofGeo.translate(0, 0, -(barnD + 1.2) * 0.5);
+  roofGeo.computeVertexNormals();
+  const roof = new THREE.Mesh(roofGeo, roofMetalMat);
+  roof.position.set(0, 0.5 + barnH, 0);
+  roof.castShadow = !moduleRef.isSoftwareGl;
+  grp.add(roof);
+
+  // White cross-braced barn doors + hayloft window + warm lantern
+  const doorFrame = new THREE.Mesh(new THREE.BoxGeometry(4.4, 3.8, 0.22), trimWhiteMat);
+  doorFrame.position.set(0, 2.4, barnD * 0.5 + 0.06);
+  grp.add(doorFrame);
+  const doorPanel = new THREE.Mesh(new THREE.BoxGeometry(4.0, 3.5, 0.26), barnWallMat);
+  doorPanel.position.set(0, 2.35, barnD * 0.5 + 0.08);
+  grp.add(doorPanel);
+
+  const loftWin = new THREE.Mesh(new THREE.BoxGeometry(1.8, 1.5, 0.22), lanternMat);
+  loftWin.position.set(0, 7.1, barnD * 0.5 + 0.06);
+  grp.add(loftWin);
+
+  const sconce = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.35, 0.35), lanternMat);
+  sconce.position.set(0, 4.7, barnD * 0.5 + 0.3);
+  grp.add(sconce);
+
+  if (mats?.amberPoolMat) {
+    const glowPool = new THREE.Mesh(new THREE.PlaneGeometry(14, 14), mats.amberPoolMat);
+    glowPool.rotation.x = -Math.PI / 2;
+    glowPool.position.set(0, 0.06, barnD * 0.5 + 3.2);
+    grp.add(glowPool);
+  }
+
+  // 2. Cylindrical Grain Silo beside the barn
+  const siloX = barnW * 0.5 + 3.1;
+  const siloZ = -barnD * 0.25;
+  const silo = new THREE.Mesh(new THREE.CylinderGeometry(2.3, 2.35, 11.2, 16), roofMetalMat);
+  silo.position.set(siloX, 5.6, siloZ);
+  silo.castShadow = !moduleRef.isSoftwareGl;
+  grp.add(silo);
+  const siloDome = new THREE.Mesh(
+    new THREE.SphereGeometry(2.32, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.5),
+    trimWhiteMat
+  );
+  siloDome.position.set(siloX, 11.2, siloZ);
+  grp.add(siloDome);
+
+  // 3. Rolled Hay Bales & Split-Rail Timber Pasture Fence
+  const baleGeo = new THREE.CylinderGeometry(0.92, 0.92, 1.55, 12);
+  baleGeo.rotateZ(Math.PI / 2);
+  [[-12, 6, 0.4], [-15.2, 7.8, 0.1], [-13.5, 11.5, -0.35], [13.5, 10.5, 0.6]].forEach(([bx, bz, ry]) => {
+    const bale = new THREE.Mesh(baleGeo, hayMat);
+    bale.position.set(bx, 0.92, bz);
+    bale.rotation.y = ry;
+    grp.add(bale);
+  });
+
+  // Pasture post-and-rail fencing around front meadow
+  const postGeo = new THREE.BoxGeometry(0.18, 1.25, 0.18);
+  const railGeo = new THREE.BoxGeometry(3.8, 0.11, 0.08);
+  const fenceSegs = [
+    [-22, 18], [-18.2, 18], [-14.4, 18], [-10.6, 18],
+    [10.6, 18], [14.4, 18], [18.2, 18], [22, 18]
+  ];
+  fenceSegs.forEach(([fx, fz], idx) => {
+    const post = new THREE.Mesh(postGeo, fenceWoodMat);
+    post.position.set(fx, 0.62, fz);
+    grp.add(post);
+    if (idx % 4 < 3) {
+      [0.48, 0.95].forEach((ry) => {
+        const rail = new THREE.Mesh(railGeo, fenceWoodMat);
+        rail.position.set(fx + 1.9, ry, fz);
+        grp.add(rail);
+      });
+    }
+  });
+
+  root.add(grp);
+  moduleRef.addCityCollider(cx - 10, cx + 11, cz - 10, cz + 10, baseY - 1, baseY + 10);
+}
+
+function buildScenicOverlook(THREE, moduleRef, root, cx, cz, baseY, mats) {
+  const grp = new THREE.Group();
+  grp.position.set(cx, baseY, cz);
+
+  const gravelMat = new THREE.MeshStandardMaterial({
+    color: 0x3b3e46,
+    roughness: 0.92,
+    metalness: 0.04
+  });
+  const timberMat = new THREE.MeshStandardMaterial({
+    color: 0x5c422c,
+    roughness: 0.88,
+    metalness: 0.04
+  });
+  const roofMat = new THREE.MeshStandardMaterial({
+    color: 0x2b3c32,
+    roughness: 0.78,
+    metalness: 0.08
+  });
+
+  const pad = new THREE.Mesh(new THREE.CylinderGeometry(11.5, 12.2, 0.16, 20), gravelMat);
+  pad.position.set(0, 0.05, 0);
+  pad.receiveShadow = !moduleRef.isSoftwareGl;
+  grp.add(pad);
+
+  // Wooden picnic pavilion
+  const px = -4.5;
+  const pz = -3.8;
+  [[-1.8, -1.4], [1.8, -1.4], [-1.8, 1.4], [1.8, 1.4]].forEach(([ox, oz]) => {
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.22, 2.7, 0.22), timberMat);
+    post.position.set(px + ox, 1.35, pz + oz);
+    grp.add(post);
+  });
+  const roof = new THREE.Mesh(new THREE.ConeGeometry(3.2, 1.35, 4), roofMat);
+  roof.rotation.y = Math.PI / 4;
+  roof.position.set(px, 3.25, pz);
+  grp.add(roof);
+
+  if (mats?.amberPoolMat) {
+    const glow = new THREE.Mesh(new THREE.PlaneGeometry(11, 11), mats.amberPoolMat);
+    glow.rotation.x = -Math.PI / 2;
+    glow.position.set(px, 0.14, pz);
+    grp.add(glow);
+  }
+
+  const tag = moduleRef.createWorldTagSprite(
+    'SILVER CREEK OVERLOOK',
+    'Countryside Scenic Turnout',
+    '#5effb2',
+    0.92
+  );
+  tag.position.set(0, 5.2, 0);
+  grp.add(tag);
+
+  root.add(grp);
+  moduleRef.addCityCollider(cx + px - 2.3, cx + px + 2.3, cz + pz - 1.9, cz + pz + 1.9, baseY - 1, baseY + 5);
+
+  if (Array.isArray(moduleRef.stopZones)) {
+    moduleRef.stopZones.push({
+      id: 'country_overlook',
+      kind: 'bay',
+      label: 'Silver Creek Overlook',
+      minX: cx - 10,
+      maxX: cx + 10,
+      minZ: cz - 10,
+      maxZ: cz + 10,
+      minY: baseY - 2,
+      maxY: baseY + 4
+    });
+  }
+}
+
+/**
+ * Builds the entire rolling countryside terrain mesh, Silver Creek stream,
+ * overhead highway gantries, guardrails, streetlights, Oakwood Farmstead,
+ * Scenic Overlook, and instanced grass/trees/shrubs/boulders.
+ */
+export function buildCountrysideLandscapeAndVegetation(moduleRef, root, highwayIndex, mats, texPack) {
+  const THREE = moduleRef.THREE;
+
+  // 1. Continuous High-Resolution Countryside Terrain Heightfield (x: -690..-206, z: -390..390)
+  const minX = -690;
+  const maxX = -206;
+  const minZ = -390;
+  const maxZ = 390;
+  const segX = 148;
+  const segZ = 148;
+
+  const terrainGeo = new THREE.PlaneGeometry(maxX - minX, maxZ - minZ, segX, segZ);
+  terrainGeo.rotateX(-Math.PI / 2);
+  terrainGeo.translate((minX + maxX) * 0.5, 0, (minZ + maxZ) * 0.5);
+
+  const posAttr = terrainGeo.attributes.position;
+  const colors = new Float32Array(posAttr.count * 3);
+  const cTmp = new THREE.Color();
+
+  for (let i = 0; i < posAttr.count; i += 1) {
+    const vx = posAttr.getX(i);
+    const vz = posAttr.getZ(i);
+    const vy = getCountrysideTerrainY(vx, vz, highwayIndex);
+    posAttr.setY(i, vy);
+
+    const creekDist = Math.abs(vx - getSilverCreekCenterX(vz));
+    const nearRoad = getClosestHighwaySample(highwayIndex, vx, vz);
+
+    if (vx >= -222) {
+      // Blend smoothly from city edge dark soil into lush meadow
+      const t = smoothstep(-208, -226, vx);
+      cTmp.setRGB(0.24 + t * 0.44, 0.27 + t * 0.58, 0.28 + t * 0.34);
+    } else if (creekDist < 12.5) {
+      // Sandy pebbled creek banks
+      cTmp.setRGB(0.56, 0.54, 0.44);
+    } else if (nearRoad && nearRoad.dist < 14.2 && !nearRoad.sample.isBridge) {
+      // Gravel/loam shoulder grading into grass
+      const shoulderMix = smoothstep(10.2, 14.2, nearRoad.dist);
+      cTmp.setRGB(0.45 + shoulderMix * 0.35, 0.46 + shoulderMix * 0.44, 0.42 + shoulderMix * 0.22);
+    } else if (vy > 6.5) {
+      // Pine-needle highland ridge tint
+      cTmp.setRGB(0.55, 0.72, 0.48);
+    } else {
+      // Natural sunlit/moonlit meadow grass variation
+      const patch = 0.88 + 0.22 * Math.sin(vx * 0.045 + vz * 0.038);
+      cTmp.setRGB(0.76 * patch, 0.96 * patch, 0.68 * patch);
+    }
+
+    colors[i * 3] = cTmp.r;
+    colors[i * 3 + 1] = cTmp.g;
+    colors[i * 3 + 2] = cTmp.b;
+  }
+
+  terrainGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  terrainGeo.computeVertexNormals();
+
+  const terrainMat = new THREE.MeshStandardMaterial({
+    map: texPack.meadowTex,
+    bumpMap: texPack.meadowBumpTex,
+    bumpScale: 0.06,
+    vertexColors: true,
+    roughness: 0.95,
+    metalness: 0.02
+  });
+
+  const terrainMesh = new THREE.Mesh(terrainGeo, terrainMat);
+  terrainMesh.receiveShadow = !moduleRef.isSoftwareGl;
+  terrainMesh.userData = { editSlot: 'road', editTarget: 'shoulder' };
+  root.add(terrainMesh);
+
+  // 2. Winding Silver Creek Flowing Water Ribbon
+  const creekPts = [];
+  for (let cz = -370; cz <= 370; cz += 20) {
+    creekPts.push(new THREE.Vector3(getSilverCreekCenterX(cz), -1.12, cz));
+  }
+  const creekCurve = new THREE.CatmullRomCurve3(creekPts, false, 'centripetal', 0.4);
+  const creekWaterMat = createSilverCreekWaterMaterial(THREE);
+  const creekRibbon = new THREE.Mesh(
+    moduleRef.createCurvedRoadRibbonGeo(creekCurve, 13.5, 110),
+    creekWaterMat
+  );
+  root.add(creekRibbon);
+  moduleRef.creekWaterMat = creekWaterMat;
+
+  // 3. Overhead Green Highway Gantries & Cobra-Head Highway Streetlights
+  if (highwayIndex?.curves?.[0] && highwayIndex?.curves?.[1]) {
+    const mainSamples = highwayIndex.samples.filter((s) => s.curveId === 'country_highway_loop');
+    const northSamples = highwayIndex.samples.filter((s) => s.curveId === 'country_highway_north');
+
+    const pickSample = (arr, frac) => arr[Math.min(arr.length - 1, Math.max(0, Math.floor(arr.length * frac)))];
+    buildOverheadHighwayGantry(THREE, moduleRef, root, pickSample(mainSamples, 0.06), texPack.signGatewayTex, mats);
+    buildOverheadHighwayGantry(THREE, moduleRef, root, pickSample(mainSamples, 0.21), texPack.signBridgeTex, mats);
+    buildOverheadHighwayGantry(THREE, moduleRef, root, pickSample(mainSamples, 0.72), texPack.signFarmTex, mats);
+    buildOverheadHighwayGantry(THREE, moduleRef, root, pickSample(northSamples, 0.14), texPack.signNorthTex, mats);
+
+    // Instanced Highway Cobra-Head Streetlights along outer highway edges
+    const lampSpots = [];
+    mainSamples.forEach((s, i) => {
+      if (i > 4 && i < mainSamples.length - 4 && i % 16 === 0) {
+        const side = (i / 16) % 2 === 0 ? 1 : -1;
+        lampSpots.push({ s, side });
+      }
+    });
+    northSamples.forEach((s, i) => {
+      if (i > 4 && i < northSamples.length - 5 && i % 18 === 0) {
+        const side = (i / 18) % 2 === 0 ? 1 : -1;
+        lampSpots.push({ s, side });
+      }
+    });
+
+    if (lampSpots.length > 0) {
+      const poleGeo = new THREE.CylinderGeometry(0.11, 0.16, 7.6, 8);
+      poleGeo.translate(0, 3.8, 0);
+      const armGeo = new THREE.BoxGeometry(2.2, 0.14, 0.22);
+      const bulbGeo = new THREE.BoxGeometry(0.75, 0.12, 0.34);
+
+      const lampPoleInst = new THREE.InstancedMesh(poleGeo, mats.poleMat, lampSpots.length);
+      const lampArmInst = new THREE.InstancedMesh(armGeo, mats.poleMat, lampSpots.length);
+      const lampBulbInst = new THREE.InstancedMesh(bulbGeo, mats.lampGlowMat, lampSpots.length);
+      const dummy = new THREE.Object3D();
+
+      lampSpots.forEach(({ s, side }, idx) => {
+        const off = side * (HIGHWAY_WIDTH * 0.5 + 1.4);
+        const px = s.x + s.rx * off;
+        const pz = s.z + s.rz * off;
+        const ang = Math.atan2(s.rx, s.rz);
+
+        dummy.position.set(px, s.y - 0.05, pz);
+        dummy.rotation.set(0, ang, 0);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        lampPoleInst.setMatrixAt(idx, dummy.matrix);
+
+        dummy.position.set(px - s.rx * side * 1.0, s.y + 7.55, pz - s.rz * side * 1.0);
+        dummy.rotation.set(0, Math.atan2(s.tx, s.tz), 0);
+        dummy.updateMatrix();
+        lampArmInst.setMatrixAt(idx, dummy.matrix);
+
+        dummy.position.set(px - s.rx * side * 1.85, s.y + 7.45, pz - s.rz * side * 1.85);
+        dummy.updateMatrix();
+        lampBulbInst.setMatrixAt(idx, dummy.matrix);
+
+        moduleRef.addCityCollider(px - 0.35, px + 0.35, pz - 0.35, pz + 0.35, s.y - 1, s.y + 7);
+      });
+
+      lampPoleInst.computeBoundingSphere();
+      lampArmInst.computeBoundingSphere();
+      lampBulbInst.computeBoundingSphere();
+      root.add(lampPoleInst);
+      root.add(lampArmInst);
+      root.add(lampBulbInst);
+    }
+
+    // Steel W-Beam Outer Guardrail Posts along sweeping embankments
+    const railSpots = [];
+    [...mainSamples, ...northSamples].forEach((s, i) => {
+      if (i > 4 && i % 5 === 0 && !s.isBridge && s.y > 1.2) {
+        [-1, 1].forEach((side) => {
+          railSpots.push({ s, side });
+        });
+      }
+    });
+    if (railSpots.length > 0) {
+      const postGeo = new THREE.BoxGeometry(0.14, 0.86, 0.14);
+      postGeo.translate(0, 0.43, 0);
+      const beamGeo = new THREE.BoxGeometry(0.12, 0.28, 3.6);
+      const guardMat = new THREE.MeshStandardMaterial({ color: 0x768296, roughness: 0.42, metalness: 0.72 });
+
+      const postInst = new THREE.InstancedMesh(postGeo, guardMat, railSpots.length);
+      const beamInst = new THREE.InstancedMesh(beamGeo, guardMat, railSpots.length);
+      const dummy = new THREE.Object3D();
+
+      railSpots.forEach(({ s, side }, idx) => {
+        const off = side * (HIGHWAY_WIDTH * 0.5 + 0.55);
+        const gx = s.x + s.rx * off;
+        const gz = s.z + s.rz * off;
+        dummy.position.set(gx, s.y - 0.04, gz);
+        dummy.rotation.set(0, Math.atan2(s.tx, s.tz), 0);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        postInst.setMatrixAt(idx, dummy.matrix);
+
+        dummy.position.set(gx, s.y + 0.58, gz);
+        dummy.updateMatrix();
+        beamInst.setMatrixAt(idx, dummy.matrix);
+      });
+
+      postInst.computeBoundingSphere();
+      beamInst.computeBoundingSphere();
+      root.add(postInst);
+      root.add(beamInst);
+    }
+  }
+
+  // 4. Oakwood Farmstead & Silver Creek Overlook Turnout
+  buildOakwoodFarmstead(THREE, moduleRef, root, -452, 174, 2.25, texPack, mats);
+  buildScenicOverlook(THREE, moduleRef, root, -356, 206, 1.75, mats);
+
+  // 5. Dense Natural Vegetation (Grass Tufts, Composite Pine & Oak Trees, Shrubs, Boulders)
+  const grassBladeMat = new THREE.MeshStandardMaterial({
+    map: texPack.grassBladeTex,
+    alphaTest: 0.4,
+    side: THREE.DoubleSide,
+    roughness: 0.88,
+    metalness: 0.02
+  });
+
+  const barkMat = new THREE.MeshStandardMaterial({
+    map: texPack.barkTex,
+    roughness: 0.92,
+    metalness: 0.02
+  });
+
+  const foliageMat = new THREE.MeshStandardMaterial({
+    map: texPack.foliageTex,
+    roughness: 0.86,
+    metalness: 0.02
+  });
+
+  const rockMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    roughness: 0.9,
+    metalness: 0.06
+  });
+
+  // 5A. Wild Meadow Grass & Wildflower Tufts (3-plane crossed tuft, bottom pivot y = 0)
+  const bladeQ1 = new THREE.PlaneGeometry(1.15, 0.78);
+  bladeQ1.translate(0, 0.36, 0);
+  const bladeQ2 = bladeQ1.clone();
+  bladeQ2.rotateY(Math.PI / 3);
+  const bladeQ3 = bladeQ1.clone();
+  bladeQ3.rotateY((Math.PI * 2) / 3);
+  const grassTuftGeo = mergeSimpleGeometries(THREE, [bladeQ1, bladeQ2, bladeQ3]);
+
+  const grassPlacements = [];
+  const grassTints = [0x6e9c52, 0x5a8544, 0x80ab5a, 0x4b743a, 0x8dae5f, 0x62904a];
+  for (let i = 0; i < 6400 && grassPlacements.length < 3400; i += 1) {
+    const gx = -218 - deterministicRand(i * 1.13 + 7) * 445;
+    const gz = (deterministicRand(i * 2.41 + 19) - 0.5) * 700;
+    const creekDist = Math.abs(gx - getSilverCreekCenterX(gz));
+    if (creekDist < 8.5) continue;
+    const hit = getClosestHighwaySample(highwayIndex, gx, gz);
+    if (hit && hit.dist < HIGHWAY_WIDTH * 0.5 + 1.4) continue;
+    if (Math.hypot(gx - (-356), gz - 206) < 12.5) continue;
+    if (Math.hypot(gx - (-452), gz - 174) < 14.0) continue;
+
+    // Natural clumping noise so meadows have lush drifts and clearings
+    const clump = Math.sin(gx * 0.038) * Math.cos(gz * 0.042) + Math.sin((gx + gz) * 0.025);
+    if (clump < -0.55 && (i % 3 !== 0)) continue;
+
+    const gy = getCountrysideTerrainY(gx, gz, highwayIndex);
+    if (gy < -0.45) continue;
+    grassPlacements.push({
+      x: gx,
+      y: gy,
+      z: gz,
+      ry: deterministicRand(i * 4.7) * Math.PI * 2,
+      scaleXZ: 0.75 + deterministicRand(i * 3.1) * 0.75,
+      scaleY: 0.72 + deterministicRand(i * 5.9) * 0.85,
+      colorHex: grassTints[i % grassTints.length]
+    });
+  }
+
+  if (grassPlacements.length > 0) {
+    const grassInst = new THREE.InstancedMesh(grassTuftGeo, grassBladeMat, grassPlacements.length);
+    const dummy = new THREE.Object3D();
+    const color = new THREE.Color();
+    grassPlacements.forEach((gp, idx) => {
+      dummy.position.set(gp.x, gp.y - 0.03, gp.z);
+      dummy.rotation.set(0, gp.ry, 0);
+      dummy.scale.set(gp.scaleXZ, gp.scaleY, gp.scaleXZ);
+      dummy.updateMatrix();
+      grassInst.setMatrixAt(idx, dummy.matrix);
+      color.setHex(gp.colorHex);
+      grassInst.setColorAt(idx, color);
+    });
+    grassInst.instanceMatrix.needsUpdate = true;
+    if (grassInst.instanceColor) grassInst.instanceColor.needsUpdate = true;
+    grassInst.computeBoundingSphere();
+    root.add(grassInst);
+  }
+
+  // 5B. Composite Multi-Tier Pine Trees (bark trunk + root flare + 3 overlapping needle bough skirts)
+  const pineTrunkLower = new THREE.CylinderGeometry(0.18, 0.36, 4.6, 8);
+  pineTrunkLower.translate(0, 2.3, 0);
+  const pineRootFlare = new THREE.CylinderGeometry(0.32, 0.56, 0.75, 7);
+  pineRootFlare.translate(0, 0.37, 0);
+  const pineTrunkGeo = mergeSimpleGeometries(THREE, [pineTrunkLower, pineRootFlare]);
+
+  const b1 = new THREE.ConeGeometry(2.75, 3.3, 9);
+  b1.translate(0, 4.15, 0);
+  const b2 = new THREE.ConeGeometry(2.15, 3.0, 9);
+  b2.rotateY(0.35);
+  b2.translate(0, 6.05, 0);
+  const b3 = new THREE.ConeGeometry(1.42, 2.65, 8);
+  b3.rotateY(0.7);
+  b3.translate(0, 7.85, 0);
+  const pineCanopyGeo = mergeSimpleGeometries(THREE, [b1, b2, b3]);
+
+  // 5C. Composite Broadleaf Oak Trees (flared trunk + limbs + 4-cluster organic canopy)
+  const oakMainTrunk = new THREE.CylinderGeometry(0.24, 0.48, 3.9, 8);
+  oakMainTrunk.translate(0, 1.95, 0);
+  const oakBranchA = new THREE.CylinderGeometry(0.11, 0.19, 2.2, 6);
+  oakBranchA.rotateZ(0.55);
+  oakBranchA.translate(-0.55, 3.6, 0.15);
+  const oakBranchB = new THREE.CylinderGeometry(0.10, 0.18, 2.1, 6);
+  oakBranchB.rotateZ(-0.52);
+  oakBranchB.rotateY(0.8);
+  oakBranchB.translate(0.5, 3.55, -0.2);
+  const oakTrunkGeo = mergeSimpleGeometries(THREE, [oakMainTrunk, oakBranchA, oakBranchB]);
+
+  const lobeCenter = new THREE.DodecahedronGeometry(2.1, 1);
+  lobeCenter.scale(1.12, 0.88, 1.08);
+  lobeCenter.translate(0, 5.25, 0);
+  const lobeLeft = new THREE.DodecahedronGeometry(1.55, 1);
+  lobeLeft.scale(1.1, 0.85, 1.0);
+  lobeLeft.translate(-1.35, 4.55, 0.35);
+  const lobeRight = new THREE.DodecahedronGeometry(1.5, 1);
+  lobeRight.scale(1.05, 0.9, 1.1);
+  lobeRight.translate(1.28, 4.65, -0.45);
+  const lobeBack = new THREE.DodecahedronGeometry(1.42, 1);
+  lobeBack.translate(0.15, 4.85, 1.25);
+  const oakCanopyGeo = mergeSimpleGeometries(THREE, [lobeCenter, lobeLeft, lobeRight, lobeBack]);
+
+  // 5D. Multi-lobe Undergrowth Shrubs
+  const sh1 = new THREE.DodecahedronGeometry(0.82, 1);
+  sh1.scale(1.25, 0.78, 1.15);
+  sh1.translate(0, 0.42, 0);
+  const sh2 = new THREE.DodecahedronGeometry(0.62, 1);
+  sh2.translate(0.52, 0.32, 0.25);
+  const sh3 = new THREE.DodecahedronGeometry(0.56, 1);
+  sh3.translate(-0.48, 0.30, -0.22);
+  const shrubGeo = mergeSimpleGeometries(THREE, [sh1, sh2, sh3]);
+
+  // 5E. Natural Boulders
+  const boulderGeo = new THREE.DodecahedronGeometry(1.0, 1);
+  boulderGeo.scale(1.25, 0.72, 1.05);
+  boulderGeo.translate(0, 0.36, 0);
+
+  const pinePlacements = [];
+  const oakPlacements = [];
+  const shrubPlacements = [];
+  const rockPlacements = [];
+
+  const pineTints = [0x264c2e, 0x2f5b35, 0x21442a, 0x356438, 0x2a5330];
+  const oakTints = [0x3d6b34, 0x4b7938, 0x315c2d, 0x5c823b, 0x6f7e3a];
+  const shrubTints = [0x33622e, 0x447536, 0x2a5328, 0x54823d];
+  const rockTints = [0x6e737b, 0x5d646b, 0x77766d, 0x545d56];
+
+  const usedTrees = [];
+  const canPlaceTree = (tx, tz, minSpacing) => {
+    const creekDist = Math.abs(tx - getSilverCreekCenterX(tz));
+    if (creekDist < 10.5) return false;
+    const hit = getClosestHighwaySample(highwayIndex, tx, tz);
+    if (hit && hit.dist < HIGHWAY_WIDTH * 0.5 + 4.8) return false;
+    if (Math.hypot(tx - (-356), tz - 206) < 16.5) return false;
+    if (Math.hypot(tx - (-452), tz - 174) < 28.0) return false;
+    for (let k = 0; k < usedTrees.length; k += 1) {
+      const dx = tx - usedTrees[k].x;
+      const dz = tz - usedTrees[k].z;
+      if (dx * dx + dz * dz < minSpacing * minSpacing) return false;
+    }
+    return true;
+  };
+
+  for (let i = 0; i < 2400 && (pinePlacements.length + oakPlacements.length) < 440; i += 1) {
+    const tx = -222 - deterministicRand(i * 3.17 + 11) * 452;
+    const tz = (deterministicRand(i * 5.23 + 37) - 0.5) * 730;
+    const forestWave = Math.sin(tx * 0.024) * Math.cos(tz * 0.022) + (tx < -560 ? 0.6 : 0) + (Math.abs(tz) > 255 ? 0.55 : 0);
+    if (forestWave < -0.15 && (i % 4 !== 0)) continue;
+    if (!canPlaceTree(tx, tz, 7.6)) continue;
+
+    const ty = getCountrysideTerrainY(tx, tz, highwayIndex);
+    if (ty < -0.3) continue;
+
+    usedTrees.push({ x: tx, z: tz });
+    const isPine = (tx < -490 || Math.abs(tz) > 190)
+      ? (deterministicRand(i * 2.9) > 0.25)
+      : (deterministicRand(i * 2.9) > 0.52);
+
+    const sc = 0.82 + deterministicRand(i * 7.3) * 0.56;
+    const ry = deterministicRand(i * 9.1) * Math.PI * 2;
+
+    if (isPine) {
+      pinePlacements.push({
+        x: tx, y: ty, z: tz, sc, ry,
+        colorHex: pineTints[i % pineTints.length]
+      });
+    } else {
+      oakPlacements.push({
+        x: tx, y: ty, z: tz, sc, ry,
+        colorHex: oakTints[i % oakTints.length]
+      });
+    }
+
+    // Register trunk collider for reachable trees inside driving range
+    if (tx >= COUNTRYSIDE_MIN_X && Math.abs(tz) <= COUNTRYSIDE_MAX_Z) {
+      moduleRef.addCityCollider(tx - 0.55 * sc, tx + 0.55 * sc, tz - 0.55 * sc, tz + 0.55 * sc, ty - 1, ty + 8);
+    }
+  }
+
+  // Shrubs along tree edges, fencerows & creek banks
+  for (let i = 0; i < 1200 && shrubPlacements.length < 440; i += 1) {
+    const sx = -218 - deterministicRand(i * 4.41 + 5) * 450;
+    const sz = (deterministicRand(i * 6.73 + 29) - 0.5) * 710;
+    const creekDist = Math.abs(sx - getSilverCreekCenterX(sz));
+    if (creekDist < 8.5) continue;
+    const hit = getClosestHighwaySample(highwayIndex, sx, sz);
+    if (hit && hit.dist < HIGHWAY_WIDTH * 0.5 + 2.6) continue;
+    if (Math.hypot(sx - (-356), sz - 206) < 13.5) continue;
+    if (Math.hypot(sx - (-452), sz - 174) < 16.0) continue;
+
+    const sy = getCountrysideTerrainY(sx, sz, highwayIndex);
+    if (sy < -0.5) continue;
+    shrubPlacements.push({
+      x: sx,
+      y: sy - 0.05,
+      z: sz,
+      sc: 0.72 + deterministicRand(i * 1.9) * 0.78,
+      ry: deterministicRand(i * 8.1) * Math.PI * 2,
+      colorHex: shrubTints[i % shrubTints.length]
+    });
+  }
+
+  // Natural boulders along Silver Creek banks & hillsides
+  for (let i = 0; i < 240 && rockPlacements.length < 145; i += 1) {
+    const nearCreek = i < 85;
+    const rz = (deterministicRand(i * 5.13 + 3) - 0.5) * 660;
+    const rx = nearCreek
+      ? getSilverCreekCenterX(rz) + ((i % 2 === 0 ? 1 : -1) * (8.5 + deterministicRand(i * 2.3) * 6.5))
+      : (-235 - deterministicRand(i * 7.7) * 430);
+    const hit = getClosestHighwaySample(highwayIndex, rx, rz);
+    if (hit && hit.dist < HIGHWAY_WIDTH * 0.5 + 3.4) continue;
+    if (Math.hypot(rx - (-356), rz - 206) < 14) continue;
+    if (Math.hypot(rx - (-452), rz - 174) < 18) continue;
+
+    const ryVal = getCountrysideTerrainY(rx, rz, highwayIndex);
+    if (ryVal < -1.1) continue;
+    const sc = 0.65 + deterministicRand(i * 3.7) * 1.15;
+    rockPlacements.push({
+      x: rx,
+      y: ryVal - 0.12,
+      z: rz,
+      sc,
+      ry: deterministicRand(i * 6.9) * Math.PI * 2,
+      colorHex: rockTints[i % rockTints.length]
+    });
+  }
+
+  const spawnInstanced = (geo, mat, list, castShadow = false, hasColor = true) => {
+    if (!list.length) return;
+    const mesh = new THREE.InstancedMesh(geo, mat, list.length);
+    mesh.castShadow = castShadow && !moduleRef.isSoftwareGl;
+    mesh.receiveShadow = !moduleRef.isSoftwareGl;
+    const dummy = new THREE.Object3D();
+    const col = new THREE.Color();
+    list.forEach((item, idx) => {
+      dummy.position.set(item.x, item.y, item.z);
+      dummy.rotation.set(0, item.ry, 0);
+      dummy.scale.setScalar(item.sc);
+      dummy.updateMatrix();
+      mesh.setMatrixAt(idx, dummy.matrix);
+      if (hasColor && item.colorHex) {
+        col.setHex(item.colorHex);
+        mesh.setColorAt(idx, col);
+      }
+    });
+    mesh.instanceMatrix.needsUpdate = true;
+    if (hasColor && mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    mesh.computeBoundingSphere();
+    root.add(mesh);
+  };
+
+  spawnInstanced(pineTrunkGeo, barkMat, pinePlacements, true, false);
+  spawnInstanced(pineCanopyGeo, foliageMat, pinePlacements, true, true);
+
+  spawnInstanced(oakTrunkGeo, barkMat, oakPlacements, true, false);
+  spawnInstanced(oakCanopyGeo, foliageMat, oakPlacements, true, true);
+
+  spawnInstanced(shrubGeo, foliageMat, shrubPlacements, false, true);
+  spawnInstanced(boulderGeo, rockMat, rockPlacements, false, true);
+
+  // Add subtle boundary pine barrier lines along west border (x = -218, |z| = 216..345)
+  // so driving off-road north/south cannot snap into the city grid edge
+  moduleRef.addCityCollider(-221.5, -214.0, 218.0, 360.0, -5, 16);
+  moduleRef.addCityCollider(-221.5, -214.0, -360.0, -218.0, -5, 16);
+}
