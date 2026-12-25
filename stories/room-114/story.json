@@ -281,6 +281,12 @@
       "drive3d": {
         "enabled": true,
         "title": "Neon Moonlight Boulevard — 3D Visual Test",
+        "carModelUrl": "assets/ac_-_bmw_1m_free.glb",
+        "carModelName": "BMW 1M Coupe",
+        "carModelRotDeg": 180,
+        "trafficModelUrl": "assets/nissan_silvia_s14.glb",
+        "trafficModelName": "Nissan Silvia S14",
+        "trafficModelRotDeg": 180,
         "nextScene": "pilot_outro"
       },
       "lines": []

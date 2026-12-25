@@ -48,6 +48,21 @@ const SLOT_META = {
   traffic: { label: 'Traffic', defaultDesc: 'Built-in Night Sedans' }
 };
 
+const DEFAULT_SLOT_MODELS = {
+  car: {
+    url: 'assets/ac_-_bmw_1m_free.glb',
+    name: 'BMW 1M Coupe',
+    rotY: Math.PI,
+    scaleMul: 1
+  },
+  traffic: {
+    url: 'assets/nissan_silvia_s14.glb',
+    name: 'Nissan Silvia S14',
+    rotY: Math.PI,
+    scaleMul: 1
+  }
+};
+
 const ROAD_WIDTH = 18.0;
 const CITY_HALF_EXTENT = 200.5;
 const DEFAULT_SEGMENT_LENGTH = 48;
@@ -527,14 +542,31 @@ export class Driving3DModule {
       if (!this.isActive || this.launchToken !== token) return;
     }
 
+    const resolveSlotConfig = (slot, urlKey, nameKey, rotYKey, rotDegKey, scaleKey) => {
+      const explicitUrl = config[urlKey];
+      if (explicitUrl === false || explicitUrl === null) return null;
+      const fallback = DEFAULT_SLOT_MODELS[slot] || null;
+      const url = explicitUrl || fallback?.url;
+      if (!url) return null;
+      const rotY = Number.isFinite(config[rotYKey])
+        ? config[rotYKey]
+        : Number.isFinite(config[rotDegKey])
+          ? (config[rotDegKey] * Math.PI) / 180
+          : (fallback?.rotY ?? 0);
+      const scaleMul = Number.isFinite(config[scaleKey]) ? config[scaleKey] : (fallback?.scaleMul ?? 1);
+      const name = config[nameKey] || fallback?.name || `${SLOT_META[slot].label} Model`;
+      return { url, name, rotY, scaleMul };
+    };
+
     const urlConfigMap = {
-      car: config.carModelUrl,
-      road: config.roadModelUrl,
-      buildings: config.buildingModelUrl,
-      traffic: config.trafficModelUrl
+      car: resolveSlotConfig('car', 'carModelUrl', 'carModelName', 'carModelRotY', 'carModelRotDeg', 'carModelScale'),
+      road: resolveSlotConfig('road', 'roadModelUrl', 'roadModelName', 'roadModelRotY', 'roadModelRotDeg', 'roadModelScale'),
+      buildings: resolveSlotConfig('buildings', 'buildingModelUrl', 'buildingModelName', 'buildingModelRotY', 'buildingModelRotDeg', 'buildingModelScale'),
+      traffic: resolveSlotConfig('traffic', 'trafficModelUrl', 'trafficModelName', 'trafficModelRotY', 'trafficModelRotDeg', 'trafficModelScale')
     };
 
     let restoredCount = 0;
+    let bundledCount = 0;
     for (const slot of GARAGE_SLOTS) {
       if (!this.isActive || this.launchToken !== token) return;
       const savedEntry = savedModels[slot];
@@ -547,7 +579,12 @@ export class Driving3DModule {
         });
         restoredCount += 1;
       } else if (urlConfigMap[slot]) {
-        await this.loadSlotFromUrl(slot, urlConfigMap[slot], `${SLOT_META[slot].label} Model`);
+        const loaded = await this.loadSlotFromUrl(slot, urlConfigMap[slot].url, {
+          name: urlConfigMap[slot].name,
+          rotY: urlConfigMap[slot].rotY,
+          scaleMul: urlConfigMap[slot].scaleMul
+        });
+        if (loaded) bundledCount += 1;
       }
     }
 
@@ -563,8 +600,9 @@ export class Driving3DModule {
 
     this.refreshSwapUI();
     if (this.isActive && this.launchToken === token && this.statusBadgeEl) {
-      if (restoredCount > 0 || restoredTextures > 0) {
-        this.baseControlsHint = `Restored ${restoredCount} .GLB & ${restoredTextures} textures · W/S drive/reverse · Space drift · F refuel`;
+      const totalModels = restoredCount + bundledCount;
+      if (totalModels > 0 || restoredTextures > 0) {
+        this.baseControlsHint = `Loaded ${totalModels} .GLB & ${restoredTextures} textures · W/S drive/reverse · Space drift · F refuel`;
       } else {
         this.baseControlsHint = 'W/S or Arrows drive & reverse · Space handbrake · F refuel beside pumps';
       }
@@ -3996,31 +4034,43 @@ export class Driving3DModule {
     });
   }
 
-  async loadSlotFromUrl(slot, url, label = 'Custom Model') {
-    if (!this.isActive || !this.THREE || !url) return;
+  async loadSlotFromUrl(slot, url, optionsOrLabel = {}) {
+    if (!this.isActive || !this.THREE || !url) return false;
+    const opts = typeof optionsOrLabel === 'string'
+      ? { name: optionsOrLabel }
+      : (optionsOrLabel || {});
+    const label = opts.name || `${SLOT_META[slot]?.label || slot} Model`;
+    const rotY = Number.isFinite(opts.rotY) ? opts.rotY : 0;
+    const scaleMul = Number.isFinite(opts.scaleMul) ? opts.scaleMul : 1;
+
     let loader;
     try {
       loader = await this.ensureConfiguredGltfLoader();
     } catch (err) {
       console.error('Failed loading GLTF tools:', err);
-      return;
+      return false;
     }
 
     const token = this.launchToken;
-    loader.load(
-      url,
-      (gltf) => {
-        if (!this.isActive || this.launchToken !== token) {
-          this.disposeObject3D(gltf.scene, false);
-          return;
+    return new Promise((resolve) => {
+      loader.load(
+        url,
+        (gltf) => {
+          if (!this.isActive || this.launchToken !== token) {
+            this.disposeObject3D(gltf.scene, false);
+            resolve(false);
+            return;
+          }
+          this.applyParsedGltfToSlot(slot, gltf.scene, { name: label, rotY, scaleMul });
+          resolve(true);
+        },
+        undefined,
+        (err) => {
+          console.error(`Failed loading ${url}:`, err);
+          resolve(false);
         }
-        this.applyParsedGltfToSlot(slot, gltf.scene, { name: label, rotY: 0, scaleMul: 1 });
-      },
-      undefined,
-      (err) => {
-        console.error(`Failed loading ${url}:`, err);
-      }
-    );
+      );
+    });
   }
 
   normalizeGltfTemplate(slot, root) {
