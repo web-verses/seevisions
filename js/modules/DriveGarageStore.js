@@ -5,10 +5,11 @@
    ========================================================================== */
 
 const DB_NAME = 'vespera_drive_garage_v1';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 const STORE_NAME = 'models';
 const TEXTURES_STORE = 'textures';
 const SKY_STORE = 'sky';
+const TRAFFIC_POOL_STORE = 'traffic_pool';
 
 export const GARAGE_SLOTS = ['car', 'road', 'buildings', 'traffic'];
 
@@ -29,6 +30,9 @@ function openDb() {
       }
       if (!db.objectStoreNames.contains(SKY_STORE)) {
         db.createObjectStore(SKY_STORE, { keyPath: 'key' });
+      }
+      if (!db.objectStoreNames.contains(TRAFFIC_POOL_STORE)) {
+        db.createObjectStore(TRAFFIC_POOL_STORE, { keyPath: 'id' });
       }
     };
     req.onsuccess = () => resolve(req.result);
@@ -134,6 +138,130 @@ export const DriveGarageStore = {
       return await new Promise((resolve) => {
         const tx = db.transaction(STORE_NAME, 'readwrite');
         tx.objectStore(STORE_NAME).delete(slot);
+        tx.oncomplete = () => {
+          db.close();
+          resolve(true);
+        };
+        tx.onerror = () => {
+          db.close();
+          resolve(false);
+        };
+      });
+    } catch (_err) {
+      return false;
+    }
+  },
+
+  async saveTrafficPoolItem(record) {
+    if (!record?.id || !record?.bytes) return false;
+    try {
+      const db = await openDb();
+      return await new Promise((resolve) => {
+        const tx = db.transaction(TRAFFIC_POOL_STORE, 'readwrite');
+        tx.objectStore(TRAFFIC_POOL_STORE).put({
+          id: String(record.id),
+          name: String(record.name || 'traffic-car.glb'),
+          bytes: record.bytes,
+          mimeType: String(record.mimeType || 'model/gltf-binary'),
+          rotY: Number(record.rotY || 0),
+          scaleMul: Number(record.scaleMul || 1),
+          savedAt: Number(record.savedAt || Date.now())
+        });
+        tx.oncomplete = () => {
+          db.close();
+          resolve(true);
+        };
+        tx.onerror = () => {
+          db.close();
+          resolve(false);
+        };
+      });
+    } catch (_err) {
+      return false;
+    }
+  },
+
+  async updateTrafficPoolTransform(id, { rotY, scaleMul }) {
+    if (!id) return false;
+    try {
+      const list = await this.getTrafficPool();
+      const existing = list.find((item) => item.id === id);
+      if (!existing) return false;
+      return await this.saveTrafficPoolItem({
+        ...existing,
+        rotY: typeof rotY === 'number' ? rotY : existing.rotY,
+        scaleMul: typeof scaleMul === 'number' ? scaleMul : existing.scaleMul,
+        savedAt: existing.savedAt
+      });
+    } catch (_err) {
+      return false;
+    }
+  },
+
+  async getTrafficPool() {
+    try {
+      const db = await openDb();
+      return await new Promise((resolve) => {
+        if (!db.objectStoreNames.contains(TRAFFIC_POOL_STORE)) {
+          db.close();
+          resolve([]);
+          return;
+        }
+        const tx = db.transaction(TRAFFIC_POOL_STORE, 'readonly');
+        const req = tx.objectStore(TRAFFIC_POOL_STORE).getAll();
+        req.onsuccess = () => {
+          db.close();
+          const rows = Array.isArray(req.result) ? req.result : [];
+          rows.sort((a, b) => (a.savedAt || 0) - (b.savedAt || 0));
+          resolve(rows);
+        };
+        req.onerror = () => {
+          db.close();
+          resolve([]);
+        };
+      });
+    } catch (_err) {
+      return [];
+    }
+  },
+
+  async deleteTrafficPoolItem(id) {
+    if (!id) return false;
+    try {
+      const db = await openDb();
+      return await new Promise((resolve) => {
+        if (!db.objectStoreNames.contains(TRAFFIC_POOL_STORE)) {
+          db.close();
+          resolve(false);
+          return;
+        }
+        const tx = db.transaction(TRAFFIC_POOL_STORE, 'readwrite');
+        tx.objectStore(TRAFFIC_POOL_STORE).delete(String(id));
+        tx.oncomplete = () => {
+          db.close();
+          resolve(true);
+        };
+        tx.onerror = () => {
+          db.close();
+          resolve(false);
+        };
+      });
+    } catch (_err) {
+      return false;
+    }
+  },
+
+  async clearTrafficPool() {
+    try {
+      const db = await openDb();
+      return await new Promise((resolve) => {
+        if (!db.objectStoreNames.contains(TRAFFIC_POOL_STORE)) {
+          db.close();
+          resolve(true);
+          return;
+        }
+        const tx = db.transaction(TRAFFIC_POOL_STORE, 'readwrite');
+        tx.objectStore(TRAFFIC_POOL_STORE).clear();
         tx.oncomplete = () => {
           db.close();
           resolve(true);
@@ -285,6 +413,7 @@ export const DriveGarageStore = {
         const stores = [STORE_NAME];
         if (db.objectStoreNames.contains(TEXTURES_STORE)) stores.push(TEXTURES_STORE);
         if (db.objectStoreNames.contains(SKY_STORE)) stores.push(SKY_STORE);
+        if (db.objectStoreNames.contains(TRAFFIC_POOL_STORE)) stores.push(TRAFFIC_POOL_STORE);
         const tx = db.transaction(stores, 'readwrite');
         stores.forEach((name) => tx.objectStore(name).clear());
         tx.oncomplete = () => {

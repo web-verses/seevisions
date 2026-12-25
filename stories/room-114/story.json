@@ -287,9 +287,66 @@
         "trafficModelUrl": "assets/nissan_silvia_s14.glb",
         "trafficModelName": "Nissan Silvia S14",
         "trafficModelRotDeg": 180,
-        "nextScene": "pilot_outro"
+        "nextScene": "motel_return_inside"
       },
       "lines": []
+    },
+    "motel_return_inside": {
+      "id": "motel_return_inside",
+      "title": "Room 114 — Back Inside",
+      "background": "stories/room-114/images/bg-motel-night.png",
+      "fx": "rain",
+      "tint": "neon-motel",
+      "letterbox": true,
+      "camera": "wide",
+      "pov": "Taleel",
+      "ambient": "rain",
+      "music": "tension",
+      "characters": [
+        {
+          "id": "taleel",
+          "name": "Taleel",
+          "slot": "left",
+          "framing": "waistUp",
+          "frames": {
+            "idle": "stories/room-114/images/taleel-idle.png"
+          }
+        },
+        {
+          "id": "iris",
+          "name": "Iris",
+          "slot": "right",
+          "framing": "waistUp",
+          "frames": {
+            "idle": "stories/room-114/images/iris-idle.png"
+          }
+        }
+      ],
+      "lines": [
+        {
+          "type": "narration",
+          "camera": "wide",
+          "text": "The door latch clicks shut behind you, sealing out the neon hum of the Neon Moonlight parking lot. Your car sits cooling in the stall below."
+        },
+        {
+          "type": "dialogue",
+          "speaker": "Iris",
+          "camera": "closeupRight",
+          "pov": "Iris",
+          "text": "\"Keys are still on the table if you need to run back out across Miami tonight—just say when.\""
+        }
+      ],
+      "choicePrompt": "What do you want to do?",
+      "choices": [
+        {
+          "label": "Head Back Out to the Car",
+          "nextScene": "motel_night_drive"
+        },
+        {
+          "label": "Call It a Night (Finish Pilot)",
+          "nextScene": "pilot_outro"
+        }
+      ]
     },
     "pilot_outro": {
       "id": "pilot_outro",

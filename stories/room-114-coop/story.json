@@ -353,9 +353,57 @@
         "trafficModelUrl": "assets/nissan_silvia_s14.glb",
         "trafficModelName": "Nissan Silvia S14",
         "trafficModelRotDeg": 180,
-        "nextScene": "coop_ending"
+        "nextScene": "coop_motel_inside"
       },
       "lines": []
+    },
+    "coop_motel_inside": {
+      "id": "coop_motel_inside",
+      "title": "Room 114 — Back Inside",
+      "background": "stories/room-114/images/bg-motel-night.png",
+      "fx": "rain",
+      "tint": "neon-motel",
+      "letterbox": true,
+      "camera": "wide",
+      "pov": "Taleel & Iris",
+      "characters": [
+        {
+          "id": "taleel",
+          "name": "Taleel",
+          "slot": "left",
+          "framing": "waistUp",
+          "frames": {
+            "idle": "stories/room-114/images/taleel-idle.png"
+          }
+        },
+        {
+          "id": "iris",
+          "name": "Iris",
+          "slot": "right",
+          "framing": "waistUp",
+          "frames": {
+            "idle": "stories/room-114/images/iris-idle.png"
+          }
+        }
+      ],
+      "lines": [
+        {
+          "type": "narration",
+          "camera": "wide",
+          "text": "You step back inside Room 114 while the cars tick cool out in the motel lot. The night across the bay is still wide open."
+        }
+      ],
+      "choicePrompt": "What next?",
+      "choices": [
+        {
+          "label": "Head Back Out onto the Boulevard",
+          "nextScene": "shared_night_drive"
+        },
+        {
+          "label": "Turn In for the Night (Finish Co-op)",
+          "nextScene": "coop_ending"
+        }
+      ]
     },
     "coop_ending": {
       "id": "coop_ending",

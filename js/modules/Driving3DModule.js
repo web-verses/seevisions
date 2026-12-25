@@ -11,7 +11,7 @@ import {
   GARAGE_SLOTS,
   arrayBufferToBase64,
   base64ToArrayBuffer
-} from './DriveGarageStore.js?v=30';
+} from './DriveGarageStore.js?v=35';
 import {
   SURFACE_TARGETS_BY_SLOT,
   TEXTURE_PATTERNS,
@@ -20,7 +20,7 @@ import {
   loadTextureFromDataUrl,
   readFileAsDataUrl,
   createAaaSkyShaderMaterial
-} from './DriveTextureLibrary.js?v=34';
+} from './DriveTextureLibrary.js?v=35';
 import { DriveAudioSynth } from './DriveAudioSynth.js?v=30';
 import { MultiplayerService } from '../services/MultiplayerService.js?v=32';
 import { AccountService } from '../services/AccountService.js?v=30';
@@ -47,7 +47,7 @@ const SLOT_META = {
   car: { label: 'Hero Car', defaultDesc: 'Built-in BMW M Coupe' },
   road: { label: 'Road', defaultDesc: 'Built-in Wet Asphalt' },
   buildings: { label: 'Buildings', defaultDesc: 'Built-in Neon City' },
-  traffic: { label: 'Traffic', defaultDesc: 'Built-in Night Sedans' }
+  traffic: { label: 'Traffic Fleet', defaultDesc: 'Built-in Night Sedans' }
 };
 
 const DEFAULT_SLOT_MODELS = {
@@ -77,6 +77,9 @@ const FUEL_TANK_GALLONS = 15.0;
 const FUEL_PRICE_PER_GALLON = 4.20;
 const RESERVE_CAN_COST = 15.0;
 const WALLET_STORAGE_KEY = 'vespera_drive_wallet_v1';
+const FUEL_STORAGE_KEY = 'vespera_drive_fuel_v1';
+const TRAFFIC_DEFAULT_HIDDEN_KEY = 'vespera_traffic_default_hidden_v1';
+const TRAFFIC_DEFAULT_XFORM_KEY = 'vespera_traffic_default_xform_v1';
 const STORE_INTERIOR_IMG_PATH = 'public/assets/aistudio/Neon_24_7_Convenience_Store_at_Night_1be86015.png';
 
 export class Driving3DModule {
@@ -243,6 +246,7 @@ export class Driving3DModule {
     this.motelLocation = { x: 22, z: 30, label: 'Neon Moonlight Motel' };
     this.roadCurves = [];
     this.roadCorridorSamples = [];
+    this.elevatedCurveSamples = [];
     this.trafficLightClock = 0;
     this.trafficSignalMats = null;
     this.bayWaterMat = null;
@@ -260,7 +264,7 @@ export class Driving3DModule {
     this.interiorStatsEl = null;
     this.baseControlsHint = 'W/S drive & reverse · Space drift · F refuel · Park in Motel Lot to enter';
 
-    // Open-world scenery, colliders, tire smoke, traffic & sound
+    // Open-world scenery, colliders, tire smoke, traffic fleet & parked cars
     this.roadSegments = [];
     this.roadIsProcedural = true;
     this.roadChunkLength = DEFAULT_SEGMENT_LENGTH;
@@ -268,9 +272,13 @@ export class Driving3DModule {
     this.stopZones = [];
     this.cityColliders = [];
     this.curbAreas = [];
+    this.parkedCarSpots = [];
+    this.parkedCarGroup = null;
     this.propsAreProcedural = true;
     this.sidePropSpacing = DEFAULT_PROP_SPACING;
     this.trafficCars = [];
+    this.trafficFleet = [];
+    this.activeTrafficFleetIndex = 0;
     this.trafficIsProcedural = true;
     this.rainLines = null;
     this.rainPositions = null;
@@ -339,9 +347,56 @@ export class Driving3DModule {
 
   onReset() {
     this.saveWalletCash(DEFAULT_STARTING_CASH);
+    try {
+      localStorage.removeItem(FUEL_STORAGE_KEY);
+    } catch (_err) {
+      // Ignore storage access errors
+    }
     if (this.isActive) {
       this.stopDrive({ navigateNext: false });
     }
+  }
+
+  loadFuelLevel(config = {}) {
+    const sm = this.context?.stateManager;
+    if (sm && typeof sm.getModuleState === 'function') {
+      const fState = sm.getModuleState('driveFuel', {});
+      if (Number.isFinite(Number(fState.pct))) {
+        return Math.max(0, Math.min(100, Number(fState.pct)));
+      }
+    }
+    try {
+      const raw = localStorage.getItem(FUEL_STORAGE_KEY);
+      if (raw !== null) {
+        const parsed = Number(raw);
+        if (Number.isFinite(parsed)) {
+          return Math.max(0, Math.min(100, parsed));
+        }
+      }
+    } catch (_err) {
+      // Ignore storage access errors
+    }
+    return Number.isFinite(Number(config.startingFuel))
+      ? Math.max(5, Math.min(100, Number(config.startingFuel)))
+      : 78;
+  }
+
+  saveFuelLevel(nextFuel = this.fuel, persistStory = false) {
+    const clean = Math.max(0, Math.min(100, Math.round((Number(nextFuel) || 0) * 10) / 10));
+    const sm = this.context?.stateManager;
+    if (sm && typeof sm.getModuleState === 'function') {
+      const fState = sm.getModuleState('driveFuel', { pct: clean });
+      fState.pct = clean;
+      if (persistStory && typeof sm.saveProgress === 'function') {
+        sm.saveProgress();
+      }
+    }
+    try {
+      localStorage.setItem(FUEL_STORAGE_KEY, String(clean));
+    } catch (_err) {
+      // Ignore storage access errors
+    }
+    return clean;
   }
 
   loadWalletCash() {
@@ -539,7 +594,7 @@ export class Driving3DModule {
     this.speed = 0;
     this.shakeTimer = 0;
     this.flashCooldown = 0;
-    this.fuel = Number.isFinite(Number(config.startingFuel)) ? Math.max(5, Math.min(100, Number(config.startingFuel))) : 78;
+    this.fuel = this.loadFuelLevel(config);
     this.cash = this.loadWalletCash();
     this.cashUiText = '';
     this.sessionRefuelSpent = 0;
@@ -556,6 +611,11 @@ export class Driving3DModule {
     this.curbAreas = [];
     this.roadCurves = [];
     this.roadCorridorSamples = [];
+    this.elevatedCurveSamples = [];
+    this.parkedCarSpots = [];
+    this.parkedCarGroup = null;
+    this.trafficFleet = [];
+    this.activeTrafficFleetIndex = 0;
     this.trafficLightClock = 0;
     this.trafficSignalMats = null;
     this.bayWaterMat = null;
@@ -657,8 +717,9 @@ export class Driving3DModule {
   }
 
   async restoreSavedAndConfiguredModels(config = {}, token) {
-    const [savedModels, savedTextures, savedSky] = await Promise.all([
+    const [savedModels, savedTrafficPool, savedTextures, savedSky] = await Promise.all([
       DriveGarageStore.getAllModels(),
+      DriveGarageStore.getTrafficPool(),
       DriveGarageStore.getAllTextures(),
       DriveGarageStore.getSky()
     ]);
@@ -694,7 +755,7 @@ export class Driving3DModule {
 
     let restoredCount = 0;
     let bundledCount = 0;
-    for (const slot of GARAGE_SLOTS) {
+    for (const slot of ['car', 'road', 'buildings']) {
       if (!this.isActive || this.launchToken !== token) return;
       const savedEntry = savedModels[slot];
       if (savedEntry && savedEntry.bytes) {
@@ -715,6 +776,65 @@ export class Driving3DModule {
       }
     }
 
+    // Load Multi-Model Traffic Fleet (persisted user pool + default Silvia unless hidden)
+    let trafficDefaultHidden = false;
+    let defaultTrafficXform = null;
+    try {
+      trafficDefaultHidden = localStorage.getItem(TRAFFIC_DEFAULT_HIDDEN_KEY) === '1';
+      const rawXf = localStorage.getItem(TRAFFIC_DEFAULT_XFORM_KEY);
+      if (rawXf) defaultTrafficXform = JSON.parse(rawXf);
+    } catch (_err) {
+      trafficDefaultHidden = false;
+    }
+
+    if (Array.isArray(savedTrafficPool) && savedTrafficPool.length > 0) {
+      for (const rec of savedTrafficPool) {
+        if (!this.isActive || this.launchToken !== token) return;
+        if (rec?.bytes) {
+          const item = await this.loadTrafficFleetItemFromBytes(rec.bytes, {
+            id: rec.id,
+            name: rec.name,
+            mimeType: rec.mimeType || 'model/gltf-binary',
+            rotY: Number(rec.rotY || 0),
+            scaleMul: Number(rec.scaleMul || 1),
+            persist: false
+          });
+          if (item) restoredCount += 1;
+        }
+      }
+    } else if (savedModels.traffic?.bytes) {
+      const legacy = savedModels.traffic;
+      const item = await this.loadTrafficFleetItemFromBytes(legacy.bytes, {
+        name: legacy.name,
+        mimeType: legacy.mimeType || 'model/gltf-binary',
+        rotY: Number(legacy.rotY || 0),
+        scaleMul: Number(legacy.scaleMul || 1),
+        persist: true
+      });
+      if (item) restoredCount += 1;
+    }
+
+    if (urlConfigMap.traffic && !trafficDefaultHidden) {
+      const cfgT = urlConfigMap.traffic;
+      const item = await this.loadTrafficFleetItemFromUrl(cfgT.url, {
+        id: 'default-traffic-silvia',
+        name: cfgT.name,
+        rotY: Number.isFinite(defaultTrafficXform?.rotY) ? defaultTrafficXform.rotY : cfgT.rotY,
+        scaleMul: Number.isFinite(defaultTrafficXform?.scaleMul) ? defaultTrafficXform.scaleMul : cfgT.scaleMul,
+        isDefault: true
+      });
+      if (item) bundledCount += 1;
+    }
+
+    if (this.trafficFleet.length > 0) {
+      this.activeTrafficFleetIndex = 0;
+      this.syncTrafficSlotSummary();
+      this.rebuildTrafficAndParkedCars();
+      this.discoverTrafficFleetTargets();
+    } else {
+      this.rebuildParkedCars();
+    }
+
     let restoredTextures = 0;
     const textureEntries = Object.values(savedTextures || {});
     for (const texRec of textureEntries) {
@@ -729,9 +849,9 @@ export class Driving3DModule {
     if (this.isActive && this.launchToken === token && this.statusBadgeEl) {
       const totalModels = restoredCount + bundledCount;
       if (totalModels > 0 || restoredTextures > 0) {
-        this.baseControlsHint = `Loaded ${totalModels} .GLB · W/S drive · Space drift · F refuel · Park in Motel Lot to enter`;
+        this.baseControlsHint = `Loaded ${totalModels} .GLB · W/S drive · Space drift · F refuel · Park in Motel Lot to return`;
       } else {
-        this.baseControlsHint = 'W/S drive & reverse · Space drift · F refuel · Park in Motel Lot to enter';
+        this.baseControlsHint = 'W/S drive & reverse · Space drift · F refuel · Park in Motel Lot to return';
       }
       this.statusBadgeEl.textContent = this.baseControlsHint;
     }
@@ -739,6 +859,7 @@ export class Driving3DModule {
 
   stopDrive({ navigateNext = false } = {}) {
     this.saveWalletCash(this.cash, true);
+    this.saveFuelLevel(this.fuel, true);
     const nextSceneId = navigateNext ? this.activeConfig?.nextScene : null;
     this.launchToken += 1;
     this.isActive = false;
@@ -863,6 +984,14 @@ export class Driving3DModule {
                   Reset Model
                 </button>
               </div>
+            </div>
+
+            <div class="driving-traffic-fleet is-hidden" id="driving-traffic-fleet">
+              <div class="driving-fleet-head">
+                <span class="driving-fleet-title" id="driving-fleet-title">Traffic &amp; Parked Car Fleet (0)</span>
+                <span>Also populates Neon Motel, surface lots &amp; B1 Underground Garage</span>
+              </div>
+              <div class="driving-fleet-list" id="driving-fleet-list"></div>
             </div>
 
             <div class="driving-texture-editor">
@@ -1225,13 +1354,14 @@ export class Driving3DModule {
     }
     if (slotUploadBtn && this.fileInputEl) {
       slotUploadBtn.addEventListener('click', () => {
+        this.fileInputEl.multiple = this.activeSlot === 'traffic';
         this.fileInputEl.click();
         slotUploadBtn.blur();
       });
       this.fileInputEl.addEventListener('change', (e) => {
-        const file = e.target?.files?.[0];
-        if (file) {
-          this.handleUploadedModelFile(this.activeSlot, file);
+        const files = e.target?.files;
+        if (files && files.length > 0) {
+          this.handleUploadedModelFiles(this.activeSlot, files);
         }
         this.fileInputEl.value = '';
       });
@@ -1472,12 +1602,14 @@ export class Driving3DModule {
       this.canvasWrapEl.addEventListener('drop', (e) => {
         e.preventDefault();
         this.dropHintEl?.classList.add('is-hidden');
-        const file = e.dataTransfer?.files?.[0];
+        const files = Array.from(e.dataTransfer?.files || []);
+        const file = files[0];
         if (!file) return;
+        const glbFiles = files.filter((f) => /\.(glb|gltf)$/i.test(f.name));
         if (/\.json$/i.test(file.name)) {
           this.importWorldPresetFile(file);
-        } else if (/\.(glb|gltf)$/i.test(file.name)) {
-          this.handleUploadedModelFile(this.activeSlot, file);
+        } else if (glbFiles.length > 0) {
+          this.handleUploadedModelFiles(this.activeSlot, glbFiles);
         } else if (/\.hdr$/i.test(file.name) || (this.activeTab === 'sky' && /\.(png|jpe?g|webp)$/i.test(file.name))) {
           this.handleUploadedSkyFile(file);
         } else if (/\.(png|jpe?g|webp)$/i.test(file.name)) {
@@ -1678,6 +1810,64 @@ export class Driving3DModule {
     if (valGlow) valGlow.textContent = Number(this.skyState.horizonGlow).toFixed(2);
   }
 
+  syncTrafficFleetUI() {
+    const wrap = document.getElementById('driving-traffic-fleet');
+    const titleEl = document.getElementById('driving-fleet-title');
+    const listEl = document.getElementById('driving-fleet-list');
+    if (!wrap || !listEl) return;
+
+    const showFleet = this.activeTab === 'traffic';
+    wrap.classList.toggle('is-hidden', !showFleet);
+    if (!showFleet) return;
+
+    if (titleEl) {
+      titleEl.textContent = `Traffic & Parked Fleet (${this.trafficFleet.length} ${this.trafficFleet.length === 1 ? 'Model' : 'Models'})`;
+    }
+    listEl.innerHTML = '';
+
+    if (this.trafficFleet.length === 0) {
+      const emptyNote = document.createElement('span');
+      emptyNote.className = 'driving-pick-hint';
+      emptyNote.textContent = 'Built-in procedural sedans active. Click "Add Car .GLB" to add one or multiple models.';
+      listEl.appendChild(emptyNote);
+      return;
+    }
+
+    this.trafficFleet.forEach((item, idx) => {
+      const chip = document.createElement('div');
+      chip.className = `driving-fleet-chip${idx === this.activeTrafficFleetIndex ? ' is-selected' : ''}`;
+      chip.setAttribute('role', 'button');
+      chip.tabIndex = 0;
+
+      const label = document.createElement('span');
+      const shortName = String(item.name || `Car ${idx + 1}`).replace(/\.(glb|gltf)$/i, '').slice(0, 22);
+      label.textContent = `${idx + 1}. ${shortName}`;
+      chip.appendChild(label);
+
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'driving-fleet-del';
+      delBtn.title = `Remove ${item.name}`;
+      delBtn.setAttribute('aria-label', `Remove ${item.name}`);
+      delBtn.textContent = '×';
+      delBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.removeTrafficFleetItem(idx);
+      });
+      chip.appendChild(delBtn);
+
+      chip.addEventListener('click', () => this.selectTrafficFleetItem(idx));
+      chip.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          this.selectTrafficFleetItem(idx);
+        }
+      });
+
+      listEl.appendChild(chip);
+    });
+  }
+
   refreshSwapUI() {
     if (!this.stageEl) return;
     this.stageEl.querySelectorAll('[data-tab]').forEach((tab) => {
@@ -1685,7 +1875,8 @@ export class Driving3DModule {
       tab.classList.toggle('is-selected', t === this.activeTab);
       if (t !== 'sky') {
         const hasEdits = Object.keys(this.textureEdits).some((k) => k.startsWith(`${t}:`));
-        tab.classList.toggle('has-custom', Boolean(this.slots[t]?.isCustom || hasEdits));
+        const hasSlotCustom = t === 'traffic' ? this.trafficFleet.length > 0 : Boolean(this.slots[t]?.isCustom);
+        tab.classList.toggle('has-custom', Boolean(hasSlotCustom || hasEdits));
       } else {
         tab.classList.toggle('has-custom', Boolean(this.customSkyTexture));
       }
@@ -1697,14 +1888,30 @@ export class Driving3DModule {
     if (slotPanel) slotPanel.classList.toggle('is-hidden', isSkyTab);
     if (skyPanel) skyPanel.classList.toggle('is-hidden', !isSkyTab);
 
+    const isTrafficSlot = this.activeSlot === 'traffic';
+    const selectedFleetItem = isTrafficSlot ? (this.trafficFleet[this.activeTrafficFleetIndex] || null) : null;
     const st = this.slots[this.activeSlot];
     const meta = SLOT_META[this.activeSlot];
-    const isCustom = Boolean(st?.isCustom);
+    const isCustom = isTrafficSlot ? Boolean(selectedFleetItem) : Boolean(st?.isCustom);
+
+    const uploadBtn = document.getElementById('btn-slot-upload');
+    if (uploadBtn) {
+      uploadBtn.textContent = isTrafficSlot ? 'Add Car .GLB(s)' : 'Upload .GLB';
+    }
+    if (this.fileInputEl) {
+      this.fileInputEl.multiple = isTrafficSlot;
+    }
 
     if (this.slotStatusEl) {
-      this.slotStatusEl.textContent = isCustom
-        ? `${meta.label}: ${st.name} (Saved)`
-        : `${meta.label}: ${meta.defaultDesc}`;
+      if (isTrafficSlot) {
+        this.slotStatusEl.textContent = selectedFleetItem
+          ? `Selected Car #${this.activeTrafficFleetIndex + 1}: ${selectedFleetItem.name} (${this.trafficFleet.length} in fleet)`
+          : `${meta.label}: ${meta.defaultDesc}`;
+      } else {
+        this.slotStatusEl.textContent = isCustom
+          ? `${meta.label}: ${st.name} (Saved)`
+          : `${meta.label}: ${meta.defaultDesc}`;
+      }
     }
 
     const rotateBtn = document.getElementById('btn-slot-rotate');
@@ -1715,15 +1922,20 @@ export class Driving3DModule {
     if (upBtn) upBtn.classList.toggle('is-hidden', !isCustom);
     if (this.scaleReadoutEl) {
       this.scaleReadoutEl.classList.toggle('is-hidden', !isCustom);
-      this.scaleReadoutEl.textContent = `${(st?.scaleMul || 1).toFixed(2).replace(/\.00$/, '.0')}x`;
+      const scaleVal = isTrafficSlot ? (selectedFleetItem?.scaleMul || 1) : (st?.scaleMul || 1);
+      this.scaleReadoutEl.textContent = `${scaleVal.toFixed(2).replace(/\.00$/, '.0')}x`;
     }
     if (this.slotResetBtnEl) {
-      this.slotResetBtnEl.classList.toggle('is-hidden', !isCustom);
+      const showReset = isTrafficSlot ? this.trafficFleet.length > 0 : isCustom;
+      this.slotResetBtnEl.classList.toggle('is-hidden', !showReset);
+      this.slotResetBtnEl.textContent = isTrafficSlot ? 'Reset All Traffic' : 'Reset Model';
     }
 
     if (this.paintBtnEl) {
       this.paintBtnEl.classList.toggle('is-hidden', Boolean(this.slots.car.isCustom));
     }
+
+    this.syncTrafficFleetUI();
 
     if (isSkyTab) {
       this.syncSkyEditorUI();
@@ -2612,6 +2824,7 @@ export class Driving3DModule {
     this.roadSegments = [];
     this.roadCurves = [];
     this.roadCorridorSamples = [];
+    this.elevatedCurveSamples = [];
     this.bayWaterMat = null;
   }
 
@@ -2656,11 +2869,11 @@ export class Driving3DModule {
       const vCoord = cumDist / 48;
       const vIdx = i * 2;
       positions[vIdx * 3] = pt.x - rx * halfW;
-      positions[vIdx * 3 + 1] = 0;
+      positions[vIdx * 3 + 1] = pt.y;
       positions[vIdx * 3 + 2] = pt.z - rz * halfW;
 
       positions[(vIdx + 1) * 3] = pt.x + rx * halfW;
-      positions[(vIdx + 1) * 3 + 1] = 0;
+      positions[(vIdx + 1) * 3 + 1] = pt.y;
       positions[(vIdx + 1) * 3 + 2] = pt.z + rz * halfW;
 
       normals[vIdx * 3] = 0;
@@ -2680,7 +2893,6 @@ export class Driving3DModule {
         const r0 = vIdx + 1;
         const l1 = vIdx + 2;
         const r1 = vIdx + 3;
-        // Verified CCW upward (+Y) winding: (r0 - l0) x (r1 - l0) = right x tan = +Y
         indices.push(l0, r0, r1, l0, r1, l1);
       }
     }
@@ -2690,6 +2902,68 @@ export class Driving3DModule {
     geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
     geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
     geo.setIndex(indices);
+    geo.computeVertexNormals();
+    return geo;
+  }
+
+  createCurvedEmbankmentGeo(curve, width, segments = 64) {
+    const THREE = this.THREE;
+    const halfW = width * 0.5;
+    const baseOut = halfW + 0.6;
+    const count = segments + 1;
+    // Left face (top + bottom) and Right face (top + bottom) -> 4 vertices per ring
+    const positions = new Float32Array(count * 4 * 3);
+    const indices = [];
+
+    for (let i = 0; i <= segments; i += 1) {
+      const t = i / segments;
+      const pt = curve.getPointAt(t);
+      const tan = curve.getTangentAt(t);
+      const lenXZ = Math.hypot(tan.x, tan.z) || 1;
+      const tx = tan.x / lenXZ;
+      const tz = tan.z / lenXZ;
+      const rx = -tz;
+      const rz = tx;
+      const topY = pt.y + 0.01;
+      const botY = -0.25;
+
+      const baseIdx = i * 4;
+      // 0: Left Top, 1: Left Base, 2: Right Top, 3: Right Base
+      positions[baseIdx * 3] = pt.x - rx * halfW;
+      positions[baseIdx * 3 + 1] = topY;
+      positions[baseIdx * 3 + 2] = pt.z - rz * halfW;
+
+      positions[(baseIdx + 1) * 3] = pt.x - rx * baseOut;
+      positions[(baseIdx + 1) * 3 + 1] = botY;
+      positions[(baseIdx + 1) * 3 + 2] = pt.z - rz * baseOut;
+
+      positions[(baseIdx + 2) * 3] = pt.x + rx * halfW;
+      positions[(baseIdx + 2) * 3 + 1] = topY;
+      positions[(baseIdx + 2) * 3 + 2] = pt.z + rz * halfW;
+
+      positions[(baseIdx + 3) * 3] = pt.x + rx * baseOut;
+      positions[(baseIdx + 3) * 3 + 1] = botY;
+      positions[(baseIdx + 3) * 3 + 2] = pt.z + rz * baseOut;
+
+      if (i < segments) {
+        const lt0 = baseIdx;
+        const lb0 = baseIdx + 1;
+        const rt0 = baseIdx + 2;
+        const rb0 = baseIdx + 3;
+        const lt1 = baseIdx + 4;
+        const lb1 = baseIdx + 5;
+        const rt1 = baseIdx + 6;
+        const rb1 = baseIdx + 7;
+        // Left outward face & Right outward face
+        indices.push(lt0, lt1, lb1, lt0, lb1, lb0);
+        indices.push(rt0, rb0, rb1, rt0, rb1, rt1);
+      }
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
     return geo;
   }
 
@@ -2703,13 +2977,76 @@ export class Driving3DModule {
       closed,
       totalLength
     });
-    const sampleStep = 3.5;
-    const steps = Math.max(24, Math.ceil(totalLength / sampleStep));
+    const sampleStep = 2.6;
+    const steps = Math.max(32, Math.ceil(totalLength / sampleStep));
     const safeR = width * 0.5 + 1.4;
+    let hasElevation = false;
+    const pts = [];
     for (let i = 0; i <= steps; i += 1) {
       const pt = curve.getPointAt(i / steps);
       this.roadCorridorSamples.push({ x: pt.x, z: pt.z, r: safeR });
+      if (pt.y > 0.04) hasElevation = true;
+      pts.push(pt);
     }
+    if (hasElevation) {
+      for (let i = 0; i < pts.length; i += 1) {
+        const pt = pts[i];
+        this.elevatedCurveSamples.push({ x: pt.x, y: pt.y, z: pt.z, halfW: width * 0.5 + 1.0 });
+      }
+    }
+  }
+
+  calcSkywayY(x) {
+    const ax = Math.abs(x);
+    if (ax >= 93) return 0;
+    if (ax <= 34) return 6.4;
+    const u = (93 - ax) / (93 - 34);
+    return 6.4 * u * u * (3 - 2 * u);
+  }
+
+  calcUnderpassRampY(z) {
+    if (z <= 48) return 0;
+    if (z >= 92) return -5.4;
+    const u = (z - 48) / (92 - 48);
+    return -5.4 * u * u * (3 - 2 * u);
+  }
+
+  sampleElevationAt(x, z, curY = 0) {
+    // 1. Open Underpass Trench Ramp (x = -58.8..-45.2, z = 48..92)
+    if (x >= -58.8 && x <= -45.2 && z >= 48.0 && z <= 92.2 && curY < 2.0) {
+      return this.calcUnderpassRampY(z);
+    }
+    // 2. Underpass Tunnel (underneath South Crosstown Blvd z=92..110) & Underground Garage B1 (-86..-18, z=110..176)
+    if (curY < -1.0) {
+      if (x >= -58.8 && x <= -45.2 && z >= 92.0 && z <= 110.2) {
+        return -5.4;
+      }
+      if (x >= -86.5 && x <= -17.5 && z >= 109.8 && z <= 176.5) {
+        return -5.4;
+      }
+    }
+
+    // 3. Elevated Miami Skyway Overpass (z = -66, half-width = 6.5m, x = -96..96)
+    if (z >= -72.8 && z <= -59.2 && Math.abs(x) <= 95.5) {
+      if (Math.abs(x) >= 34.0 || curY >= 2.8) {
+        return this.calcSkywayY(x);
+      }
+    }
+
+    // 4. Rolling Elevated Curved Boulevards
+    let bestY = 0;
+    let bestDistSq = Infinity;
+    for (let i = 0; i < this.elevatedCurveSamples.length; i += 1) {
+      const s = this.elevatedCurveSamples[i];
+      const dx = x - s.x;
+      const dz = z - s.z;
+      const dSq = dx * dx + dz * dz;
+      if (dSq <= s.halfW * s.halfW && dSq < bestDistSq) {
+        bestDistSq = dSq;
+        bestY = s.y;
+      }
+    }
+    return bestY;
   }
 
   isNearCurvedRoad(x, z, extraMargin = 0) {
@@ -2837,13 +3174,22 @@ export class Driving3DModule {
 
     const root = new THREE.Group();
 
-    // Land ground up to Biscayne Bay shoreline (x <= 223.5)
-    const landGround = new THREE.Mesh(new THREE.PlaneGeometry(520, 620), groundMat);
-    landGround.rotation.x = -Math.PI / 2;
-    landGround.position.set(-36.5, -0.06, 0);
-    landGround.receiveShadow = !this.isSoftwareGl;
-    landGround.userData = { editSlot: 'road', editTarget: 'shoulder' };
-    root.add(landGround);
+    // Land ground up to Biscayne Bay shoreline (x <= 223.5) with clean cutout for Underpass Trench (-58.6..-45.4, z 48..92.5)
+    const addGroundPanel = (minX, maxX, minZ, maxZ) => {
+      const pw = maxX - minX;
+      const pd = maxZ - minZ;
+      if (pw <= 0 || pd <= 0) return;
+      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(pw, pd), groundMat);
+      mesh.rotation.x = -Math.PI / 2;
+      mesh.position.set((minX + maxX) * 0.5, -0.06, (minZ + maxZ) * 0.5);
+      mesh.receiveShadow = !this.isSoftwareGl;
+      mesh.userData = { editSlot: 'road', editTarget: 'shoulder' };
+      root.add(mesh);
+    };
+    addGroundPanel(-296.5, 223.5, -310, 48.0);     // North of Underpass Trench
+    addGroundPanel(-296.5, 223.5, 92.5, 310);      // South of Underpass Trench (covers South Blvd & B1 Garage top)
+    addGroundPanel(-296.5, -58.6, 48.0, 92.5);     // West of Underpass Trench
+    addGroundPanel(-45.4, 223.5, 48.0, 92.5);      // East of Underpass Trench
 
     // Biscayne Bay Nocturnal Ocean Water along East Coastline (x > 222)
     this.bayWaterMat = this.createBiscayneWaterMaterial();
@@ -2886,85 +3232,104 @@ export class Driving3DModule {
       root.add(road);
     });
 
-    // 2. Smooth Continuous Outer Coastal Parkway & Ocean Drive Bayfront Loop (rounded corners + coastal S-sweep)
+    // Surface feeder road connecting Grand Ocean Blvd (x=0, z=42) into the Underpass Entrance (-52, z=48)
+    const underpassFeeder = new THREE.Mesh(this.createRoadStripGeo(12.0, 51.5), roadMat);
+    underpassFeeder.rotation.order = 'YXZ';
+    underpassFeeder.rotation.y = Math.PI / 2;
+    underpassFeeder.rotation.x = -Math.PI / 2;
+    underpassFeeder.position.set(-32.75, 0.004, 42);
+    underpassFeeder.receiveShadow = !this.isSoftwareGl;
+    underpassFeeder.userData = { editSlot: 'road', editTarget: 'asphalt' };
+    root.add(underpassFeeder);
+
+    const underpassTurnApron = new THREE.Mesh(new THREE.PlaneGeometry(13.0, 12.2), intersectionMat);
+    underpassTurnApron.rotation.x = -Math.PI / 2;
+    underpassTurnApron.position.set(-52, 0.007, 42.1);
+    underpassTurnApron.userData = { editSlot: 'road', editTarget: 'asphalt' };
+    root.add(underpassTurnApron);
+
+    // 2. Smooth Continuous Outer Coastal Parkway & Ocean Drive Bayfront Loop (with rolling coastal elevation)
     const oceanCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(-148, 0, -195),
+      new THREE.Vector3(-148, 1.5, -195),
       new THREE.Vector3(0, 0, -195),
-      new THREE.Vector3(148, 0, -195),
-      new THREE.Vector3(183, 0, -187),
-      new THREE.Vector3(199, 0, -152),
+      new THREE.Vector3(148, 1.4, -195),
+      new THREE.Vector3(183, 2.3, -187),
+      new THREE.Vector3(199, 1.6, -152),
       new THREE.Vector3(207, 0, -100),
       new THREE.Vector3(214, 0, 0),
       new THREE.Vector3(207, 0, 100),
-      new THREE.Vector3(199, 0, 152),
-      new THREE.Vector3(183, 0, 187),
-      new THREE.Vector3(148, 0, 195),
+      new THREE.Vector3(199, 1.6, 152),
+      new THREE.Vector3(183, 2.4, 187),
+      new THREE.Vector3(148, 1.4, 195),
       new THREE.Vector3(0, 0, 195),
-      new THREE.Vector3(-148, 0, 195),
-      new THREE.Vector3(-184, 0, 187),
-      new THREE.Vector3(-195, 0, 152),
+      new THREE.Vector3(-148, 1.5, 195),
+      new THREE.Vector3(-184, 1.8, 187),
+      new THREE.Vector3(-195, 1.0, 152),
       new THREE.Vector3(-195, 0, 100),
       new THREE.Vector3(-195, 0, 0),
       new THREE.Vector3(-195, 0, -100),
-      new THREE.Vector3(-195, 0, -152),
-      new THREE.Vector3(-184, 0, -187)
+      new THREE.Vector3(-195, 1.0, -152),
+      new THREE.Vector3(-184, 1.8, -187)
     ], true, 'centripetal', 0.28);
 
-    const oceanLoopMesh = new THREE.Mesh(this.createCurvedRoadRibbonGeo(oceanCurve, 15.0, 240), roadMat);
+    const oceanLoopMesh = new THREE.Mesh(this.createCurvedRoadRibbonGeo(oceanCurve, 15.0, 260), roadMat);
     oceanLoopMesh.position.y = 0.008;
     oceanLoopMesh.receiveShadow = !this.isSoftwareGl;
     oceanLoopMesh.userData = { editSlot: 'road', editTarget: 'asphalt' };
     root.add(oceanLoopMesh);
+    const oceanEmbankment = new THREE.Mesh(this.createCurvedEmbankmentGeo(oceanCurve, 15.0, 260), curbMat);
+    oceanEmbankment.userData = { editSlot: 'road', editTarget: 'curb' };
+    root.add(oceanEmbankment);
     this.registerCurvedRoadCorridor('ocean_drive', oceanCurve, 15.0, true);
 
-    // 3. Interior Sweeping Curved Boulevards connecting across Miami neighborhoods
+    // 3. Interior Sweeping Curved Boulevards with realistic Miami causeway elevation
     const interiorCurves = [
       {
         id: 'palm_bay_crescent',
         width: 13.5,
-        segments: 56,
+        segments: 60,
         pts: [
           [-100, 0, 56],
-          [-86, 0, 52],
-          [-68, 0, 38],
-          [-54, 0, 18],
+          [-88, 0.9, 50],
+          [-74, 2.0, 32],
+          [-58, 0.9, 12],
           [-48, 0, 0]
         ]
       },
       {
         id: 'sunset_causeway_curve',
         width: 13.5,
-        segments: 64,
+        segments: 68,
         pts: [
           [100, 0, -56],
-          [124, 0, -54],
-          [154, 0, -40],
-          [180, 0, -24],
+          [124, 1.1, -54],
+          [154, 2.8, -40],
+          [180, 1.3, -24],
           [212, 0, -18]
         ]
       },
       {
         id: 'coral_gables_curve',
         width: 13.5,
-        segments: 52,
+        segments: 56,
         pts: [
           [-195, 0, -54],
-          [-172, 0, -52],
-          [-152, 0, -32],
+          [-172, 1.0, -52],
+          [-152, 2.1, -32],
           [-144, 0, 0]
         ]
       },
       {
         id: 'south_beach_marina_sweep',
         width: 13.5,
-        segments: 90,
+        segments: 96,
         pts: [
           [0, 0, 148],
-          [38, 0, 146],
-          [72, 0, 128],
+          [38, 1.2, 146],
+          [72, 2.2, 128],
           [100, 0, 108],
-          [134, 0, 128],
-          [168, 0, 146],
+          [134, 2.2, 128],
+          [168, 1.2, 146],
           [202, 0, 146]
         ]
       }
@@ -2985,6 +3350,14 @@ export class Driving3DModule {
       ribbon.receiveShadow = !this.isSoftwareGl;
       ribbon.userData = { editSlot: 'road', editTarget: 'asphalt' };
       root.add(ribbon);
+
+      const emb = new THREE.Mesh(
+        this.createCurvedEmbankmentGeo(curve, spec.width, spec.segments),
+        curbMat
+      );
+      emb.userData = { editSlot: 'road', editTarget: 'curb' };
+      root.add(emb);
+
       this.registerCurvedRoadCorridor(spec.id, curve, spec.width, false);
 
       // Smooth rounded junction caps at both ends & midpoint crossings
@@ -3132,19 +3505,29 @@ export class Driving3DModule {
         this.disposeObject3D(chunk, true);
       }
     });
+    if (this.parkedCarGroup) {
+      this.scene?.remove(this.parkedCarGroup);
+      if (this.parkedCarGroup.userData?.isProcedural) {
+        this.disposeObject3D(this.parkedCarGroup, true);
+      }
+      this.parkedCarGroup = null;
+    }
     this.sideProps = [];
     this.stopZones = [];
     this.cityColliders = [];
     this.curbAreas = [];
+    this.parkedCarSpots = [];
     this.trafficSignalMats = null;
   }
 
-  addCityCollider(minX, maxX, minZ, maxZ) {
+  addCityCollider(minX, maxX, minZ, maxZ, minY = -8.0, maxY = 12.0) {
     this.cityColliders.push({
       minX: Math.min(minX, maxX),
       maxX: Math.max(minX, maxX),
       minZ: Math.min(minZ, maxZ),
-      maxZ: Math.max(minZ, maxZ)
+      maxZ: Math.max(minZ, maxZ),
+      minY,
+      maxY
     });
   }
 
@@ -3369,11 +3752,14 @@ export class Driving3DModule {
       if (idx === 0 || idx === 6) {
         const carX = lotMaxX - 3.9;
         const carZ = lotCz + dz;
-        const decoy = this.buildParkedDecoyCar(THREE, idx === 0 ? 0x264866 : 0x7a2444, padY);
-        decoy.position.set(carX, 0, carZ);
-        decoy.rotation.y = Math.PI / 2;
-        grp.add(decoy);
-        this.addCityCollider(carX - 2.05, carX + 2.05, carZ - 0.96, carZ + 0.96);
+        this.registerParkedCarSpot({
+          x: carX,
+          y: 0,
+          z: carZ,
+          yaw: Math.PI / 2,
+          fallbackColor: idx === 0 ? 0x264866 : 0x7a2444
+        });
+        this.addCityCollider(carX - 2.05, carX + 2.05, carZ - 0.96, carZ + 0.96, -0.5, 3.5);
       }
     });
 
@@ -3731,11 +4117,14 @@ export class Driving3DModule {
 
       if (idx === 0 || idx === 6) {
         const carXOffset = stallSide * (width * 0.5 - 4.1);
-        const decoy = this.buildParkedDecoyCar(THREE, idx === 0 ? 0x3b4866 : 0x732339, padY);
-        decoy.position.set(carXOffset, 0, sz);
-        decoy.rotation.y = stallSide > 0 ? Math.PI / 2 : -Math.PI / 2;
-        grp.add(decoy);
-        this.addCityCollider(cx + carXOffset - 2.05, cx + carXOffset + 2.05, cz + sz - 0.96, cz + sz + 0.96);
+        this.registerParkedCarSpot({
+          x: cx + carXOffset,
+          y: 0,
+          z: cz + sz,
+          yaw: stallSide > 0 ? Math.PI / 2 : -Math.PI / 2,
+          fallbackColor: idx === 0 ? 0x3b4866 : 0x732339
+        });
+        this.addCityCollider(cx + carXOffset - 2.05, cx + carXOffset + 2.05, cz + sz - 0.96, cz + sz + 0.96, -0.5, 3.5);
       }
     });
 
@@ -4167,6 +4556,423 @@ export class Driving3DModule {
     });
   }
 
+  registerParkedCarSpot(spot) {
+    if (!spot) return;
+    this.parkedCarSpots.push({
+      x: spot.x,
+      y: spot.y ?? 0,
+      z: spot.z,
+      yaw: spot.yaw ?? 0,
+      fallbackColor: spot.fallbackColor ?? 0x264866
+    });
+  }
+
+  buildSkywayOverpass(root, mats) {
+    const THREE = this.THREE;
+    const zCenter = -66;
+    const halfW = 6.5;
+    const xStart = -96;
+    const xEnd = 96;
+    const steps = 64;
+
+    const grp = new THREE.Group();
+    const deckAsphaltMat = new THREE.MeshPhysicalMaterial({
+      color: 0x161b2c,
+      roughnessMap: this.roadRoughnessTex || null,
+      bumpMap: this.roadBumpTex || null,
+      bumpScale: 0.024,
+      roughness: 0.28,
+      metalness: 0.16,
+      clearcoat: 0.5,
+      envMapIntensity: 1.5
+    });
+
+    const positions = new Float32Array((steps + 1) * 2 * 3);
+    const uvs = new Float32Array((steps + 1) * 2 * 2);
+    const soffitPos = new Float32Array((steps + 1) * 4 * 3);
+    const indices = [];
+    const soffitIdx = [];
+
+    for (let i = 0; i <= steps; i += 1) {
+      const t = i / steps;
+      const x = xStart + (xEnd - xStart) * t;
+      const y = this.calcSkywayY(x) + 0.015;
+
+      const vBase = i * 6;
+      positions[vBase] = x;
+      positions[vBase + 1] = y;
+      positions[vBase + 2] = zCenter - halfW;
+      positions[vBase + 3] = x;
+      positions[vBase + 4] = y;
+      positions[vBase + 5] = zCenter + halfW;
+
+      const uBase = i * 4;
+      uvs[uBase] = 0;
+      uvs[uBase + 1] = t * 14;
+      uvs[uBase + 2] = 1;
+      uvs[uBase + 3] = t * 14;
+
+      const sBase = i * 12;
+      const botY = Math.max(-0.2, y - 0.55);
+      soffitPos[sBase] = x;
+      soffitPos[sBase + 1] = y + 0.72;
+      soffitPos[sBase + 2] = zCenter - halfW - 0.35;
+      soffitPos[sBase + 3] = x;
+      soffitPos[sBase + 4] = botY;
+      soffitPos[sBase + 5] = zCenter - halfW - 0.35;
+      soffitPos[sBase + 6] = x;
+      soffitPos[sBase + 7] = y + 0.72;
+      soffitPos[sBase + 8] = zCenter + halfW + 0.35;
+      soffitPos[sBase + 9] = x;
+      soffitPos[sBase + 10] = botY;
+      soffitPos[sBase + 11] = zCenter + halfW + 0.35;
+
+      if (i < steps) {
+        const a = i * 2;
+        const b = a + 1;
+        const c = a + 2;
+        const d = a + 3;
+        indices.push(a, b, d, a, d, c);
+
+        const s0 = i * 4;
+        soffitIdx.push(s0, s0 + 4, s0 + 5, s0, s0 + 5, s0 + 1);
+        soffitIdx.push(s0 + 2, s0 + 3, s0 + 7, s0 + 2, s0 + 7, s0 + 6);
+        soffitIdx.push(s0 + 1, s0 + 5, s0 + 7, s0 + 1, s0 + 7, s0 + 3);
+      }
+    }
+
+    const deckGeo = new THREE.BufferGeometry();
+    deckGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    deckGeo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+    deckGeo.setIndex(indices);
+    deckGeo.computeVertexNormals();
+    const deckMesh = new THREE.Mesh(deckGeo, deckAsphaltMat);
+    deckMesh.receiveShadow = !this.isSoftwareGl;
+    deckMesh.userData = { editSlot: 'road', editTarget: 'asphalt' };
+    grp.add(deckMesh);
+
+    const soffitGeo = new THREE.BufferGeometry();
+    soffitGeo.setAttribute('position', new THREE.BufferAttribute(soffitPos, 3));
+    soffitGeo.setIndex(soffitIdx);
+    soffitGeo.computeVertexNormals();
+    const soffitMesh = new THREE.Mesh(soffitGeo, mats.curbConcreteMat);
+    soffitMesh.userData = { editSlot: 'road', editTarget: 'curb' };
+    grp.add(soffitMesh);
+
+    for (let i = 0; i < steps; i += 2) {
+      const xm = xStart + ((i + 0.5) / steps) * (xEnd - xStart);
+      const xmNext = xStart + ((i + 1.5) / steps) * (xEnd - xStart);
+      const ym = this.calcSkywayY(xm);
+      const ymNext = this.calcSkywayY(xmNext);
+      const slopeAng = Math.atan2(ymNext - ym, xmNext - xm);
+      const dashLen = Math.hypot(xmNext - xm, ymNext - ym);
+
+      if (i % 4 === 0) {
+        const centerDash = new THREE.Mesh(new THREE.BoxGeometry(dashLen * 0.72, 0.03, 0.24), mats.safetyYellowMat);
+        centerDash.position.set((xm + xmNext) * 0.5, (ym + ymNext) * 0.5 + 0.03, zCenter);
+        centerDash.rotation.z = slopeAng;
+        grp.add(centerDash);
+      }
+
+      [-1, 1].forEach((side) => {
+        const neonStrip = new THREE.Mesh(
+          new THREE.BoxGeometry(dashLen * 1.02, 0.14, 0.18),
+          side < 0 ? mats.neonCyanMat : mats.neonPinkMat
+        );
+        neonStrip.position.set((xm + xmNext) * 0.5, (ym + ymNext) * 0.5 + 0.76, zCenter + side * (halfW + 0.24));
+        neonStrip.rotation.z = slopeAng;
+        grp.add(neonStrip);
+      });
+    }
+
+    [-32, -14.5, 14.5, 32].forEach((px) => {
+      const py = this.calcSkywayY(px);
+      [-4.6, 4.6].forEach((pzOff) => {
+        const pier = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.78, py, 10), mats.curbConcreteMat);
+        pier.position.set(px, py * 0.5 - 0.15, zCenter + pzOff);
+        grp.add(pier);
+        this.addCityCollider(px - 0.85, px + 0.85, zCenter + pzOff - 0.85, zCenter + pzOff + 0.85, -0.5, py + 0.5);
+      });
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.65, halfW * 2.02), mats.trimMat);
+      cap.position.set(px, py - 0.65, zCenter);
+      grp.add(cap);
+    });
+
+    const guardSegs = 12;
+    const guardSpan = (xEnd - xStart) / guardSegs;
+    for (let g = 0; g < guardSegs; g += 1) {
+      const gx0 = xStart + g * guardSpan;
+      const gx1 = gx0 + guardSpan;
+      const gyMin = Math.min(this.calcSkywayY(gx0), this.calcSkywayY(gx1)) - 0.4;
+      const gyMax = Math.max(this.calcSkywayY(gx0), this.calcSkywayY(gx1)) + 2.8;
+      this.addCityCollider(gx0, gx1, zCenter - halfW - 0.65, zCenter - halfW + 0.1, gyMin, gyMax);
+      this.addCityCollider(gx0, gx1, zCenter + halfW - 0.1, zCenter + halfW + 0.65, gyMin, gyMax);
+    }
+
+    [-30, 0, 30].forEach((lx) => {
+      const ly = this.calcSkywayY(lx);
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.14, 5.4, 8), mats.poleMat);
+      pole.position.set(lx, ly + 2.7, zCenter - halfW - 0.25);
+      grp.add(pole);
+      const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.18, 1.4), mats.lampGlowMat);
+      lamp.position.set(lx, ly + 5.35, zCenter - halfW + 0.45);
+      grp.add(lamp);
+    });
+
+    const skywayTag = this.createWorldTagSprite('MIAMI SKYWAY OVERPASS', 'Elevated Express · 6.4m Span', '#52ecff', 1.05);
+    skywayTag.position.set(0, 12.2, zCenter);
+    grp.add(skywayTag);
+
+    root.add(grp);
+  }
+
+  buildUnderpassAndGarage(root, mats) {
+    const THREE = this.THREE;
+    const grp = new THREE.Group();
+
+    const trenchCx = -52;
+    const trenchHalfW = 6.5;
+    const rampZ0 = 48.0;
+    const rampZ1 = 92.0;
+    const tunnelZ1 = 110.0;
+    const garMinX = -86.0;
+    const garMaxX = -18.0;
+    const garMinZ = 110.0;
+    const garMaxZ = 176.0;
+    const b1FloorY = -5.4;
+    const garCx = (garMinX + garMaxX) * 0.5;
+    const garCz = (garMinZ + garMaxZ) * 0.5;
+    const garW = garMaxX - garMinX;
+    const garD = garMaxZ - garMinZ;
+
+    // 1. Surface Underpass Entrance Gantry at z = 48.2
+    [-1, 1].forEach((side) => {
+      const lx = trenchCx + side * (trenchHalfW + 0.6);
+      const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.22, 6.2, 8), mats.poleMat);
+      leg.position.set(lx, 3.1, rampZ0 + 0.2);
+      grp.add(leg);
+      this.addCityCollider(lx - 0.3, lx + 0.3, rampZ0 - 0.1, rampZ0 + 0.5, -0.5, 6.5);
+    });
+    const portalBeam = new THREE.Mesh(new THREE.BoxGeometry(14.8, 0.48, 0.56), mats.poleMat);
+    portalBeam.position.set(trenchCx, 6.0, rampZ0 + 0.2);
+    grp.add(portalBeam);
+    const portalNeon = new THREE.Mesh(new THREE.BoxGeometry(11.6, 0.26, 0.64), mats.neonCyanMat);
+    portalNeon.position.set(trenchCx, 6.32, rampZ0 + 0.2);
+    grp.add(portalNeon);
+    const underpassTag = this.createWorldTagSprite('UNDERPASS -> B1 GARAGE', 'Sub-Level Ramp · -5.4m', '#52ecff', 0.96);
+    underpassTag.position.set(trenchCx, 8.2, rampZ0 + 0.2);
+    grp.add(underpassTag);
+
+    // 2. Open-Trench Descent Ramp (z = 48..92, y = 0 -> -5.4m)
+    const rampSteps = 32;
+    const rampPos = new Float32Array((rampSteps + 1) * 2 * 3);
+    const rampIdx = [];
+    for (let i = 0; i <= rampSteps; i += 1) {
+      const t = i / rampSteps;
+      const z = rampZ0 + (rampZ1 - rampZ0) * t;
+      const y = this.calcUnderpassRampY(z);
+      const b = i * 6;
+      rampPos[b] = trenchCx - trenchHalfW;
+      rampPos[b + 1] = y;
+      rampPos[b + 2] = z;
+      rampPos[b + 3] = trenchCx + trenchHalfW;
+      rampPos[b + 4] = y;
+      rampPos[b + 5] = z;
+      if (i < rampSteps) {
+        const v0 = i * 2;
+        rampIdx.push(v0, v0 + 2, v0 + 3, v0, v0 + 3, v0 + 1);
+      }
+    }
+    const rampAsphaltMat = new THREE.MeshPhysicalMaterial({
+      color: 0x131724,
+      roughnessMap: this.roadRoughnessTex || null,
+      roughness: 0.34,
+      metalness: 0.14,
+      clearcoat: 0.35
+    });
+    const rampGeo = new THREE.BufferGeometry();
+    rampGeo.setAttribute('position', new THREE.BufferAttribute(rampPos, 3));
+    rampGeo.setIndex(rampIdx);
+    rampGeo.computeVertexNormals();
+    const rampMesh = new THREE.Mesh(rampGeo, rampAsphaltMat);
+    rampMesh.receiveShadow = !this.isSoftwareGl;
+    rampMesh.userData = { editSlot: 'road', editTarget: 'asphalt' };
+    grp.add(rampMesh);
+
+    [-1, 1].forEach((side) => {
+      const wx = trenchCx + side * (trenchHalfW + 0.36);
+      const wall = new THREE.Mesh(new THREE.BoxGeometry(0.72, 6.75, rampZ1 - rampZ0 + 0.5), mats.curbConcreteMat);
+      wall.position.set(wx, -2.55, (rampZ0 + rampZ1) * 0.5);
+      grp.add(wall);
+      const topRail = new THREE.Mesh(
+        new THREE.BoxGeometry(0.24, 0.16, rampZ1 - rampZ0 + 0.4),
+        side < 0 ? mats.neonCyanMat : mats.neonPinkMat
+      );
+      topRail.position.set(wx, 0.9, (rampZ0 + rampZ1) * 0.5);
+      grp.add(topRail);
+      this.addCityCollider(wx - 0.5, wx + 0.5, rampZ0, rampZ1 + 0.5, -7.5, 2.5);
+    });
+
+    for (let rz = rampZ0 + 3; rz < rampZ1 - 2; rz += 6.5) {
+      const ry0 = this.calcUnderpassRampY(rz);
+      const ry1 = this.calcUnderpassRampY(rz + 3.2);
+      const pitch = Math.atan2(ry1 - ry0, 3.2);
+      const dash = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.04, 3.0), mats.safetyYellowMat);
+      dash.position.set(trenchCx, (ry0 + ry1) * 0.5 + 0.03, rz + 1.5);
+      dash.rotation.x = -pitch;
+      grp.add(dash);
+
+      const led = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.18, 2.2), mats.neonCyanMat);
+      led.position.set(trenchCx - trenchHalfW + 0.12, ry0 + 1.5, rz + 1.2);
+      grp.add(led);
+    }
+
+    // 3. Covered Tunnel Beneath South Crosstown Blvd (z = 92..110, floor -5.4m, soffit -0.72m)
+    const tunnelLen = tunnelZ1 - rampZ1;
+    const tunnelCz = (rampZ1 + tunnelZ1) * 0.5;
+    const tunnelFloor = new THREE.Mesh(new THREE.BoxGeometry(trenchHalfW * 2, 0.25, tunnelLen), rampAsphaltMat);
+    tunnelFloor.position.set(trenchCx, b1FloorY - 0.125, tunnelCz);
+    grp.add(tunnelFloor);
+
+    const tunnelCeiling = new THREE.Mesh(new THREE.BoxGeometry(trenchHalfW * 2 + 1.4, 0.5, tunnelLen), mats.curbConcreteMat);
+    tunnelCeiling.position.set(trenchCx, -0.72, tunnelCz);
+    grp.add(tunnelCeiling);
+
+    [-1, 1].forEach((side) => {
+      const tx = trenchCx + side * (trenchHalfW + 0.36);
+      const tWall = new THREE.Mesh(new THREE.BoxGeometry(0.72, 5.2, tunnelLen), mats.curbConcreteMat);
+      tWall.position.set(tx, -3.1, tunnelCz);
+      grp.add(tWall);
+      this.addCityCollider(tx - 0.5, tx + 0.5, rampZ1, tunnelZ1, -7.5, -0.6);
+    });
+    const tunnelLightBar = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.1, tunnelLen - 2), mats.lampGlowMat);
+    tunnelLightBar.position.set(trenchCx, -1.02, tunnelCz);
+    grp.add(tunnelLightBar);
+
+    // 4. Underground Parking Garage B1 (x = -86..-18, z = 110..176, floor -5.4m, ceiling -0.48m)
+    const garFloor = new THREE.Mesh(new THREE.BoxGeometry(garW, 0.3, garD), mats.lotAsphaltMat);
+    garFloor.position.set(garCx, b1FloorY - 0.15, garCz);
+    garFloor.receiveShadow = !this.isSoftwareGl;
+    garFloor.userData = { editSlot: 'road', editTarget: 'asphalt' };
+    grp.add(garFloor);
+
+    const garCeiling = new THREE.Mesh(new THREE.BoxGeometry(garW + 1.4, 0.5, garD + 1.4), mats.curbConcreteMat);
+    garCeiling.position.set(garCx, -0.48, garCz);
+    grp.add(garCeiling);
+
+    const plazaDeck = new THREE.Mesh(new THREE.BoxGeometry(garW + 6, 0.24, garD + 4), mats.sidewalkMat);
+    plazaDeck.position.set(garCx, 0.01, garCz);
+    plazaDeck.receiveShadow = !this.isSoftwareGl;
+    plazaDeck.userData = { editSlot: 'road', editTarget: 'sidewalk' };
+    grp.add(plazaDeck);
+
+    const plazaMonument = new THREE.Mesh(new THREE.CylinderGeometry(5.2, 5.8, 1.4, 16), mats.trimMat);
+    plazaMonument.position.set(garCx, 0.72, garCz);
+    grp.add(plazaMonument);
+    const plazaGlow = new THREE.Mesh(new THREE.CylinderGeometry(3.8, 3.8, 0.22, 16), mats.neonPinkMat);
+    plazaGlow.position.set(garCx, 1.46, garCz);
+    grp.add(plazaGlow);
+    this.addCityCollider(garCx - 5.6, garCx + 5.6, garCz - 5.6, garCz + 5.6, -0.4, 4.0);
+
+    const wallH = 5.2;
+    const wallCy = b1FloorY + wallH * 0.5 - 0.1;
+    const addB1Wall = (minX, maxX, minZ, maxZ) => {
+      const w = maxX - minX;
+      const d = maxZ - minZ;
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, wallH, d), mats.curbConcreteMat);
+      mesh.position.set((minX + maxX) * 0.5, wallCy, (minZ + maxZ) * 0.5);
+      grp.add(mesh);
+      this.addCityCollider(minX - 0.2, maxX + 0.2, minZ - 0.2, maxZ + 0.2, -7.5, -0.4);
+    };
+    addB1Wall(garMinX - 0.6, garMinX, garMinZ, garMaxZ);
+    addB1Wall(garMaxX, garMaxX + 0.6, garMinZ, garMaxZ);
+    addB1Wall(garMinX - 0.6, garMaxX + 0.6, garMaxZ, garMaxZ + 0.6);
+    addB1Wall(garMinX - 0.6, trenchCx - trenchHalfW, garMinZ - 0.6, garMinZ);
+    addB1Wall(trenchCx + trenchHalfW, garMaxX + 0.6, garMinZ - 0.6, garMinZ);
+
+    const rearStripe = new THREE.Mesh(new THREE.BoxGeometry(garW - 4, 0.18, 0.14), mats.neonPinkMat);
+    rearStripe.position.set(garCx, b1FloorY + 2.5, garMaxZ - 0.12);
+    grp.add(rearStripe);
+
+    [-71, -33].forEach((colX) => {
+      [126, 144, 162].forEach((colZ) => {
+        const col = new THREE.Mesh(new THREE.BoxGeometry(1.15, wallH, 1.15), mats.curbConcreteMat);
+        col.position.set(colX, wallCy, colZ);
+        grp.add(col);
+        const safetyBand = new THREE.Mesh(new THREE.BoxGeometry(1.22, 0.42, 1.22), mats.safetyYellowMat);
+        safetyBand.position.set(colX, b1FloorY + 1.05, colZ);
+        grp.add(safetyBand);
+        this.addCityCollider(colX - 0.68, colX + 0.68, colZ - 0.68, colZ + 0.68, -7.5, -0.4);
+      });
+    });
+
+    [-70, -52, -34].forEach((lx) => {
+      [124, 144, 164].forEach((lz) => {
+        const strip = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.08, 9.5), mats.lampGlowMat);
+        strip.position.set(lx, -0.78, lz);
+        grp.add(strip);
+      });
+    });
+
+    if (!this.isSoftwareGl) {
+      const b1LightA = new THREE.PointLight(0x9be8ff, 28, 62, 1.25);
+      b1LightA.position.set(garCx, -1.35, 130);
+      grp.add(b1LightA);
+
+      const b1LightB = new THREE.PointLight(0xffd2a4, 24, 62, 1.25);
+      b1LightB.position.set(garCx, -1.35, 158);
+      grp.add(b1LightB);
+    }
+
+    const bayLineMat = new THREE.MeshBasicMaterial({ color: 0xdfe8ff });
+    [-1, 1].forEach((side) => {
+      const bayX = side < 0 ? garMinX + 4.4 : garMaxX - 4.4;
+      const stopX = side < 0 ? garMinX + 1.5 : garMaxX - 1.5;
+      for (let s = 0; s < 5; s += 1) {
+        const sz = 118 + s * 10;
+        const line = new THREE.Mesh(new THREE.PlaneGeometry(7.2, 0.14), bayLineMat);
+        line.rotation.x = -Math.PI / 2;
+        line.position.set(bayX, b1FloorY + 0.03, sz - 5.0);
+        grp.add(line);
+
+        const bumper = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.14, 1.65), mats.safetyYellowMat);
+        bumper.position.set(stopX, b1FloorY + 0.07, sz);
+        grp.add(bumper);
+
+        if (s === 0 || s === 2 || s === 4) {
+          const carX = side < 0 ? garMinX + 4.2 : garMaxX - 4.2;
+          const yaw = side < 0 ? -Math.PI / 2 : Math.PI / 2;
+          this.registerParkedCarSpot({
+            x: carX,
+            y: b1FloorY,
+            z: sz,
+            yaw,
+            fallbackColor: s === 0 ? 0x264866 : (s === 2 ? 0x7a2444 : 0x2f5a4f)
+          });
+          this.addCityCollider(carX - 2.05, carX + 2.05, sz - 0.96, sz + 0.96, -7.5, -1.0);
+        }
+      }
+    });
+
+    const b1Tag = this.createWorldTagSprite('UNDERGROUND GARAGE B1', 'Sub-Level Parking · Protected', '#5effb2', 0.96);
+    b1Tag.position.set(garCx, b1FloorY + 3.6, 122);
+    grp.add(b1Tag);
+
+    root.add(grp);
+
+    this.stopZones.push({
+      kind: 'underground_garage',
+      label: 'Underground Garage B1',
+      minX: garMinX + 0.5,
+      maxX: garMaxX - 0.5,
+      minZ: garMinZ + 2.0,
+      maxZ: garMaxZ - 1.0,
+      minY: -7.5,
+      maxY: -1.5,
+      pumps: []
+    });
+  }
+
   buildProceduralSideScenery() {
     this.clearSideScenery();
     if (!this.scene || !this.THREE) return;
@@ -4276,8 +5082,8 @@ export class Driving3DModule {
 
     const root = new THREE.Group();
 
-    // 1. Miami Coastal Neon Archways over Grand Ocean Blvd
-    [-55, 55].forEach((gz, gIdx) => {
+    // 1. Miami Coastal Neon Archways over Grand Ocean Blvd (cleared of Skyway Overpass at z = -66)
+    [-40, 55].forEach((gz, gIdx) => {
       const gantry = new THREE.Group();
       const pillarH = 8.2;
       [-1, 1].forEach((side) => {
@@ -4300,7 +5106,7 @@ export class Driving3DModule {
       root.add(gantry);
     });
 
-    // 2. 16 Interior City Blocks (4 x 4 grid) adapted around curved boulevards & compact parking lots
+    // 2. 16 Interior City Blocks (4 x 4 grid) adapted around Skyway Overpass (z=-66), Underpass (-52, z=48..110), & B1 Garage
     const colSpans = [
       [-188, -107],
       [-93, -9],
@@ -4321,17 +5127,19 @@ export class Driving3DModule {
         if (key === '2:1') {
           this.buildOpenGasStation(root, { minX: 9, maxX: 49, minZ: -48, maxZ: -8, label: 'Vespera 24H Fuels', kioskDir: 1 }, mats);
           this.buildOpenRoadsideBay(root, { minX: 60, maxX: 78, minZ: -12, maxZ: -8, label: 'Crosstown Pull-Off Bay', horizontal: true }, mats);
-          this.buildCitySlabAndBuildings(root, { minX: 51, maxX: 93, minZ: -93, maxZ: -18 }, mats, 3);
-          this.buildCitySlabAndBuildings(root, { minX: 9, maxX: 49, minZ: -93, maxZ: -50 }, mats, 4);
+          this.buildCitySlabAndBuildings(root, { minX: 54, maxX: 93, minZ: -55, maxZ: -18 }, mats, 3);
+          this.buildCitySlabAndBuildings(root, { minX: 10, maxX: 93, minZ: -93, maxZ: -76 }, mats, 4);
         } else if (key === '1:1') {
           this.buildOpenParkingLot(root, { minX: -48, maxX: -12, minZ: -42, maxZ: -10, label: 'Neon Plaza Parking Lot', stallSide: -1 }, mats);
           this.buildOpenRoadsideBay(root, { minX: -76, maxX: -58, minZ: -93, maxZ: -89, label: 'Midtown Rest Bay', horizontal: true }, mats);
-          this.buildCitySlabAndBuildings(root, { minX: -93, maxX: -53, minZ: -83, maxZ: -8 }, mats, 1);
-          this.buildCitySlabAndBuildings(root, { minX: -51, maxX: -9, minZ: -83, maxZ: -50 }, mats, 2);
+          this.buildCitySlabAndBuildings(root, { minX: -93, maxX: -53, minZ: -55, maxZ: -8 }, mats, 1);
+          this.buildCitySlabAndBuildings(root, { minX: -93, maxX: -9, minZ: -93, maxZ: -76 }, mats, 2);
         } else if (key === '1:2') {
-          // Compact South Blvd Rest Bay + Fountain Park clear of Palm Bay Crescent curve
+          // Compact South Blvd Rest Bay + Fountain Park clear of Underpass Feeder (z=36..48), Ramp (x=-59..-45) & Palm Bay Crescent
           this.buildOpenRoadsideBay(root, { minX: -13, maxX: -9, minZ: 16, maxZ: 34, label: 'South Blvd Rest Bay', horizontal: false }, mats);
-          this.buildCitySlabAndBuildings(root, { minX: -46, maxX: -18, minZ: 42, maxZ: 92 }, mats, 'park');
+          this.buildCitySlabAndBuildings(root, { minX: -39, maxX: -14, minZ: 54, maxZ: 90 }, mats, 'park');
+        } else if (key === '1:3') {
+          // Reserved for Underground Garage B1 (-86..-18, z=110..176) & Rooftop Civic Plaza
         } else if (key === '2:2') {
           this.buildMotelWithParkingLot(root, { minX: 9, maxX: 52, minZ: 8, maxZ: 50, label: 'Neon Moonlight Motel' }, mats);
           this.buildOpenRoadsideBay(root, { minX: 89, maxX: 93, minZ: 24, maxZ: 42, label: 'Eastside Harbor Bay', horizontal: false }, mats);
@@ -4372,7 +5180,7 @@ export class Driving3DModule {
     });
 
     // 3. Miami Coastal Palms along Grand Ocean Blvd, South Bayfront & Biscayne Bay Boardwalk
-    [-168, -135, -72, 72, 135, 168].forEach((pz, i) => {
+    [-168, -135, -32, 72, 135, 168].forEach((pz, i) => {
       if (!this.isNearCurvedRoad(-11.2, pz, 1.5)) {
         root.add(this.buildDetailedPalmTree(-11.2, pz, mats, { scale: 1.0 + (i % 2) * 0.12, leanX: -0.26, leanZ: 0.12 }));
       }
@@ -4408,11 +5216,16 @@ export class Driving3DModule {
     // Seawall boundary collider so vehicles stay safely on Ocean Drive / boardwalk
     this.addCityCollider(222.5, 226.0, -185, 185);
 
-    // 4. 3D Cantilevered Traffic Lights at all 9 major city intersections
+    // 4. Elevated Miami Skyway Overpass & Underpass to Underground Garage B1
+    this.buildSkywayOverpass(root, mats);
+    this.buildUnderpassAndGarage(root, mats);
+
+    // 5. 3D Cantilevered Traffic Lights at all 9 major city intersections
     this.buildTrafficLights(root, mats);
 
     this.scene.add(root);
     this.sideProps.push(root);
+    this.rebuildParkedCars();
 
     Object.values(this.textureEdits).forEach((edit) => {
       if (edit?.slot === 'buildings' && edit.target !== 'towers') {
@@ -4810,13 +5623,17 @@ export class Driving3DModule {
       const fwdX = nTx * tc.dir;
       const fwdZ = nTz * tc.dir;
       tc.x = pt.x + rightX * tc.laneOffset;
+      tc.y = pt.y || 0;
       tc.z = pt.z + rightZ * tc.laneOffset;
       tc.fwdX = fwdX;
       tc.fwdZ = fwdZ;
       tc.yaw = Math.atan2(-fwdX, -fwdZ);
+      tc.pitch = Math.max(-0.32, Math.min(0.32, Math.atan2((tan.y || 0) * tc.dir, tLen)));
       return;
     }
 
+    tc.y = 0;
+    tc.pitch = 0;
     if (tc.axis === 'z') {
       tc.x = tc.laneCoord;
       tc.z = tc.pos;
@@ -4857,14 +5674,18 @@ export class Driving3DModule {
       hitTimer: 0,
       whooshCooldown: 0,
       x: 0,
+      y: 0,
       z: 0,
       yaw: 0,
+      pitch: 0,
       fwdX: 0,
       fwdZ: -1
     };
     this.computeTrafficPose(tc);
-    mesh.position.set(tc.x, 0, tc.z);
+    mesh.rotation.order = 'YXZ';
+    mesh.position.set(tc.x, tc.y || 0, tc.z);
     mesh.rotation.y = tc.yaw + extraRotY;
+    mesh.rotation.x = tc.pitch || 0;
     return tc;
   }
 
@@ -5130,8 +5951,59 @@ export class Driving3DModule {
     return loader;
   }
 
+  async handleUploadedModelFiles(slot, fileList) {
+    const files = Array.from(fileList || []).filter((f) => f && /\.(glb|gltf)$/i.test(f.name));
+    if (files.length === 0 || !GARAGE_SLOTS.includes(slot)) return;
+
+    if (slot !== 'traffic') {
+      await this.handleUploadedModelFile(slot, files[0]);
+      return;
+    }
+
+    if (this.statusBadgeEl) {
+      this.statusBadgeEl.textContent = `Adding ${files.length} car model(s) to Traffic & Parked Fleet...`;
+    }
+
+    let addedCount = 0;
+    for (const file of files) {
+      try {
+        const bytes = await file.arrayBuffer();
+        if (!this.isActive) return;
+        const item = await this.loadTrafficFleetItemFromBytes(bytes, {
+          name: file.name,
+          mimeType: file.type || 'model/gltf-binary',
+          rotY: 0,
+          scaleMul: 1,
+          persist: true
+        });
+        if (item) addedCount += 1;
+      } catch (err) {
+        console.error('Failed reading traffic model file:', err);
+      }
+    }
+
+    if (!this.isActive) return;
+    if (addedCount > 0) {
+      this.activeTrafficFleetIndex = Math.max(0, this.trafficFleet.length - 1);
+      this.syncTrafficSlotSummary();
+      this.customSlotTargets.traffic = [];
+      this.discoverTrafficFleetTargets();
+      this.rebuildTrafficAndParkedCars();
+      this.refreshSwapUI();
+      if (this.statusBadgeEl) {
+        this.statusBadgeEl.textContent = `Added ${addedCount} model(s) to Traffic & Parked Fleet (${this.trafficFleet.length} total, saved).`;
+      }
+    } else if (this.statusBadgeEl) {
+      this.statusBadgeEl.textContent = 'Could not load that .GLB/.GLTF car model.';
+    }
+  }
+
   async handleUploadedModelFile(slot, file) {
     if (!file || !GARAGE_SLOTS.includes(slot)) return;
+    if (slot === 'traffic') {
+      await this.handleUploadedModelFiles('traffic', [file]);
+      return;
+    }
 
     if (this.statusBadgeEl) {
       this.statusBadgeEl.textContent = `Saving & loading ${file.name} into ${SLOT_META[slot].label}...`;
@@ -5153,6 +6025,309 @@ export class Driving3DModule {
       if (this.statusBadgeEl) {
         this.statusBadgeEl.textContent = 'Could not read that .GLB/.GLTF file.';
       }
+    }
+  }
+
+  syncTrafficSlotSummary() {
+    const st = this.slots.traffic;
+    if (!st) return;
+    const item = this.trafficFleet[this.activeTrafficFleetIndex] || this.trafficFleet[0] || null;
+    if (item) {
+      st.isCustom = true;
+      st.name = item.name;
+      st.template = item.template;
+      st.rotY = item.rotY || 0;
+      st.scaleMul = item.scaleMul || 1;
+      st.baseSize = item.baseSize;
+    } else {
+      st.isCustom = false;
+      st.name = SLOT_META.traffic.defaultDesc;
+      st.template = null;
+      st.rotY = 0;
+      st.scaleMul = 1;
+      st.baseSize = null;
+    }
+  }
+
+  discoverTrafficFleetTargets() {
+    if (!Array.isArray(this.trafficFleet) || this.trafficFleet.length === 0) {
+      this.customSlotTargets.traffic = [];
+      return;
+    }
+    this.clearSlotSurfaceEntries('traffic', true);
+    const seenMats = new Map();
+    const targets = [];
+
+    this.trafficFleet.forEach((item) => {
+      if (!item?.template) return;
+      item.template.traverse((obj) => {
+        if (!obj.isMesh || !obj.material) return;
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        mats.forEach((mat) => {
+          if (!mat) return;
+          let targetId = seenMats.get(mat);
+          if (!targetId) {
+            const idx = targets.length;
+            targetId = `mat_${idx}`;
+            seenMats.set(mat, targetId);
+            const cleanName = (mat.name || '').trim();
+            const label = cleanName || `Traffic Material #${idx + 1}`;
+            targets.push({ id: targetId, label });
+            this.registerSurfaceTarget('traffic', targetId, label, mat);
+          }
+          if (!obj.userData?.editTarget) {
+            obj.userData = { ...obj.userData, editSlot: 'traffic', editTarget: targetId };
+          }
+        });
+      });
+    });
+
+    this.customSlotTargets.traffic = targets;
+    Object.values(this.textureEdits).forEach((edit) => {
+      if (edit?.slot === 'traffic' && targets.some((t) => t.id === edit.target)) {
+        this.applySurfaceEdit('traffic', edit.target, edit, { persist: false });
+      }
+    });
+  }
+
+  rebuildParkedCars() {
+    if (!this.scene || !this.THREE) return;
+    if (this.parkedCarGroup) {
+      this.scene.remove(this.parkedCarGroup);
+      if (this.parkedCarGroup.userData?.isProcedural) {
+        this.disposeObject3D(this.parkedCarGroup, true);
+      }
+      this.parkedCarGroup = null;
+    }
+    if (!Array.isArray(this.parkedCarSpots) || this.parkedCarSpots.length === 0) return;
+
+    const THREE = this.THREE;
+    const fleet = Array.isArray(this.trafficFleet) ? this.trafficFleet : [];
+    const group = new THREE.Group();
+    group.userData.isProcedural = fleet.length === 0;
+
+    this.parkedCarSpots.forEach((spot, idx) => {
+      if (fleet.length > 0) {
+        const item = fleet[idx % fleet.length];
+        if (!item?.template) return;
+        const holder = new THREE.Group();
+        const clone = item.template.clone(true);
+        clone.rotation.y = item.rotY || 0;
+        clone.scale.setScalar(item.scaleMul || 1);
+        holder.add(clone);
+
+        const shadow = new THREE.Mesh(
+          new THREE.PlaneGeometry(3.0, 5.2),
+          new THREE.MeshBasicMaterial({
+            map: this.shadowTex,
+            transparent: true,
+            depthWrite: false,
+            polygonOffset: true,
+            polygonOffsetFactor: -2
+          })
+        );
+        shadow.rotation.x = -Math.PI / 2;
+        shadow.position.y = 0.025;
+        holder.add(shadow);
+
+        holder.position.set(spot.x, spot.y || 0, spot.z);
+        holder.rotation.y = spot.yaw || 0;
+        group.add(holder);
+      } else {
+        const decoy = this.buildParkedDecoyCar(THREE, spot.fallbackColor || 0x264866, 0.02);
+        decoy.position.set(spot.x, spot.y || 0, spot.z);
+        decoy.rotation.y = spot.yaw || 0;
+        group.add(decoy);
+      }
+    });
+
+    this.scene.add(group);
+    this.parkedCarGroup = group;
+  }
+
+  rebuildTrafficInstances() {
+    this.clearTrafficPool();
+    if (!this.scene || !this.THREE) return;
+
+    if (!Array.isArray(this.trafficFleet) || this.trafficFleet.length === 0) {
+      this.buildProceduralTrafficPool();
+      return;
+    }
+
+    this.trafficIsProcedural = false;
+    const specs = this.getTrafficSpawnSpecs();
+    specs.forEach((sp, idx) => {
+      const item = this.trafficFleet[idx % this.trafficFleet.length];
+      if (!item?.template) return;
+
+      const holder = new this.THREE.Group();
+      const clone = item.template.clone(true);
+      clone.rotation.y = item.rotY || 0;
+      clone.scale.setScalar(item.scaleMul || 1);
+      holder.add(clone);
+
+      const shadow = new this.THREE.Mesh(
+        new this.THREE.PlaneGeometry(3.0, 5.2),
+        new this.THREE.MeshBasicMaterial({
+          map: this.shadowTex,
+          transparent: true,
+          depthWrite: false,
+          polygonOffset: true,
+          polygonOffsetFactor: -2
+        })
+      );
+      shadow.rotation.x = -Math.PI / 2;
+      shadow.position.y = 0.025;
+      holder.add(shadow);
+
+      const tc = this.createTrafficStateEntry(sp, holder, 0, null);
+      this.scene.add(holder);
+      this.trafficCars.push(tc);
+    });
+  }
+
+  rebuildTrafficAndParkedCars() {
+    this.rebuildTrafficInstances();
+    this.rebuildParkedCars();
+  }
+
+  async loadTrafficFleetItemFromBytes(bytes, { id = null, name = 'traffic.glb', rotY = 0, scaleMul = 1, persist = false, mimeType = 'model/gltf-binary' } = {}) {
+    if (!this.isActive || !this.THREE || !bytes) return null;
+    let loader;
+    try {
+      loader = await this.ensureConfiguredGltfLoader();
+    } catch (err) {
+      console.error('Failed loading GLTF tools:', err);
+      return null;
+    }
+
+    const parsedBuffer = bytes instanceof ArrayBuffer
+      ? bytes.slice(0)
+      : bytes?.buffer
+        ? bytes.buffer.slice(bytes.byteOffset || 0, (bytes.byteOffset || 0) + (bytes.byteLength || bytes.buffer.byteLength))
+        : bytes;
+
+    const token = this.launchToken;
+    return new Promise((resolve) => {
+      loader.parse(
+        parsedBuffer,
+        '',
+        async (gltf) => {
+          if (!this.isActive || this.launchToken !== token) {
+            this.disposeObject3D(gltf.scene, false);
+            resolve(null);
+            return;
+          }
+          const { template, size } = this.normalizeGltfTemplate('traffic', gltf.scene);
+          let storedId = id;
+          if (persist) {
+            storedId = await DriveGarageStore.saveTrafficPoolItem({
+              name,
+              bytes,
+              mimeType,
+              rotY,
+              scaleMul
+            });
+          }
+          const item = {
+            id: storedId,
+            name,
+            template,
+            rotY,
+            scaleMul,
+            baseSize: size,
+            bytes,
+            mimeType,
+            isDefault: false
+          };
+          this.trafficFleet.push(item);
+          resolve(item);
+        },
+        (err) => {
+          console.error('Failed parsing traffic fleet GLB:', err);
+          resolve(null);
+        }
+      );
+    });
+  }
+
+  async loadTrafficFleetItemFromUrl(url, { id = 'default-traffic-silvia', name = 'Nissan Silvia S14', rotY = Math.PI, scaleMul = 1, isDefault = true } = {}) {
+    if (!this.isActive || !this.THREE || !url) return null;
+    let loader;
+    try {
+      loader = await this.ensureConfiguredGltfLoader();
+    } catch (err) {
+      console.error('Failed loading GLTF tools:', err);
+      return null;
+    }
+
+    const token = this.launchToken;
+    return new Promise((resolve) => {
+      loader.load(
+        url,
+        (gltf) => {
+          if (!this.isActive || this.launchToken !== token) {
+            this.disposeObject3D(gltf.scene, false);
+            resolve(null);
+            return;
+          }
+          const { template, size } = this.normalizeGltfTemplate('traffic', gltf.scene);
+          const item = {
+            id,
+            name,
+            template,
+            rotY,
+            scaleMul,
+            baseSize: size,
+            bytes: null,
+            mimeType: 'model/gltf-binary',
+            isDefault
+          };
+          this.trafficFleet.push(item);
+          resolve(item);
+        },
+        undefined,
+        (err) => {
+          console.error(`Failed loading traffic fleet URL ${url}:`, err);
+          resolve(null);
+        }
+      );
+    });
+  }
+
+  selectTrafficFleetItem(idx) {
+    if (idx < 0 || idx >= this.trafficFleet.length) return;
+    this.activeTrafficFleetIndex = idx;
+    this.syncTrafficSlotSummary();
+    this.refreshSwapUI();
+  }
+
+  async removeTrafficFleetItem(idx) {
+    if (idx < 0 || idx >= this.trafficFleet.length) return;
+    const [removed] = this.trafficFleet.splice(idx, 1);
+    if (removed?.template) {
+      this.disposeObject3D(removed.template, false);
+    }
+    if (removed?.isDefault) {
+      try {
+        localStorage.setItem(TRAFFIC_DEFAULT_HIDDEN_KEY, '1');
+      } catch (_err) {
+        // Ignore storage error
+      }
+    } else if (removed?.id != null) {
+      await DriveGarageStore.deleteTrafficPoolItem(removed.id);
+    }
+
+    this.activeTrafficFleetIndex = Math.max(0, Math.min(this.activeTrafficFleetIndex, this.trafficFleet.length - 1));
+    this.customSlotTargets.traffic = [];
+    this.syncTrafficSlotSummary();
+    if (this.trafficFleet.length > 0) {
+      this.discoverTrafficFleetTargets();
+    }
+    this.rebuildTrafficAndParkedCars();
+    this.refreshSwapUI();
+    if (this.statusBadgeEl && removed) {
+      this.statusBadgeEl.textContent = `Removed "${removed.name}" from traffic & parked fleet.`;
     }
   }
 
@@ -5511,6 +6686,22 @@ export class Driving3DModule {
 
   rotateActiveSlot90() {
     const slot = this.activeSlot;
+    if (slot === 'traffic') {
+      const item = this.trafficFleet[this.activeTrafficFleetIndex];
+      if (!item) return;
+      item.rotY = ((item.rotY || 0) + Math.PI / 2) % (Math.PI * 2);
+      this.syncTrafficSlotSummary();
+      this.rebuildTrafficAndParkedCars();
+      if (item.isDefault) {
+        try {
+          localStorage.setItem(TRAFFIC_DEFAULT_XFORM_KEY, JSON.stringify({ rotY: item.rotY, scaleMul: item.scaleMul }));
+        } catch (_err) {}
+      } else if (item.id != null) {
+        DriveGarageStore.updateTrafficPoolTransform(item.id, { rotY: item.rotY, scaleMul: item.scaleMul });
+      }
+      return;
+    }
+
     const st = this.slots[slot];
     if (!st || !st.isCustom) return;
     st.rotY = (st.rotY + Math.PI / 2) % (Math.PI * 2);
@@ -5524,6 +6715,23 @@ export class Driving3DModule {
 
   adjustActiveSlotScale(delta) {
     const slot = this.activeSlot;
+    if (slot === 'traffic') {
+      const item = this.trafficFleet[this.activeTrafficFleetIndex];
+      if (!item) return;
+      item.scaleMul = Math.max(0.4, Math.min(2.5, Math.round(((item.scaleMul || 1) + delta) * 100) / 100));
+      this.syncTrafficSlotSummary();
+      this.rebuildTrafficAndParkedCars();
+      this.refreshSwapUI();
+      if (item.isDefault) {
+        try {
+          localStorage.setItem(TRAFFIC_DEFAULT_XFORM_KEY, JSON.stringify({ rotY: item.rotY, scaleMul: item.scaleMul }));
+        } catch (_err) {}
+      } else if (item.id != null) {
+        DriveGarageStore.updateTrafficPoolTransform(item.id, { rotY: item.rotY, scaleMul: item.scaleMul });
+      }
+      return;
+    }
+
     const st = this.slots[slot];
     if (!st || !st.isCustom) return;
     st.scaleMul = Math.max(0.4, Math.min(2.5, Math.round((st.scaleMul + delta) * 100) / 100));
@@ -5538,6 +6746,31 @@ export class Driving3DModule {
 
   async resetSlotToBuiltIn(slot, { silent = false } = {}) {
     if (!GARAGE_SLOTS.includes(slot)) return;
+    if (slot === 'traffic') {
+      this.clearTrafficPool();
+      if (Array.isArray(this.trafficFleet)) {
+        this.trafficFleet.forEach((item) => {
+          if (item?.template) this.disposeObject3D(item.template, false);
+        });
+      }
+      this.trafficFleet = [];
+      this.activeTrafficFleetIndex = 0;
+      this.customSlotTargets.traffic = [];
+      this.syncTrafficSlotSummary();
+      await DriveGarageStore.clearTrafficPool();
+      await DriveGarageStore.deleteModel('traffic');
+      try {
+        localStorage.setItem(TRAFFIC_DEFAULT_HIDDEN_KEY, '1');
+        localStorage.removeItem(TRAFFIC_DEFAULT_XFORM_KEY);
+      } catch (_err) {}
+      this.rebuildTrafficAndParkedCars();
+      this.refreshSwapUI();
+      if (!silent && this.statusBadgeEl) {
+        this.statusBadgeEl.textContent = 'Traffic & Parked Fleet reset to built-in sedans.';
+      }
+      return;
+    }
+
     this.disposeCustomSlotOnly(slot);
     this.customSlotTargets[slot] = [];
     this.slots[slot] = {
@@ -5567,8 +6800,6 @@ export class Driving3DModule {
       this.buildProceduralRoadLoop();
     } else if (slot === 'buildings') {
       this.buildProceduralSideScenery();
-    } else if (slot === 'traffic') {
-      this.buildProceduralTrafficPool();
     }
 
     await DriveGarageStore.deleteModel(slot);
@@ -5587,6 +6818,10 @@ export class Driving3DModule {
     for (const slot of GARAGE_SLOTS) {
       await this.resetSlotToBuiltIn(slot, { silent: true });
     }
+    try {
+      localStorage.removeItem(TRAFFIC_DEFAULT_HIDDEN_KEY);
+      localStorage.removeItem(TRAFFIC_DEFAULT_XFORM_KEY);
+    } catch (_err) {}
     if (this.builtInBmwGroup) {
       this.scene?.remove(this.playerCar);
       if (this.playerCar) this.disposeObject3D(this.playerCar, true);
@@ -5611,7 +6846,7 @@ export class Driving3DModule {
       const presetSlots = {};
       let packedCount = 0;
 
-      for (const slot of GARAGE_SLOTS) {
+      for (const slot of ['car', 'road', 'buildings']) {
         const st = this.slots[slot];
         const rec = saved[slot];
         const bytes = st?.bytes || rec?.bytes || null;
@@ -5627,14 +6862,29 @@ export class Driving3DModule {
         }
       }
 
+      const presetTrafficFleet = [];
+      for (const item of (this.trafficFleet || [])) {
+        if (item?.bytes) {
+          presetTrafficFleet.push({
+            name: item.name || 'traffic.glb',
+            mimeType: item.mimeType || 'model/gltf-binary',
+            rotY: item.rotY || 0,
+            scaleMul: item.scaleMul || 1,
+            dataBase64: arrayBufferToBase64(item.bytes)
+          });
+          packedCount += 1;
+        }
+      }
+
       const payload = {
         format: 'vespera-drive-preset',
-        version: 2,
+        version: 3,
         createdAt: new Date().toISOString(),
         atmosphere: AAA_SKY_PRESETS[this.atmosphereIndex]?.id || 'neonRain',
         sky: { ...this.skyState },
         paintIndex: this.paintIndex,
         slots: presetSlots,
+        trafficFleet: presetTrafficFleet,
         textures: { ...this.textureEdits }
       };
 
@@ -5688,7 +6938,7 @@ export class Driving3DModule {
       }
 
       let loadedCount = 0;
-      for (const slot of GARAGE_SLOTS) {
+      for (const slot of ['car', 'road', 'buildings']) {
         const entry = data.slots?.[slot];
         if (entry && typeof entry.dataBase64 === 'string' && entry.dataBase64.length > 0) {
           const bytes = base64ToArrayBuffer(entry.dataBase64);
@@ -5700,6 +6950,31 @@ export class Driving3DModule {
             persist: true
           });
           if (ok) loadedCount += 1;
+        }
+      }
+
+      const fleetEntries = Array.isArray(data.trafficFleet) && data.trafficFleet.length > 0
+        ? data.trafficFleet
+        : (data.slots?.traffic?.dataBase64 ? [data.slots.traffic] : []);
+      if (fleetEntries.length > 0) {
+        for (const entry of fleetEntries) {
+          if (typeof entry?.dataBase64 === 'string' && entry.dataBase64.length > 0) {
+            const bytes = base64ToArrayBuffer(entry.dataBase64);
+            const item = await this.loadTrafficFleetItemFromBytes(bytes, {
+              name: entry.name || 'traffic.glb',
+              mimeType: entry.mimeType || 'model/gltf-binary',
+              rotY: Number(entry.rotY || 0),
+              scaleMul: Number(entry.scaleMul || 1),
+              persist: true
+            });
+            if (item) loadedCount += 1;
+          }
+        }
+        if (this.trafficFleet.length > 0) {
+          this.activeTrafficFleetIndex = 0;
+          this.syncTrafficSlotSummary();
+          this.discoverTrafficFleetTargets();
+          this.rebuildTrafficAndParkedCars();
         }
       }
 
@@ -5800,7 +7075,7 @@ export class Driving3DModule {
       this.lightingRefs.hemi.groundColor.setHex(preset.bg);
     }
     if (this.rainLines) {
-      this.rainLines.visible = Boolean(preset.rain);
+      this.rainLines.visible = Boolean(preset.rain) && (this.carY || 0) > -1.8;
     }
     this.updateSkyEnvironment();
   }
@@ -6426,11 +7701,14 @@ export class Driving3DModule {
     }
   }
 
-  resolveCircleCollider(cx, cz, radius) {
+  resolveCircleCollider(cx, cz, radius, cy = this.carY) {
     let pushX = 0;
     let pushZ = 0;
     for (let i = 0; i < this.cityColliders.length; i += 1) {
       const box = this.cityColliders[i];
+      if ((cy + 1.8) < (box.minY ?? -8.0) || cy > (box.maxY ?? 12.0)) {
+        continue;
+      }
       const qx = Math.max(box.minX, Math.min(cx + pushX, box.maxX));
       const qz = Math.max(box.minZ, Math.min(cz + pushZ, box.maxZ));
       const dx = (cx + pushX) - qx;
@@ -6467,16 +7745,20 @@ export class Driving3DModule {
     const boost = (this.keys.boost || this.touch.boost) && this.fuel > 0;
     const wantRefuel = this.keys.refuel || this.touch.refuel || this.autoRefuelLatch;
 
-    // 1. Check active parking lots, roadside bays, gas stations, pumps, and curbs
+    // 1. Check active parking lots, roadside bays, gas stations, B1 garage, pumps, and road elevation
     let activeZone = null;
     let nearbyPump = false;
     for (let i = 0; i < this.stopZones.length; i += 1) {
       const zone = this.stopZones[i];
+      const zoneMinY = zone.minY ?? -2.5;
+      const zoneMaxY = zone.maxY ?? 4.0;
       if (
         this.carX >= zone.minX &&
         this.carX <= zone.maxX &&
         this.carZ >= zone.minZ &&
-        this.carZ <= zone.maxZ
+        this.carZ <= zone.maxZ &&
+        this.carY >= zoneMinY &&
+        this.carY <= zoneMaxY
       ) {
         activeZone = zone;
         if (zone.kind === 'gas' && zone.pumps) {
@@ -6492,17 +7774,22 @@ export class Driving3DModule {
       }
     }
 
-    let targetCarY = 0;
-    if (activeZone) {
-      targetCarY = 0.02;
-    } else {
-      for (let i = 0; i < this.curbAreas.length; i += 1) {
-        const c = this.curbAreas[i];
-        if (this.carX >= c.minX && this.carX <= c.maxX && this.carZ >= c.minZ && this.carZ <= c.maxZ) {
-          targetCarY = c.y;
-          break;
+    const groundY = this.sampleElevationAt(this.carX, this.carZ, this.carY);
+    let targetCarY = groundY;
+    if (Math.abs(groundY) <= 0.04) {
+      if (activeZone) {
+        targetCarY = activeZone.kind === 'underground_garage' ? -5.38 : 0.02;
+      } else {
+        for (let i = 0; i < this.curbAreas.length; i += 1) {
+          const c = this.curbAreas[i];
+          if (this.carX >= c.minX && this.carX <= c.maxX && this.carZ >= c.minZ && this.carZ <= c.maxZ) {
+            targetCarY = c.y;
+            break;
+          }
         }
       }
+    } else if (activeZone?.kind === 'underground_garage') {
+      targetCarY = -5.38;
     }
 
     this.nearbyZone = activeZone;
@@ -6677,9 +7964,9 @@ export class Driving3DModule {
       this.forwardSpeed *= 0.7;
     }
 
-    // Two-circle sliding collision against buildings, fuel islands, light poles & trunks
-    const cFront = this.resolveCircleCollider(this.carX + fwdX * 1.15, this.carZ + fwdZ * 1.15, 0.96);
-    const cRear = this.resolveCircleCollider(this.carX - fwdX * 1.15, this.carZ - fwdZ * 1.15, 0.96);
+    // Two-circle sliding collision against buildings, fuel islands, light poles, underpass walls & trunks
+    const cFront = this.resolveCircleCollider(this.carX + fwdX * 1.15, this.carZ + fwdZ * 1.15, 0.96, this.carY);
+    const cRear = this.resolveCircleCollider(this.carX - fwdX * 1.15, this.carZ - fwdZ * 1.15, 0.96, this.carY);
     const totalPushX = cFront.pushX + cRear.pushX;
     const totalPushZ = cFront.pushZ + cRear.pushZ;
     if (totalPushX !== 0 || totalPushZ !== 0) {
@@ -6702,7 +7989,13 @@ export class Driving3DModule {
       }
     }
 
-    this.carY += (targetCarY - this.carY) * Math.min(1, 14 * dt);
+    this.carY += (targetCarY - this.carY) * Math.min(1, 18 * dt);
+
+    const roundedFuelNow = Math.round(this.fuel);
+    if (roundedFuelNow !== this.lastSavedFuelRounded) {
+      this.lastSavedFuelRounded = roundedFuelNow;
+      this.saveFuelLevel(this.fuel, false);
+    }
 
     // 5. Rear tire smoke emission on drift slip, handbrake slide, or boost launch
     const slipSpeed = Math.abs(this.lateralSpeed) + (handbrake && this.speed > 4 ? this.speed * 0.35 : 0);
@@ -6729,16 +8022,20 @@ export class Driving3DModule {
       this.smokeEmitAcc = 0;
     }
 
-    // 6. Apply world transform, body suspension roll/pitch, wheel spin & front steering
+    // 6. Apply world transform, slope pitch, body suspension roll/pitch, wheel spin & front steering
     if (this.playerCar && this.carBodyGroup) {
       this.playerCar.position.set(this.carX, this.carY, this.carZ);
       this.playerCar.rotation.y = this.carYaw;
+      const frontY = this.sampleElevationAt(this.carX + fwdX * 1.45, this.carZ + fwdZ * 1.45, this.carY);
+      const rearY = this.sampleElevationAt(this.carX - fwdX * 1.45, this.carZ - fwdZ * 1.45, this.carY);
+      const slopePitch = Math.max(-0.34, Math.min(0.34, Math.atan2(frontY - rearY, 2.9)));
       const targetRoll = Math.max(-0.06, Math.min(0.06, -yawRate * this.speed * 0.0038 - this.lateralSpeed * 0.005));
-      const targetPitch = (isBrakingLights && this.forwardSpeed > 0.5)
+      const dynamicPitch = (isBrakingLights && this.forwardSpeed > 0.5)
         ? 0.026
         : ((boost || gas) ? -0.018 : (Math.abs(latDelta) > 0.4 ? 0.008 : 0));
+      const targetPitch = slopePitch + dynamicPitch;
       this.carBodyGroup.rotation.z += (targetRoll - this.carBodyGroup.rotation.z) * (1 - Math.exp(-7.5 * dt));
-      this.carBodyGroup.rotation.x += (targetPitch - this.carBodyGroup.rotation.x) * (1 - Math.exp(-7 * dt));
+      this.carBodyGroup.rotation.x += (targetPitch - this.carBodyGroup.rotation.x) * (1 - Math.exp(-10.5 * dt));
     }
 
     const wheelSpinDelta = (this.forwardSpeed / 0.35) * dt;
@@ -6848,11 +8145,12 @@ export class Driving3DModule {
         }
       }
 
-      // 3. Yield to player vehicle stopped or cruising directly in front in same lane
+      // 3. Yield to player vehicle stopped or cruising directly in front in same lane & elevation
       const pdx = this.carX - tc.x;
       const pdz = this.carZ - tc.z;
+      const sameElevation = Math.abs((tc.y || 0) - (this.carY || 0)) < 2.4;
       const pFwd = pdx * tc.fwdX + pdz * tc.fwdZ;
-      if (pFwd > 0 && pFwd < 13.5) {
+      if (sameElevation && pFwd > 0 && pFwd < 13.5) {
         const pLat = Math.abs(pdx * rightX + pdz * rightZ);
         if (pLat < 2.2) {
           const pGapSpeed = pFwd < 6.0 ? 0 : (pFwd - 5.8) * 1.85;
@@ -6879,8 +8177,10 @@ export class Driving3DModule {
       }
 
       this.computeTrafficPose(tc);
-      tc.mesh.position.set(tc.x, 0, tc.z);
+      tc.mesh.position.set(tc.x, tc.y || 0, tc.z);
+      tc.mesh.rotation.order = 'YXZ';
       tc.mesh.rotation.y = tc.yaw + (tc.extraRotY || 0);
+      tc.mesh.rotation.x = tc.pitch || 0;
 
       if (tc.tailMat) {
         const braking = targetSpeed < tc.currentSpeed - 0.5 || tc.currentSpeed < 1.5;
@@ -6901,7 +8201,7 @@ export class Driving3DModule {
       const relSpeed = Math.hypot(tcVx - carVelX, tcVz - carVelZ);
 
       // Stereo Doppler whoosh when passing close to moving traffic
-      if (tc.whooshCooldown <= 0 && dist < 9.5 && dist > 1.2 && relSpeed > 9.5) {
+      if (tc.whooshCooldown <= 0 && sameElevation && dist < 9.5 && dist > 1.2 && relSpeed > 9.5) {
         const invDist = 1 / dist;
         const pan = Math.max(-0.95, Math.min(0.95, (dx * carRightX + dz * carRightZ) * invDist));
         const proximity = Math.max(0, 1 - dist / 10);
@@ -6910,8 +8210,8 @@ export class Driving3DModule {
         tc.whooshCooldown = 1.6;
       }
 
-      // Solid oriented two-circle collision (runs EVERY frame without cooldown gating so cars never ghost)
-      if (distSq < 25.0) {
+      // Solid oriented two-circle collision (runs EVERY frame when on matching elevation)
+      if (sameElevation && distSq < 25.0) {
         const circleOff = 1.15;
         const minSep = 1.88; // 0.94 + 0.94 radius
         let bestPen = 0;
@@ -7006,6 +8306,10 @@ export class Driving3DModule {
       }
     }
 
+    const presetRain = Boolean(AAA_SKY_PRESETS[this.atmosphereIndex]?.rain);
+    if (this.rainLines) {
+      this.rainLines.visible = presetRain && (this.carY || 0) > -1.8;
+    }
     if (this.rainLines && this.rainLines.visible && this.rainPositions) {
       const pos = this.rainPositions;
       const rainFall = 26 * dt;
@@ -7196,6 +8500,16 @@ export class Driving3DModule {
         this.slots[slot].template = null;
       }
     });
+    if (Array.isArray(this.trafficFleet)) {
+      this.trafficFleet.forEach((item) => {
+        if (item?.template) {
+          this.disposeObject3D(item.template, false);
+          item.template = null;
+        }
+      });
+    }
+    this.trafficFleet = [];
+    this.activeTrafficFleetIndex = 0;
 
     for (const key of Array.from(this.createdTextureSets.keys())) {
       this.disposeCreatedTextureSet(key);
@@ -7285,7 +8599,12 @@ export class Driving3DModule {
     this.wheels = [];
     this.frontWheelSteerPivots = [];
     this.roadSegments = [];
+    this.roadCurves = [];
+    this.roadCorridorSamples = [];
+    this.elevatedCurveSamples = [];
     this.sideProps = [];
+    this.parkedCarGroup = null;
+    this.parkedCarSpots = [];
     this.stopZones = [];
     this.cityColliders = [];
     this.curbAreas = [];
@@ -7355,14 +8674,16 @@ export class Driving3DModule {
     const rightX = Math.cos(yaw);
     const rightZ = -Math.sin(yaw);
 
-    // Place local car 9m behind and 2.5m beside target driver so they are dead-center ahead
+    // Place local car 9.5m behind and 2.4m beside target driver on matching elevation
     let nextX = Math.max(-188, Math.min(188, rp.x - fwdX * 9.5 - rightX * 2.4));
     let nextZ = Math.max(-188, Math.min(188, rp.z - fwdZ * 9.5 - rightZ * 2.4));
-    const push = this.resolveCircleCollider(nextX, nextZ, 1.4);
+    const destY = this.sampleElevationAt(nextX, nextZ, rp.y || 0);
+    const push = this.resolveCircleCollider(nextX, nextZ, 1.4, destY);
     nextX += push.pushX;
     nextZ += push.pushZ;
 
     this.carX = nextX;
+    this.carY = destY;
     this.carZ = nextZ;
     this.carYaw = yaw;
     this.camYaw = yaw;
@@ -7805,11 +9126,11 @@ export class Driving3DModule {
         rp.brakeMat.emissiveIntensity = rp.braking ? 4.4 : 2.1;
       }
 
-      // Live car-to-car collision against local driver
+      // Live car-to-car collision against local driver (when on same vertical deck/level)
       const dx = rp.x - this.carX;
       const dz = rp.z - this.carZ;
       const dist = Math.hypot(dx, dz);
-      if (dist < 2.85) {
+      if (Math.abs((rp.y || 0) - (this.carY || 0)) < 2.4 && dist < 2.85) {
         const nx = dist > 0.01 ? -dx / dist : 0;
         const nz = dist > 0.01 ? -dz / dist : 1;
         this.carX += nx * (2.85 - dist);
