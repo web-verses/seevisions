@@ -2579,6 +2579,10 @@ body[data-font-size='large'] .choice-btn {
   font-variant-numeric: tabular-nums;
 }
 
+.driving-scale-readout.is-hidden {
+  display: none;
+}
+
 .driving-preset-row {
   display: flex;
   flex-wrap: wrap;

@@ -11,7 +11,7 @@ import {
   GARAGE_SLOTS,
   arrayBufferToBase64,
   base64ToArrayBuffer
-} from './DriveGarageStore.js';
+} from './DriveGarageStore.js?v=26';
 
 const CAMERA_MODES = ['chase', 'bumper', 'hood'];
 const CAMERA_LABELS = {
@@ -138,6 +138,7 @@ export class Driving3DModule {
 
     this.isSoftwareGl = false;
     this.gl = null;
+    this.resizeObserver = null;
     this.rafId = null;
     this.timeoutId = null;
     this.lastTime = 0;
@@ -376,6 +377,8 @@ export class Driving3DModule {
     }
 
     this.lastTime = performance.now();
+    this.handleResize();
+    requestAnimationFrame(() => this.handleResize());
     this.updatePhysics(0.016);
     this.updateWorld(0.016);
     this.updateCamera(0.016);
@@ -1018,13 +1021,18 @@ export class Driving3DModule {
     renderer.setSize(width, height);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.15;
+    renderer.toneMappingExposure = 1.05;
     renderer.shadowMap.enabled = !this.isSoftwareGl;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
 
     this.canvasWrapEl.appendChild(renderer.domElement);
     this.renderer = renderer;
     this.gl = renderer.getContext();
+
+    if (typeof ResizeObserver !== 'undefined' && this.canvasWrapEl) {
+      this.resizeObserver = new ResizeObserver(() => this.handleResize());
+      this.resizeObserver.observe(this.canvasWrapEl);
+    }
 
     const preset = ATMOSPHERE_PRESETS[this.atmosphereIndex] || ATMOSPHERE_PRESETS[0];
     const scene = new THREE.Scene();
@@ -1064,7 +1072,14 @@ export class Driving3DModule {
     this.buildProceduralTrafficPool();
     this.buildRain(preset.rain);
 
-    if (!this.isSoftwareGl) {
+    const supportsFloatTarget = Boolean(
+      !this.isSoftwareGl &&
+      renderer.capabilities?.isWebGL2 &&
+      this.gl &&
+      (this.gl.getExtension('EXT_color_buffer_float') || this.gl.getExtension('EXT_color_buffer_half_float'))
+    );
+
+    if (supportsFloatTarget) {
       try {
         const pp = await this.ensurePostProcessing();
         if (!this.isActive || this.renderer !== renderer) return;
@@ -1072,9 +1087,9 @@ export class Driving3DModule {
         composer.addPass(new pp.RenderPass(scene, camera));
         const bloomPass = new pp.UnrealBloomPass(
           new THREE.Vector2(width, height),
-          0.5,
-          0.42,
-          0.78
+          0.22,
+          0.3,
+          0.92
         );
         composer.addPass(bloomPass);
         composer.addPass(new pp.OutputPass());
@@ -1983,10 +1998,16 @@ export class Driving3DModule {
       return false;
     }
 
+    const parsedBuffer = bytes instanceof ArrayBuffer
+      ? bytes.slice(0)
+      : bytes?.buffer
+        ? bytes.buffer.slice(bytes.byteOffset || 0, (bytes.byteOffset || 0) + (bytes.byteLength || bytes.buffer.byteLength))
+        : bytes;
+
     const token = this.launchToken;
     return new Promise((resolve) => {
       loader.parse(
-        bytes.slice(0),
+        parsedBuffer,
         '',
         async (gltf) => {
           if (!this.isActive || this.launchToken !== token) {
@@ -2061,39 +2082,43 @@ export class Driving3DModule {
     wrapper.add(root);
 
     this._box3.setFromObject(root);
-    this._box3.getSize(this._size3);
+    if (!this._box3.isEmpty()) {
+      this._box3.getSize(this._size3);
 
-    if (slot === 'car' || slot === 'traffic') {
-      const targetLen = slot === 'car' ? 4.5 : 4.3;
-      const maxHoriz = Math.max(this._size3.x, this._size3.z, 0.001);
-      root.scale.multiplyScalar(targetLen / maxHoriz);
-      if (this._size3.x > this._size3.z * 1.25) {
-        root.rotation.y = Math.PI / 2;
+      if (slot === 'car' || slot === 'traffic') {
+        const targetLen = slot === 'car' ? 4.5 : 4.3;
+        const maxHoriz = Math.max(this._size3.x, this._size3.z, 0.001);
+        root.scale.multiplyScalar(targetLen / maxHoriz);
+        if (this._size3.x > this._size3.z * 1.25) {
+          root.rotation.y = Math.PI / 2;
+        }
+      } else if (slot === 'road') {
+        if (this._size3.x > this._size3.z * 1.2) {
+          root.rotation.y = Math.PI / 2;
+        }
+        wrapper.updateMatrixWorld(true);
+        this._box3.setFromObject(root);
+        this._box3.getSize(this._size3);
+        const widthX = Math.max(this._size3.x, 0.001);
+        root.scale.multiplyScalar(ROAD_WIDTH / widthX);
+      } else if (slot === 'buildings') {
+        const maxDim = Math.max(this._size3.x, this._size3.y, this._size3.z, 0.001);
+        root.scale.multiplyScalar(18 / maxDim);
       }
-    } else if (slot === 'road') {
-      if (this._size3.x > this._size3.z * 1.2) {
-        root.rotation.y = Math.PI / 2;
-      }
+
       wrapper.updateMatrixWorld(true);
       this._box3.setFromObject(root);
+      this._box3.getCenter(this._center3);
       this._box3.getSize(this._size3);
-      const widthX = Math.max(this._size3.x, 0.001);
-      root.scale.multiplyScalar(ROAD_WIDTH / widthX);
-    } else if (slot === 'buildings') {
-      const maxDim = Math.max(this._size3.x, this._size3.y, this._size3.z, 0.001);
-      root.scale.multiplyScalar(18 / maxDim);
-    }
 
-    wrapper.updateMatrixWorld(true);
-    this._box3.setFromObject(root);
-    this._box3.getCenter(this._center3);
-    this._box3.getSize(this._size3);
-
-    root.position.x -= this._center3.x;
-    root.position.z -= this._center3.z;
-    root.position.y -= this._box3.min.y;
-    if (slot === 'road') {
-      root.position.y -= 0.02;
+      if (Number.isFinite(this._center3.x)) root.position.x -= this._center3.x;
+      if (Number.isFinite(this._center3.z)) root.position.z -= this._center3.z;
+      if (Number.isFinite(this._box3.min.y)) root.position.y -= this._box3.min.y;
+      if (slot === 'road') {
+        root.position.y -= 0.02;
+      }
+    } else {
+      this._size3.set(2, 2, 4);
     }
 
     root.traverse((obj) => {
@@ -2572,10 +2597,16 @@ export class Driving3DModule {
   renderFrame() {
     if (!this.renderer || !this.scene || !this.camera) return;
     if (this.composer && !this.isSoftwareGl) {
-      this.composer.render();
-    } else {
-      this.renderer.render(this.scene, this.camera);
+      try {
+        this.composer.render();
+        return;
+      } catch (err) {
+        console.warn('Composer render failed, falling back to direct render:', err);
+        this.composer = null;
+        this.bloomPass = null;
+      }
     }
+    this.renderer.render(this.scene, this.camera);
   }
 
   scheduleNextFrame() {
@@ -2590,7 +2621,7 @@ export class Driving3DModule {
   tick(timestamp) {
     if (!this.isActive || !this.renderer || !this.scene || !this.camera) return;
 
-    const dt = Math.min(0.05, Math.max(0.001, (timestamp - this.lastTime) / 1000));
+    const dt = Math.min(0.1, Math.max(0.001, (timestamp - this.lastTime) / 1000));
     this.lastTime = timestamp;
 
     this.updatePhysics(dt);
@@ -2614,18 +2645,18 @@ export class Driving3DModule {
         const status = gl.clientWaitSync(sync, 0, 0);
         if (status === gl.WAIT_FAILED) {
           try { gl.deleteSync(sync); } catch (_err) {}
-          this.timeoutId = setTimeout(() => cb(performance.now()), 80);
+          this.timeoutId = setTimeout(() => cb(performance.now()), 24);
         } else if (status === gl.TIMEOUT_EXPIRED) {
           this.timeoutId = setTimeout(poll, 16);
         } else {
           try { gl.deleteSync(sync); } catch (_err) {}
-          this.timeoutId = setTimeout(() => cb(performance.now()), 80);
+          this.timeoutId = setTimeout(() => cb(performance.now()), 24);
         }
       };
       this.timeoutId = setTimeout(poll, 16);
       return;
     }
-    this.timeoutId = setTimeout(() => cb(performance.now()), 80);
+    this.timeoutId = setTimeout(() => cb(performance.now()), 24);
   }
 
   updatePhysics(dt) {
@@ -2889,6 +2920,11 @@ export class Driving3DModule {
         this[prop] = null;
       }
     });
+
+    if (this.resizeObserver) {
+      this.resizeObserver.disconnect();
+      this.resizeObserver = null;
+    }
 
     if (this.renderer) {
       this.renderer.dispose();

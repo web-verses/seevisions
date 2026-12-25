@@ -237,6 +237,7 @@ class AccountServiceClass {
       this.app = appMod.getApps().length ? appMod.getApp() : appMod.initializeApp(cfg);
       this.auth = authMod.getAuth(this.app);
       this.googleProvider = new authMod.GoogleAuthProvider();
+      this.googleProvider.setCustomParameters({ prompt: 'select_account' });
       this.db = cfg.firestoreDatabaseId
         ? fsMod.getFirestore(this.app, cfg.firestoreDatabaseId)
         : fsMod.getFirestore(this.app);
@@ -320,11 +321,13 @@ class AccountServiceClass {
       if (error?.code === 'auth/popup-closed-by-user' || error?.code === 'auth/cancelled-popup-request') {
         return null;
       }
-      const friendlyMessage = error?.code === 'auth/popup-blocked'
+      const code = error?.code || 'auth/unknown';
+      const friendlyMessage = code === 'auth/popup-blocked'
         ? 'Sign-in popup was blocked by your browser. Please allow popups for this site and try again.'
-        : error?.code === 'auth/unauthorized-domain'
-          ? `Domain "${window.location.hostname}" is not authorized in Firebase Auth yet.`
-          : 'Google sign-in could not complete. Please try again.';
+        : code === 'auth/unauthorized-domain'
+          ? `Domain "${window.location.hostname}" is not authorized in Firebase Auth yet. Add it in Firebase Console -> Authentication -> Settings -> Authorized domains.`
+          : `Google sign-in could not complete (${code}). Please allow popups/cookies and try again.`;
+      console.warn('Google sign-in error:', code, error?.message);
       this.lastError = friendlyMessage;
       this.notify();
       throw new Error(friendlyMessage);
