@@ -21,7 +21,7 @@ import {
   readFileAsDataUrl,
   createAaaSkyShaderMaterial
 } from './DriveTextureLibrary.js?v=35';
-import { DriveAudioSynth } from './DriveAudioSynth.js?v=30';
+import { DriveAudioSynth } from './DriveAudioSynth.js?v=31';
 import {
   createArchitectureAssetPack,
   buildNeighborhoodHouse,
@@ -36,7 +36,7 @@ import {
   createCountrysideTextures,
   buildCountrysideHighways,
   buildCountrysideLandscapeAndVegetation
-} from './DriveCountrysideBuilder.js?v=1';
+} from './DriveCountrysideBuilder.js?v=2';
 import {
   CUSTOMS_BODY_COLORS,
   CUSTOMS_FINISHES,
@@ -44,10 +44,16 @@ import {
   CUSTOMS_LIVERIES,
   CUSTOMS_ACCENT_COLORS,
   CUSTOMS_CAMERA_PRESETS,
+  CUSTOMS_UNDERGLOW_COLORS,
+  CUSTOMS_UNDERGLOW_MODES,
+  DEFAULT_PERF_UPGRADES,
+  DEFAULT_OWNED_PERF_UPGRADES,
+  CUSTOMS_PERF_CATEGORIES,
+  computePerformanceStats,
   generateLiveryCanvasTexture,
   attachLivreaShaderHook,
   buildCustomsGarageLocation
-} from './DriveCustomsBuilder.js?v=1';
+} from './DriveCustomsBuilder.js?v=3';
 import { MultiplayerService } from '../services/MultiplayerService.js?v=32';
 import { AccountService } from '../services/AccountService.js?v=30';
 
@@ -97,6 +103,7 @@ const DEFAULT_SEGMENT_LENGTH = 48;
 const DEFAULT_PROP_SPACING = 24;
 const RAIN_COUNT = 520;
 const SMOKE_COUNT = 96;
+const BACKFIRE_SPARK_COUNT = 54;
 
 const DEFAULT_STARTING_CASH = 1000;
 const FUEL_TANK_GALLONS = 15.0;
@@ -297,18 +304,67 @@ export class Driving3DModule {
       finishId: 'gloss',
       liveryId: 'none',
       accentColorId: 'accent_white',
-      rimColorId: 'satin_black'
+      rimColorId: 'satin_black',
+      perfUpgrades: { ...DEFAULT_PERF_UPGRADES },
+      ownedUpgrades: {
+        exhaust: [...DEFAULT_OWNED_PERF_UPGRADES.exhaust],
+        engine: [...DEFAULT_OWNED_PERF_UPGRADES.engine],
+        turbo: [...DEFAULT_OWNED_PERF_UPGRADES.turbo],
+        suspension: [...DEFAULT_OWNED_PERF_UPGRADES.suspension],
+        brakes: [...DEFAULT_OWNED_PERF_UPGRADES.brakes]
+      },
+      underglowColorId: 'none',
+      underglowModeId: 'solid',
+      ownedUnderglows: ['none'],
+      ownedUnderglowModes: ['solid']
     };
-    this.customsDraftState = { ...this.customsAppliedState };
+    this.customsDraftState = this.cloneCustomsState(this.customsAppliedState);
     this.customsPanelEl = null;
     this.customsCashEl = null;
     this.customsStatusNoteEl = null;
     this.customsCostEl = null;
     this.customsApplyBtnEl = null;
 
+    // Purchasable Underbody Neon Underglow VFX
+    this.underglowPoolTex = null;
+    this.underglowPoolMesh = null;
+    this.underglowPoolMat = null;
+    this.underglowTubeGroup = null;
+    this.underglowTubeMat = null;
+    this.underglowLight = null;
+    this.underglowTime = 0;
+    this._underglowColorTmp = null;
+    this.underglowActiveConfig = { colorSpec: CUSTOMS_UNDERGLOW_COLORS[0], modeId: 'solid' };
+
+    // Shop-gated Exhaust Backfire VFX & Event Scheduler
+    this.backfireRigGroup = null;
+    this.backfireNozzles = [];
+    this.backfireFlameMats = [];
+    this.backfireLight = null;
+    this.backfireSparks = null;
+    this.backfireSparkData = null;
+    this.backfireSparkPositions = null;
+    this.backfireSparkSizes = null;
+    this.backfireSparkAlphas = null;
+    this.backfireSparkCursor = 0;
+    this.backfireTime = 0;
+    this.backfireFlashPower = 0;
+    this.backfireFlashLength = 1.0;
+    this.backfireQueueCount = 0;
+    this.backfireQueueTimer = 0;
+    this.backfireQueueIntensity = 0.9;
+    this.backfireCooldown = 0;
+    this.backfirePrevThrottle = false;
+    this.backfirePrevBoost = false;
+    this.backfireThrottleHold = 0;
+    this.backfirePrevGear = 0;
+    this._exhaustWorldOrigin = null;
+    this._exhaustWorldDir = null;
+
     this.roadCurves = [];
     this.roadCorridorSamples = [];
     this.elevatedCurveSamples = [];
+    this.elevatedCurveSegments = [];
     this.trafficLightClock = 0;
     this.trafficSignalMats = null;
     this.bayWaterMat = null;
@@ -418,9 +474,22 @@ export class Driving3DModule {
       finishId: 'gloss',
       liveryId: 'none',
       accentColorId: 'accent_white',
-      rimColorId: 'satin_black'
+      rimColorId: 'satin_black',
+      underglowColorId: 'none',
+      underglowModeId: 'solid',
+      ownedUnderglows: ['none'],
+      ownedUnderglowModes: ['solid'],
+      perfUpgrades: { ...DEFAULT_PERF_UPGRADES },
+      ownedUpgrades: {
+        exhaust: [...DEFAULT_OWNED_PERF_UPGRADES.exhaust],
+        engine: [...DEFAULT_OWNED_PERF_UPGRADES.engine],
+        turbo: [...DEFAULT_OWNED_PERF_UPGRADES.turbo],
+        suspension: [...DEFAULT_OWNED_PERF_UPGRADES.suspension],
+        brakes: [...DEFAULT_OWNED_PERF_UPGRADES.brakes]
+      }
     };
-    this.customsDraftState = { ...this.customsAppliedState };
+    this.customsDraftState = this.cloneCustomsState(this.customsAppliedState);
+    this.underglowActiveConfig = { colorSpec: CUSTOMS_UNDERGLOW_COLORS[0], modeId: 'solid' };
     try {
       localStorage.removeItem(FUEL_STORAGE_KEY);
       localStorage.removeItem(CUSTOMS_STORAGE_KEY);
@@ -687,6 +756,7 @@ export class Driving3DModule {
     this.roadCurves = [];
     this.roadCorridorSamples = [];
     this.elevatedCurveSamples = [];
+    this.elevatedCurveSegments = [];
     this.parkedCarSpots = [];
     this.parkedCarGroup = null;
     this.trafficFleet = [];
@@ -695,6 +765,18 @@ export class Driving3DModule {
     this.trafficSignalMats = null;
     this.bayWaterMat = null;
     this.smokeEmitAcc = 0;
+    this.underglowTime = 0;
+    this.underglowActiveConfig = { colorSpec: CUSTOMS_UNDERGLOW_COLORS[0], modeId: 'solid' };
+    this.backfireTime = 0;
+    this.backfireFlashPower = 0;
+    this.backfireFlashLength = 1.0;
+    this.backfireQueueCount = 0;
+    this.backfireQueueTimer = 0;
+    this.backfireCooldown = 0;
+    this.backfirePrevThrottle = false;
+    this.backfirePrevBoost = false;
+    this.backfireThrottleHold = 0;
+    this.backfirePrevGear = 0;
     this.cameraModeIndex = 0;
     this.paintIndex = 0;
     this.remotePlayers = new Map();
@@ -921,9 +1003,11 @@ export class Driving3DModule {
     }
 
     this.customsAppliedState = this.loadSavedCustomsState();
-    this.customsDraftState = { ...this.customsAppliedState };
+    this.customsDraftState = this.cloneCustomsState(this.customsAppliedState);
     if (this.customsAppliedState.customized) {
       this.applyCustomsConfigToHeroCar(this.customsAppliedState);
+    } else {
+      this.applyUnderglowConfig(this.customsAppliedState);
     }
 
     this.refreshSwapUI();
@@ -1338,6 +1422,12 @@ export class Driving3DModule {
           <button type="button" class="customs-tab" data-customs-tab="rims">
             Tire &amp; Rim Paint <span class="customs-part-tag">RT_rim</span>
           </button>
+          <button type="button" class="customs-tab" data-customs-tab="underglow">
+            Underglow <span class="customs-part-tag">NEON</span>
+          </button>
+          <button type="button" class="customs-tab" data-customs-tab="perf">
+            Perf &amp; Exhaust <span class="customs-part-tag">TUNE + POP</span>
+          </button>
         </div>
 
         <div class="customs-body">
@@ -1368,6 +1458,22 @@ export class Driving3DModule {
               <span class="customs-sublabel">Wheel &amp; Rim Finishes (${CUSTOMS_RIM_COLORS.length})</span>
               <div class="customs-swatch-grid" id="customs-rim-colors"></div>
             </div>
+          </div>
+
+          <div class="customs-tab-pane is-hidden" id="customs-pane-underglow">
+            <div class="customs-subrow">
+              <span class="customs-sublabel">Light Mode</span>
+              <div class="customs-finish-row" id="customs-underglow-modes"></div>
+            </div>
+            <div class="customs-subrow">
+              <span class="customs-sublabel">Neon Underglow Kits (${CUSTOMS_UNDERGLOW_COLORS.length})</span>
+              <div class="customs-swatch-grid" id="customs-underglow-colors"></div>
+            </div>
+          </div>
+
+          <div class="customs-tab-pane is-hidden" id="customs-pane-perf">
+            <div class="customs-perf-summary" id="customs-perf-summary"></div>
+            <div class="customs-perf-categories" id="customs-perf-list"></div>
           </div>
         </div>
 
@@ -2787,6 +2893,8 @@ export class Driving3DModule {
     this.buildProceduralTrafficPool();
     this.buildRain(preset.rain);
     this.buildTireSmokePool();
+    this.buildBackfireSystem();
+    this.buildUnderglowSystem();
 
     const supportsFloatTarget = Boolean(
       !this.isSoftwareGl &&
@@ -3045,6 +3153,7 @@ export class Driving3DModule {
     this.roadCurves = [];
     this.roadCorridorSamples = [];
     this.elevatedCurveSamples = [];
+    this.elevatedCurveSegments = [];
     this.countryHighwayIndex = null;
     this.bayWaterMat = null;
   }
@@ -3198,8 +3307,8 @@ export class Driving3DModule {
       closed,
       totalLength
     });
-    const sampleStep = 2.6;
-    const steps = Math.max(32, Math.ceil(totalLength / sampleStep));
+    const sampleStep = 1.6;
+    const steps = Math.max(48, Math.ceil(totalLength / sampleStep));
     const safeR = width * 0.5 + 1.4;
     let hasElevation = false;
     const pts = [];
@@ -3210,9 +3319,31 @@ export class Driving3DModule {
       pts.push(pt);
     }
     if (hasElevation) {
+      const hw = width * 0.5 + 1.0;
+      const hwSq = hw * hw;
       for (let i = 0; i < pts.length; i += 1) {
         const pt = pts[i];
-        this.elevatedCurveSamples.push({ x: pt.x, y: pt.y, z: pt.z, halfW: width * 0.5 + 1.0 });
+        this.elevatedCurveSamples.push({ x: pt.x, y: pt.y, z: pt.z, halfW: hw });
+        if (i < pts.length - 1) {
+          const p1 = pts[i + 1];
+          const dx = p1.x - pt.x;
+          const dz = p1.z - pt.z;
+          const lenSq = dx * dx + dz * dz;
+          if (lenSq > 0.0001) {
+            this.elevatedCurveSegments.push({
+              x0: pt.x,
+              y0: pt.y,
+              z0: pt.z,
+              x1: p1.x,
+              y1: p1.y,
+              z1: p1.z,
+              dx,
+              dz,
+              invLenSq: 1 / lenSq,
+              halfWSq: hwSq
+            });
+          }
+        }
       }
     }
   }
@@ -3254,17 +3385,24 @@ export class Driving3DModule {
       }
     }
 
-    // 4. Rolling Elevated Curved Boulevards & Countryside Highways
+    // 4. Rolling Elevated Curved Boulevards & Countryside Highways (smooth linear segment interpolation)
     let bestY = null;
     let bestDistSq = Infinity;
-    for (let i = 0; i < this.elevatedCurveSamples.length; i += 1) {
-      const s = this.elevatedCurveSamples[i];
-      const dx = x - s.x;
-      const dz = z - s.z;
-      const dSq = dx * dx + dz * dz;
-      if (dSq <= s.halfW * s.halfW && dSq < bestDistSq) {
+    for (let i = 0; i < this.elevatedCurveSegments.length; i += 1) {
+      const seg = this.elevatedCurveSegments[i];
+      const px = x - seg.x0;
+      const pz = z - seg.z0;
+      let t = (px * seg.dx + pz * seg.dz) * seg.invLenSq;
+      if (t < 0) t = 0;
+      else if (t > 1) t = 1;
+      const cx = seg.x0 + seg.dx * t;
+      const cz = seg.z0 + seg.dz * t;
+      const ddx = x - cx;
+      const ddz = z - cz;
+      const dSq = ddx * ddx + ddz * ddz;
+      if (dSq <= seg.halfWSq && dSq < bestDistSq) {
         bestDistSq = dSq;
-        bestY = s.y;
+        bestY = seg.y0 + (seg.y1 - seg.y0) * t;
       }
     }
     if (bestY !== null) {
@@ -3359,7 +3497,10 @@ export class Driving3DModule {
       metalness: 0.14,
       clearcoat: 0.55,
       clearcoatRoughness: 0.14,
-      envMapIntensity: 1.6
+      envMapIntensity: 1.6,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1
     });
 
     const sidewalkMat = new THREE.MeshStandardMaterial({
@@ -3501,12 +3642,12 @@ export class Driving3DModule {
       new THREE.Vector3(-184, 1.8, -187)
     ], true, 'centripetal', 0.28);
 
-    const oceanLoopMesh = new THREE.Mesh(this.createCurvedRoadRibbonGeo(oceanCurve, 15.0, 260), roadMat);
+    const oceanLoopMesh = new THREE.Mesh(this.createCurvedRoadRibbonGeo(oceanCurve, 15.0, 420), roadMat);
     oceanLoopMesh.position.y = 0.008;
     oceanLoopMesh.receiveShadow = !this.isSoftwareGl;
     oceanLoopMesh.userData = { editSlot: 'road', editTarget: 'asphalt' };
     root.add(oceanLoopMesh);
-    const oceanEmbankment = new THREE.Mesh(this.createCurvedEmbankmentGeo(oceanCurve, 15.0, 260), curbMat);
+    const oceanEmbankment = new THREE.Mesh(this.createCurvedEmbankmentGeo(oceanCurve, 15.0, 420), curbMat);
     oceanEmbankment.userData = { editSlot: 'road', editTarget: 'curb' };
     root.add(oceanEmbankment);
     this.registerCurvedRoadCorridor('ocean_drive', oceanCurve, 15.0, true);
@@ -3516,7 +3657,7 @@ export class Driving3DModule {
       {
         id: 'palm_bay_crescent',
         width: 13.5,
-        segments: 60,
+        segments: 100,
         pts: [
           [-100, 0, 56],
           [-88, 0.9, 50],
@@ -3528,19 +3669,19 @@ export class Driving3DModule {
       {
         id: 'sunset_causeway_curve',
         width: 13.5,
-        segments: 68,
+        segments: 112,
         pts: [
           [100, 0, -56],
           [124, 1.1, -54],
           [154, 2.8, -40],
           [180, 1.3, -24],
-          [212, 0, -18]
+          [213, 0, -18]
         ]
       },
       {
         id: 'coral_gables_curve',
         width: 13.5,
-        segments: 56,
+        segments: 96,
         pts: [
           [-195, 0, -54],
           [-172, 1.0, -52],
@@ -3551,7 +3692,7 @@ export class Driving3DModule {
       {
         id: 'south_beach_marina_sweep',
         width: 13.5,
-        segments: 96,
+        segments: 160,
         pts: [
           [0, 0, 148],
           [38, 1.2, 146],
@@ -3591,7 +3732,7 @@ export class Driving3DModule {
 
       // Smooth rounded junction caps at both ends & midpoint crossings
       [spec.pts[0], spec.pts[spec.pts.length - 1]].forEach(([jx, , jz]) => {
-        const jCap = new THREE.Mesh(new THREE.CircleGeometry(spec.width * 0.55, 20), intersectionMat);
+        const jCap = new THREE.Mesh(new THREE.CircleGeometry(spec.width * 0.58, 32), intersectionMat);
         jCap.rotation.x = -Math.PI / 2;
         jCap.position.set(jx, 0.011, jz);
         jCap.userData = { editSlot: 'road', editTarget: 'asphalt' };
@@ -3600,7 +3741,7 @@ export class Driving3DModule {
     });
 
     // Mid-sweep junction cap where South Beach Marina Sweep crosses x = 100
-    const marinaMidCap = new THREE.Mesh(new THREE.CircleGeometry(8.5, 20), intersectionMat);
+    const marinaMidCap = new THREE.Mesh(new THREE.CircleGeometry(8.8, 32), intersectionMat);
     marinaMidCap.rotation.x = -Math.PI / 2;
     marinaMidCap.position.set(100, 0.012, 108);
     root.add(marinaMidCap);
@@ -3661,17 +3802,17 @@ export class Driving3DModule {
       });
     });
 
-    // T-Junction caps where interior grid meets outer Coastal Ocean Drive loop
+    // T-Junction caps where interior grid meets outer Coastal Ocean Drive loop & West Highway Gates
     const outerTJunctions = [
-      [-100, -195], [0, -195], [100, -195],
-      [-100, 195], [0, 195], [100, 195],
-      [-195, -100], [-195, 0], [-195, 100],
-      [207, -100], [214, 0], [207, 100]
+      [-100, -195, 9.6], [0, -195, 10.6], [100, -195, 9.6],
+      [-100, 195, 9.6], [0, 195, 10.6], [100, 195, 9.6],
+      [-195, -100, 11.4], [-195, 0, 11.6], [-195, 100, 11.4],
+      [207, -100, 9.6], [214, 0, 10.2], [207, 100, 9.6]
     ];
-    outerTJunctions.forEach(([jx, jz]) => {
-      const cap = new THREE.Mesh(new THREE.CircleGeometry(9.2, 20), intersectionMat);
+    outerTJunctions.forEach(([jx, jz, rad]) => {
+      const cap = new THREE.Mesh(new THREE.CircleGeometry(rad, 32), intersectionMat);
       cap.rotation.x = -Math.PI / 2;
-      cap.position.set(jx, 0.011, jz);
+      cap.position.set(jx, 0.012, jz);
       cap.userData = { editSlot: 'road', editTarget: 'asphalt' };
       root.add(cap);
     });
@@ -5071,7 +5212,7 @@ export class Driving3DModule {
     const halfW = 6.5;
     const xStart = -96;
     const xEnd = 96;
-    const steps = 64;
+    const steps = 112;
 
     const grp = new THREE.Group();
     const deckAsphaltMat = new THREE.MeshPhysicalMaterial({
@@ -6459,6 +6600,727 @@ export class Driving3DModule {
     p.peakAlpha = Math.min(0.28, 0.11 + intensity * 0.13);
   }
 
+  getHeroExhaustTips() {
+    const st = this.slots?.car;
+    if (st && st.isCustom && st.template) {
+      const s = Number(st.scaleMul) || 1;
+      // Exact rear tailpipe mouth coordinates of normalized ac_-_bmw_1m_free.glb
+      return [
+        { x: -0.458 * s, y: 0.284 * s, z: 2.185 * s },
+        { x: -0.371 * s, y: 0.284 * s, z: 2.195 * s },
+        { x: 0.371 * s, y: 0.284 * s, z: 2.195 * s },
+        { x: 0.458 * s, y: 0.284 * s, z: 2.185 * s }
+      ];
+    }
+    return [
+      { x: -0.68, y: 0.23, z: 2.34 },
+      { x: -0.54, y: 0.23, z: 2.34 },
+      { x: 0.54, y: 0.23, z: 2.34 },
+      { x: 0.68, y: 0.23, z: 2.34 }
+    ];
+  }
+
+  syncBackfireRigPositions() {
+    if (!this.backfireRigGroup || this.backfireNozzles.length === 0) return;
+    const tips = this.getHeroExhaustTips();
+    for (let i = 0; i < this.backfireNozzles.length; i += 1) {
+      const tip = tips[i] || tips[tips.length - 1];
+      this.backfireNozzles[i].group.position.set(tip.x, tip.y, tip.z);
+    }
+    if (this.backfireLight && tips.length > 0) {
+      const avgY = tips.reduce((s, t) => s + t.y, 0) / tips.length;
+      const maxZ = Math.max(...tips.map((t) => t.z));
+      this.backfireLight.position.set(0, avgY + 0.08, maxZ + 0.24);
+    }
+  }
+
+  buildBackfireSystem() {
+    const THREE = this.THREE;
+    if (!THREE || !this.scene || !this.carBodyGroup) return;
+
+    this._exhaustWorldOrigin = new THREE.Vector3();
+    this._exhaustWorldDir = new THREE.Vector3();
+
+    const rig = new THREE.Group();
+    rig.name = 'hero-backfire-rig';
+    this.carBodyGroup.add(rig);
+    this.backfireRigGroup = rig;
+
+    // Tapered volumetric cone + crossed inner planes: z = 0 is pipe mouth, z = +1.0 is tip
+    const coneGeo = new THREE.ConeGeometry(0.105, 1.0, 12, 8, true);
+    coneGeo.translate(0, 0.5, 0);
+    coneGeo.rotateX(Math.PI / 2);
+
+    const finGeoH = new THREE.PlaneGeometry(0.19, 0.96, 1, 6);
+    finGeoH.translate(0, 0.48, 0);
+    finGeoH.rotateX(Math.PI / 2);
+
+    const finGeoV = new THREE.PlaneGeometry(0.19, 0.96, 1, 6);
+    finGeoV.translate(0, 0.48, 0);
+    finGeoV.rotateX(Math.PI / 2);
+    finGeoV.rotateZ(Math.PI / 2);
+
+    const flameVert = `
+      uniform float uTime;
+      uniform float uIntensity;
+      uniform float uSeed;
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        vec3 p = position;
+        float dist = clamp(p.z, 0.0, 1.0);
+        float flutter = sin(uTime * 54.0 + dist * 16.0 + uSeed * 6.283) * 0.022 * dist * uIntensity;
+        float flutterY = cos(uTime * 48.0 + dist * 14.0 + uSeed * 4.1) * 0.018 * dist * uIntensity;
+        p.x += flutter;
+        p.y += flutterY;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+      }
+    `;
+
+    const flameFrag = `
+      uniform float uTime;
+      uniform float uIntensity;
+      uniform float uRaceSpec;
+      uniform float uSeed;
+      varying vec2 vUv;
+
+      float hash21(vec2 p) {
+        p = fract(p * vec2(123.34, 456.21));
+        p += dot(p, p + 45.32);
+        return fract(p.x * p.y);
+      }
+
+      float vnoise(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        float a = hash21(i);
+        float b = hash21(i + vec2(1.0, 0.0));
+        float c = hash21(i + vec2(0.0, 1.0));
+        float d = hash21(i + vec2(1.0, 1.0));
+        return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+      }
+
+      void main() {
+        if (uIntensity <= 0.01) discard;
+        float y = clamp(vUv.y, 0.0, 1.0);
+        float radial = 1.0 - abs(vUv.x - 0.5) * 2.0;
+
+        // Fast turbulent exhaust gas scroll along tailpipe axis
+        float tScroll = uTime * (uRaceSpec > 0.5 ? 32.0 : 24.0) + uSeed * 11.0;
+        float n1 = vnoise(vec2(vUv.x * 5.0 + uSeed * 3.0, y * 7.5 - tScroll));
+        float n2 = vnoise(vec2(vUv.x * 10.0, y * 15.0 - tScroll * 1.4));
+        float turb = n1 * 0.65 + n2 * 0.35;
+
+        // Mach shock diamonds near exhaust tip mouth
+        float diamonds = 0.5 + 0.5 * cos(y * 28.0 - uTime * 38.0 + uSeed * 3.0);
+        float diamondMask = smoothstep(0.55, 0.04, y) * diamonds;
+
+        // Length dynamically shortens as pop energy fades
+        float reach = mix(0.28, 1.0, clamp(uIntensity, 0.0, 1.0));
+        float tipClip = smoothstep(reach, reach * 0.32, y + (turb - 0.5) * 0.24);
+        float mouthFade = smoothstep(0.0, 0.06, y);
+
+        vec3 whiteHot = vec3(0.92, 0.98, 1.0);
+        vec3 plasmaBlue = vec3(0.16, 0.58, 1.0);
+        vec3 goldFlame = vec3(1.0, 0.74, 0.16);
+        vec3 orangeTail = vec3(1.0, 0.26, 0.02);
+
+        vec3 col = mix(whiteHot, plasmaBlue, smoothstep(0.02, 0.26, y));
+        float midMix = smoothstep(0.16, 0.46, y + (turb - 0.5) * 0.12);
+        col = mix(col, goldFlame, midMix);
+        col = mix(col, orangeTail, smoothstep(0.42, 0.88, y));
+        col += plasmaBlue * diamondMask * 0.65;
+
+        float coreDensity = pow(clamp(radial, 0.0, 1.0), 0.75);
+        float alpha = tipClip * mouthFade * (0.45 + 0.55 * coreDensity) * (0.65 + 0.5 * turb) * uIntensity;
+        if (alpha < 0.015) discard;
+
+        gl_FragColor = vec4(col * (1.35 + uIntensity * 0.95), clamp(alpha, 0.0, 1.0));
+      }
+    `;
+
+    this.backfireNozzles = [];
+    this.backfireFlameMats = [];
+    const tips = this.getHeroExhaustTips();
+    for (let i = 0; i < tips.length; i += 1) {
+      const nozzleGroup = new THREE.Group();
+      nozzleGroup.visible = false;
+      rig.add(nozzleGroup);
+
+      const mat = new THREE.ShaderMaterial({
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+        uniforms: {
+          uTime: { value: 0 },
+          uIntensity: { value: 0 },
+          uRaceSpec: { value: 0 },
+          uSeed: { value: i * 0.37 + 0.13 }
+        },
+        vertexShader: flameVert,
+        fragmentShader: flameFrag
+      });
+      this.backfireFlameMats.push(mat);
+
+      const cone = new THREE.Mesh(coneGeo, mat);
+      const finH = new THREE.Mesh(finGeoH, mat);
+      const finV = new THREE.Mesh(finGeoV, mat);
+      nozzleGroup.add(cone);
+      nozzleGroup.add(finH);
+      nozzleGroup.add(finV);
+
+      this.backfireNozzles.push({
+        group: nozzleGroup,
+        mat,
+        seed: i * 1.91
+      });
+    }
+
+    // Dynamic rear exhaust PointLight illuminating wet asphalt, bumper & garage walls
+    const bfLight = new THREE.PointLight(0xff7e28, 0, 10.5, 1.75);
+    bfLight.visible = false;
+    rig.add(bfLight);
+    this.backfireLight = bfLight;
+
+    this.syncBackfireRigPositions();
+
+    // Glowing hot exhaust ember sparks particle pool (world space)
+    const positions = new Float32Array(BACKFIRE_SPARK_COUNT * 3);
+    const sizes = new Float32Array(BACKFIRE_SPARK_COUNT);
+    const alphas = new Float32Array(BACKFIRE_SPARK_COUNT);
+    const sparkData = new Array(BACKFIRE_SPARK_COUNT);
+    for (let i = 0; i < BACKFIRE_SPARK_COUNT; i += 1) {
+      positions[i * 3 + 1] = -999;
+      sparkData[i] = {
+        active: false,
+        x: 0,
+        y: -999,
+        z: 0,
+        vx: 0,
+        vy: 0,
+        vz: 0,
+        age: 0,
+        life: 0.35,
+        size: 0.16
+      };
+    }
+
+    const sparkGeo = new THREE.BufferGeometry();
+    sparkGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    sparkGeo.setAttribute('aSize', new THREE.BufferAttribute(sizes, 1));
+    sparkGeo.setAttribute('aAlpha', new THREE.BufferAttribute(alphas, 1));
+
+    const sparkMat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      vertexShader: `
+        attribute float aSize;
+        attribute float aAlpha;
+        varying float vAlpha;
+        void main() {
+          vAlpha = aAlpha;
+          vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+          gl_PointSize = aSize * (280.0 / max(1.0, -mvPosition.z));
+          gl_Position = projectionMatrix * mvPosition;
+        }
+      `,
+      fragmentShader: `
+        varying float vAlpha;
+        void main() {
+          vec2 uv = gl_PointCoord - vec2(0.5);
+          float d = length(uv);
+          float glow = smoothstep(0.5, 0.04, d);
+          float alpha = glow * vAlpha;
+          if (alpha < 0.01) discard;
+          vec3 hotCol = mix(vec3(1.0, 0.38, 0.04), vec3(1.0, 0.92, 0.65), glow);
+          gl_FragColor = vec4(hotCol, alpha);
+        }
+      `
+    });
+
+    const sparkPts = new THREE.Points(sparkGeo, sparkMat);
+    sparkPts.frustumCulled = false;
+    sparkPts.renderOrder = 5;
+    this.scene.add(sparkPts);
+
+    this.backfireSparks = sparkPts;
+    this.backfireSparkData = sparkData;
+    this.backfireSparkPositions = positions;
+    this.backfireSparkSizes = sizes;
+    this.backfireSparkAlphas = alphas;
+    this.backfireSparkCursor = 0;
+  }
+
+  emitBackfireSpark(x, y, z, vx, vy, vz, life = 0.36, size = 0.16) {
+    if (!this.backfireSparkData) return;
+    const p = this.backfireSparkData[this.backfireSparkCursor];
+    this.backfireSparkCursor = (this.backfireSparkCursor + 1) % BACKFIRE_SPARK_COUNT;
+    p.active = true;
+    p.x = x;
+    p.y = y;
+    p.z = z;
+    p.vx = vx;
+    p.vy = vy;
+    p.vz = vz;
+    p.age = 0;
+    p.life = life;
+    p.size = size;
+  }
+
+  triggerBackfirePop({ intensity = 0.95, isRaceSpec = false, forceAudioUnlock = false } = {}) {
+    const level = isRaceSpec ? 2 : 1;
+    const amp = Math.max(0.45, Math.min(1.25, intensity));
+
+    this.backfireFlashPower = Math.max(this.backfireFlashPower, amp);
+    this.backfireFlashLength = (level === 2 ? 0.92 : 0.66) * (0.82 + Math.random() * 0.42) * amp;
+
+    // Slight chassis kick & crisp gunshot crackle audio
+    if (forceAudioUnlock) {
+      this.driveAudio?.unlock?.();
+    }
+    this.driveAudio?.playBackfirePop({ intensity: amp, isRaceSpec: level === 2 });
+
+    // Emit glowing hot sparks + subtle unburned-fuel puff out of rear tailpipes
+    if (this.backfireNozzles.length > 0 && this._exhaustWorldOrigin && this._exhaustWorldDir) {
+      const sinY = Math.sin(this.carYaw);
+      const cosY = Math.cos(this.carYaw);
+      const rearDirX = sinY;
+      const rearDirZ = cosY;
+      const carVelX = -sinY * this.forwardSpeed;
+      const carVelZ = -cosY * this.forwardSpeed;
+      const sparkCountPerPop = level === 2 ? 12 : 7;
+
+      for (let s = 0; s < sparkCountPerPop; s += 1) {
+        const noz = this.backfireNozzles[s % this.backfireNozzles.length];
+        noz.group.getWorldPosition(this._exhaustWorldOrigin);
+        const ejectSpd = (level === 2 ? 11.5 : 8.2) + Math.random() * 7.5;
+        const spreadX = (Math.random() - 0.5) * 3.2;
+        const spreadY = 0.6 + Math.random() * 2.4;
+        const spreadZ = (Math.random() - 0.5) * 3.2;
+        this.emitBackfireSpark(
+          this._exhaustWorldOrigin.x,
+          this._exhaustWorldOrigin.y,
+          this._exhaustWorldOrigin.z,
+          carVelX + rearDirX * ejectSpd + spreadX,
+          spreadY,
+          carVelZ + rearDirZ * ejectSpd + spreadZ,
+          (level === 2 ? 0.34 : 0.25) + Math.random() * 0.22,
+          (level === 2 ? 0.19 : 0.14) + Math.random() * 0.08
+        );
+      }
+
+      // Light unburned-fuel exhaust puff from outer left/right tips
+      if (this.smokeData && Math.random() < 0.78) {
+        const tipIdx = Math.random() < 0.5 ? 0 : this.backfireNozzles.length - 1;
+        this.backfireNozzles[tipIdx].group.getWorldPosition(this._exhaustWorldOrigin);
+        this.emitTireSmokePuff(
+          this._exhaustWorldOrigin.x,
+          this._exhaustWorldOrigin.y,
+          this._exhaustWorldOrigin.z,
+          carVelX + rearDirX * 3.6,
+          carVelZ + rearDirZ * 3.6,
+          0.38 * amp
+        );
+      }
+    }
+  }
+
+  evaluateBackfireTriggers(dt, { gas = false, boost = false, brake = false, handbrake = false } = {}) {
+    if (!this.hasBackfireUnlocked()) {
+      this.backfireQueueCount = 0;
+      this.backfirePrevThrottle = false;
+      this.backfirePrevBoost = false;
+      this.backfireThrottleHold = 0;
+      return;
+    }
+
+    const perf = this.getAppliedPerformanceStats();
+    const isRaceSpec = perf.backfireLevel >= 2;
+    const throttleOn = Boolean(gas || boost);
+
+    if (this.backfireCooldown > 0) {
+      this.backfireCooldown = Math.max(0, this.backfireCooldown - dt);
+    }
+
+    if (throttleOn) {
+      this.backfireThrottleHold += dt;
+    }
+
+    // Track virtual 5-speed transmission gear index for upshift bangs
+    const speedScale = Math.max(1, perf.maxFwd / 36);
+    const absFwd = Math.max(0, this.forwardSpeed);
+    const gThresholds = [0, 10.5 * speedScale, 19.5 * speedScale, 28.5 * speedScale, 37.5 * speedScale];
+    let gearIdx = 0;
+    for (let g = 0; g < gThresholds.length; g += 1) {
+      if (absFwd >= gThresholds[g]) gearIdx = g;
+    }
+
+    // 1. Boost / Nitrous Release (big aggressive multi-pop burst)
+    if (this.backfirePrevBoost && !boost && this.forwardSpeed > 11.5 && this.backfireCooldown <= 0) {
+      const burstCount = isRaceSpec ? (3 + Math.floor(Math.random() * 2)) : 2;
+      this.triggerBackfirePop({ intensity: isRaceSpec ? 1.15 : 0.96, isRaceSpec });
+      this.backfireQueueCount = burstCount - 1;
+      this.backfireQueueTimer = isRaceSpec ? 0.075 : 0.105;
+      this.backfireQueueIntensity = isRaceSpec ? 1.05 : 0.85;
+      this.backfireCooldown = isRaceSpec ? 0.34 : 0.55;
+    } else if (
+      // 2. Throttle Lift-Off Overrun (release W after accelerating)
+      this.backfirePrevThrottle &&
+      !throttleOn &&
+      this.backfireThrottleHold >= 0.22 &&
+      this.forwardSpeed > (isRaceSpec ? 7.0 : 10.0) &&
+      this.backfireCooldown <= 0
+    ) {
+      const burstCount = isRaceSpec ? (2 + Math.floor(Math.random() * 3)) : (1 + (Math.random() < 0.55 ? 1 : 0));
+      this.triggerBackfirePop({ intensity: isRaceSpec ? 1.05 : 0.88, isRaceSpec });
+      this.backfireQueueCount = Math.max(0, burstCount - 1);
+      this.backfireQueueTimer = (isRaceSpec ? 0.068 : 0.095) + Math.random() * 0.045;
+      this.backfireQueueIntensity = isRaceSpec ? 0.94 : 0.78;
+      this.backfireCooldown = isRaceSpec ? 0.32 : 0.52;
+    } else if (
+      // 3. High-RPM Upshift Bang under hard throttle
+      throttleOn &&
+      gearIdx > this.backfirePrevGear &&
+      this.forwardSpeed > 9.5 &&
+      this.backfireCooldown <= 0
+    ) {
+      this.triggerBackfirePop({ intensity: (boost ? 1.12 : 0.92), isRaceSpec });
+      if (isRaceSpec && Math.random() < 0.45) {
+        this.backfireQueueCount = 1;
+        this.backfireQueueTimer = 0.078;
+        this.backfireQueueIntensity = 0.84;
+      }
+      this.backfireCooldown = isRaceSpec ? 0.26 : 0.42;
+    } else if (
+      // 4. Hard braking downshift burbles from speed
+      brake &&
+      this.forwardSpeed > 13.5 &&
+      this.backfireCooldown <= 0 &&
+      Math.random() < dt * (isRaceSpec ? 3.2 : 1.7)
+    ) {
+      this.triggerBackfirePop({ intensity: isRaceSpec ? 0.9 : 0.74, isRaceSpec });
+      this.backfireCooldown = isRaceSpec ? 0.42 : 0.72;
+    } else if (
+      // 5. Launch Control / 2-Step Anti-Lag while holding Handbrake + Gas/Boost
+      isRaceSpec &&
+      handbrake &&
+      throttleOn &&
+      this.speed < 4.5 &&
+      this.backfireCooldown <= 0
+    ) {
+      this.triggerBackfirePop({ intensity: 1.08, isRaceSpec: true });
+      this.backfireCooldown = 0.14 + Math.random() * 0.08;
+    }
+
+    if (!throttleOn) {
+      this.backfireThrottleHold = 0;
+    }
+    this.backfirePrevThrottle = throttleOn;
+    this.backfirePrevBoost = Boolean(boost);
+    this.backfirePrevGear = gearIdx;
+  }
+
+  updateBackfireVfx(dt) {
+    this.backfireTime += dt;
+
+    // Drain staggered multi-pop burst queue cleanly
+    if (this.backfireQueueCount > 0) {
+      this.backfireQueueTimer -= dt;
+      if (this.backfireQueueTimer <= 0) {
+        const perf = this.getAppliedPerformanceStats();
+        const isRaceSpec = perf.backfireLevel >= 2;
+        const popAmp = Math.max(0.55, this.backfireQueueIntensity * (0.82 + Math.random() * 0.25));
+        this.triggerBackfirePop({ intensity: popAmp, isRaceSpec });
+        this.backfireQueueCount -= 1;
+        this.backfireQueueTimer = (isRaceSpec ? 0.062 : 0.095) + Math.random() * 0.055;
+      }
+    }
+
+    // Decay volumetric flame meshes & rear illumination PointLight
+    const decayRate = 11.5;
+    if (this.backfireFlashPower > 0.001) {
+      this.backfireFlashPower = Math.max(0, this.backfireFlashPower - decayRate * dt);
+    } else {
+      this.backfireFlashPower = 0;
+    }
+
+    const active = this.backfireFlashPower > 0.015;
+    const perf = this.getAppliedPerformanceStats();
+    const isRaceSpec = perf.backfireLevel >= 2;
+
+    for (let i = 0; i < this.backfireNozzles.length; i += 1) {
+      const noz = this.backfireNozzles[i];
+      noz.group.visible = active;
+      if (!active) continue;
+
+      const flicker = 0.85 + 0.3 * Math.sin(this.backfireTime * 72 + noz.seed);
+      const localPow = Math.min(1.25, this.backfireFlashPower * flicker);
+      noz.mat.uniforms.uTime.value = this.backfireTime;
+      noz.mat.uniforms.uIntensity.value = localPow;
+      noz.mat.uniforms.uRaceSpec.value = isRaceSpec ? 1.0 : 0.0;
+
+      const lenScale = Math.max(0.22, this.backfireFlashLength * (0.4 + 0.65 * localPow));
+      const radScale = 0.72 + 0.45 * localPow;
+      noz.group.scale.set(radScale, radScale, lenScale);
+    }
+
+    if (this.backfireLight) {
+      this.backfireLight.visible = active;
+      if (active) {
+        const flickerL = 0.82 + 0.36 * Math.sin(this.backfireTime * 88);
+        this.backfireLight.intensity = (isRaceSpec ? 11.5 : 7.5) * this.backfireFlashPower * flickerL;
+        if (this.backfireFlashPower > 0.72) {
+          this.backfireLight.color.setHex(0xffae52);
+        } else {
+          this.backfireLight.color.setHex(0xff5e1a);
+        }
+      } else {
+        this.backfireLight.intensity = 0;
+      }
+    }
+  }
+
+  createUnderglowPoolTexture() {
+    const canvas = document.createElement('canvas');
+    canvas.width = 256;
+    canvas.height = 512;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      ctx.clearRect(0, 0, 256, 512);
+      ctx.save();
+      ctx.translate(128, 256);
+      ctx.scale(1.0, 2.05);
+      const grad = ctx.createRadialGradient(0, 0, 26, 0, 0, 122);
+      grad.addColorStop(0.0, 'rgba(255, 255, 255, 0.08)');
+      grad.addColorStop(0.38, 'rgba(255, 255, 255, 0.92)');
+      grad.addColorStop(0.56, 'rgba(255, 255, 255, 0.65)');
+      grad.addColorStop(0.76, 'rgba(255, 255, 255, 0.24)');
+      grad.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(0, 0, 124, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+    const tex = new this.THREE.CanvasTexture(canvas);
+    tex.colorSpace = this.THREE.SRGBColorSpace;
+    return tex;
+  }
+
+  buildUnderglowSystem() {
+    const THREE = this.THREE;
+    if (!THREE || !this.playerCar || !this.carBodyGroup) return;
+
+    if (!this._underglowColorTmp) {
+      this._underglowColorTmp = new THREE.Color();
+    }
+
+    if (this.underglowPoolMesh && this.underglowPoolMesh.parent) {
+      this.underglowPoolMesh.parent.remove(this.underglowPoolMesh);
+      this.underglowPoolMesh.geometry?.dispose?.();
+    }
+    if (this.underglowTubeGroup && this.underglowTubeGroup.parent) {
+      this.underglowTubeGroup.parent.remove(this.underglowTubeGroup);
+      this.disposeObject3D(this.underglowTubeGroup, true);
+    }
+    if (this.underglowLight && this.underglowLight.parent) {
+      this.underglowLight.parent.remove(this.underglowLight);
+    }
+
+    if (!this.underglowPoolTex) {
+      this.underglowPoolTex = this.createUnderglowPoolTexture();
+    }
+
+    // Ground neon projection pool attached to playerCar (hugs wet asphalt cleanly)
+    const poolGeo = new THREE.PlaneGeometry(3.45, 5.85);
+    const poolMat = new THREE.MeshBasicMaterial({
+      map: this.underglowPoolTex,
+      color: 0x38ecff,
+      transparent: true,
+      opacity: 0.78,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -3
+    });
+    const poolMesh = new THREE.Mesh(poolGeo, poolMat);
+    poolMesh.rotation.x = -Math.PI / 2;
+    poolMesh.position.set(0, 0.032, 0);
+    poolMesh.renderOrder = 2;
+    poolMesh.visible = false;
+    this.playerCar.add(poolMesh);
+    this.underglowPoolMesh = poolMesh;
+    this.underglowPoolMat = poolMat;
+
+    // 4 subtle recessed LED light bars under side skirts, front splitter & rear diffuser
+    const tubeGrp = new THREE.Group();
+    tubeGrp.name = 'hero-underglow-tubes';
+    tubeGrp.visible = false;
+    const tubeMat = new THREE.MeshBasicMaterial({
+      color: 0x38ecff,
+      transparent: true,
+      opacity: 0.95
+    });
+    this.underglowTubeMat = tubeMat;
+
+    const sideBarGeo = new THREE.BoxGeometry(0.055, 0.035, 2.55);
+    [-0.84, 0.84].forEach((sx) => {
+      const bar = new THREE.Mesh(sideBarGeo, tubeMat);
+      bar.position.set(sx, 0.16, 0.0);
+      tubeGrp.add(bar);
+    });
+    const endBarGeo = new THREE.BoxGeometry(1.42, 0.035, 0.055);
+    [-1.96, 1.96].forEach((ez) => {
+      const bar = new THREE.Mesh(endBarGeo, tubeMat);
+      bar.position.set(0, 0.16, ez);
+      tubeGrp.add(bar);
+    });
+    this.carBodyGroup.add(tubeGrp);
+    this.underglowTubeGroup = tubeGrp;
+
+    // Road-illuminating under-chassis PointLight
+    const ugLight = new THREE.PointLight(0x38ecff, 0, 9.5, 1.75);
+    ugLight.position.set(0, 0.24, 0);
+    ugLight.visible = false;
+    this.carBodyGroup.add(ugLight);
+    this.underglowLight = ugLight;
+
+    this.syncUnderglowRigPositions();
+    this.applyUnderglowConfig(
+      this.isInCustomsGarage ? this.customsDraftState : this.customsAppliedState
+    );
+  }
+
+  syncUnderglowRigPositions() {
+    if (!this.underglowPoolMesh || !this.underglowTubeGroup) return;
+    const st = this.slots?.car;
+    const s = st && st.isCustom && st.template ? (Number(st.scaleMul) || 1) : 1;
+    this.underglowPoolMesh.scale.set(s, s, 1);
+    this.underglowTubeGroup.scale.setScalar(s);
+  }
+
+  applyUnderglowConfig(cfg = {}) {
+    const colorId = String(cfg?.underglowColorId || 'none');
+    const modeId = String(cfg?.underglowModeId || 'solid');
+    const isGaragePreview = this.isInCustomsGarage;
+    const ownedColors = this.customsAppliedState?.ownedUnderglows || ['none'];
+    const isOwnedOrPreview = isGaragePreview || ownedColors.includes(colorId);
+
+    const spec = isOwnedOrPreview
+      ? (CUSTOMS_UNDERGLOW_COLORS.find((u) => u.id === colorId) || CUSTOMS_UNDERGLOW_COLORS[0])
+      : CUSTOMS_UNDERGLOW_COLORS[0];
+
+    this.underglowActiveConfig = {
+      colorSpec: spec,
+      modeId: modeId === 'pulse' ? 'pulse' : 'solid'
+    };
+
+    const enabled = spec.id !== 'none';
+    if (this.underglowPoolMesh) this.underglowPoolMesh.visible = enabled;
+    if (this.underglowTubeGroup) this.underglowTubeGroup.visible = enabled;
+    if (this.underglowLight) this.underglowLight.visible = enabled;
+
+    if (enabled && !spec.isRainbow) {
+      if (this.underglowPoolMat) this.underglowPoolMat.color.set(spec.glowHex);
+      if (this.underglowTubeMat) this.underglowTubeMat.color.set(spec.glowHex);
+      if (this.underglowLight) this.underglowLight.color.set(spec.glowHex);
+    }
+  }
+
+  updateUnderglowVfx(dt) {
+    const cfg = this.underglowActiveConfig;
+    const spec = cfg?.colorSpec;
+    if (!spec || spec.id === 'none') {
+      if (this.underglowPoolMesh) this.underglowPoolMesh.visible = false;
+      if (this.underglowTubeGroup) this.underglowTubeGroup.visible = false;
+      if (this.underglowLight) {
+        this.underglowLight.visible = false;
+        this.underglowLight.intensity = 0;
+      }
+      return;
+    }
+
+    this.underglowTime += dt;
+    const t = this.underglowTime;
+    const pulse = cfg.modeId === 'pulse'
+      ? (0.48 + 0.52 * (0.5 + 0.5 * Math.sin(t * 3.1)))
+      : 1.0;
+
+    if (spec.isRainbow && this._underglowColorTmp) {
+      this._underglowColorTmp.setHSL((t * 0.16) % 1, 0.98, 0.54);
+      if (this.underglowPoolMat) this.underglowPoolMat.color.copy(this._underglowColorTmp);
+      if (this.underglowTubeMat) this.underglowTubeMat.color.copy(this._underglowColorTmp);
+      if (this.underglowLight) this.underglowLight.color.copy(this._underglowColorTmp);
+    }
+
+    if (this.underglowPoolMesh) {
+      this.underglowPoolMesh.visible = true;
+      if (this.underglowPoolMat) {
+        this.underglowPoolMat.opacity = (this.isInCustomsGarage ? 0.88 : 0.78) * pulse;
+      }
+    }
+    if (this.underglowTubeGroup) {
+      this.underglowTubeGroup.visible = true;
+      if (this.underglowTubeMat) {
+        this.underglowTubeMat.opacity = 0.96 * Math.max(0.35, pulse);
+      }
+    }
+    if (this.underglowLight) {
+      this.underglowLight.visible = true;
+      this.underglowLight.intensity = (this.isInCustomsGarage ? 5.6 : 4.2) * pulse;
+    }
+  }
+
+  updateBackfireSparks(dt) {
+    if (!this.backfireSparks || !this.backfireSparkData) return;
+    let anyActive = false;
+    const drag = Math.exp(-3.4 * dt);
+    const floorY = (this.carY || 0) + 0.04;
+
+    for (let i = 0; i < BACKFIRE_SPARK_COUNT; i += 1) {
+      const p = this.backfireSparkData[i];
+      if (!p.active) {
+        this.backfireSparkPositions[i * 3 + 1] = -999;
+        this.backfireSparkAlphas[i] = 0;
+        this.backfireSparkSizes[i] = 0;
+        continue;
+      }
+      p.age += dt;
+      if (p.age >= p.life) {
+        p.active = false;
+        this.backfireSparkPositions[i * 3 + 1] = -999;
+        this.backfireSparkAlphas[i] = 0;
+        this.backfireSparkSizes[i] = 0;
+        continue;
+      }
+      anyActive = true;
+      p.vx *= drag;
+      p.vz *= drag;
+      p.vy -= 10.5 * dt;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.z += p.vz * dt;
+      if (p.y < floorY) {
+        p.y = floorY;
+        p.vy = Math.abs(p.vy) * 0.35;
+      }
+      const t = p.age / p.life;
+      this.backfireSparkPositions[i * 3] = p.x;
+      this.backfireSparkPositions[i * 3 + 1] = p.y;
+      this.backfireSparkPositions[i * 3 + 2] = p.z;
+      this.backfireSparkSizes[i] = p.size * (1 - t * 0.45);
+      this.backfireSparkAlphas[i] = Math.max(0, (1 - t) * (1 - t * 0.5));
+    }
+    if (anyActive || this.backfireFlashPower > 0) {
+      this.backfireSparks.geometry.attributes.position.needsUpdate = true;
+      this.backfireSparks.geometry.attributes.aSize.needsUpdate = true;
+      this.backfireSparks.geometry.attributes.aAlpha.needsUpdate = true;
+    }
+  }
+
   async ensureConfiguredGltfLoader() {
     if (this.gltfLoader) return this.gltfLoader;
     const tools = await this.ensureGltfTools();
@@ -7050,6 +7912,8 @@ export class Driving3DModule {
       if (st.template && this.carBodyGroup) {
         this.carBodyGroup.remove(st.template);
       }
+      this.syncBackfireRigPositions();
+      this.syncUnderglowRigPositions();
     } else if (slot === 'road') {
       this.clearRoadLoop();
     } else if (slot === 'buildings') {
@@ -7127,6 +7991,8 @@ export class Driving3DModule {
         }
       });
       this.resolveHeroCustomsTargets();
+      this.syncBackfireRigPositions();
+      this.syncUnderglowRigPositions();
       if (this.customsAppliedState?.customized) {
         this.applyCustomsConfigToHeroCar(this.customsAppliedState);
       }
@@ -7357,6 +8223,8 @@ export class Driving3DModule {
       this.scene?.remove(this.playerCar);
       if (this.playerCar) this.disposeObject3D(this.playerCar, true);
       this.buildHeroVehicleRig();
+      this.buildBackfireSystem();
+      this.buildUnderglowSystem();
     }
 
     await this.resetCustomSky({ silent: true, persist: false });
@@ -8309,6 +9177,7 @@ export class Driving3DModule {
       if (this.bmwTailMat) this.bmwTailMat.emissiveIntensity = 4.2;
       if (this.bmwReverseMat) this.bmwReverseMat.emissiveIntensity = 0.0;
       if (this.speedEl) this.speedEl.textContent = '0';
+      const garagePerf = this.getAppliedPerformanceStats();
       this.driveAudio?.update({
         speed: 0,
         throttle: false,
@@ -8316,8 +9185,13 @@ export class Driving3DModule {
         isReverse: false,
         slip: 0,
         isRefueling: false,
-        outOfFuel: false
+        outOfFuel: false,
+        exhaustLevel: garagePerf.exhaustLevel,
+        turboLevel: garagePerf.turboLevel,
+        maxSpeedRef: garagePerf.maxFwd
       });
+      this.updateBackfireVfx(dt);
+      this.updateUnderglowVfx(dt);
       this.updateFuelAndStatusUI();
       return;
     }
@@ -8400,6 +9274,7 @@ export class Driving3DModule {
     this.isRefueling = canRefuelNow;
 
     // 2. Longitudinal acceleration, braking, reversing & paid tank-dependent refueling
+    const perf = this.getAppliedPerformanceStats();
     let isBrakingLights = handbrake;
     if (canRefuelNow) {
       this.forwardSpeed = 0;
@@ -8437,11 +9312,11 @@ export class Driving3DModule {
       if (this.sessionRefuelSpent > 0 && !wantRefuel) {
         this.saveWalletCash(this.cash, true);
       }
-      const maxFwd = boost ? 46 : 36;
+      const maxFwd = boost ? perf.maxBoostFwd : perf.maxFwd;
       const maxRev = -13.5;
 
       if (handbrake) {
-        const decel = 30 * dt;
+        const decel = 30 * perf.brakeMult * dt;
         if (Math.abs(this.forwardSpeed) <= decel) this.forwardSpeed = 0;
         else this.forwardSpeed -= Math.sign(this.forwardSpeed) * decel;
       }
@@ -8450,24 +9325,24 @@ export class Driving3DModule {
         this.reverseHoldTimer = 0;
         if (this.forwardSpeed < -0.5) {
           isBrakingLights = true;
-          this.forwardSpeed = Math.min(0, this.forwardSpeed + 34 * dt);
+          this.forwardSpeed = Math.min(0, this.forwardSpeed + 34 * perf.brakeMult * dt);
         } else {
           this.isParked = false;
           this.hasMovedFromSpawn = true;
-          const accel = boost ? 24 : 14.8;
+          const accel = boost ? (24 * perf.boostAccelMult) : (14.8 * perf.accelMult);
           this.forwardSpeed = Math.min(maxFwd, this.forwardSpeed + accel * dt);
         }
       } else if (brake) {
         isBrakingLights = true;
         if (this.forwardSpeed > 0.45) {
-          this.forwardSpeed = Math.max(0, this.forwardSpeed - 32 * dt);
+          this.forwardSpeed = Math.max(0, this.forwardSpeed - 32 * perf.brakeMult * dt);
           this.reverseHoldTimer = 0;
         } else if (this.fuel > 0) {
           this.reverseHoldTimer += dt;
           if (this.reverseHoldTimer >= 0.14 || this.forwardSpeed < -0.2) {
             this.isParked = false;
             this.hasMovedFromSpawn = true;
-            this.forwardSpeed = Math.max(maxRev, this.forwardSpeed - 12.5 * dt);
+            this.forwardSpeed = Math.max(maxRev, this.forwardSpeed - 12.5 * perf.accelMult * dt);
           } else {
             this.forwardSpeed = 0;
           }
@@ -8487,7 +9362,7 @@ export class Driving3DModule {
 
       if (Math.abs(this.forwardSpeed) > 0.3 && this.fuel > 0) {
         const absSpd = Math.abs(this.forwardSpeed);
-        const burnRate = boost ? 0.34 : (0.09 + (absSpd / 36) * 0.08);
+        const burnRate = boost ? (0.34 * perf.boostFuelScale) : (0.09 + (absSpd / Math.max(36, perf.maxFwd)) * 0.08);
         this.fuel = Math.max(0, this.fuel - burnRate * dt);
         if (this.fuel <= 20 && !this.lowFuelWarned) {
           this.lowFuelWarned = true;
@@ -8501,15 +9376,14 @@ export class Driving3DModule {
     else if (this.isParked && this.speed <= 0.35) this.gearMode = 'P';
     else this.gearMode = 'D';
 
-    // 3. True Ackermann steering + drift physics (smooth steering response)
-    // Positive steerLeft -> positive yaw rotation (turning -Z nose toward -X left)
+    // 3. True Ackermann steering + drift physics (enhanced by Tires & Suspension upgrades)
     const rawSteer = (steerLeft ? 1 : 0) - (steerRight ? 1 : 0);
-    const steerBlend = 1 - Math.exp(-7.2 * dt);
+    const steerBlend = 1 - Math.exp(-(7.2 * perf.steerMult) * dt);
     this.steerInput += (rawSteer - this.steerInput) * steerBlend;
-    const speedFactor = Math.max(0.42, 1 - Math.min(1, this.speed / 44) * 0.52);
+    const speedFactor = Math.max(0.42, 1 - Math.min(1, this.speed / Math.max(44, perf.maxFwd + 8)) * 0.52);
     const maxSteerAngle = 0.52 * speedFactor;
     const targetSteerAngle = this.steerInput * maxSteerAngle;
-    this.steerAngle += (targetSteerAngle - this.steerAngle) * (1 - Math.exp(-8.5 * dt));
+    this.steerAngle += (targetSteerAngle - this.steerAngle) * (1 - Math.exp(-(8.5 * perf.steerMult) * dt));
 
     const wheelbase = 2.68;
     const prevLat = this.lateralSpeed;
@@ -8523,8 +9397,8 @@ export class Driving3DModule {
     }
 
     // Induce centrifugal lateral slip when cornering fast or handbrake drifting
-    const gripDecay = handbrake ? 2.1 : 8.2;
-    this.lateralSpeed += yawRate * this.forwardSpeed * 0.24 * dt * (handbrake ? 1.85 : 0.72);
+    const gripDecay = handbrake ? 2.1 : (8.2 * perf.gripMult);
+    this.lateralSpeed += yawRate * this.forwardSpeed * 0.24 * dt * (handbrake ? 1.85 : (0.72 / perf.gripMult));
     this.lateralSpeed *= Math.exp(-gripDecay * dt);
     if (Math.abs(this.forwardSpeed) < 0.2 && Math.abs(this.lateralSpeed) < 0.05) {
       this.lateralSpeed = 0;
@@ -8628,10 +9502,10 @@ export class Driving3DModule {
       const frontY = this.sampleElevationAt(this.carX + fwdX * 1.45, this.carZ + fwdZ * 1.45, this.carY);
       const rearY = this.sampleElevationAt(this.carX - fwdX * 1.45, this.carZ - fwdZ * 1.45, this.carY);
       const slopePitch = Math.max(-0.34, Math.min(0.34, Math.atan2(frontY - rearY, 2.9)));
-      const targetRoll = Math.max(-0.06, Math.min(0.06, -yawRate * this.speed * 0.0038 - this.lateralSpeed * 0.005));
+      const targetRoll = Math.max(-0.06, Math.min(0.06, (-yawRate * this.speed * 0.0038 - this.lateralSpeed * 0.005) * perf.rollScale));
       const dynamicPitch = (isBrakingLights && this.forwardSpeed > 0.5)
-        ? 0.026
-        : ((boost || gas) ? -0.018 : (Math.abs(latDelta) > 0.4 ? 0.008 : 0));
+        ? 0.026 * perf.rollScale
+        : ((boost || gas) ? -0.018 * perf.rollScale : (Math.abs(latDelta) > 0.4 ? 0.008 : 0));
       const targetPitch = slopePitch + dynamicPitch;
       this.carBodyGroup.rotation.z += (targetRoll - this.carBodyGroup.rotation.z) * (1 - Math.exp(-7.5 * dt));
       this.carBodyGroup.rotation.x += (targetPitch - this.carBodyGroup.rotation.x) * (1 - Math.exp(-10.5 * dt));
@@ -8664,9 +9538,17 @@ export class Driving3DModule {
         isReverse: this.gearMode === 'R',
         slip: tireSlipRatio,
         isRefueling: this.isRefueling,
-        outOfFuel: this.fuel <= 0.1
+        outOfFuel: this.fuel <= 0.1,
+        exhaustLevel: perf.exhaustLevel,
+        turboLevel: perf.turboLevel,
+        maxSpeedRef: perf.maxFwd
       });
     }
+
+    // Shop-gated Exhaust Backfire & Underbody Underglow VFX
+    this.evaluateBackfireTriggers(dt, { gas, boost, brake, handbrake });
+    this.updateBackfireVfx(dt);
+    this.updateUnderglowVfx(dt);
 
     if (this.speedEl) {
       this.speedEl.textContent = String(Math.round(this.speed * 2.237));
@@ -8938,6 +9820,8 @@ export class Driving3DModule {
         this.smokeSystem.geometry.attributes.aAlpha.needsUpdate = true;
       }
     }
+
+    this.updateBackfireSparks(dt);
 
     const presetRain = Boolean(AAA_SKY_PRESETS[this.atmosphereIndex]?.rain);
     if (this.rainLines) {
@@ -9258,7 +10142,8 @@ export class Driving3DModule {
       'forecourtTex',
       'storeParkingTex',
       'crosswalkTex',
-      'smokeTex'
+      'smokeTex',
+      'underglowPoolTex'
     ].forEach((prop) => {
       if (this[prop]) {
         this[prop].dispose();
@@ -9293,6 +10178,11 @@ export class Driving3DModule {
     this.livreaShaderState = { uLiveryMap: { value: null }, uUseLivery: { value: 0 } };
     this.heroLivreaMats = [];
     this.heroRimMats = [];
+    this.underglowPoolMesh = null;
+    this.underglowPoolMat = null;
+    this.underglowTubeGroup = null;
+    this.underglowTubeMat = null;
+    this.underglowLight = null;
     this.customsBay = null;
     this.customsDoorOpenRatio = 0;
     this.isInCustomsGarage = false;
@@ -9332,6 +10222,17 @@ export class Driving3DModule {
     this.smokePositions = null;
     this.smokeSizes = null;
     this.smokeAlphas = null;
+    this.backfireRigGroup = null;
+    this.backfireNozzles = [];
+    this.backfireFlameMats = [];
+    this.backfireLight = null;
+    this.backfireSparks = null;
+    this.backfireSparkData = null;
+    this.backfireSparkPositions = null;
+    this.backfireSparkSizes = null;
+    this.backfireSparkAlphas = null;
+    this._exhaustWorldOrigin = null;
+    this._exhaustWorldDir = null;
     this.gearEl = null;
     this.cashEl = null;
     this.cashReadoutEl = null;
@@ -9897,22 +10798,61 @@ export class Driving3DModule {
   }
 
   // ==========================================================================
-  // VESPERA CUSTOMS GARAGE — LIVREA & RT_RIM CUSTOMIZATION ENGINE
+  // VESPERA CUSTOMS GARAGE — LIVREA, RT_RIM & PERFORMANCE TUNING SHOP
   // ==========================================================================
-  loadSavedCustomsState() {
-    const defaults = {
-      customized: false,
-      bodyColorId: 'obsidian_black',
-      finishId: 'gloss',
-      liveryId: 'none',
-      accentColorId: 'accent_white',
-      rimColorId: 'satin_black'
+  cloneCustomsState(src = {}) {
+    const perfSrc = src.perfUpgrades || {};
+    const ownedSrc = src.ownedUpgrades || {};
+    const ownedUgSrc = Array.isArray(src.ownedUnderglows) ? src.ownedUnderglows : [];
+    const ownedUgModeSrc = Array.isArray(src.ownedUnderglowModes) ? src.ownedUnderglowModes : [];
+    return {
+      customized: Boolean(src.customized),
+      bodyColorId: String(src.bodyColorId || 'obsidian_black'),
+      finishId: String(src.finishId || 'gloss'),
+      liveryId: String(src.liveryId || 'none'),
+      accentColorId: String(src.accentColorId || 'accent_white'),
+      rimColorId: String(src.rimColorId || 'satin_black'),
+      underglowColorId: String(src.underglowColorId || 'none'),
+      underglowModeId: String(src.underglowModeId || 'solid'),
+      ownedUnderglows: Array.from(new Set(['none', ...ownedUgSrc])),
+      ownedUnderglowModes: Array.from(new Set(['solid', ...ownedUgModeSrc])),
+      perfUpgrades: {
+        exhaust: String(perfSrc.exhaust || DEFAULT_PERF_UPGRADES.exhaust),
+        engine: String(perfSrc.engine || DEFAULT_PERF_UPGRADES.engine),
+        turbo: String(perfSrc.turbo || DEFAULT_PERF_UPGRADES.turbo),
+        suspension: String(perfSrc.suspension || DEFAULT_PERF_UPGRADES.suspension),
+        brakes: String(perfSrc.brakes || DEFAULT_PERF_UPGRADES.brakes)
+      },
+      ownedUpgrades: {
+        exhaust: Array.from(new Set(['stock', ...(Array.isArray(ownedSrc.exhaust) ? ownedSrc.exhaust : [])])),
+        engine: Array.from(new Set(['stock', ...(Array.isArray(ownedSrc.engine) ? ownedSrc.engine : [])])),
+        turbo: Array.from(new Set(['stock', ...(Array.isArray(ownedSrc.turbo) ? ownedSrc.turbo : [])])),
+        suspension: Array.from(new Set(['stock', ...(Array.isArray(ownedSrc.suspension) ? ownedSrc.suspension : [])])),
+        brakes: Array.from(new Set(['stock', ...(Array.isArray(ownedSrc.brakes) ? ownedSrc.brakes : [])]))
+      }
     };
+  }
+
+  getAppliedPerformanceStats() {
+    return computePerformanceStats(this.customsAppliedState?.perfUpgrades || DEFAULT_PERF_UPGRADES);
+  }
+
+  hasBackfireUnlocked() {
+    const applied = this.customsAppliedState;
+    if (!applied) return false;
+    const eqExhaust = applied.perfUpgrades?.exhaust || 'stock';
+    const ownedExhaust = applied.ownedUpgrades?.exhaust || ['stock'];
+    if (eqExhaust === 'stock' || !ownedExhaust.includes(eqExhaust)) return false;
+    return this.getAppliedPerformanceStats().backfireLevel > 0;
+  }
+
+  loadSavedCustomsState() {
+    const defaults = this.cloneCustomsState({});
     const sm = this.context?.stateManager;
     if (sm && typeof sm.getModuleState === 'function') {
       const saved = sm.getModuleState('driveCustoms', null);
       if (saved && typeof saved === 'object') {
-        return { ...defaults, ...saved };
+        return this.cloneCustomsState(saved);
       }
     }
     try {
@@ -9920,7 +10860,7 @@ export class Driving3DModule {
       if (raw) {
         const parsed = JSON.parse(raw);
         if (parsed && typeof parsed === 'object') {
-          return { ...defaults, ...parsed };
+          return this.cloneCustomsState(parsed);
         }
       }
     } catch (_err) {
@@ -9930,14 +10870,7 @@ export class Driving3DModule {
   }
 
   saveCustomsState(state = this.customsAppliedState) {
-    const clean = {
-      customized: Boolean(state?.customized),
-      bodyColorId: String(state?.bodyColorId || 'obsidian_black'),
-      finishId: String(state?.finishId || 'gloss'),
-      liveryId: String(state?.liveryId || 'none'),
-      accentColorId: String(state?.accentColorId || 'accent_white'),
-      rimColorId: String(state?.rimColorId || 'satin_black')
-    };
+    const clean = this.cloneCustomsState(state);
     const sm = this.context?.stateManager;
     if (sm && typeof sm.getModuleState === 'function') {
       const slot = sm.getModuleState('driveCustoms', clean);
@@ -10119,6 +11052,9 @@ export class Driving3DModule {
       if (typeof mat.envMapIntensity === 'number') mat.envMapIntensity = 1.85;
       mat.needsUpdate = true;
     });
+
+    // 3. Apply Underbody Neon Underglow (preview inside garage or owned/applied outside)
+    this.applyUnderglowConfig(cfg);
   }
 
   getCustomsDraftQuote() {
@@ -10131,6 +11067,8 @@ export class Driving3DModule {
     const finish = CUSTOMS_FINISHES.find((f) => f.id === draft.finishId) || CUSTOMS_FINISHES[0];
     const livery = CUSTOMS_LIVERIES.find((l) => l.id === draft.liveryId) || CUSTOMS_LIVERIES[0];
     const rimCol = CUSTOMS_RIM_COLORS.find((r) => r.id === draft.rimColorId) || CUSTOMS_RIM_COLORS[0];
+    const ugCol = CUSTOMS_UNDERGLOW_COLORS.find((u) => u.id === draft.underglowColorId) || CUSTOMS_UNDERGLOW_COLORS[0];
+    const ugMode = CUSTOMS_UNDERGLOW_MODES.find((m) => m.id === draft.underglowModeId) || CUSTOMS_UNDERGLOW_MODES[0];
 
     if (isFresh ? draft.bodyColorId !== 'obsidian_black' : draft.bodyColorId !== cur.bodyColorId) {
       items.push({ label: `${bodyCol.name} Paint`, price: bodyCol.price });
@@ -10147,13 +11085,56 @@ export class Driving3DModule {
       items.push({ label: `${rimCol.name} Rims`, price: rimCol.price });
     }
 
+    // Purchasable Neon Underglow (charge once per color/mode; owned kits switch for free)
+    let underglowSwitched = false;
+    const ownedUg = cur.ownedUnderglows || ['none'];
+    const ownedUgModes = cur.ownedUnderglowModes || ['solid'];
+    if ((draft.underglowColorId || 'none') !== (cur.underglowColorId || 'none')) {
+      if (!ownedUg.includes(ugCol.id) && ugCol.price > 0) {
+        items.push({ label: `${ugCol.name} Underglow`, price: ugCol.price });
+      } else {
+        underglowSwitched = true;
+      }
+    }
+    if ((draft.underglowColorId || 'none') !== 'none' && (draft.underglowModeId || 'solid') !== (cur.underglowModeId || 'solid')) {
+      if (!ownedUgModes.includes(ugMode.id) && ugMode.price > 0) {
+        items.push({ label: `${ugMode.name} Mode`, price: ugMode.price });
+      } else {
+        underglowSwitched = true;
+      }
+    }
+
+    // Performance & Exhaust Upgrades (charge once per upgrade; switching between owned parts is free)
+    let perfSwitched = false;
+    const curPerf = cur.perfUpgrades || DEFAULT_PERF_UPGRADES;
+    const draftPerf = draft.perfUpgrades || DEFAULT_PERF_UPGRADES;
+    const owned = cur.ownedUpgrades || DEFAULT_OWNED_PERF_UPGRADES;
+
+    CUSTOMS_PERF_CATEGORIES.forEach((cat) => {
+      const targetId = draftPerf[cat.id] || 'stock';
+      const curId = curPerf[cat.id] || 'stock';
+      if (targetId === curId) return;
+      const item = cat.items.find((it) => it.id === targetId);
+      if (!item) return;
+      const isOwned = Array.isArray(owned[cat.id]) && owned[cat.id].includes(targetId);
+      if (!isOwned && item.price > 0) {
+        items.push({ label: item.name, price: item.price });
+      } else {
+        perfSwitched = true;
+      }
+    });
+
     const total = items.reduce((sum, it) => sum + it.price, 0);
     const hasFreeSwitch = items.length === 0 && (
+      perfSwitched ||
+      underglowSwitched ||
       draft.bodyColorId !== cur.bodyColorId ||
       draft.finishId !== cur.finishId ||
       draft.liveryId !== cur.liveryId ||
       draft.accentColorId !== cur.accentColorId ||
-      draft.rimColorId !== cur.rimColorId
+      draft.rimColorId !== cur.rimColorId ||
+      draft.underglowColorId !== cur.underglowColorId ||
+      draft.underglowModeId !== cur.underglowModeId
     );
     return { items, total, hasFreeSwitch };
   }
@@ -10190,9 +11171,9 @@ export class Driving3DModule {
       this.toggleSwapDrawer();
     }
 
-    this.customsDraftState = { ...this.customsAppliedState };
-    this.customsCamPreset = 'auto';
-    this.customsAutoOrbit = true;
+    this.customsDraftState = this.cloneCustomsState(this.customsAppliedState);
+    this.customsCamPreset = this.customsActiveTab === 'perf' ? 'rear' : 'auto';
+    this.customsAutoOrbit = this.customsCamPreset === 'auto';
     this.customsOrbitYaw = this.customsBay.parkYaw + Math.PI - 0.58;
     this.customsOrbitPitch = 0.24;
     this.customsOrbitRadius = 5.5;
@@ -10210,21 +11191,24 @@ export class Driving3DModule {
 
   exitCustomsGarage() {
     if (!this.isInCustomsGarage) return;
-    // Restore committed customization if user leaves with unpurchased preview changes
+    // Restore committed customization (cosmetics, underglow & owned performance/exhaust) when leaving
+    this.isInCustomsGarage = false;
+    this.customsDraftState = this.cloneCustomsState(this.customsAppliedState);
     if (this.customsAppliedState.customized) {
       this.applyCustomsConfigToHeroCar(this.customsAppliedState);
     } else {
-      // Revert LIVREA & RT_rim back to stock preview baseline if never purchased
+      // Revert LIVREA, RT_rim & underglow back to stock baseline if never purchased
       this.applyCustomsConfigToHeroCar({
         bodyColorId: 'obsidian_black',
         finishId: 'gloss',
         liveryId: 'none',
         accentColorId: 'accent_white',
-        rimColorId: 'satin_black'
+        rimColorId: 'satin_black',
+        underglowColorId: 'none',
+        underglowModeId: 'solid'
       });
     }
 
-    this.isInCustomsGarage = false;
     this.customsOrbitDragging = false;
     this.customsExitCooldown = 3.5;
     this.customsNeedsExitClearance = true;
@@ -10277,7 +11261,7 @@ export class Driving3DModule {
     }
     if (revertBtn) {
       revertBtn.addEventListener('click', () => {
-        this.customsDraftState = { ...this.customsAppliedState };
+        this.customsDraftState = this.cloneCustomsState(this.customsAppliedState);
         this.applyCustomsConfigToHeroCar(this.customsDraftState);
         this.renderCustomsUI();
         revertBtn.blur();
@@ -10303,10 +11287,19 @@ export class Driving3DModule {
     this.stageEl?.querySelectorAll('[data-customs-tab]').forEach((tab) => {
       tab.addEventListener('click', () => {
         this.customsActiveTab = tab.dataset.customsTab;
-        if (this.customsActiveTab === 'rims' && this.customsCamPreset === 'auto') {
+        if (this.customsActiveTab === 'rims' && (this.customsCamPreset === 'auto' || this.customsCamPreset === 'rear')) {
           this.customsCamPreset = 'rim';
           this.customsAutoOrbit = false;
-        } else if (this.customsActiveTab !== 'rims' && this.customsCamPreset === 'rim') {
+        } else if (this.customsActiveTab === 'underglow' && (this.customsCamPreset === 'top' || this.customsCamPreset === 'rim')) {
+          this.customsCamPreset = 'side';
+          this.customsAutoOrbit = false;
+        } else if (this.customsActiveTab === 'perf' && (this.customsCamPreset === 'auto' || this.customsCamPreset === 'rim')) {
+          this.customsCamPreset = 'rear';
+          this.customsAutoOrbit = false;
+        } else if (
+          (this.customsActiveTab === 'paint' || this.customsActiveTab === 'livery') &&
+          (this.customsCamPreset === 'rim' || this.customsCamPreset === 'rear')
+        ) {
           this.customsCamPreset = 'auto';
           this.customsAutoOrbit = true;
         }
@@ -10324,6 +11317,14 @@ export class Driving3DModule {
     });
   }
 
+  triggerExhaustDemoBurst(isRaceSpec = false) {
+    if (!this.hasBackfireUnlocked()) return;
+    this.triggerBackfirePop({ intensity: isRaceSpec ? 1.15 : 0.95, isRaceSpec, forceAudioUnlock: true });
+    this.backfireQueueCount = isRaceSpec ? 2 : 1;
+    this.backfireQueueTimer = isRaceSpec ? 0.085 : 0.115;
+    this.backfireQueueIntensity = isRaceSpec ? 1.05 : 0.85;
+  }
+
   purchaseCustomsDraft() {
     const quote = this.getCustomsDraftQuote();
     if (quote.total === 0 && !quote.hasFreeSwitch) return;
@@ -10337,18 +11338,50 @@ export class Driving3DModule {
       return;
     }
 
+    const prevExhaust = this.customsAppliedState.perfUpgrades?.exhaust || 'stock';
     const nextCash = Math.max(0, this.cash - quote.total);
     this.saveWalletCash(nextCash, true);
-    this.customsAppliedState = {
+
+    const nextOwned = this.cloneCustomsState(this.customsAppliedState).ownedUpgrades;
+    const draftPerf = this.customsDraftState.perfUpgrades || DEFAULT_PERF_UPGRADES;
+    CUSTOMS_PERF_CATEGORIES.forEach((cat) => {
+      const chosenId = draftPerf[cat.id] || 'stock';
+      if (!nextOwned[cat.id].includes(chosenId)) {
+        nextOwned[cat.id].push(chosenId);
+      }
+    });
+
+    const nextOwnedUg = Array.from(new Set([
+      ...(this.customsAppliedState.ownedUnderglows || ['none']),
+      this.customsDraftState.underglowColorId || 'none'
+    ]));
+    const nextOwnedUgModes = Array.from(new Set([
+      ...(this.customsAppliedState.ownedUnderglowModes || ['solid']),
+      this.customsDraftState.underglowModeId || 'solid'
+    ]));
+
+    this.customsAppliedState = this.cloneCustomsState({
       ...this.customsDraftState,
-      customized: true
-    };
+      customized: true,
+      ownedUpgrades: nextOwned,
+      ownedUnderglows: nextOwnedUg,
+      ownedUnderglowModes: nextOwnedUgModes
+    });
+    this.customsDraftState = this.cloneCustomsState(this.customsAppliedState);
     this.saveCustomsState(this.customsAppliedState);
     this.applyCustomsConfigToHeroCar(this.customsAppliedState);
 
     const audio = this.context?.engine?.moduleManager?.getModule?.('audio');
     if (audio && typeof audio.playSfx === 'function') {
       audio.playSfx('choice');
+    }
+
+    // Fire celebratory test backfire burst inside the bay when installing a pop/anti-lag exhaust!
+    const nextExhaust = this.customsAppliedState.perfUpgrades?.exhaust || 'stock';
+    if (nextExhaust !== 'stock' && nextExhaust !== prevExhaust) {
+      this.customsCamPreset = 'rear';
+      this.customsAutoOrbit = false;
+      this.triggerExhaustDemoBurst(nextExhaust === 'racing_antilag');
     }
 
     this.renderCustomsUI(`Installed! Paid ${this.formatCurrency(quote.total)} · Saved to car.`);
@@ -10370,6 +11403,8 @@ export class Driving3DModule {
     document.getElementById('customs-pane-paint')?.classList.toggle('is-hidden', this.customsActiveTab !== 'paint');
     document.getElementById('customs-pane-livery')?.classList.toggle('is-hidden', this.customsActiveTab !== 'livery');
     document.getElementById('customs-pane-rims')?.classList.toggle('is-hidden', this.customsActiveTab !== 'rims');
+    document.getElementById('customs-pane-underglow')?.classList.toggle('is-hidden', this.customsActiveTab !== 'underglow');
+    document.getElementById('customs-pane-perf')?.classList.toggle('is-hidden', this.customsActiveTab !== 'perf');
 
     // Finish buttons
     const finishWrap = document.getElementById('customs-finish-list');
@@ -10482,6 +11517,166 @@ export class Driving3DModule {
       });
     }
 
+    // Underglow Modes & Neon Kits
+    const ownedUgColors = this.customsAppliedState.ownedUnderglows || ['none'];
+    const ownedUgModes = this.customsAppliedState.ownedUnderglowModes || ['solid'];
+    const curUgColor = this.customsAppliedState.underglowColorId || 'none';
+    const curUgMode = this.customsAppliedState.underglowModeId || 'solid';
+    const draftUgColor = this.customsDraftState.underglowColorId || 'none';
+    const draftUgMode = this.customsDraftState.underglowModeId || 'solid';
+
+    const ugModeWrap = document.getElementById('customs-underglow-modes');
+    if (ugModeWrap) {
+      ugModeWrap.innerHTML = '';
+      CUSTOMS_UNDERGLOW_MODES.forEach((mode) => {
+        const isOwned = ownedUgModes.includes(mode.id) || mode.price === 0;
+        const isInstalled = curUgMode === mode.id && curUgColor !== 'none';
+        const priceLabel = isInstalled ? 'Installed' : (isOwned ? 'Owned ($0)' : `$${mode.price}`);
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `customs-pill-btn${draftUgMode === mode.id ? ' is-selected' : ''}`;
+        btn.innerHTML = `<span>${mode.name}</span><span class="customs-price">${priceLabel}</span>`;
+        btn.addEventListener('click', () => {
+          this.customsDraftState.underglowModeId = mode.id;
+          this.applyUnderglowConfig(this.customsDraftState);
+          this.renderCustomsUI();
+        });
+        ugModeWrap.appendChild(btn);
+      });
+    }
+
+    const ugColorWrap = document.getElementById('customs-underglow-colors');
+    if (ugColorWrap) {
+      ugColorWrap.innerHTML = '';
+      CUSTOMS_UNDERGLOW_COLORS.forEach((ug) => {
+        const isOwned = ownedUgColors.includes(ug.id) || ug.price === 0;
+        const isInstalled = curUgColor === ug.id;
+        const priceLabel = isInstalled ? 'Installed' : (isOwned ? 'Owned' : `$${ug.price}`);
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `customs-swatch${draftUgColor === ug.id ? ' is-selected' : ''}${isInstalled ? ' is-installed' : ''}`;
+        btn.title = `${ug.name} (${priceLabel})`;
+        btn.innerHTML = `
+          <span class="customs-swatch-dot" style="background:${ug.hex}"></span>
+          <span class="customs-swatch-name">${ug.name}</span>
+          <span class="customs-swatch-price">${priceLabel}</span>
+        `;
+        btn.addEventListener('click', () => {
+          this.customsDraftState.underglowColorId = ug.id;
+          this.applyUnderglowConfig(this.customsDraftState);
+          this.renderCustomsUI();
+        });
+        ugColorWrap.appendChild(btn);
+      });
+    }
+
+    // Performance & Exhaust Backfire Shop
+    const perfSummaryEl = document.getElementById('customs-perf-summary');
+    const perfListEl = document.getElementById('customs-perf-list');
+    const draftPerf = this.customsDraftState.perfUpgrades || DEFAULT_PERF_UPGRADES;
+    const curPerf = this.customsAppliedState.perfUpgrades || DEFAULT_PERF_UPGRADES;
+    const ownedMap = this.customsAppliedState.ownedUpgrades || DEFAULT_OWNED_PERF_UPGRADES;
+    const previewStats = computePerformanceStats(draftPerf);
+    const backfireUnlocked = this.hasBackfireUnlocked();
+
+    if (perfSummaryEl) {
+      const topMph = Math.round(previewStats.maxFwd * 2.237);
+      const boostMph = Math.round(previewStats.maxBoostFwd * 2.237);
+      const accelPct = Math.min(100, Math.round((previewStats.accelMult / 1.5) * 100));
+      const gripPct = Math.min(100, Math.round((previewStats.gripMult / 1.55) * 100));
+      const brakePct = Math.min(100, Math.round((previewStats.brakeMult / 1.7) * 100));
+      const bfLabel = previewStats.backfireLevel === 2
+        ? 'ANTI-LAG POPS'
+        : (previewStats.backfireLevel === 1 ? 'SPORT POPS' : 'LOCKED (STOCK)');
+
+      perfSummaryEl.innerHTML = `
+        <div class="customs-spec-bars">
+          <div class="customs-spec-chip">
+            <span class="customs-spec-k">Top Speed</span>
+            <span class="customs-spec-v">${topMph} / ${boostMph} MPH</span>
+          </div>
+          <div class="customs-spec-chip">
+            <span class="customs-spec-k">Accel</span>
+            <span class="customs-spec-bar"><span style="width:${accelPct}%"></span></span>
+          </div>
+          <div class="customs-spec-chip">
+            <span class="customs-spec-k">Grip</span>
+            <span class="customs-spec-bar"><span style="width:${gripPct}%"></span></span>
+          </div>
+          <div class="customs-spec-chip">
+            <span class="customs-spec-k">Brakes</span>
+            <span class="customs-spec-bar"><span style="width:${brakePct}%"></span></span>
+          </div>
+          <div class="customs-spec-chip">
+            <span class="customs-spec-k">Backfire</span>
+            <span class="customs-spec-v ${previewStats.backfireLevel > 0 ? 'is-fire' : ''}">${bfLabel}</span>
+          </div>
+        </div>
+        <button type="button" class="driving-btn driving-btn-sm customs-test-pop-btn" id="btn-customs-test-pop"${backfireUnlocked ? '' : ' disabled'} title="${backfireUnlocked ? 'Rev & trigger exhaust backfire pop' : 'Buy Sport Pop & Bang or Titanium Anti-Lag below first'}">
+          ${backfireUnlocked ? 'Test Backfire Pop' : 'Buy Exhaust to Test Pop'}
+        </button>
+      `;
+
+      const testBtn = document.getElementById('btn-customs-test-pop');
+      if (testBtn) {
+        testBtn.addEventListener('click', () => {
+          this.customsCamPreset = 'rear';
+          this.customsAutoOrbit = false;
+          this.syncCustomsCameraButtons();
+          const activeExh = this.customsAppliedState.perfUpgrades?.exhaust || 'stock';
+          this.triggerExhaustDemoBurst(activeExh === 'racing_antilag');
+          testBtn.blur();
+        });
+      }
+    }
+
+    if (perfListEl) {
+      perfListEl.innerHTML = '';
+      CUSTOMS_PERF_CATEGORIES.forEach((cat) => {
+        const sec = document.createElement('div');
+        sec.className = 'customs-perf-cat';
+        sec.innerHTML = `
+          <div class="customs-perf-cat-head">
+            <span class="customs-sublabel">${cat.label}</span>
+            <span class="customs-perf-badge">${cat.badge}</span>
+          </div>
+        `;
+        const grid = document.createElement('div');
+        grid.className = 'customs-perf-grid';
+        const ownedList = Array.isArray(ownedMap[cat.id]) ? ownedMap[cat.id] : ['stock'];
+
+        cat.items.forEach((item) => {
+          const isSelected = (draftPerf[cat.id] || 'stock') === item.id;
+          const isInstalled = (curPerf[cat.id] || 'stock') === item.id;
+          const isOwned = ownedList.includes(item.id);
+          const priceText = isInstalled
+            ? 'Installed'
+            : (isOwned ? 'Owned ($0)' : `$${item.price}`);
+
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = `customs-livery-card customs-perf-card${isSelected ? ' is-selected' : ''}${isInstalled ? ' is-installed' : ''}`;
+          btn.innerHTML = `
+            <div class="customs-livery-top">
+              <span class="customs-livery-name">${item.name}</span>
+              <span class="customs-price">${priceText}</span>
+            </div>
+            <span class="customs-livery-desc">${item.desc}</span>
+          `;
+          btn.addEventListener('click', () => {
+            this.customsDraftState.perfUpgrades = {
+              ...(this.customsDraftState.perfUpgrades || DEFAULT_PERF_UPGRADES),
+              [cat.id]: item.id
+            };
+            this.renderCustomsUI();
+          });
+          grid.appendChild(btn);
+        });
+        sec.appendChild(grid);
+        perfListEl.appendChild(sec);
+      });
+    }
+
     // Checkout summary
     const quote = this.getCustomsDraftQuote();
     const canAfford = quote.total <= this.cash + 0.005;
@@ -10490,9 +11685,9 @@ export class Driving3DModule {
       if (quote.items.length > 0) {
         this.customsCostEl.textContent = quote.items.map((i) => `${i.label} ($${i.price})`).join(' + ');
       } else if (quote.hasFreeSwitch) {
-        this.customsCostEl.textContent = 'Restore / apply stock option ($0)';
+        this.customsCostEl.textContent = 'Switch to owned / stock part ($0)';
       } else {
-        this.customsCostEl.textContent = 'Previewing current build — pick new options above';
+        this.customsCostEl.textContent = 'Previewing current build — pick paint, livery, rims, or upgrades';
       }
     }
 
@@ -10503,6 +11698,10 @@ export class Driving3DModule {
       } else if (!canAfford) {
         this.customsStatusNoteEl.textContent = `Need ${this.formatCurrency(quote.total - this.cash)} more cash to purchase`;
         this.customsStatusNoteEl.classList.add('is-error');
+      } else if (this.customsActiveTab === 'perf') {
+        this.customsStatusNoteEl.textContent = backfireUnlocked
+          ? 'Exhaust backfire active — lift off gas or shift hard while driving!'
+          : 'Backfire works only after buying Sport Pop or Anti-Lag Exhaust';
       } else {
         const targetLabel = this.heroLivreaMats.length > 0 ? 'Targeting GLB LIVREA & RT_rim parts' : 'Customizing car body & alloy rims';
         this.customsStatusNoteEl.textContent = targetLabel;

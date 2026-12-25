@@ -113,8 +113,23 @@ export class DriveAudioSynth {
       this.engOscMain = oscMain;
       this.engOscSub = oscSub;
       this.engOscHarm = oscHarm;
+      this.engSubGain = subGain;
+      this.engHarmGain = harmGain;
       this.engFilter = engFilter;
       this.engGain = engGain;
+
+      // Soft-saturation curve for sharp gunshot-crack backfire transients
+      const shaper = ctx.createWaveShaper();
+      const curveSamples = 512;
+      const curve = new Float32Array(curveSamples);
+      const k = 38;
+      for (let i = 0; i < curveSamples; i += 1) {
+        const x = (i * 2) / curveSamples - 1;
+        curve[i] = ((3 + k) * x * 20 * (Math.PI / 180)) / (Math.PI + k * Math.abs(x));
+      }
+      shaper.curve = curve;
+      shaper.oversample = '2x';
+      this.popDistortion = shaper;
 
       // 2. Tire Scrub / Slip Noise Loop
       const tireSrc = ctx.createBufferSource();
@@ -160,26 +175,38 @@ export class DriveAudioSynth {
     }
   }
 
-  update({ speed = 0, throttle = false, boost = false, isReverse = false, slip = 0, isRefueling = false, outOfFuel = false } = {}) {
+  update({
+    speed = 0,
+    throttle = false,
+    boost = false,
+    isReverse = false,
+    slip = 0,
+    isRefueling = false,
+    outOfFuel = false,
+    exhaustLevel = 0,
+    turboLevel = 0,
+    maxSpeedRef = 36
+  } = {}) {
     if (this.disposed || !this.ctx || !this.started) return;
     if (this.ctx.state !== 'running') return;
 
     const now = this.ctx.currentTime;
     const enabled = Boolean(this.isSoundEnabled());
-    this.masterGain.gain.setTargetAtTime(enabled ? 0.38 : 0.0, now, 0.05);
+    this.masterGain.gain.setTargetAtTime(enabled ? 0.42 : 0.0, now, 0.05);
     if (!enabled) return;
 
     const absSpeed = Math.max(0, Math.abs(speed));
+    const speedScale = Math.max(1, maxSpeedRef / 36);
 
-    // Simulate smooth 5-speed automatic transmission RPM curve
+    // Simulate smooth 5-speed automatic transmission RPM curve (scales cleanly with engine tune)
     let rpmNorm = 0.14;
     if (!outOfFuel) {
       if (isReverse) {
-        rpmNorm = 0.22 + Math.min(0.65, absSpeed / 16 * 0.65);
+        rpmNorm = 0.22 + Math.min(0.65, (absSpeed / 16) * 0.65);
       } else if (absSpeed < 0.4) {
-        rpmNorm = throttle ? 0.42 : 0.16;
+        rpmNorm = throttle ? 0.44 : 0.16;
       } else {
-        const gearThresholds = [0, 10.5, 19.5, 28.5, 37.5, 49];
+        const gearThresholds = [0, 10.5 * speedScale, 19.5 * speedScale, 28.5 * speedScale, 37.5 * speedScale, 49 * speedScale];
         let gIdx = 0;
         for (let g = 0; g < gearThresholds.length - 1; g += 1) {
           if (absSpeed >= gearThresholds[g]) gIdx = g;
@@ -193,19 +220,27 @@ export class DriveAudioSynth {
       rpmNorm = 0.0;
     }
 
+    const exhBoost = Math.max(0, Math.min(2, exhaustLevel));
+    const turbBoost = Math.max(0, Math.min(2, turboLevel));
     const baseFreq = outOfFuel
       ? 24
-      : (46 + rpmNorm * (boost ? 148 : 118) + (isReverse ? 18 : 0));
+      : (46 + rpmNorm * (boost ? 152 : 120) + (isReverse ? 18 : 0) + exhBoost * 3.5);
     const cutoff = outOfFuel
       ? 90
-      : (150 + rpmNorm * (throttle ? 1150 : 620) + (boost ? 320 : 0));
+      : (150 + rpmNorm * (throttle ? 1180 : 640) + (boost ? 340 : 0) + exhBoost * (throttle ? 220 : 95));
     const engineVol = outOfFuel
       ? 0.002
-      : (0.065 + (throttle ? 0.065 : 0.015) + rpmNorm * 0.055);
+      : (0.062 + (throttle ? 0.065 : 0.015) + rpmNorm * 0.055 + exhBoost * 0.012);
 
     this.engOscMain.frequency.setTargetAtTime(baseFreq, now, 0.045);
     this.engOscSub.frequency.setTargetAtTime(baseFreq * 0.5, now, 0.045);
-    this.engOscHarm.frequency.setTargetAtTime(baseFreq * (isReverse ? 2.5 : 2.0), now, 0.045);
+    this.engOscHarm.frequency.setTargetAtTime(baseFreq * (isReverse ? 2.5 : (turbBoost > 0 && boost ? 2.04 : 2.0)), now, 0.045);
+    if (this.engSubGain) {
+      this.engSubGain.gain.setTargetAtTime(0.55 + exhBoost * 0.14, now, 0.05);
+    }
+    if (this.engHarmGain) {
+      this.engHarmGain.gain.setTargetAtTime(0.12 + exhBoost * 0.05 + (boost ? turbBoost * 0.03 : 0), now, 0.05);
+    }
     this.engFilter.frequency.setTargetAtTime(cutoff, now, 0.05);
     this.engGain.gain.setTargetAtTime(engineVol, now, 0.05);
 
@@ -286,6 +321,105 @@ export class DriveAudioSynth {
     } catch (_err) {}
   }
 
+  playBackfirePop({ intensity = 0.9, isRaceSpec = false } = {}) {
+    if (this.disposed || !this.ctx || !this.noiseBuffer || !this.masterGain) return;
+    if (this.ctx.state !== 'running' || !this.isSoundEnabled()) return;
+
+    try {
+      const ctx = this.ctx;
+      const now = ctx.currentTime;
+      const amp = Math.max(0.35, Math.min(1.25, intensity));
+
+      // Lazy-create an ultra-crisp 90ms white-noise transient buffer for gunpowder crack snap
+      if (!this.crackBuffer) {
+        const sr = ctx.sampleRate || 44100;
+        const len = Math.floor(sr * 0.09);
+        const cBuf = ctx.createBuffer(1, len, sr);
+        const ch = cBuf.getChannelData(0);
+        for (let i = 0; i < len; i += 1) {
+          const env = Math.pow(1 - i / len, 1.8);
+          ch[i] = (Math.random() * 2 - 1) * env;
+        }
+        this.crackBuffer = cBuf;
+      }
+
+      // Layer 1: High-velocity gunshot transient crack (<2ms attack, saturated metallic pipe snap)
+      const crackSrc = ctx.createBufferSource();
+      crackSrc.buffer = this.crackBuffer;
+      crackSrc.playbackRate.value = (isRaceSpec ? 1.1 : 0.94) + (Math.random() - 0.5) * 0.24;
+
+      const crackHp = ctx.createBiquadFilter();
+      crackHp.type = 'highpass';
+      crackHp.frequency.value = isRaceSpec ? 520 : 410;
+
+      const crackBp = ctx.createBiquadFilter();
+      crackBp.type = 'bandpass';
+      crackBp.frequency.value = (isRaceSpec ? 1780 : 1320) + (Math.random() - 0.5) * 480;
+      crackBp.Q.value = isRaceSpec ? 1.35 : 1.05;
+
+      const crackGain = ctx.createGain();
+      crackGain.gain.setValueAtTime(0.001, now);
+      crackGain.gain.linearRampToValueAtTime(0.95 * amp, now + 0.002);
+      crackGain.gain.exponentialRampToValueAtTime(0.001, now + (isRaceSpec ? 0.072 : 0.056));
+
+      crackSrc.connect(crackHp);
+      crackHp.connect(crackBp);
+      if (this.popDistortion) {
+        crackBp.connect(this.popDistortion);
+        this.popDistortion.connect(crackGain);
+      } else {
+        crackBp.connect(crackGain);
+      }
+      crackGain.connect(this.masterGain);
+      crackSrc.start(now);
+      crackSrc.stop(now + 0.088);
+
+      // Layer 2: Exhaust pipe pressure boom / chest thump (rapid pitch drop)
+      const thumpOsc = ctx.createOscillator();
+      thumpOsc.type = 'triangle';
+      const startHz = (isRaceSpec ? 225 : 175) + (Math.random() - 0.5) * 35;
+      thumpOsc.frequency.setValueAtTime(startHz, now);
+      thumpOsc.frequency.exponentialRampToValueAtTime(38, now + 0.085);
+
+      const thumpLp = ctx.createBiquadFilter();
+      thumpLp.type = 'lowpass';
+      thumpLp.frequency.value = isRaceSpec ? 640 : 460;
+
+      const thumpGain = ctx.createGain();
+      thumpGain.gain.setValueAtTime(0.001, now);
+      thumpGain.gain.linearRampToValueAtTime(0.68 * amp, now + 0.003);
+      thumpGain.gain.exponentialRampToValueAtTime(0.001, now + 0.105);
+
+      thumpOsc.connect(thumpLp);
+      thumpLp.connect(thumpGain);
+      thumpGain.connect(this.masterGain);
+      thumpOsc.start(now);
+      thumpOsc.stop(now + 0.12);
+
+      // Layer 3: Canyon / street echo burble tail (200-320ms decay)
+      const tailSrc = ctx.createBufferSource();
+      tailSrc.buffer = this.noiseBuffer;
+      const randomOffset = Math.random() * 1.3;
+
+      const tailBp = ctx.createBiquadFilter();
+      tailBp.type = 'bandpass';
+      tailBp.Q.value = 0.85;
+      tailBp.frequency.setValueAtTime(isRaceSpec ? 620 : 460, now + 0.01);
+      tailBp.frequency.exponentialRampToValueAtTime(125, now + (isRaceSpec ? 0.28 : 0.2));
+
+      const tailGain = ctx.createGain();
+      tailGain.gain.setValueAtTime(0.001, now + 0.008);
+      tailGain.gain.linearRampToValueAtTime((isRaceSpec ? 0.34 : 0.22) * amp, now + 0.022);
+      tailGain.gain.exponentialRampToValueAtTime(0.0008, now + (isRaceSpec ? 0.3 : 0.21));
+
+      tailSrc.connect(tailBp);
+      tailBp.connect(tailGain);
+      tailGain.connect(this.masterGain);
+      tailSrc.start(now + 0.008, randomOffset, 0.32);
+      tailSrc.stop(now + 0.33);
+    } catch (_err) {}
+  }
+
   playBump(intensity = 0.7) {
     if (this.disposed || !this.ctx || !this.masterGain) return;
     if (this.ctx.state !== 'running' || !this.isSoundEnabled()) return;
@@ -317,10 +451,22 @@ export class DriveAudioSynth {
       try { node.stop(); } catch (_err) {}
       try { node.disconnect(); } catch (_err) {}
     });
-    [this.engFilter, this.engGain, this.tireFilter, this.tireGain, this.fuelFilter, this.fuelGain, this.masterGain].forEach((node) => {
+    [
+      this.engFilter,
+      this.engGain,
+      this.engSubGain,
+      this.engHarmGain,
+      this.popDistortion,
+      this.tireFilter,
+      this.tireGain,
+      this.fuelFilter,
+      this.fuelGain,
+      this.masterGain
+    ].forEach((node) => {
       if (!node) return;
       try { node.disconnect(); } catch (_err) {}
     });
+    this.crackBuffer = null;
     if (this.ctx && typeof this.ctx.close === 'function') {
       this.ctx.close().catch(() => {});
     }

@@ -154,6 +154,268 @@ export const CUSTOMS_CAMERA_PRESETS = [
   { id: 'top', label: 'Top' }
 ];
 
+export const CUSTOMS_UNDERGLOW_COLORS = [
+  { id: 'none', name: 'No Underglow (Stock)', hex: '#141926', glowHex: '#000000', price: 0 },
+  { id: 'ice_cyan', name: 'Ice Cyan', hex: '#38ecff', glowHex: '#28e6ff', price: 120 },
+  { id: 'neon_pink', name: 'Neon Magenta', hex: '#ff42c8', glowHex: '#ff34b8', price: 125 },
+  { id: 'cobalt_blue', name: 'Electric Blue', hex: '#2876ff', glowHex: '#1f6aff', price: 120 },
+  { id: 'acid_lime', name: 'Acid Lime', hex: '#76ff24', glowHex: '#66f21a', price: 130 },
+  { id: 'emerald_mint', name: 'Emerald Mint', hex: '#28ffb4', glowHex: '#20f0a0', price: 130 },
+  { id: 'sunset_amber', name: 'Sunset Amber', hex: '#ff9c24', glowHex: '#ff8a14', price: 125 },
+  { id: 'crimson_red', name: 'Crimson Red', hex: '#ff243c', glowHex: '#ff1830', price: 130 },
+  { id: 'royal_violet', name: 'Ultraviolet', hex: '#9442ff', glowHex: '#8430ff', price: 135 },
+  { id: 'pure_white', name: 'Xenon White', hex: '#eef6ff', glowHex: '#d8ecff', price: 115 },
+  {
+    id: 'rgb_spectrum',
+    name: 'RGB Spectrum Shift',
+    hex: 'conic-gradient(from 0deg, #ff3858, #ffba24, #48ff42, #28ecff, #9442ff, #ff3858)',
+    glowHex: '#38ecff',
+    price: 240,
+    isRainbow: true
+  }
+];
+
+export const CUSTOMS_UNDERGLOW_MODES = [
+  { id: 'solid', name: 'Steady Neon', price: 0 },
+  { id: 'pulse', name: 'Breathing Pulse', price: 45 }
+];
+
+export const DEFAULT_PERF_UPGRADES = {
+  exhaust: 'stock',
+  engine: 'stock',
+  turbo: 'stock',
+  suspension: 'stock',
+  brakes: 'stock'
+};
+
+export const DEFAULT_OWNED_PERF_UPGRADES = {
+  exhaust: ['stock'],
+  engine: ['stock'],
+  turbo: ['stock'],
+  suspension: ['stock'],
+  brakes: ['stock']
+};
+
+export const CUSTOMS_PERF_CATEGORIES = [
+  {
+    id: 'exhaust',
+    label: 'Exhaust & Backfire',
+    badge: 'FLAMES + POPS',
+    items: [
+      {
+        id: 'stock',
+        name: 'Factory Quiet Muffler',
+        desc: 'Clean daily exhaust · Backfire disabled',
+        price: 0,
+        backfireLevel: 0,
+        exhaustLevel: 0,
+        accelBonus: 0,
+        topSpeedBonus: 0
+      },
+      {
+        id: 'sport_pops',
+        name: 'Sport Pop & Bang Exhaust',
+        desc: 'Unlocks gunshot pops & blue-amber tailpipe flames on lift-off & shifts',
+        price: 240,
+        backfireLevel: 1,
+        exhaustLevel: 1,
+        accelBonus: 0.03,
+        topSpeedBonus: 1.2
+      },
+      {
+        id: 'racing_antilag',
+        name: 'Titanium Anti-Lag Straight-Pipe',
+        desc: 'Rapid 2–4 gunshot bangs, long afterburner flames, sparks & raspy growl',
+        price: 480,
+        backfireLevel: 2,
+        exhaustLevel: 2,
+        accelBonus: 0.07,
+        topSpeedBonus: 2.6
+      }
+    ]
+  },
+  {
+    id: 'engine',
+    label: 'Engine & ECU Tune',
+    badge: 'POWER',
+    items: [
+      {
+        id: 'stock',
+        name: 'Factory ECU Map',
+        desc: 'Stock 335 HP street calibration',
+        price: 0,
+        accelBonus: 0,
+        topSpeedBonus: 0
+      },
+      {
+        id: 'ecu_1',
+        name: 'Stage 1 Sport ECU',
+        desc: '+12% Acceleration & higher top speed',
+        price: 160,
+        accelBonus: 0.12,
+        topSpeedBonus: 4.5
+      },
+      {
+        id: 'ecu_2',
+        name: 'Stage 2 Track Remap',
+        desc: '+25% Acceleration & aggressive mid-range pull',
+        price: 310,
+        accelBonus: 0.25,
+        topSpeedBonus: 9.0
+      },
+      {
+        id: 'ecu_3',
+        name: 'Stage 3 Race Spec ECU',
+        desc: '+40% Acceleration & full highway top-end',
+        price: 520,
+        accelBonus: 0.40,
+        topSpeedBonus: 14.0
+      }
+    ]
+  },
+  {
+    id: 'turbo',
+    label: 'Turbo & Boost Kit',
+    badge: 'SHIFT BOOST',
+    items: [
+      {
+        id: 'stock',
+        name: 'Factory Twin-Scroll',
+        desc: 'Standard Shift boost pressure',
+        price: 0,
+        boostSpeedBonus: 0,
+        boostAccelBonus: 0,
+        boostFuelScale: 1.0,
+        turboLevel: 0
+      },
+      {
+        id: 'turbo_1',
+        name: 'Sport Hybrid Turbo',
+        desc: '+18% Boost acceleration & +6 m/s boost top speed',
+        price: 210,
+        boostSpeedBonus: 6.0,
+        boostAccelBonus: 0.18,
+        boostFuelScale: 0.9,
+        turboLevel: 1
+      },
+      {
+        id: 'turbo_2',
+        name: 'Twin-Turbo Pro Kit',
+        desc: '+34% Boost thrust, +12 m/s boost top speed & cooler burn',
+        price: 410,
+        boostSpeedBonus: 12.0,
+        boostAccelBonus: 0.34,
+        boostFuelScale: 0.8,
+        turboLevel: 2
+      }
+    ]
+  },
+  {
+    id: 'suspension',
+    label: 'Tires & Suspension',
+    badge: 'HANDLING',
+    items: [
+      {
+        id: 'stock',
+        name: 'Street Touring Setup',
+        desc: 'Balanced daily grip & smooth drift transitions',
+        price: 0,
+        gripBonus: 0,
+        steerBonus: 0,
+        rollScale: 1.0
+      },
+      {
+        id: 'susp_1',
+        name: 'Street Coilovers & Sport Tires',
+        desc: '+24% Cornering grip & sharper turn-in',
+        price: 150,
+        gripBonus: 0.24,
+        steerBonus: 0.08,
+        rollScale: 0.78
+      },
+      {
+        id: 'susp_2',
+        name: 'Track Slicks & Anti-Roll Bars',
+        desc: '+48% Cornering grip & razor-flat chassis control',
+        price: 290,
+        gripBonus: 0.48,
+        steerBonus: 0.16,
+        rollScale: 0.56
+      }
+    ]
+  },
+  {
+    id: 'brakes',
+    label: 'Brake System',
+    badge: 'STOPPING',
+    items: [
+      {
+        id: 'stock',
+        name: 'Factory Ventilated Discs',
+        desc: 'Standard street braking bite',
+        price: 0,
+        brakeBonus: 0
+      },
+      {
+        id: 'brake_1',
+        name: 'Slotted Big Brake Kit',
+        desc: '+30% Stopping force for late corner entry',
+        price: 140,
+        brakeBonus: 0.30
+      },
+      {
+        id: 'brake_2',
+        name: 'Carbon-Ceramic Race Brakes',
+        desc: '+62% Braking bite from highway speeds',
+        price: 270,
+        brakeBonus: 0.62
+      }
+    ]
+  }
+];
+
+export function computePerformanceStats(perf = {}) {
+  const findItem = (catId, itemId) => {
+    const cat = CUSTOMS_PERF_CATEGORIES.find((c) => c.id === catId);
+    if (!cat) return null;
+    return cat.items.find((it) => it.id === itemId) || cat.items[0];
+  };
+
+  const exh = findItem('exhaust', perf.exhaust);
+  const eng = findItem('engine', perf.engine);
+  const turb = findItem('turbo', perf.turbo);
+  const susp = findItem('suspension', perf.suspension);
+  const brk = findItem('brakes', perf.brakes);
+
+  const accelMult = 1 + (eng?.accelBonus || 0) + (exh?.accelBonus || 0);
+  const maxFwd = 36 + (eng?.topSpeedBonus || 0) + (exh?.topSpeedBonus || 0);
+  const maxBoostFwd = maxFwd + 10 + (turb?.boostSpeedBonus || 0);
+  const boostAccelMult = accelMult * (1 + (turb?.boostAccelBonus || 0));
+  const gripMult = 1 + (susp?.gripBonus || 0);
+  const steerMult = 1 + (susp?.steerBonus || 0);
+  const rollScale = susp?.rollScale ?? 1.0;
+  const brakeMult = 1 + (brk?.brakeBonus || 0);
+  const boostFuelScale = turb?.boostFuelScale ?? 1.0;
+  const backfireLevel = exh?.backfireLevel || 0;
+  const exhaustLevel = exh?.exhaustLevel || 0;
+  const turboLevel = turb?.turboLevel || 0;
+
+  return {
+    accelMult,
+    boostAccelMult,
+    maxFwd,
+    maxBoostFwd,
+    gripMult,
+    steerMult,
+    rollScale,
+    brakeMult,
+    boostFuelScale,
+    backfireLevel,
+    exhaustLevel,
+    turboLevel
+  };
+}
+
 function createCanvasTexture(THREE, width, height, drawFn, { maxAnisotropy = 4, clamp = true } = {}) {
   const canvas = document.createElement('canvas');
   canvas.width = width;

@@ -96,35 +96,39 @@ export function getHighwayCurveSpecs() {
     {
       id: 'country_highway_loop',
       width: HIGHWAY_WIDTH,
-      segments: 210,
+      segments: 340,
       pts: [
         [-195, 0.0, 0],
-        [-232, 0.22, -2],
-        [-295, 1.25, -24],
-        [-362, 2.85, -42],
-        [-438, 3.75, -22],
+        [-212, 0.0, 0],
+        [-238, 0.16, -2],
+        [-298, 1.25, -22],
+        [-362, 2.85, -40],
+        [-438, 3.65, -20],
         [-516, 2.45, 36],
-        [-572, 1.85, 130],
-        [-534, 2.15, 228],
-        [-425, 2.65, 256],
-        [-318, 1.55, 206],
-        [-248, 0.48, 122],
-        [-214, 0.06, 102],
+        [-568, 1.90, 128],
+        [-530, 2.15, 224],
+        [-425, 2.60, 254],
+        [-318, 1.55, 202],
+        [-252, 0.44, 120],
+        [-226, 0.06, 100],
+        [-210, 0.0, 100],
         [-195, 0.0, 100]
       ]
     },
     {
       id: 'country_highway_north',
       width: HIGHWAY_WIDTH,
-      segments: 160,
+      segments: 240,
       pts: [
         [-195, 0.0, -100],
-        [-232, 0.28, -104],
-        [-306, 1.55, -148],
+        [-212, 0.0, -100],
+        [-238, 0.18, -102],
+        [-308, 1.55, -148],
         [-415, 3.15, -222],
-        [-532, 2.75, -214],
-        [-584, 2.05, -110],
-        [-555, 2.22, -18],
+        [-530, 2.75, -212],
+        [-580, 2.08, -110],
+        [-556, 2.26, -44],
+        [-526, 2.42, -8],
         [-516, 2.45, 36]
       ]
     }
@@ -227,10 +231,10 @@ export function getClosestHighwaySample(index, x, z) {
  * 3D terrain mesh, foliage placement, and vehicle off-road suspension physics.
  */
 export function getCountrysideTerrainY(x, z, highwayIndex = null) {
-  if (x >= -208.0) return 0;
+  if (x >= -208.0) return -0.06;
 
-  // Smooth transition from flat city ground (x = -208..-240) into rolling valley
-  const westBlend = smoothstep(-208.0, -242.0, x);
+  // Smooth transition from city ground (-0.06 at x = -208) into rolling valley
+  const westBlend = smoothstep(-208.0, -244.0, x);
 
   // Rolling meadow & valley FBM waves
   const w1 = Math.sin(x * 0.0115 + 0.45) * Math.cos(z * 0.0125 - 0.32) * 3.8;
@@ -261,7 +265,7 @@ export function getCountrysideTerrainY(x, z, highwayIndex = null) {
   // Carve winding Silver Creek channel through the meadow valley
   const creekX = getSilverCreekCenterX(z);
   const creekDist = Math.abs(x - creekX);
-  let y = hillY * westBlend;
+  let y = -0.06 * (1 - westBlend) + hillY * westBlend;
   if (creekDist < 20.0) {
     const carve = smoothstep(20.0, 4.5, creekDist);
     const bedY = -2.05 + Math.sin(z * 0.06) * 0.14;
@@ -271,13 +275,13 @@ export function getCountrysideTerrainY(x, z, highwayIndex = null) {
   // Grade highway roadbeds cleanly (skip grading inside creek bridge canyon!)
   if (highwayIndex) {
     const hit = getClosestHighwaySample(highwayIndex, x, z);
-    if (hit && hit.dist < 22.5) {
+    if (hit && hit.dist < 24.5) {
       const { sample, dist } = hit;
       if (!sample.isBridge) {
         const hwHalf = HIGHWAY_WIDTH * 0.5;
-        const gradeBlend = dist <= hwHalf + 1.6
+        const gradeBlend = dist <= hwHalf + 1.4
           ? 1.0
-          : smoothstep(hwHalf + 11.8, hwHalf + 1.6, dist);
+          : smoothstep(hwHalf + 13.5, hwHalf + 1.4, dist);
         const targetRoadBedY = sample.y - 0.10;
         y = y * (1 - gradeBlend) + targetRoadBedY * gradeBlend;
       }
@@ -636,18 +640,30 @@ export function buildCountrysideHighways(moduleRef, root, curbMat, texPack) {
   });
 
   const junctionMat = new THREE.MeshPhysicalMaterial({
-    color: 0x161a24,
-    roughness: 0.36,
+    color: 0x181c26,
+    roughness: 0.34,
     metalness: 0.12,
-    clearcoat: 0.36
+    clearcoat: 0.38,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1
   });
+
+  const addBarrierRun = (pts) => {
+    if (pts.length <= 6) return;
+    const bCurve = new THREE.CatmullRomCurve3(pts, false, 'centripetal', 0.3);
+    const barrierMesh = new THREE.Mesh(createJerseyBarrierGeo(THREE, bCurve, Math.max(40, pts.length * 2)), barrierConcreteMat);
+    barrierMesh.castShadow = !moduleRef.isSoftwareGl;
+    barrierMesh.userData = { editSlot: 'road', editTarget: 'curb' };
+    root.add(barrierMesh);
+  };
 
   highwayIndex.curves.forEach(({ spec, curve }) => {
     const ribbon = new THREE.Mesh(
       moduleRef.createCurvedRoadRibbonGeo(curve, spec.width, spec.segments),
       highwayRoadMat
     );
-    ribbon.position.y = 0.011;
+    ribbon.position.y = spec.id === 'country_highway_north' ? 0.009 : 0.012;
     ribbon.receiveShadow = !moduleRef.isSoftwareGl;
     ribbon.userData = { editSlot: 'road', editTarget: 'asphalt' };
     root.add(ribbon);
@@ -659,30 +675,30 @@ export function buildCountrysideHighways(moduleRef, root, curbMat, texPack) {
     emb.userData = { editSlot: 'road', editTarget: 'curb' };
     root.add(emb);
 
-    // Concrete Jersey median barrier (leaving open entry/exit ramps near city gates & merge)
-    const barrierCurvePts = [];
-    const totalPts = 96;
+    // Concrete Jersey median barriers — cleanly gapped at West City Gates and the (-516, 36) Y-merge
+    const totalPts = 120;
+    let currentRun = [];
     for (let i = 0; i <= totalPts; i += 1) {
       const t = i / totalPts;
-      if (t >= 0.06 && t <= 0.94) {
-        barrierCurvePts.push(curve.getPointAt(t));
+      const pt = curve.getPointAt(t);
+      const nearCityGate = pt.x > -226.0;
+      const nearMerge = Math.hypot(pt.x - (-516), pt.z - 36) < 26.0;
+      if (nearCityGate || nearMerge || t < 0.05 || t > 0.95) {
+        if (currentRun.length > 6) addBarrierRun(currentRun);
+        currentRun = [];
+      } else {
+        currentRun.push(pt);
       }
     }
-    if (barrierCurvePts.length > 6) {
-      const bCurve = new THREE.CatmullRomCurve3(barrierCurvePts, false, 'centripetal', 0.3);
-      const barrierMesh = new THREE.Mesh(createJerseyBarrierGeo(THREE, bCurve, 120), barrierConcreteMat);
-      barrierMesh.castShadow = !moduleRef.isSoftwareGl;
-      barrierMesh.userData = { editSlot: 'road', editTarget: 'curb' };
-      root.add(barrierMesh);
-    }
+    if (currentRun.length > 6) addBarrierRun(currentRun);
 
     moduleRef.registerCurvedRoadCorridor(spec.id, curve, spec.width, false);
   });
 
-  // Smooth merge apron where North Highway meets Main Highway at (-516, 2.45, 36)
-  const mergeCap = new THREE.Mesh(new THREE.CircleGeometry(13.5, 24), junctionMat);
+  // Smooth flared Y-merge apron where North Highway joins Main Highway at (-516, 2.45, 36)
+  const mergeCap = new THREE.Mesh(new THREE.CircleGeometry(14.8, 36), junctionMat);
   mergeCap.rotation.x = -Math.PI / 2;
-  mergeCap.position.set(-516, 2.46, 36);
+  mergeCap.position.set(-516, 2.466, 36);
   mergeCap.userData = { editSlot: 'road', editTarget: 'asphalt' };
   root.add(mergeCap);
 
@@ -980,13 +996,13 @@ function buildScenicOverlook(THREE, moduleRef, root, cx, cz, baseY, mats) {
 export function buildCountrysideLandscapeAndVegetation(moduleRef, root, highwayIndex, mats, texPack) {
   const THREE = moduleRef.THREE;
 
-  // 1. Continuous High-Resolution Countryside Terrain Heightfield (x: -690..-206, z: -390..390)
+  // 1. Continuous High-Resolution Countryside Terrain Heightfield (x: -690..-208, z: -390..390)
   const minX = -690;
-  const maxX = -206;
+  const maxX = -208;
   const minZ = -390;
   const maxZ = 390;
-  const segX = 148;
-  const segZ = 148;
+  const segX = 192;
+  const segZ = 208;
 
   const terrainGeo = new THREE.PlaneGeometry(maxX - minX, maxZ - minZ, segX, segZ);
   terrainGeo.rotateX(-Math.PI / 2);
@@ -1072,18 +1088,28 @@ export function buildCountrysideLandscapeAndVegetation(moduleRef, root, highwayI
     buildOverheadHighwayGantry(THREE, moduleRef, root, pickSample(mainSamples, 0.72), texPack.signFarmTex, mats);
     buildOverheadHighwayGantry(THREE, moduleRef, root, pickSample(northSamples, 0.14), texPack.signNorthTex, mats);
 
-    // Instanced Highway Cobra-Head Streetlights along outer highway edges
+    // Instanced Highway Cobra-Head Streetlights along outer highway edges (clear of gates & Y-merge)
+    const isClearOfJunctions = (s, side) => {
+      const off = side * (HIGHWAY_WIDTH * 0.5 + 1.0);
+      const px = s.x + s.rx * off;
+      const pz = s.z + s.rz * off;
+      if (px > -228.0) return false;
+      if (Math.hypot(px - (-516), pz - 36) < 28.0) return false;
+      if (Math.hypot(s.x - (-516), s.z - 36) < 28.0) return false;
+      return true;
+    };
+
     const lampSpots = [];
     mainSamples.forEach((s, i) => {
       if (i > 4 && i < mainSamples.length - 4 && i % 16 === 0) {
         const side = (i / 16) % 2 === 0 ? 1 : -1;
-        lampSpots.push({ s, side });
+        if (isClearOfJunctions(s, side)) lampSpots.push({ s, side });
       }
     });
     northSamples.forEach((s, i) => {
       if (i > 4 && i < northSamples.length - 5 && i % 18 === 0) {
         const side = (i / 18) % 2 === 0 ? 1 : -1;
-        lampSpots.push({ s, side });
+        if (isClearOfJunctions(s, side)) lampSpots.push({ s, side });
       }
     });
 
@@ -1130,12 +1156,14 @@ export function buildCountrysideLandscapeAndVegetation(moduleRef, root, highwayI
       root.add(lampBulbInst);
     }
 
-    // Steel W-Beam Outer Guardrail Posts along sweeping embankments
+    // Steel W-Beam Outer Guardrail Posts along sweeping embankments (clear of Y-merge & city gates)
     const railSpots = [];
     [...mainSamples, ...northSamples].forEach((s, i) => {
       if (i > 4 && i % 5 === 0 && !s.isBridge && s.y > 1.2) {
         [-1, 1].forEach((side) => {
-          railSpots.push({ s, side });
+          if (isClearOfJunctions(s, side)) {
+            railSpots.push({ s, side });
+          }
         });
       }
     });
