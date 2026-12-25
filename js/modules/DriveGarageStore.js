@@ -5,8 +5,10 @@
    ========================================================================== */
 
 const DB_NAME = 'vespera_drive_garage_v1';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const STORE_NAME = 'models';
+const TEXTURES_STORE = 'textures';
+const SKY_STORE = 'sky';
 
 export const GARAGE_SLOTS = ['car', 'road', 'buildings', 'traffic'];
 
@@ -21,6 +23,12 @@ function openDb() {
       const db = req.result;
       if (!db.objectStoreNames.contains(STORE_NAME)) {
         db.createObjectStore(STORE_NAME, { keyPath: 'slot' });
+      }
+      if (!db.objectStoreNames.contains(TEXTURES_STORE)) {
+        db.createObjectStore(TEXTURES_STORE, { keyPath: 'key' });
+      }
+      if (!db.objectStoreNames.contains(SKY_STORE)) {
+        db.createObjectStore(SKY_STORE, { keyPath: 'key' });
       }
     };
     req.onsuccess = () => resolve(req.result);
@@ -140,12 +148,145 @@ export const DriveGarageStore = {
     }
   },
 
+  async saveTexture(key, record) {
+    if (!key || !record) return false;
+    try {
+      const db = await openDb();
+      return await new Promise((resolve) => {
+        const tx = db.transaction(TEXTURES_STORE, 'readwrite');
+        tx.objectStore(TEXTURES_STORE).put({
+          key: String(key),
+          slot: String(record.slot || ''),
+          target: String(record.target || ''),
+          patternId: String(record.patternId || 'default'),
+          colorHex: String(record.colorHex || '#ffffff'),
+          roughness: Number.isFinite(record.roughness) ? record.roughness : 0.5,
+          metalness: Number.isFinite(record.metalness) ? record.metalness : 0.1,
+          repeat: Number.isFinite(record.repeat) ? record.repeat : 1,
+          customName: String(record.customName || ''),
+          customDataUrl: String(record.customDataUrl || ''),
+          savedAt: Date.now()
+        });
+        tx.oncomplete = () => {
+          db.close();
+          resolve(true);
+        };
+        tx.onerror = () => {
+          db.close();
+          resolve(false);
+        };
+      });
+    } catch (_err) {
+      return false;
+    }
+  },
+
+  async getAllTextures() {
+    const out = {};
+    try {
+      const db = await openDb();
+      return await new Promise((resolve) => {
+        const tx = db.transaction(TEXTURES_STORE, 'readonly');
+        const req = tx.objectStore(TEXTURES_STORE).getAll();
+        req.onsuccess = () => {
+          db.close();
+          const rows = Array.isArray(req.result) ? req.result : [];
+          rows.forEach((row) => {
+            if (row?.key) out[row.key] = row;
+          });
+          resolve(out);
+        };
+        req.onerror = () => {
+          db.close();
+          resolve(out);
+        };
+      });
+    } catch (_err) {
+      return out;
+    }
+  },
+
+  async deleteTexture(key) {
+    if (!key) return false;
+    try {
+      const db = await openDb();
+      return await new Promise((resolve) => {
+        const tx = db.transaction(TEXTURES_STORE, 'readwrite');
+        tx.objectStore(TEXTURES_STORE).delete(String(key));
+        tx.oncomplete = () => {
+          db.close();
+          resolve(true);
+        };
+        tx.onerror = () => {
+          db.close();
+          resolve(false);
+        };
+      });
+    } catch (_err) {
+      return false;
+    }
+  },
+
+  async saveSky(record) {
+    if (!record) return false;
+    try {
+      const db = await openDb();
+      return await new Promise((resolve) => {
+        const tx = db.transaction(SKY_STORE, 'readwrite');
+        tx.objectStore(SKY_STORE).put({
+          key: 'main',
+          presetId: String(record.presetId || 'neonRain'),
+          cloudDensity: Number.isFinite(record.cloudDensity) ? record.cloudDensity : 0.58,
+          cloudSpeed: Number.isFinite(record.cloudSpeed) ? record.cloudSpeed : 0.45,
+          starIntensity: Number.isFinite(record.starIntensity) ? record.starIntensity : 0.65,
+          horizonGlow: Number.isFinite(record.horizonGlow) ? record.horizonGlow : 0.85,
+          customSkyName: String(record.customSkyName || ''),
+          customSkyDataUrl: String(record.customSkyDataUrl || ''),
+          savedAt: Date.now()
+        });
+        tx.oncomplete = () => {
+          db.close();
+          resolve(true);
+        };
+        tx.onerror = () => {
+          db.close();
+          resolve(false);
+        };
+      });
+    } catch (_err) {
+      return false;
+    }
+  },
+
+  async getSky() {
+    try {
+      const db = await openDb();
+      return await new Promise((resolve) => {
+        const tx = db.transaction(SKY_STORE, 'readonly');
+        const req = tx.objectStore(SKY_STORE).get('main');
+        req.onsuccess = () => {
+          db.close();
+          resolve(req.result || null);
+        };
+        req.onerror = () => {
+          db.close();
+          resolve(null);
+        };
+      });
+    } catch (_err) {
+      return null;
+    }
+  },
+
   async clearAll() {
     try {
       const db = await openDb();
       return await new Promise((resolve) => {
-        const tx = db.transaction(STORE_NAME, 'readwrite');
-        tx.objectStore(STORE_NAME).clear();
+        const stores = [STORE_NAME];
+        if (db.objectStoreNames.contains(TEXTURES_STORE)) stores.push(TEXTURES_STORE);
+        if (db.objectStoreNames.contains(SKY_STORE)) stores.push(SKY_STORE);
+        const tx = db.transaction(stores, 'readwrite');
+        stores.forEach((name) => tx.objectStore(name).clear());
         tx.oncomplete = () => {
           db.close();
           resolve(true);
