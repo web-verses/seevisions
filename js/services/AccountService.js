@@ -323,7 +323,7 @@ class AccountServiceClass {
       const friendlyMessage = error?.code === 'auth/popup-blocked'
         ? 'Sign-in popup was blocked by your browser. Please allow popups for this site and try again.'
         : error?.code === 'auth/unauthorized-domain'
-          ? 'This domain is not authorized for sign-in yet.'
+          ? `Domain "${window.location.hostname}" is not authorized in Firebase Auth yet.`
           : 'Google sign-in could not complete. Please try again.';
       this.lastError = friendlyMessage;
       this.notify();

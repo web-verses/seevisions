@@ -1,20 +1,17 @@
 /* ==========================================================================
-   VESPERA OPTIONAL MODULE — 3D NIGHT-DRIVE ENGINE & MODEL VIEWER
-   High-contrast cinematic night driving with a sculpted BMW-style coupe,
-   automotive clearcoat PBR, wet-asphalt reflections, UnrealBloomPass glow,
-   and live custom .GLB / .GLTF car model upload + drag-and-drop support.
-   Activated when "driving3d" is listed in story.json "modules".
+   VESPERA OPTIONAL MODULE — 3D NIGHT-DRIVE ENGINE & .GLB WORLD STUDIO
+   Lazy-loads Three.js & GLTF loaders only when 3D driving starts so the core
+   story player always loads immediately. Supports permanent browser-saved
+   .GLB/.GLTF swaps for Hero Car, Road Chunk, Roadside Buildings, and Traffic,
+   plus live rotation/scale tuning and atmosphere presets.
    ========================================================================== */
 
-import * as THREE from 'three';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
-import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
-import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
-import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
-import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import {
+  DriveGarageStore,
+  GARAGE_SLOTS,
+  arrayBufferToBase64,
+  base64ToArrayBuffer
+} from './DriveGarageStore.js';
 
 const CAMERA_MODES = ['chase', 'bumper', 'hood'];
 const CAMERA_LABELS = {
@@ -30,237 +27,105 @@ const PAINT_FINISHES = [
   { name: 'Crimson Red', color: 0x99162d, metalness: 0.74, roughness: 0.18 }
 ];
 
+const ATMOSPHERE_PRESETS = [
+  {
+    id: 'neonRain',
+    name: 'Neon Rain',
+    top: 0x040610,
+    mid: 0x0c132b,
+    horizon: 0x211535,
+    bg: 0x0c0e1e,
+    fogColor: 0x101124,
+    fogDensity: 0.0082,
+    rain: true
+  },
+  {
+    id: 'midnightClear',
+    name: 'Deep Midnight',
+    top: 0x02040a,
+    mid: 0x081020,
+    horizon: 0x112540,
+    bg: 0x070a14,
+    fogColor: 0x090d1a,
+    fogDensity: 0.0064,
+    rain: false
+  },
+  {
+    id: 'crimsonHaze',
+    name: 'Crimson Fog',
+    top: 0x0d040a,
+    mid: 0x200a19,
+    horizon: 0x3d1226,
+    bg: 0x12070e,
+    fogColor: 0x1c0b16,
+    fogDensity: 0.0094,
+    rain: true
+  },
+  {
+    id: 'goldenDusk',
+    name: 'Golden Dusk',
+    top: 0x0c0b24,
+    mid: 0x24193c,
+    horizon: 0x62313b,
+    bg: 0x181326,
+    fogColor: 0x24172b,
+    fogDensity: 0.0058,
+    rain: false
+  }
+];
+
+const SLOT_META = {
+  car: { label: 'Hero Car', defaultDesc: 'Built-in BMW M Coupe' },
+  road: { label: 'Road', defaultDesc: 'Built-in Wet Asphalt' },
+  buildings: { label: 'Buildings', defaultDesc: 'Built-in Neon Motels' },
+  traffic: { label: 'Traffic', defaultDesc: 'Built-in Night Sedans' }
+};
+
 const ROAD_WIDTH = 18.0;
 const LANE_CENTERS = [-5.6, -1.85, 1.85, 5.6];
-const SEGMENT_LENGTH = 48;
-const SEGMENT_COUNT = 6;
+const DEFAULT_SEGMENT_LENGTH = 48;
+const DEFAULT_SEGMENT_COUNT = 6;
+const DEFAULT_PROP_SPACING = 24;
 const RAIN_COUNT = 520;
-
-// Module-scope scratch helpers to prevent per-frame GC allocations
-const _vecA = new THREE.Vector3();
-const _vecB = new THREE.Vector3();
-const _box3 = new THREE.Box3();
-const _size3 = new THREE.Vector3();
-const _center3 = new THREE.Vector3();
-
-function createRoadAsphaltTexture(maxAnisotropy) {
-  const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 512;
-  const ctx = canvas.getContext('2d');
-
-  // Deep damp charcoal-slate asphalt base
-  ctx.fillStyle = '#10131e';
-  ctx.fillRect(0, 0, 512, 512);
-
-  // Fine asphalt mineral aggregate grain
-  for (let i = 0; i < 4200; i += 1) {
-    const x = (i * 97) % 512;
-    const y = (i * 233) % 512;
-    ctx.fillStyle = i % 3 === 0 ? 'rgba(48, 58, 86, 0.26)' : 'rgba(5, 7, 12, 0.42)';
-    ctx.fillRect(x, y, 2, 3);
-  }
-
-  // Worn dark tire tracks per lane
-  const laneTrackPx = [70, 124, 178, 232, 280, 334, 388, 442];
-  laneTrackPx.forEach((lx) => {
-    const grad = ctx.createLinearGradient(lx - 18, 0, lx + 18, 0);
-    grad.addColorStop(0, 'rgba(7, 9, 15, 0)');
-    grad.addColorStop(0.5, 'rgba(5, 6, 11, 0.5)');
-    grad.addColorStop(1, 'rgba(7, 9, 15, 0)');
-    ctx.fillStyle = grad;
-    ctx.fillRect(lx - 18, 0, 36, 512);
-  });
-
-  // Crisp shoulder lines
-  ctx.fillStyle = 'rgba(220, 228, 246, 0.6)';
-  ctx.fillRect(14, 0, 7, 512);
-  ctx.fillRect(491, 0, 7, 512);
-
-  // Double amber center divider
-  ctx.fillStyle = 'rgba(242, 176, 72, 0.92)';
-  ctx.fillRect(247, 0, 5, 512);
-  ctx.fillRect(260, 0, 5, 512);
-
-  // Dashed lane lines
-  ctx.fillStyle = 'rgba(224, 232, 248, 0.72)';
-  for (let y = 10; y < 512; y += 64) {
-    ctx.fillRect(132, y, 5, 32);
-    ctx.fillRect(375, y, 5, 32);
-  }
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.wrapS = THREE.ClampToEdgeWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(1, 2);
-  tex.anisotropy = maxAnisotropy;
-  return tex;
-}
-
-function createRoadRoughnessAndBump(maxAnisotropy) {
-  const roughCanvas = document.createElement('canvas');
-  roughCanvas.width = 256;
-  roughCanvas.height = 256;
-  const rCtx = roughCanvas.getContext('2d');
-
-  // Damp asphalt mid-roughness
-  rCtx.fillStyle = '#525252';
-  rCtx.fillRect(0, 0, 256, 256);
-
-  // Glossy wet puddle streaks (very low roughness -> crisp streetlight & neon streaks)
-  for (let i = 0; i < 32; i += 1) {
-    const px = ((i * 61) % 216) + 20;
-    const py = (i * 89) % 256;
-    const rw = 14 + (i % 4) * 8;
-    const rh = 34 + (i % 3) * 22;
-    const grad = rCtx.createRadialGradient(px, py, 2, px, py, Math.max(rw, rh));
-    grad.addColorStop(0, '#0a0a0a');
-    grad.addColorStop(1, 'rgba(82, 82, 82, 0)');
-    rCtx.fillStyle = grad;
-    rCtx.beginPath();
-    rCtx.ellipse(px, py, rw, rh, 0, 0, Math.PI * 2);
-    rCtx.fill();
-  }
-
-  const roughnessTex = new THREE.CanvasTexture(roughCanvas);
-  roughnessTex.wrapS = THREE.ClampToEdgeWrapping;
-  roughnessTex.wrapT = THREE.RepeatWrapping;
-  roughnessTex.repeat.set(1, 2);
-  roughnessTex.anisotropy = maxAnisotropy;
-
-  const bumpCanvas = document.createElement('canvas');
-  bumpCanvas.width = 256;
-  bumpCanvas.height = 256;
-  const bCtx = bumpCanvas.getContext('2d');
-  bCtx.fillStyle = '#808080';
-  bCtx.fillRect(0, 0, 256, 256);
-  for (let i = 0; i < 2400; i += 1) {
-    const x = (i * 73) % 256;
-    const y = (i * 151) % 256;
-    bCtx.fillStyle = i % 2 === 0 ? '#a8a8a8' : '#585858';
-    bCtx.fillRect(x, y, 2, 2);
-  }
-  const bumpTex = new THREE.CanvasTexture(bumpCanvas);
-  bumpTex.wrapS = THREE.RepeatWrapping;
-  bumpTex.wrapT = THREE.RepeatWrapping;
-  bumpTex.repeat.set(4, 8);
-  bumpTex.anisotropy = maxAnisotropy;
-
-  return { roughnessTex, bumpTex };
-}
-
-function createContactShadowTexture() {
-  const canvas = document.createElement('canvas');
-  canvas.width = 128;
-  canvas.height = 128;
-  const ctx = canvas.getContext('2d');
-  const grad = ctx.createRadialGradient(64, 64, 8, 64, 64, 62);
-  grad.addColorStop(0, 'rgba(2, 3, 6, 0.94)');
-  grad.addColorStop(0.55, 'rgba(3, 4, 8, 0.58)');
-  grad.addColorStop(1, 'rgba(3, 4, 8, 0)');
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, 128, 128);
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
-function createRoadReflectionPoolTexture(rgbString) {
-  const canvas = document.createElement('canvas');
-  canvas.width = 128;
-  canvas.height = 128;
-  const ctx = canvas.getContext('2d');
-  const grad = ctx.createRadialGradient(64, 64, 2, 64, 64, 60);
-  grad.addColorStop(0, `rgba(${rgbString}, 0.52)`);
-  grad.addColorStop(0.45, `rgba(${rgbString}, 0.18)`);
-  grad.addColorStop(1, `rgba(${rgbString}, 0)`);
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, 128, 128);
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
-function createSkyDomeMaterial() {
-  return new THREE.ShaderMaterial({
-    side: THREE.BackSide,
-    depthWrite: false,
-    fog: false,
-    uniforms: {
-      topColor: { value: new THREE.Color(0x040610) },
-      midColor: { value: new THREE.Color(0x0c132b) },
-      horizonColor: { value: new THREE.Color(0x211535) }
-    },
-    vertexShader: `
-      varying vec3 vWorldPos;
-      void main() {
-        vec4 wp = modelMatrix * vec4(position, 1.0);
-        vWorldPos = wp.xyz;
-        gl_Position = projectionMatrix * viewMatrix * wp;
-      }
-    `,
-    fragmentShader: `
-      uniform vec3 topColor;
-      uniform vec3 midColor;
-      uniform vec3 horizonColor;
-      varying vec3 vWorldPos;
-      void main() {
-        float h = clamp(normalize(vWorldPos).y, 0.0, 1.0);
-        vec3 col = mix(horizonColor, midColor, smoothstep(0.0, 0.24, h));
-        col = mix(col, topColor, smoothstep(0.24, 0.85, h));
-        gl_FragColor = vec4(col, 1.0);
-      }
-    `
-  });
-}
-
-function disposeObject3D(root) {
-  if (!root) return;
-  root.traverse((obj) => {
-    if (obj.geometry && typeof obj.geometry.dispose === 'function') {
-      obj.geometry.dispose();
-    }
-    if (obj.material) {
-      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-      mats.forEach((m) => {
-        if (!m) return;
-        for (const key of Object.keys(m)) {
-          const val = m[key];
-          if (val && typeof val === 'object' && val.isTexture && typeof val.dispose === 'function') {
-            val.dispose();
-          }
-        }
-        if (typeof m.dispose === 'function') m.dispose();
-      });
-    }
-  });
-}
 
 export class Driving3DModule {
   constructor() {
     this.context = null;
+    this.THREE = null;
+    this.RoomEnvironment = null;
+    this.postProcessing = null;
+    this.gltfTools = null;
+
     this.isActive = false;
+    this.launchToken = 0;
     this.activeConfig = null;
 
     this.stageEl = null;
     this.canvasWrapEl = null;
     this.hudDockEl = null;
+    this.swapDrawerEl = null;
     this.speedEl = null;
     this.camBtnEl = null;
     this.paintBtnEl = null;
+    this.atmoBtnEl = null;
+    this.swapToggleBtnEl = null;
     this.hudToggleBtnEl = null;
     this.statusBadgeEl = null;
     this.fileInputEl = null;
-    this.flipBtnEl = null;
-    this.resetCarBtnEl = null;
+    this.dropHintEl = null;
+    this.slotStatusEl = null;
+    this.scaleReadoutEl = null;
+    this.slotResetBtnEl = null;
     this.hudCollapsed = false;
+    this.swapDrawerOpen = false;
+    this.activeSlot = 'car';
 
     this.renderer = null;
     this.composer = null;
     this.bloomPass = null;
     this.scene = null;
     this.camera = null;
+    this.skyDomeMat = null;
     this.pmremGenerator = null;
     this.envRenderTarget = null;
     this.roadTexture = null;
@@ -277,21 +142,29 @@ export class Driving3DModule {
     this.timeoutId = null;
     this.lastTime = 0;
 
-    // Car & custom GLB model state
+    // Reusable math helpers (created once Three.js loads; zero per-frame allocations)
+    this._vecA = null;
+    this._vecB = null;
+    this._box3 = null;
+    this._size3 = null;
+    this._center3 = null;
+
+    // Hero Car & Custom GLB Slots
     this.playerCar = null;
     this.carBodyGroup = null;
     this.builtInBmwGroup = null;
-    this.customModelGroup = null;
-    this.customModelObjectUrl = null;
-    this.customCarFlipY = 0;
-    this.customWheelMeshes = [];
     this.paintIndex = 0;
+    this.atmosphereIndex = 0;
     this.bmwPaintMat = null;
     this.bmwTailMat = null;
     this.wheels = [];
     this.frontWheelSteerPivots = [];
+    this.customWheelMeshes = [];
+
     this.gltfLoader = null;
     this.dracoLoader = null;
+
+    this.slots = this.createEmptySlotsState();
 
     // Physics
     this.carX = 1.85;
@@ -304,8 +177,13 @@ export class Driving3DModule {
 
     // Scenery & traffic
     this.roadSegments = [];
+    this.roadIsProcedural = true;
+    this.roadChunkLength = DEFAULT_SEGMENT_LENGTH;
     this.sideProps = [];
+    this.propsAreProcedural = true;
+    this.sidePropSpacing = DEFAULT_PROP_SPACING;
     this.trafficCars = [];
+    this.trafficIsProcedural = true;
     this.rainLines = null;
     this.rainPositions = null;
 
@@ -316,6 +194,21 @@ export class Driving3DModule {
     this.boundKeyUp = (e) => this.handleKeyUp(e);
     this.boundResize = () => this.handleResize();
     this.boundTick = (ts) => this.tick(ts);
+  }
+
+  createEmptySlotsState() {
+    const out = {};
+    GARAGE_SLOTS.forEach((slot) => {
+      out[slot] = {
+        isCustom: false,
+        name: SLOT_META[slot].defaultDesc,
+        template: null,
+        rotY: 0,
+        scaleMul: 1,
+        baseSize: null
+      };
+    });
+    return out;
   }
 
   init(context) {
@@ -363,16 +256,73 @@ export class Driving3DModule {
     }
   }
 
-  startDrive(config = {}) {
+  async ensureThreeCore() {
+    if (this.THREE && this.RoomEnvironment) return;
+    const [threeMod, roomMod] = await Promise.all([
+      import('three'),
+      import('three/addons/environments/RoomEnvironment.js')
+    ]);
+    this.THREE = threeMod;
+    this.RoomEnvironment = roomMod.RoomEnvironment;
+    this._vecA = new threeMod.Vector3();
+    this._vecB = new threeMod.Vector3();
+    this._box3 = new threeMod.Box3();
+    this._size3 = new threeMod.Vector3();
+    this._center3 = new threeMod.Vector3();
+  }
+
+  async ensurePostProcessing() {
+    if (this.postProcessing) return this.postProcessing;
+    const [composerMod, renderMod, bloomMod, outputMod] = await Promise.all([
+      import('three/addons/postprocessing/EffectComposer.js'),
+      import('three/addons/postprocessing/RenderPass.js'),
+      import('three/addons/postprocessing/UnrealBloomPass.js'),
+      import('three/addons/postprocessing/OutputPass.js')
+    ]);
+    this.postProcessing = {
+      EffectComposer: composerMod.EffectComposer,
+      RenderPass: renderMod.RenderPass,
+      UnrealBloomPass: bloomMod.UnrealBloomPass,
+      OutputPass: outputMod.OutputPass
+    };
+    return this.postProcessing;
+  }
+
+  async ensureGltfTools() {
+    if (this.gltfTools) return this.gltfTools;
+    const [gltfMod, dracoMod] = await Promise.all([
+      import('three/addons/loaders/GLTFLoader.js'),
+      import('three/addons/loaders/DRACOLoader.js')
+    ]);
+    let MeshoptDecoder = null;
+    try {
+      const meshoptMod = await import('three/addons/libs/meshopt_decoder.module.js');
+      MeshoptDecoder = meshoptMod.MeshoptDecoder || null;
+    } catch (_err) {
+      MeshoptDecoder = null;
+    }
+    this.gltfTools = {
+      GLTFLoader: gltfMod.GLTFLoader,
+      DRACOLoader: dracoMod.DRACOLoader,
+      MeshoptDecoder
+    };
+    return this.gltfTools;
+  }
+
+  async startDrive(config = {}) {
     if (this.isActive) {
       this.stopDrive({ navigateNext: false });
     }
     this.stageEl = document.getElementById('driving-stage');
     if (!this.stageEl) return;
 
+    const myToken = ++this.launchToken;
     this.activeConfig = config;
     this.isActive = true;
     this.hudCollapsed = false;
+    this.swapDrawerOpen = false;
+    this.activeSlot = 'car';
+    this.slots = this.createEmptySlotsState();
     this.carX = 1.85;
     this.carVx = 0;
     this.speed = 25;
@@ -380,7 +330,10 @@ export class Driving3DModule {
     this.flashCooldown = 0;
     this.cameraModeIndex = 0;
     this.paintIndex = 0;
-    this.customCarFlipY = 0;
+    this.atmosphereIndex = Math.max(
+      0,
+      ATMOSPHERE_PRESETS.findIndex((p) => p.id === config.atmosphere)
+    );
     this.resetInputs();
 
     const playerStage = document.getElementById('player-stage');
@@ -389,25 +342,33 @@ export class Driving3DModule {
     }
 
     this.buildDOM();
-    try {
-      this.initThreeScene();
-    } catch (err) {
-      console.error('3D Drive init failed:', err);
-      if (this.statusBadgeEl) {
-        this.statusBadgeEl.textContent = '3D WebGL preview unavailable in this browser.';
-      }
-      return;
-    }
-
-    if (config.carModelUrl) {
-      this.loadCustomCarModel(config.carModelUrl, false);
-    }
-
-    this.bindInputs();
     this.stageEl.tabIndex = -1;
     this.stageEl.classList.remove('is-hidden');
     this.stageEl.setAttribute('aria-hidden', 'false');
     this.stageEl.focus({ preventScroll: true });
+
+    if (this.statusBadgeEl) {
+      this.statusBadgeEl.textContent = 'Starting 3D night boulevard...';
+    }
+
+    try {
+      await this.ensureThreeCore();
+      if (!this.isActive || this.launchToken !== myToken) return;
+
+      await this.initThreeScene();
+      if (!this.isActive || this.launchToken !== myToken) {
+        this.disposeThreeScene();
+        return;
+      }
+    } catch (err) {
+      console.error('3D Drive init failed:', err);
+      if (this.statusBadgeEl) {
+        this.statusBadgeEl.textContent = '3D WebGL preview could not start in this browser. Click Park & Return.';
+      }
+      return;
+    }
+
+    this.bindInputs();
 
     const audio = this.context?.engine?.moduleManager?.getModule?.('audio');
     if (audio && typeof audio.playSfx === 'function') {
@@ -420,10 +381,49 @@ export class Driving3DModule {
     this.updateCamera(0.016);
     this.renderFrame();
     this.scheduleNextFrame();
+
+    // Load saved permanent GLBs from browser IndexedDB or story.json URLs
+    this.restoreSavedAndConfiguredModels(config, myToken);
+  }
+
+  async restoreSavedAndConfiguredModels(config = {}, token) {
+    const saved = await DriveGarageStore.getAllModels();
+    if (!this.isActive || this.launchToken !== token) return;
+
+    const urlConfigMap = {
+      car: config.carModelUrl,
+      road: config.roadModelUrl,
+      buildings: config.buildingModelUrl,
+      traffic: config.trafficModelUrl
+    };
+
+    let restoredCount = 0;
+    for (const slot of GARAGE_SLOTS) {
+      if (!this.isActive || this.launchToken !== token) return;
+      const savedEntry = saved[slot];
+      if (savedEntry && savedEntry.bytes) {
+        await this.loadSlotFromBytes(slot, savedEntry.bytes, {
+          name: savedEntry.name,
+          rotY: savedEntry.rotY || 0,
+          scaleMul: savedEntry.scaleMul || 1,
+          persist: false
+        });
+        restoredCount += 1;
+      } else if (urlConfigMap[slot]) {
+        await this.loadSlotFromUrl(slot, urlConfigMap[slot], `${SLOT_META[slot].label} Model`);
+      }
+    }
+
+    if (this.isActive && this.launchToken === token && this.statusBadgeEl) {
+      this.statusBadgeEl.textContent = restoredCount > 0
+        ? `Restored ${restoredCount} saved .GLB ${restoredCount === 1 ? 'model' : 'models'} · Drop .GLB or open Swap .GLBs`
+        : 'WASD / Arrows drive · Shift boost · C camera · Click Swap .GLBs to customize world';
+    }
   }
 
   stopDrive({ navigateNext = false } = {}) {
     const nextSceneId = navigateNext ? this.activeConfig?.nextScene : null;
+    this.launchToken += 1;
     this.isActive = false;
     this.activeConfig = null;
     this.resetInputs();
@@ -457,17 +457,75 @@ export class Driving3DModule {
   }
 
   buildDOM() {
-    const title = this.activeConfig?.title || 'Neon Moonlight Boulevard — BMW 3D Test';
+    const title = this.activeConfig?.title || 'Neon Moonlight Boulevard — 3D Studio';
+    const atmo = ATMOSPHERE_PRESETS[this.atmosphereIndex] || ATMOSPHERE_PRESETS[0];
 
     this.stageEl.innerHTML = `
       <div class="driving-canvas-wrap" id="driving-canvas-wrap"></div>
       <div class="driving-drop-hint is-hidden" id="driving-drop-hint">
-        Drop your .GLB or .GLTF car model to drive it
+        Drop your .GLB or .GLTF file to swap Hero Car (saved permanently)
       </div>
 
       <input type="file" id="input-drive-glb" accept=".glb,.gltf,model/gltf-binary,model/gltf+json" hidden>
+      <input type="file" id="input-drive-preset" accept=".json,application/json" hidden>
 
       <div class="driving-bottom-dock" id="driving-bottom-dock">
+        <div class="driving-swap-drawer is-hidden" id="driving-swap-drawer">
+          <div class="driving-slot-tabs" role="tablist" aria-label="3D Model Swap Slots">
+            <button type="button" class="driving-slot-tab is-selected" data-slot="car">
+              <span class="driving-slot-dot"></span>Hero Car
+            </button>
+            <button type="button" class="driving-slot-tab" data-slot="road">
+              <span class="driving-slot-dot"></span>Road
+            </button>
+            <button type="button" class="driving-slot-tab" data-slot="buildings">
+              <span class="driving-slot-dot"></span>Buildings
+            </button>
+            <button type="button" class="driving-slot-tab" data-slot="traffic">
+              <span class="driving-slot-dot"></span>Traffic
+            </button>
+          </div>
+
+          <div class="driving-swap-controls">
+            <span class="driving-slot-status" id="driving-slot-status">
+              Hero Car: Built-in BMW M Coupe
+            </span>
+            <div class="driving-slot-btns">
+              <button type="button" class="driving-btn driving-btn-sm driving-btn-upload" id="btn-slot-upload">
+                Upload .GLB
+              </button>
+              <button type="button" class="driving-btn driving-btn-sm is-hidden" id="btn-slot-rotate">
+                Rot 90&deg;
+              </button>
+              <button type="button" class="driving-btn driving-btn-sm is-hidden" id="btn-slot-scale-down" title="Shrink model">
+                &minus;
+              </button>
+              <span class="driving-scale-readout is-hidden" id="driving-scale-readout">1.0x</span>
+              <button type="button" class="driving-btn driving-btn-sm is-hidden" id="btn-slot-scale-up" title="Enlarge model">
+                +
+              </button>
+              <button type="button" class="driving-btn driving-btn-sm is-hidden" id="btn-slot-reset">
+                Reset
+              </button>
+            </div>
+          </div>
+
+          <div class="driving-preset-row">
+            <span class="driving-preset-label">Shareable World Preset</span>
+            <div class="driving-slot-btns">
+              <button type="button" class="driving-btn driving-btn-sm" id="btn-preset-export" title="Download full car + world setup as a single preset file">
+                Download Preset
+              </button>
+              <button type="button" class="driving-btn driving-btn-sm driving-btn-upload" id="btn-preset-import" title="Load a downloaded preset file">
+                Load Preset
+              </button>
+              <button type="button" class="driving-btn driving-btn-sm" id="btn-preset-reset-all" title="Restore built-in BMW and Night Boulevard">
+                Reset All
+              </button>
+            </div>
+          </div>
+        </div>
+
         <div class="driving-dock-header">
           <div class="driving-telemetry">
             <div class="driving-speed-readout">
@@ -477,26 +535,23 @@ export class Driving3DModule {
             <div class="driving-meta-block">
               <span class="driving-test-title">${title}</span>
               <span class="driving-controls-hint" id="driving-status-badge">
-                WASD / Arrows drive &middot; Shift boost &middot; C camera &middot; Drop or upload .GLB model
+                WASD / Arrows drive &middot; Shift boost &middot; C camera &middot; Click Swap .GLBs to customize world
               </span>
             </div>
           </div>
 
           <div class="driving-dock-actions">
+            <button type="button" class="driving-btn driving-btn-upload" id="btn-drive-swap-toggle">
+              Swap .GLBs
+            </button>
+            <button type="button" class="driving-btn" id="btn-drive-atmosphere" title="Cycle Sky & Weather">
+              Sky: ${atmo.name}
+            </button>
             <button type="button" class="driving-btn" id="btn-drive-camera" title="Switch Camera (C)">
               ${CAMERA_LABELS[CAMERA_MODES[this.cameraModeIndex]]}
             </button>
             <button type="button" class="driving-btn" id="btn-drive-paint" title="Cycle BMW Paint">
               Paint: ${PAINT_FINISHES[this.paintIndex].name}
-            </button>
-            <button type="button" class="driving-btn driving-btn-upload" id="btn-drive-upload" title="Load custom .GLB or .GLTF car">
-              Upload .GLB
-            </button>
-            <button type="button" class="driving-btn is-hidden" id="btn-drive-flip" title="Rotate custom model 180°">
-              Flip 180&deg;
-            </button>
-            <button type="button" class="driving-btn is-hidden" id="btn-drive-reset-car" title="Switch back to built-in BMW">
-              Reset BMW
             </button>
             <button type="button" class="driving-btn" id="btn-drive-hide-hud" title="Toggle Dock (H)">
               Hide Bar
@@ -527,20 +582,50 @@ export class Driving3DModule {
 
     this.canvasWrapEl = document.getElementById('driving-canvas-wrap');
     this.hudDockEl = document.getElementById('driving-bottom-dock');
+    this.swapDrawerEl = document.getElementById('driving-swap-drawer');
     this.speedEl = document.getElementById('driving-speed-value');
     this.camBtnEl = document.getElementById('btn-drive-camera');
     this.paintBtnEl = document.getElementById('btn-drive-paint');
+    this.atmoBtnEl = document.getElementById('btn-drive-atmosphere');
+    this.swapToggleBtnEl = document.getElementById('btn-drive-swap-toggle');
     this.hudToggleBtnEl = document.getElementById('btn-drive-hide-hud');
     this.statusBadgeEl = document.getElementById('driving-status-badge');
     this.fileInputEl = document.getElementById('input-drive-glb');
-    this.flipBtnEl = document.getElementById('btn-drive-flip');
-    this.resetCarBtnEl = document.getElementById('btn-drive-reset-car');
+    this.dropHintEl = document.getElementById('driving-drop-hint');
+    this.slotStatusEl = document.getElementById('driving-slot-status');
+    this.scaleReadoutEl = document.getElementById('driving-scale-readout');
+    this.slotResetBtnEl = document.getElementById('btn-slot-reset');
 
-    const uploadBtn = document.getElementById('btn-drive-upload');
+    const slotUploadBtn = document.getElementById('btn-slot-upload');
+    const slotRotateBtn = document.getElementById('btn-slot-rotate');
+    const slotScaleDownBtn = document.getElementById('btn-slot-scale-down');
+    const slotScaleUpBtn = document.getElementById('btn-slot-scale-up');
+    const presetInputEl = document.getElementById('input-drive-preset');
+    const exportPresetBtn = document.getElementById('btn-preset-export');
+    const importPresetBtn = document.getElementById('btn-preset-import');
+    const resetAllBtn = document.getElementById('btn-preset-reset-all');
     const exitBtn = document.getElementById('btn-drive-exit');
     const showHudBtn = document.getElementById('btn-drive-show-hud');
-    const dropHintEl = document.getElementById('driving-drop-hint');
 
+    this.stageEl.querySelectorAll('[data-slot]').forEach((tab) => {
+      tab.addEventListener('click', () => {
+        this.selectSwapSlot(tab.dataset.slot);
+        tab.blur();
+      });
+    });
+
+    if (this.swapToggleBtnEl) {
+      this.swapToggleBtnEl.addEventListener('click', () => {
+        this.toggleSwapDrawer();
+        this.swapToggleBtnEl.blur();
+      });
+    }
+    if (this.atmoBtnEl) {
+      this.atmoBtnEl.addEventListener('click', () => {
+        this.cycleAtmosphere();
+        this.atmoBtnEl.blur();
+      });
+    }
     if (this.camBtnEl) {
       this.camBtnEl.addEventListener('click', () => {
         this.cycleCameraMode();
@@ -553,29 +638,66 @@ export class Driving3DModule {
         this.paintBtnEl.blur();
       });
     }
-    if (uploadBtn && this.fileInputEl) {
-      uploadBtn.addEventListener('click', () => {
+    if (slotUploadBtn && this.fileInputEl) {
+      slotUploadBtn.addEventListener('click', () => {
         this.fileInputEl.click();
-        uploadBtn.blur();
+        slotUploadBtn.blur();
       });
       this.fileInputEl.addEventListener('change', (e) => {
         const file = e.target?.files?.[0];
         if (file) {
-          this.handleUploadedModelFile(file);
+          this.handleUploadedModelFile(this.activeSlot, file);
         }
         this.fileInputEl.value = '';
       });
     }
-    if (this.flipBtnEl) {
-      this.flipBtnEl.addEventListener('click', () => {
-        this.flipCustomModel();
-        this.flipBtnEl.blur();
+    if (exportPresetBtn) {
+      exportPresetBtn.addEventListener('click', () => {
+        this.exportWorldPreset();
+        exportPresetBtn.blur();
       });
     }
-    if (this.resetCarBtnEl) {
-      this.resetCarBtnEl.addEventListener('click', () => {
-        this.restoreBuiltInBmw();
-        this.resetCarBtnEl.blur();
+    if (importPresetBtn && presetInputEl) {
+      importPresetBtn.addEventListener('click', () => {
+        presetInputEl.click();
+        importPresetBtn.blur();
+      });
+      presetInputEl.addEventListener('change', (e) => {
+        const file = e.target?.files?.[0];
+        if (file) {
+          this.importWorldPresetFile(file);
+        }
+        presetInputEl.value = '';
+      });
+    }
+    if (resetAllBtn) {
+      resetAllBtn.addEventListener('click', () => {
+        this.resetAllSlotsToBuiltIn();
+        resetAllBtn.blur();
+      });
+    }
+    if (slotRotateBtn) {
+      slotRotateBtn.addEventListener('click', () => {
+        this.rotateActiveSlot90();
+        slotRotateBtn.blur();
+      });
+    }
+    if (slotScaleDownBtn) {
+      slotScaleDownBtn.addEventListener('click', () => {
+        this.adjustActiveSlotScale(-0.15);
+        slotScaleDownBtn.blur();
+      });
+    }
+    if (slotScaleUpBtn) {
+      slotScaleUpBtn.addEventListener('click', () => {
+        this.adjustActiveSlotScale(0.15);
+        slotScaleUpBtn.blur();
+      });
+    }
+    if (this.slotResetBtnEl) {
+      this.slotResetBtnEl.addEventListener('click', () => {
+        this.resetSlotToBuiltIn(this.activeSlot);
+        this.slotResetBtnEl.blur();
       });
     }
     if (this.hudToggleBtnEl) {
@@ -601,19 +723,25 @@ export class Driving3DModule {
 
       this.canvasWrapEl.addEventListener('dragover', (e) => {
         e.preventDefault();
-        dropHintEl?.classList.remove('is-hidden');
+        if (this.dropHintEl) {
+          this.dropHintEl.textContent = `Drop .GLB/.GLTF into ${SLOT_META[this.activeSlot].label} — or drop a .JSON World Preset`;
+          this.dropHintEl.classList.remove('is-hidden');
+        }
       });
       this.canvasWrapEl.addEventListener('dragleave', () => {
-        dropHintEl?.classList.add('is-hidden');
+        this.dropHintEl?.classList.add('is-hidden');
       });
       this.canvasWrapEl.addEventListener('drop', (e) => {
         e.preventDefault();
-        dropHintEl?.classList.add('is-hidden');
+        this.dropHintEl?.classList.add('is-hidden');
         const file = e.dataTransfer?.files?.[0];
-        if (file && /\.(glb|gltf)$/i.test(file.name)) {
-          this.handleUploadedModelFile(file);
+        if (!file) return;
+        if (/\.json$/i.test(file.name)) {
+          this.importWorldPresetFile(file);
+        } else if (/\.(glb|gltf)$/i.test(file.name)) {
+          this.handleUploadedModelFile(this.activeSlot, file);
         } else if (this.statusBadgeEl) {
-          this.statusBadgeEl.textContent = 'Please drop a .GLB or .GLTF 3D car file.';
+          this.statusBadgeEl.textContent = 'Drop a .GLB/.GLTF model or a .JSON World Preset file.';
         }
       });
     }
@@ -634,9 +762,235 @@ export class Driving3DModule {
       btn.addEventListener('pointerleave', release);
       btn.addEventListener('pointercancel', release);
     });
+
+    this.refreshSwapUI();
   }
 
-  initThreeScene() {
+  toggleSwapDrawer() {
+    this.swapDrawerOpen = !this.swapDrawerOpen;
+    if (this.swapDrawerEl) {
+      this.swapDrawerEl.classList.toggle('is-hidden', !this.swapDrawerOpen);
+    }
+    if (this.swapToggleBtnEl) {
+      this.swapToggleBtnEl.classList.toggle('is-active', this.swapDrawerOpen);
+    }
+    this.refreshSwapUI();
+  }
+
+  selectSwapSlot(slot) {
+    if (!GARAGE_SLOTS.includes(slot)) return;
+    this.activeSlot = slot;
+    this.refreshSwapUI();
+  }
+
+  refreshSwapUI() {
+    if (!this.stageEl) return;
+    this.stageEl.querySelectorAll('[data-slot]').forEach((tab) => {
+      const s = tab.dataset.slot;
+      tab.classList.toggle('is-selected', s === this.activeSlot);
+      tab.classList.toggle('has-custom', Boolean(this.slots[s]?.isCustom));
+    });
+
+    const st = this.slots[this.activeSlot];
+    const meta = SLOT_META[this.activeSlot];
+    const isCustom = Boolean(st?.isCustom);
+
+    if (this.slotStatusEl) {
+      this.slotStatusEl.textContent = isCustom
+        ? `${meta.label}: ${st.name} (Saved)`
+        : `${meta.label}: ${meta.defaultDesc}`;
+    }
+
+    const rotateBtn = document.getElementById('btn-slot-rotate');
+    const downBtn = document.getElementById('btn-slot-scale-down');
+    const upBtn = document.getElementById('btn-slot-scale-up');
+    if (rotateBtn) rotateBtn.classList.toggle('is-hidden', !isCustom);
+    if (downBtn) downBtn.classList.toggle('is-hidden', !isCustom);
+    if (upBtn) upBtn.classList.toggle('is-hidden', !isCustom);
+    if (this.scaleReadoutEl) {
+      this.scaleReadoutEl.classList.toggle('is-hidden', !isCustom);
+      this.scaleReadoutEl.textContent = `${(st?.scaleMul || 1).toFixed(2).replace(/\.00$/, '.0')}x`;
+    }
+    if (this.slotResetBtnEl) {
+      this.slotResetBtnEl.classList.toggle('is-hidden', !isCustom);
+    }
+
+    if (this.paintBtnEl) {
+      this.paintBtnEl.classList.toggle('is-hidden', Boolean(this.slots.car.isCustom));
+    }
+  }
+
+  createRoadAsphaltTexture(maxAnisotropy) {
+    const THREE = this.THREE;
+    const canvas = document.createElement('canvas');
+    canvas.width = 512;
+    canvas.height = 512;
+    const ctx = canvas.getContext('2d');
+
+    ctx.fillStyle = '#10131e';
+    ctx.fillRect(0, 0, 512, 512);
+
+    for (let i = 0; i < 4200; i += 1) {
+      const x = (i * 97) % 512;
+      const y = (i * 233) % 512;
+      ctx.fillStyle = i % 3 === 0 ? 'rgba(48, 58, 86, 0.26)' : 'rgba(5, 7, 12, 0.42)';
+      ctx.fillRect(x, y, 2, 3);
+    }
+
+    const laneTrackPx = [70, 124, 178, 232, 280, 334, 388, 442];
+    laneTrackPx.forEach((lx) => {
+      const grad = ctx.createLinearGradient(lx - 18, 0, lx + 18, 0);
+      grad.addColorStop(0, 'rgba(7, 9, 15, 0)');
+      grad.addColorStop(0.5, 'rgba(5, 6, 11, 0.5)');
+      grad.addColorStop(1, 'rgba(7, 9, 15, 0)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(lx - 18, 0, 36, 512);
+    });
+
+    ctx.fillStyle = 'rgba(220, 228, 246, 0.6)';
+    ctx.fillRect(14, 0, 7, 512);
+    ctx.fillRect(491, 0, 7, 512);
+
+    ctx.fillStyle = 'rgba(242, 176, 72, 0.92)';
+    ctx.fillRect(247, 0, 5, 512);
+    ctx.fillRect(260, 0, 5, 512);
+
+    ctx.fillStyle = 'rgba(224, 232, 248, 0.72)';
+    for (let y = 10; y < 512; y += 64) {
+      ctx.fillRect(132, y, 5, 32);
+      ctx.fillRect(375, y, 5, 32);
+    }
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.wrapS = THREE.ClampToEdgeWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(1, 2);
+    tex.anisotropy = maxAnisotropy;
+    return tex;
+  }
+
+  createRoadRoughnessAndBump(maxAnisotropy) {
+    const THREE = this.THREE;
+    const roughCanvas = document.createElement('canvas');
+    roughCanvas.width = 256;
+    roughCanvas.height = 256;
+    const rCtx = roughCanvas.getContext('2d');
+
+    rCtx.fillStyle = '#525252';
+    rCtx.fillRect(0, 0, 256, 256);
+
+    for (let i = 0; i < 32; i += 1) {
+      const px = ((i * 61) % 216) + 20;
+      const py = (i * 89) % 256;
+      const rw = 14 + (i % 4) * 8;
+      const rh = 34 + (i % 3) * 22;
+      const grad = rCtx.createRadialGradient(px, py, 2, px, py, Math.max(rw, rh));
+      grad.addColorStop(0, '#0a0a0a');
+      grad.addColorStop(1, 'rgba(82, 82, 82, 0)');
+      rCtx.fillStyle = grad;
+      rCtx.beginPath();
+      rCtx.ellipse(px, py, rw, rh, 0, 0, Math.PI * 2);
+      rCtx.fill();
+    }
+
+    const roughnessTex = new THREE.CanvasTexture(roughCanvas);
+    roughnessTex.wrapS = THREE.ClampToEdgeWrapping;
+    roughnessTex.wrapT = THREE.RepeatWrapping;
+    roughnessTex.repeat.set(1, 2);
+    roughnessTex.anisotropy = maxAnisotropy;
+
+    const bumpCanvas = document.createElement('canvas');
+    bumpCanvas.width = 256;
+    bumpCanvas.height = 256;
+    const bCtx = bumpCanvas.getContext('2d');
+    bCtx.fillStyle = '#808080';
+    bCtx.fillRect(0, 0, 256, 256);
+    for (let i = 0; i < 2400; i += 1) {
+      const x = (i * 73) % 256;
+      const y = (i * 151) % 256;
+      bCtx.fillStyle = i % 2 === 0 ? '#a8a8a8' : '#585858';
+      bCtx.fillRect(x, y, 2, 2);
+    }
+    const bumpTex = new THREE.CanvasTexture(bumpCanvas);
+    bumpTex.wrapS = THREE.RepeatWrapping;
+    bumpTex.wrapT = THREE.RepeatWrapping;
+    bumpTex.repeat.set(4, 8);
+    bumpTex.anisotropy = maxAnisotropy;
+
+    return { roughnessTex, bumpTex };
+  }
+
+  createContactShadowTexture() {
+    const THREE = this.THREE;
+    const canvas = document.createElement('canvas');
+    canvas.width = 128;
+    canvas.height = 128;
+    const ctx = canvas.getContext('2d');
+    const grad = ctx.createRadialGradient(64, 64, 8, 64, 64, 62);
+    grad.addColorStop(0, 'rgba(2, 3, 6, 0.94)');
+    grad.addColorStop(0.55, 'rgba(3, 4, 8, 0.58)');
+    grad.addColorStop(1, 'rgba(3, 4, 8, 0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 128, 128);
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+
+  createRoadReflectionPoolTexture(rgbString) {
+    const THREE = this.THREE;
+    const canvas = document.createElement('canvas');
+    canvas.width = 128;
+    canvas.height = 128;
+    const ctx = canvas.getContext('2d');
+    const grad = ctx.createRadialGradient(64, 64, 2, 64, 64, 60);
+    grad.addColorStop(0, `rgba(${rgbString}, 0.52)`);
+    grad.addColorStop(0.45, `rgba(${rgbString}, 0.18)`);
+    grad.addColorStop(1, `rgba(${rgbString}, 0)`);
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 128, 128);
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+
+  createSkyDomeMaterial(preset) {
+    const THREE = this.THREE;
+    return new THREE.ShaderMaterial({
+      side: THREE.BackSide,
+      depthWrite: false,
+      fog: false,
+      uniforms: {
+        topColor: { value: new THREE.Color(preset.top) },
+        midColor: { value: new THREE.Color(preset.mid) },
+        horizonColor: { value: new THREE.Color(preset.horizon) }
+      },
+      vertexShader: `
+        varying vec3 vWorldPos;
+        void main() {
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vWorldPos = wp.xyz;
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: `
+        uniform vec3 topColor;
+        uniform vec3 midColor;
+        uniform vec3 horizonColor;
+        varying vec3 vWorldPos;
+        void main() {
+          float h = clamp(normalize(vWorldPos).y, 0.0, 1.0);
+          vec3 col = mix(horizonColor, midColor, smoothstep(0.0, 0.24, h));
+          col = mix(col, topColor, smoothstep(0.24, 0.85, h));
+          gl_FragColor = vec4(col, 1.0);
+        }
+      `
+    });
+  }
+
+  async initThreeScene() {
+    const THREE = this.THREE;
     const width = Math.max(320, this.canvasWrapEl.clientWidth || window.innerWidth);
     const height = Math.max(240, this.canvasWrapEl.clientHeight || window.innerHeight);
 
@@ -672,63 +1026,73 @@ export class Driving3DModule {
     this.renderer = renderer;
     this.gl = renderer.getContext();
 
+    const preset = ATMOSPHERE_PRESETS[this.atmosphereIndex] || ATMOSPHERE_PRESETS[0];
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x0c0e1e);
-    scene.fog = new THREE.FogExp2(0x101124, 0.0082);
+    scene.background = new THREE.Color(preset.bg);
+    scene.fog = new THREE.FogExp2(preset.fogColor, preset.fogDensity);
     this.scene = scene;
 
-    const camera = new THREE.PerspectiveCamera(60, width / height, 0.1, 360);
+    const camera = new THREE.PerspectiveCamera(60, width / height, 0.1, 380);
     camera.position.set(this.carX, 2.15, 6.2);
     this.camera = camera;
 
-    // Studio + night reflection environment map
-    this.pmremGenerator = new THREE.PMREMGenerator(renderer);
-    const roomEnv = new RoomEnvironment();
-    this.envRenderTarget = this.pmremGenerator.fromScene(roomEnv, 0.04);
-    scene.environment = this.envRenderTarget.texture;
-    roomEnv.dispose();
+    try {
+      this.pmremGenerator = new THREE.PMREMGenerator(renderer);
+      const roomEnv = new this.RoomEnvironment();
+      this.envRenderTarget = this.pmremGenerator.fromScene(roomEnv, 0.04);
+      scene.environment = this.envRenderTarget.texture;
+      roomEnv.dispose();
+    } catch (envErr) {
+      console.warn('RoomEnvironment skipped:', envErr);
+    }
 
     const maxAnisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy() || 1);
-    this.roadTexture = createRoadAsphaltTexture(maxAnisotropy);
-    const { roughnessTex, bumpTex } = createRoadRoughnessAndBump(maxAnisotropy);
+    this.roadTexture = this.createRoadAsphaltTexture(maxAnisotropy);
+    const { roughnessTex, bumpTex } = this.createRoadRoughnessAndBump(maxAnisotropy);
     this.roadRoughnessTex = roughnessTex;
     this.roadBumpTex = bumpTex;
-    this.shadowTex = createContactShadowTexture();
-    this.pinkPoolTex = createRoadReflectionPoolTexture('240, 82, 200');
-    this.cyanPoolTex = createRoadReflectionPoolTexture('74, 224, 255');
-    this.amberPoolTex = createRoadReflectionPoolTexture('255, 178, 86');
+    this.shadowTex = this.createContactShadowTexture();
+    this.pinkPoolTex = this.createRoadReflectionPoolTexture('240, 82, 200');
+    this.cyanPoolTex = this.createRoadReflectionPoolTexture('74, 224, 255');
+    this.amberPoolTex = this.createRoadReflectionPoolTexture('255, 178, 86');
 
     this.buildLighting();
-    this.buildSkyAndCityHorizon();
-    this.buildRoadLoop();
-    this.buildSideScenery();
+    this.buildSkyAndCityHorizon(preset);
+    this.buildProceduralRoadLoop();
+    this.buildProceduralSideScenery();
     this.buildHeroVehicleRig();
-    this.buildTrafficPool();
-    this.buildRain();
+    this.buildProceduralTrafficPool();
+    this.buildRain(preset.rain);
 
-    // Multi-pass cinematic bloom on real GPUs; direct single-pass render on software WebGL
     if (!this.isSoftwareGl) {
-      const composer = new EffectComposer(renderer);
-      composer.addPass(new RenderPass(scene, camera));
-      const bloomPass = new UnrealBloomPass(
-        new THREE.Vector2(width, height),
-        0.52, // strength
-        0.42, // radius
-        0.78  // threshold so only neon, angel eyes, taillights & lamps glow
-      );
-      composer.addPass(bloomPass);
-      composer.addPass(new OutputPass());
-      this.composer = composer;
-      this.bloomPass = bloomPass;
-      renderer.compile(scene, camera);
+      try {
+        const pp = await this.ensurePostProcessing();
+        if (!this.isActive || this.renderer !== renderer) return;
+        const composer = new pp.EffectComposer(renderer);
+        composer.addPass(new pp.RenderPass(scene, camera));
+        const bloomPass = new pp.UnrealBloomPass(
+          new THREE.Vector2(width, height),
+          0.5,
+          0.42,
+          0.78
+        );
+        composer.addPass(bloomPass);
+        composer.addPass(new pp.OutputPass());
+        this.composer = composer;
+        this.bloomPass = bloomPass;
+      } catch (ppErr) {
+        console.warn('Bloom post-processing skipped; falling back to direct render:', ppErr);
+        this.composer = null;
+        this.bloomPass = null;
+      }
     }
   }
 
   buildLighting() {
+    const THREE = this.THREE;
     const hemi = new THREE.HemisphereLight(0x6e84cc, 0x101320, 1.05);
     this.scene.add(hemi);
 
-    // Cool moonlight key light
     const moonKey = new THREE.DirectionalLight(0xbad0ff, 1.65);
     moonKey.position.set(-20, 34, -22);
     if (!this.isSoftwareGl) {
@@ -745,7 +1109,6 @@ export class Driving3DModule {
     }
     this.scene.add(moonKey);
 
-    // Warm streetlamp / neon magenta rim-fill for rich 3-point separation on BMW fenders
     const pinkRim = new THREE.DirectionalLight(0xf062c9, 0.72);
     pinkRim.position.set(18, 10, 12);
     this.scene.add(pinkRim);
@@ -755,15 +1118,15 @@ export class Driving3DModule {
     this.scene.add(cyanRim);
   }
 
-  buildSkyAndCityHorizon() {
-    // Twilight gradient sky dome
+  buildSkyAndCityHorizon(preset) {
+    const THREE = this.THREE;
+    this.skyDomeMat = this.createSkyDomeMaterial(preset);
     const skyDome = new THREE.Mesh(
       new THREE.SphereGeometry(250, 24, 16),
-      createSkyDomeMaterial()
+      this.skyDomeMat
     );
     this.scene.add(skyDome);
 
-    // Crisp stars high in the night sky
     const starCount = 260;
     const starPos = new Float32Array(starCount * 3);
     for (let i = 0; i < starCount; i += 1) {
@@ -782,7 +1145,6 @@ export class Driving3DModule {
     );
     this.scene.add(stars);
 
-    // Full Moon + soft halo
     const moon = new THREE.Mesh(
       new THREE.CircleGeometry(6.4, 32),
       new THREE.MeshBasicMaterial({ color: 0xf7eed8, fog: false })
@@ -803,7 +1165,6 @@ export class Driving3DModule {
     halo.position.set(24, 44, -176);
     this.scene.add(halo);
 
-    // Distant city skyline silhouette with lit windows
     const towerMat = new THREE.MeshStandardMaterial({
       color: 0x111526,
       roughness: 0.7,
@@ -831,7 +1192,23 @@ export class Driving3DModule {
     });
   }
 
-  buildRoadLoop() {
+  clearRoadLoop() {
+    this.roadSegments.forEach((seg) => {
+      this.scene?.remove(seg);
+      if (this.roadIsProcedural) {
+        this.disposeObject3D(seg, true);
+      }
+    });
+    this.roadSegments = [];
+  }
+
+  buildProceduralRoadLoop() {
+    this.clearRoadLoop();
+    if (!this.scene || !this.THREE) return;
+    const THREE = this.THREE;
+    this.roadIsProcedural = true;
+    this.roadChunkLength = DEFAULT_SEGMENT_LENGTH;
+
     const roadMat = new THREE.MeshPhysicalMaterial({
       map: this.roadTexture,
       roughnessMap: this.roadRoughnessTex,
@@ -862,27 +1239,26 @@ export class Driving3DModule {
       metalness: 0.05
     });
 
-    this.roadSegments = [];
-    for (let i = 0; i < SEGMENT_COUNT; i += 1) {
+    for (let i = 0; i < DEFAULT_SEGMENT_COUNT; i += 1) {
       const seg = new THREE.Group();
-      seg.position.set(0, 0, 24 - i * SEGMENT_LENGTH);
+      seg.position.set(0, 0, 24 - i * DEFAULT_SEGMENT_LENGTH);
 
-      const ground = new THREE.Mesh(new THREE.PlaneGeometry(150, SEGMENT_LENGTH), groundMat);
+      const ground = new THREE.Mesh(new THREE.PlaneGeometry(150, DEFAULT_SEGMENT_LENGTH), groundMat);
       ground.rotation.x = -Math.PI / 2;
       ground.position.y = -0.06;
       seg.add(ground);
 
-      const road = new THREE.Mesh(new THREE.PlaneGeometry(ROAD_WIDTH, SEGMENT_LENGTH), roadMat);
+      const road = new THREE.Mesh(new THREE.PlaneGeometry(ROAD_WIDTH, DEFAULT_SEGMENT_LENGTH), roadMat);
       road.rotation.x = -Math.PI / 2;
       road.receiveShadow = !this.isSoftwareGl;
       seg.add(road);
 
       [-1, 1].forEach((side) => {
-        const curb = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.2, SEGMENT_LENGTH), curbMat);
+        const curb = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.2, DEFAULT_SEGMENT_LENGTH), curbMat);
         curb.position.set(side * (ROAD_WIDTH * 0.5 + 0.22), 0.09, 0);
         seg.add(curb);
 
-        const walk = new THREE.Mesh(new THREE.BoxGeometry(6.0, 0.14, SEGMENT_LENGTH), sidewalkMat);
+        const walk = new THREE.Mesh(new THREE.BoxGeometry(6.0, 0.14, DEFAULT_SEGMENT_LENGTH), sidewalkMat);
         walk.position.set(side * (ROAD_WIDTH * 0.5 + 3.4), 0.06, 0);
         walk.receiveShadow = !this.isSoftwareGl;
         seg.add(walk);
@@ -893,7 +1269,23 @@ export class Driving3DModule {
     }
   }
 
-  buildSideScenery() {
+  clearSideScenery() {
+    this.sideProps.forEach((chunk) => {
+      this.scene?.remove(chunk);
+      if (this.propsAreProcedural) {
+        this.disposeObject3D(chunk, true);
+      }
+    });
+    this.sideProps = [];
+  }
+
+  buildProceduralSideScenery() {
+    this.clearSideScenery();
+    if (!this.scene || !this.THREE) return;
+    const THREE = this.THREE;
+    this.propsAreProcedural = true;
+    this.sidePropSpacing = DEFAULT_PROP_SPACING;
+
     const poleMat = new THREE.MeshStandardMaterial({ color: 0x262d42, roughness: 0.42, metalness: 0.65 });
     const lampGlowMat = new THREE.MeshBasicMaterial({ color: 0xffe2aa });
     const buildingMat = new THREE.MeshStandardMaterial({ color: 0x161a2b, roughness: 0.68, metalness: 0.18 });
@@ -928,15 +1320,11 @@ export class Driving3DModule {
       polygonOffsetFactor: -1
     });
 
-    this.sideProps = [];
-    const spacing = 24;
     const totalBlocks = 12;
-
     for (let i = 0; i < totalBlocks; i += 1) {
       const chunk = new THREE.Group();
-      chunk.position.set(0, 0, 24 - i * spacing);
+      chunk.position.set(0, 0, 24 - i * DEFAULT_PROP_SPACING);
 
-      // Streetlamps + wet asphalt reflection pools
       [-1, 1].forEach((side) => {
         const lamp = new THREE.Group();
         lamp.position.set(side * (ROAD_WIDTH * 0.5 + 1.25), 0, 0);
@@ -961,7 +1349,6 @@ export class Driving3DModule {
         chunk.add(lamp);
       });
 
-      // Overhead boulevard gantry arch every 4th block for speed & cinematic framing
       if (i % 4 === 2) {
         const gantry = new THREE.Group();
         const pillarH = 7.8;
@@ -985,7 +1372,6 @@ export class Driving3DModule {
         signTrim.position.set(0, pillarH + 0.52, 0.28);
         gantry.add(signTrim);
 
-        // Amber/cyan lane guide beacons
         [-5.6, -1.85, 1.85, 5.6].forEach((lx, lIdx) => {
           const beacon = new THREE.Mesh(
             new THREE.BoxGeometry(0.55, 0.22, 0.28),
@@ -998,7 +1384,6 @@ export class Driving3DModule {
         chunk.add(gantry);
       }
 
-      // Alternating roadside motel / neon shop / palm blocks + colored road reflections
       [-1, 1].forEach((side, sideIdx) => {
         const variant = (i + sideIdx) % 3;
         const xBase = side * (ROAD_WIDTH * 0.5 + 7.8);
@@ -1092,11 +1477,11 @@ export class Driving3DModule {
   }
 
   buildHeroVehicleRig() {
+    const THREE = this.THREE;
     const carRoot = new THREE.Group();
     const bodyGroup = new THREE.Group();
     carRoot.add(bodyGroup);
 
-    // Grounded soft contact shadow quad
     const contactShadow = new THREE.Mesh(
       new THREE.PlaneGeometry(3.35, 6.1),
       new THREE.MeshBasicMaterial({
@@ -1111,7 +1496,6 @@ export class Driving3DModule {
     contactShadow.position.set(0, 0.026, 0);
     carRoot.add(contactShadow);
 
-    // Persistent Headlight SpotLights & subtle road beams attached to carRoot (work with BMW OR custom GLB!)
     const beamMat = new THREE.MeshBasicMaterial({
       color: 0xffecc2,
       transparent: true,
@@ -1134,7 +1518,6 @@ export class Driving3DModule {
       bodyGroup.add(spot.target);
     });
 
-    // Build sculpted BMW M-style Coupe
     const bmwGroup = this.createBuiltInBmwCoupe();
     bodyGroup.add(bmwGroup);
 
@@ -1146,6 +1529,7 @@ export class Driving3DModule {
   }
 
   createBuiltInBmwCoupe() {
+    const THREE = this.THREE;
     const bmw = new THREE.Group();
     const finish = PAINT_FINISHES[this.paintIndex];
 
@@ -1182,16 +1566,15 @@ export class Driving3DModule {
       envMapIntensity: 2.4
     });
 
-    // 1. Primary Sculpted Fastback Coupe Silhouette (ExtrudeGeometry with smooth bevels)
     const sideProfile = new THREE.Shape();
     sideProfile.moveTo(-2.22, 0.25);
     sideProfile.lineTo(-2.28, 0.56);
     sideProfile.lineTo(-2.14, 0.74);
     sideProfile.lineTo(-1.05, 0.86);
-    sideProfile.lineTo(-0.42, 1.32); // Windshield rake
-    sideProfile.lineTo(0.76, 1.32);  // Coupe roofline
-    sideProfile.lineTo(1.56, 0.88);  // Fastback C-pillar
-    sideProfile.lineTo(2.14, 0.84);  // Rear deck
+    sideProfile.lineTo(-0.42, 1.32);
+    sideProfile.lineTo(0.76, 1.32);
+    sideProfile.lineTo(1.56, 0.88);
+    sideProfile.lineTo(2.14, 0.84);
     sideProfile.lineTo(2.26, 0.58);
     sideProfile.lineTo(2.18, 0.25);
     sideProfile.closePath();
@@ -1212,13 +1595,11 @@ export class Driving3DModule {
     chassis.receiveShadow = !this.isSoftwareGl;
     bmw.add(chassis);
 
-    // 2. Sculpted Hood Power Dome & Widebody Fender Flares
     const hoodDome = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.08, 1.18), paintMat);
     hoodDome.position.set(0, 0.86, -1.52);
     hoodDome.rotation.x = 0.06;
     bmw.add(hoodDome);
 
-    // Wide flared front & rear fender arches
     const archGeo = new THREE.TorusGeometry(0.42, 0.085, 8, 16, Math.PI);
     archGeo.rotateY(Math.PI / 2);
     [
@@ -1230,7 +1611,6 @@ export class Driving3DModule {
       bmw.add(arch);
     });
 
-    // 3. Tinted Wraparound Cabin Greenhouse & Side Mirrors
     const greenhouse = new THREE.Mesh(new THREE.BoxGeometry(1.54, 0.41, 1.78), glassMat);
     greenhouse.position.set(0, 1.13, 0.15);
     bmw.add(greenhouse);
@@ -1245,7 +1625,6 @@ export class Driving3DModule {
       bmw.add(mirrorCap);
     });
 
-    // 4. Carbon Front Splitter, Side Skirts, Rear Diffuser & M Ducktail Spoiler
     const splitter = new THREE.Mesh(new THREE.BoxGeometry(1.98, 0.07, 0.45), carbonMat);
     splitter.position.set(0, 0.21, -2.22);
     bmw.add(splitter);
@@ -1265,7 +1644,6 @@ export class Driving3DModule {
     ducktail.rotation.x = -0.25;
     bmw.add(ducktail);
 
-    // 5. Iconic BMW Twin Kidney Grilles (front nose)
     const grilleInsertMat = new THREE.MeshStandardMaterial({ color: 0x090b10, roughness: 0.35, metalness: 0.6 });
     [-0.22, 0.22].forEach((gx) => {
       const surround = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.22, 0.06), chromeMat);
@@ -1277,7 +1655,6 @@ export class Driving3DModule {
       bmw.add(core);
     });
 
-    // 6. Quad Angel-Eye Halo Headlights
     const angelEyeMat = new THREE.MeshStandardMaterial({
       color: 0xeaf6ff,
       emissive: 0xdff2ff,
@@ -1295,7 +1672,6 @@ export class Driving3DModule {
       bmw.add(halo);
     });
 
-    // 7. Signature BMW L-Shaped Glowing Crimson OLED Taillights
     const tailMat = new THREE.MeshStandardMaterial({
       color: 0xff1e42,
       emissive: 0xff183c,
@@ -1305,18 +1681,15 @@ export class Driving3DModule {
     this.bmwTailMat = tailMat;
 
     [-1, 1].forEach((side) => {
-      // Main horizontal bar
       const mainBar = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.09, 0.07), tailMat);
       mainBar.position.set(side * 0.68, 0.68, 2.29);
       bmw.add(mainBar);
 
-      // Outer L-corner accent
       const outerWing = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.19, 0.08), tailMat);
       outerWing.position.set(side * 0.9, 0.72, 2.285);
       bmw.add(outerWing);
     });
 
-    // Rear license plate glow
     const plate = new THREE.Mesh(
       new THREE.PlaneGeometry(0.46, 0.17),
       new THREE.MeshBasicMaterial({ color: 0xead5a8 })
@@ -1324,7 +1697,6 @@ export class Driving3DModule {
     plate.position.set(0, 0.5, 2.295);
     bmw.add(plate);
 
-    // 8. Quad Chrome M-Style Exhaust Tips
     const exhaustGeo = new THREE.CylinderGeometry(0.052, 0.052, 0.18, 12);
     exhaustGeo.rotateX(Math.PI / 2);
     [-0.68, -0.54, 0.54, 0.68].forEach((ex) => {
@@ -1333,7 +1705,6 @@ export class Driving3DModule {
       bmw.add(tip);
     });
 
-    // 9. Multi-Spoke Alloy Wheels + Brake Discs & Red Calipers
     const tireGeo = new THREE.CylinderGeometry(0.35, 0.35, 0.27, 22);
     tireGeo.rotateZ(Math.PI / 2);
     const lipGeo = new THREE.TorusGeometry(0.22, 0.032, 8, 18);
@@ -1359,7 +1730,6 @@ export class Driving3DModule {
       const steerPivot = new THREE.Group();
       steerPivot.position.set(wc.x, wc.y, wc.z);
 
-      // Non-spinning brake rotor + red caliper inside wheel
       const sideSign = Math.sign(wc.x);
       const disc = new THREE.Mesh(discGeo, chromeMat);
       disc.position.x = -sideSign * 0.02;
@@ -1396,7 +1766,32 @@ export class Driving3DModule {
     return bmw;
   }
 
-  buildTrafficPool() {
+  clearTrafficPool() {
+    this.trafficCars.forEach((tc) => {
+      this.scene?.remove(tc.mesh);
+      if (this.trafficIsProcedural) {
+        this.disposeObject3D(tc.mesh, true);
+      }
+    });
+    this.trafficCars = [];
+  }
+
+  getTrafficSpawnSpecs() {
+    return [
+      { lane: 0, z: -55, dir: 1, speed: 22 },
+      { lane: 1, z: -125, dir: 1, speed: 25 },
+      { lane: 2, z: -78, dir: -1, speed: 15 },
+      { lane: 3, z: -145, dir: -1, speed: 13 },
+      { lane: 0, z: -185, dir: 1, speed: 24 }
+    ];
+  }
+
+  buildProceduralTrafficPool() {
+    this.clearTrafficPool();
+    if (!this.scene || !this.THREE) return;
+    const THREE = this.THREE;
+    this.trafficIsProcedural = true;
+
     const bodyColors = [0x3b223a, 0x1e3648, 0x323446, 0x453129, 0x25304d];
     const glassMat = new THREE.MeshPhysicalMaterial({
       color: 0x0a0d18,
@@ -1417,7 +1812,6 @@ export class Driving3DModule {
     });
     const tireMat = new THREE.MeshStandardMaterial({ color: 0x0f1118, roughness: 0.8 });
 
-    // Sculpted sedan ExtrudeGeometry shared across traffic cars
     const prof = new THREE.Shape();
     prof.moveTo(-2.05, 0.24);
     prof.lineTo(-2.1, 0.62);
@@ -1442,16 +1836,7 @@ export class Driving3DModule {
     const wheelGeo = new THREE.CylinderGeometry(0.32, 0.32, 0.24, 14);
     wheelGeo.rotateZ(Math.PI / 2);
 
-    this.trafficCars = [];
-    const specs = [
-      { lane: 0, z: -55, dir: 1, speed: 22 },
-      { lane: 1, z: -125, dir: 1, speed: 25 },
-      { lane: 2, z: -78, dir: -1, speed: 15 },
-      { lane: 3, z: -145, dir: -1, speed: 13 },
-      { lane: 0, z: -185, dir: 1, speed: 24 }
-    ];
-
-    specs.forEach((sp, idx) => {
+    this.getTrafficSpawnSpecs().forEach((sp, idx) => {
       const grp = new THREE.Group();
       const mat = new THREE.MeshPhysicalMaterial({
         color: bodyColors[idx % bodyColors.length],
@@ -1515,7 +1900,8 @@ export class Driving3DModule {
     });
   }
 
-  buildRain() {
+  buildRain(visible = true) {
+    const THREE = this.THREE;
     const positions = new Float32Array(RAIN_COUNT * 2 * 3);
     for (let i = 0; i < RAIN_COUNT; i += 1) {
       const rx = (Math.random() - 0.5) * 36;
@@ -1540,157 +1926,550 @@ export class Driving3DModule {
     });
 
     const lines = new THREE.LineSegments(geo, mat);
+    lines.visible = visible;
     this.scene.add(lines);
     this.rainLines = lines;
     this.rainPositions = positions;
   }
 
-  ensureGltfLoader() {
+  async ensureConfiguredGltfLoader() {
     if (this.gltfLoader) return this.gltfLoader;
-    const loader = new GLTFLoader();
-    const draco = new DRACOLoader();
+    const tools = await this.ensureGltfTools();
+    const loader = new tools.GLTFLoader();
+    const draco = new tools.DRACOLoader();
     draco.setDecoderPath('/vendor/three/examples/jsm/libs/draco/gltf/');
     loader.setDRACOLoader(draco);
-    loader.setMeshoptDecoder(MeshoptDecoder);
+    if (tools.MeshoptDecoder) {
+      loader.setMeshoptDecoder(tools.MeshoptDecoder);
+    }
     this.dracoLoader = draco;
     this.gltfLoader = loader;
     return loader;
   }
 
-  handleUploadedModelFile(file) {
-    if (!file) return;
-    if (this.customModelObjectUrl) {
-      URL.revokeObjectURL(this.customModelObjectUrl);
-      this.customModelObjectUrl = null;
+  async handleUploadedModelFile(slot, file) {
+    if (!file || !GARAGE_SLOTS.includes(slot)) return;
+
+    if (this.statusBadgeEl) {
+      this.statusBadgeEl.textContent = `Saving & loading ${file.name} into ${SLOT_META[slot].label}...`;
     }
-    const objectUrl = URL.createObjectURL(file);
-    this.customModelObjectUrl = objectUrl;
-    this.loadCustomCarModel(objectUrl, true, file.name);
+
+    try {
+      const bytes = await file.arrayBuffer();
+      if (!this.isActive) return;
+
+      await this.loadSlotFromBytes(slot, bytes, {
+        name: file.name,
+        rotY: 0,
+        scaleMul: 1,
+        persist: true,
+        mimeType: file.type || 'model/gltf-binary'
+      });
+    } catch (err) {
+      console.error('Failed reading uploaded file:', err);
+      if (this.statusBadgeEl) {
+        this.statusBadgeEl.textContent = 'Could not read that .GLB/.GLTF file.';
+      }
+    }
   }
 
-  loadCustomCarModel(url, isObjectUrl = false, label = 'Custom Model') {
-    if (!this.carBodyGroup) return;
-    if (this.statusBadgeEl) {
-      this.statusBadgeEl.textContent = `Loading ${label}...`;
+  async loadSlotFromBytes(slot, bytes, { name, rotY = 0, scaleMul = 1, persist = false, mimeType = 'model/gltf-binary' } = {}) {
+    if (!this.isActive || !this.THREE) return false;
+    let loader;
+    try {
+      loader = await this.ensureConfiguredGltfLoader();
+    } catch (err) {
+      console.error('Failed loading GLTF tools:', err);
+      return false;
     }
 
-    const loader = this.ensureGltfLoader();
+    const token = this.launchToken;
+    return new Promise((resolve) => {
+      loader.parse(
+        bytes.slice(0),
+        '',
+        async (gltf) => {
+          if (!this.isActive || this.launchToken !== token) {
+            this.disposeObject3D(gltf.scene, false);
+            resolve(false);
+            return;
+          }
+          this.applyParsedGltfToSlot(slot, gltf.scene, {
+            name: name || `${SLOT_META[slot].label}.glb`,
+            rotY,
+            scaleMul,
+            bytes,
+            mimeType
+          });
+          if (persist) {
+            const savedOk = await DriveGarageStore.saveModel(slot, {
+              name: name || `${SLOT_META[slot].label}.glb`,
+              bytes,
+              mimeType,
+              rotY,
+              scaleMul
+            });
+            if (this.statusBadgeEl && this.isActive && this.launchToken === token) {
+              this.statusBadgeEl.textContent = savedOk
+                ? `${SLOT_META[slot].label} updated & saved permanently in browser.`
+                : `${SLOT_META[slot].label} updated for this session.`;
+            }
+          }
+          resolve(true);
+        },
+        (err) => {
+          console.error(`Failed to parse GLB/GLTF for ${slot}:`, err);
+          if (this.statusBadgeEl) {
+            this.statusBadgeEl.textContent = `Could not load ${name || 'model'}. Ensure it is a self-contained .GLB or embedded .GLTF.`;
+          }
+          resolve(false);
+        }
+      );
+    });
+  }
+
+  async loadSlotFromUrl(slot, url, label = 'Custom Model') {
+    if (!this.isActive || !this.THREE || !url) return;
+    let loader;
+    try {
+      loader = await this.ensureConfiguredGltfLoader();
+    } catch (err) {
+      console.error('Failed loading GLTF tools:', err);
+      return;
+    }
+
+    const token = this.launchToken;
     loader.load(
       url,
       (gltf) => {
-        if (!this.isActive || !this.carBodyGroup) return;
-
-        // Clear any previous custom model
-        if (this.customModelGroup) {
-          this.carBodyGroup.remove(this.customModelGroup);
-          disposeObject3D(this.customModelGroup);
-          this.customModelGroup = null;
+        if (!this.isActive || this.launchToken !== token) {
+          this.disposeObject3D(gltf.scene, false);
+          return;
         }
-        this.customWheelMeshes = [];
-        this.customCarFlipY = 0;
-
-        const root = gltf.scene;
-        const wrapper = new THREE.Group();
-        wrapper.add(root);
-
-        // Compute raw bounds to auto-scale & ground any car .GLB seamlessly
-        _box3.setFromObject(root);
-        _box3.getSize(_size3);
-        const rawMaxHorizontal = Math.max(_size3.x, _size3.z, 0.001);
-        const targetLength = 4.5;
-        const uniformScale = targetLength / rawMaxHorizontal;
-        root.scale.multiplyScalar(uniformScale);
-
-        // Auto-orient longest axis along Z (-Z/+Z) if exported sideways along X
-        if (_size3.x > _size3.z * 1.25) {
-          root.rotation.y = Math.PI / 2;
-        }
-
-        // Recompute bounds after scale/orientation, then center X/Z and place min.y flush at 0
-        wrapper.updateMatrixWorld(true);
-        _box3.setFromObject(root);
-        _box3.getCenter(_center3);
-        root.position.x -= _center3.x;
-        root.position.z -= _center3.z;
-        root.position.y -= _box3.min.y;
-
-        root.traverse((obj) => {
-          if (!obj.isMesh) return;
-          obj.castShadow = !this.isSoftwareGl;
-          obj.receiveShadow = !this.isSoftwareGl;
-          if (/wheel|tire|rim/i.test(obj.name || '')) {
-            this.customWheelMeshes.push(obj);
-          }
-          const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-          mats.forEach((m) => {
-            if (m && typeof m.envMapIntensity === 'number') {
-              m.envMapIntensity = Math.max(m.envMapIntensity, 1.5);
-            }
-          });
-        });
-
-        // Hide built-in BMW & mount custom car
-        if (this.builtInBmwGroup) {
-          this.builtInBmwGroup.visible = false;
-        }
-        this.carBodyGroup.add(wrapper);
-        this.customModelGroup = wrapper;
-
-        this.flipBtnEl?.classList.remove('is-hidden');
-        this.resetCarBtnEl?.classList.remove('is-hidden');
-        this.paintBtnEl?.classList.add('is-hidden');
-
-        if (this.statusBadgeEl) {
-          this.statusBadgeEl.textContent = `Driving "${label}" — use Flip 180° if facing backward`;
-        }
+        this.applyParsedGltfToSlot(slot, gltf.scene, { name: label, rotY: 0, scaleMul: 1 });
       },
       undefined,
       (err) => {
-        console.error('Failed to load GLB/GLTF car model:', err);
-        if (this.statusBadgeEl) {
-          this.statusBadgeEl.textContent = 'Could not load that .GLB/.GLTF file (check console for details).';
-        }
-        if (isObjectUrl && this.customModelObjectUrl === url) {
-          URL.revokeObjectURL(url);
-          this.customModelObjectUrl = null;
-        }
+        console.error(`Failed loading ${url}:`, err);
       }
     );
   }
 
-  flipCustomModel() {
-    if (!this.customModelGroup) return;
-    this.customCarFlipY = (this.customCarFlipY + Math.PI) % (Math.PI * 2);
-    this.customModelGroup.rotation.y = this.customCarFlipY;
+  normalizeGltfTemplate(slot, root) {
+    const THREE = this.THREE;
+    const wrapper = new THREE.Group();
+    wrapper.add(root);
+
+    this._box3.setFromObject(root);
+    this._box3.getSize(this._size3);
+
+    if (slot === 'car' || slot === 'traffic') {
+      const targetLen = slot === 'car' ? 4.5 : 4.3;
+      const maxHoriz = Math.max(this._size3.x, this._size3.z, 0.001);
+      root.scale.multiplyScalar(targetLen / maxHoriz);
+      if (this._size3.x > this._size3.z * 1.25) {
+        root.rotation.y = Math.PI / 2;
+      }
+    } else if (slot === 'road') {
+      if (this._size3.x > this._size3.z * 1.2) {
+        root.rotation.y = Math.PI / 2;
+      }
+      wrapper.updateMatrixWorld(true);
+      this._box3.setFromObject(root);
+      this._box3.getSize(this._size3);
+      const widthX = Math.max(this._size3.x, 0.001);
+      root.scale.multiplyScalar(ROAD_WIDTH / widthX);
+    } else if (slot === 'buildings') {
+      const maxDim = Math.max(this._size3.x, this._size3.y, this._size3.z, 0.001);
+      root.scale.multiplyScalar(18 / maxDim);
+    }
+
+    wrapper.updateMatrixWorld(true);
+    this._box3.setFromObject(root);
+    this._box3.getCenter(this._center3);
+    this._box3.getSize(this._size3);
+
+    root.position.x -= this._center3.x;
+    root.position.z -= this._center3.z;
+    root.position.y -= this._box3.min.y;
+    if (slot === 'road') {
+      root.position.y -= 0.02;
+    }
+
+    root.traverse((obj) => {
+      if (!obj.isMesh) return;
+      obj.castShadow = !this.isSoftwareGl && slot !== 'road';
+      obj.receiveShadow = !this.isSoftwareGl;
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      mats.forEach((m) => {
+        if (m && typeof m.envMapIntensity === 'number') {
+          m.envMapIntensity = Math.max(m.envMapIntensity, 1.4);
+        }
+      });
+    });
+
+    return {
+      template: wrapper,
+      size: this._size3.clone()
+    };
   }
 
-  restoreBuiltInBmw() {
-    if (this.customModelGroup) {
-      this.carBodyGroup?.remove(this.customModelGroup);
-      disposeObject3D(this.customModelGroup);
-      this.customModelGroup = null;
-    }
-    if (this.customModelObjectUrl) {
-      URL.revokeObjectURL(this.customModelObjectUrl);
-      this.customModelObjectUrl = null;
-    }
-    this.customWheelMeshes = [];
-    this.customCarFlipY = 0;
+  applyParsedGltfToSlot(slot, rawScene, { name, rotY = 0, scaleMul = 1, bytes = null, mimeType = 'model/gltf-binary' } = {}) {
+    const slotState = this.slots[slot];
+    if (!slotState) return;
 
-    if (this.builtInBmwGroup) {
-      this.builtInBmwGroup.visible = true;
-    }
-    this.flipBtnEl?.classList.add('is-hidden');
-    this.resetCarBtnEl?.classList.add('is-hidden');
-    this.paintBtnEl?.classList.remove('is-hidden');
+    this.disposeCustomSlotOnly(slot);
 
+    const { template, size } = this.normalizeGltfTemplate(slot, rawScene);
+    slotState.isCustom = true;
+    slotState.name = name || `${SLOT_META[slot].label}.glb`;
+    slotState.template = template;
+    slotState.rotY = rotY;
+    slotState.scaleMul = scaleMul;
+    slotState.baseSize = size;
+    slotState.bytes = bytes;
+    slotState.mimeType = mimeType;
+
+    this.rebuildCustomSlotInstances(slot);
+    this.refreshSwapUI();
+  }
+
+  disposeCustomSlotOnly(slot) {
+    const st = this.slots[slot];
+    if (!st) return;
+
+    if (slot === 'car') {
+      this.customWheelMeshes = [];
+      if (st.template && this.carBodyGroup) {
+        this.carBodyGroup.remove(st.template);
+      }
+    } else if (slot === 'road') {
+      this.clearRoadLoop();
+    } else if (slot === 'buildings') {
+      this.clearSideScenery();
+    } else if (slot === 'traffic') {
+      this.clearTrafficPool();
+    }
+
+    if (st.template) {
+      this.disposeObject3D(st.template, false);
+      st.template = null;
+    }
+  }
+
+  rebuildCustomSlotInstances(slot) {
+    const st = this.slots[slot];
+    if (!st || !st.isCustom || !st.template) return;
+
+    if (slot === 'car') {
+      if (!this.carBodyGroup) return;
+      if (this.builtInBmwGroup) {
+        this.builtInBmwGroup.visible = false;
+      }
+      st.template.rotation.y = st.rotY;
+      st.template.scale.setScalar(st.scaleMul);
+      if (st.template.parent !== this.carBodyGroup) {
+        this.carBodyGroup.add(st.template);
+      }
+      this.customWheelMeshes = [];
+      st.template.traverse((obj) => {
+        if (obj.isMesh && /wheel|tire|rim/i.test(obj.name || '')) {
+          this.customWheelMeshes.push(obj);
+        }
+      });
+    } else if (slot === 'road') {
+      this.clearRoadLoop();
+      this.roadIsProcedural = false;
+      const baseZ = Math.max(8, (st.baseSize?.z || 24) * st.scaleMul);
+      const baseX = Math.max(8, (st.baseSize?.x || 18) * st.scaleMul);
+      const rot90 = Math.round(Math.abs(st.rotY) / (Math.PI / 2)) % 2 === 1;
+      const tileLen = Math.max(8, rot90 ? baseX : baseZ);
+      this.roadChunkLength = tileLen;
+      const count = Math.min(28, Math.max(4, Math.ceil(320 / tileLen)));
+
+      for (let i = 0; i < count; i += 1) {
+        const clone = st.template.clone(true);
+        clone.rotation.y = st.rotY;
+        clone.scale.setScalar(st.scaleMul);
+        clone.position.set(0, 0, tileLen * 0.5 - i * tileLen);
+        this.scene.add(clone);
+        this.roadSegments.push(clone);
+      }
+    } else if (slot === 'buildings') {
+      this.clearSideScenery();
+      this.propsAreProcedural = false;
+      const bw = Math.max(4, (st.baseSize?.x || 10) * st.scaleMul);
+      const bd = Math.max(4, (st.baseSize?.z || 10) * st.scaleMul);
+      const rot90 = Math.round(Math.abs(st.rotY) / (Math.PI / 2)) % 2 === 1;
+      const spanAlongRoad = rot90 ? bw : bd;
+      const depthAway = rot90 ? bd : bw;
+
+      this.sidePropSpacing = Math.max(20, spanAlongRoad + 6);
+      const totalBlocks = Math.min(18, Math.max(8, Math.ceil(290 / this.sidePropSpacing)));
+      const sideOffset = ROAD_WIDTH * 0.5 + 3.2 + depthAway * 0.5;
+
+      for (let i = 0; i < totalBlocks; i += 1) {
+        const chunk = new this.THREE.Group();
+        chunk.position.set(0, 0, 24 - i * this.sidePropSpacing);
+
+        [-1, 1].forEach((side) => {
+          const clone = st.template.clone(true);
+          clone.scale.setScalar(st.scaleMul);
+          clone.position.set(side * sideOffset, 0, 0);
+          clone.rotation.y = (side < 0 ? Math.PI / 2 : -Math.PI / 2) + st.rotY;
+          chunk.add(clone);
+        });
+
+        this.scene.add(chunk);
+        this.sideProps.push(chunk);
+      }
+    } else if (slot === 'traffic') {
+      this.clearTrafficPool();
+      this.trafficIsProcedural = false;
+      const specs = this.getTrafficSpawnSpecs();
+
+      specs.forEach((sp) => {
+        const holder = new this.THREE.Group();
+        const clone = st.template.clone(true);
+        clone.scale.setScalar(st.scaleMul);
+        clone.rotation.y = (sp.dir > 0 ? Math.PI : 0) + st.rotY;
+        holder.add(clone);
+
+        const shadow = new this.THREE.Mesh(
+          new this.THREE.PlaneGeometry(3.0, 5.2),
+          new this.THREE.MeshBasicMaterial({
+            map: this.shadowTex,
+            transparent: true,
+            depthWrite: false,
+            polygonOffset: true,
+            polygonOffsetFactor: -2
+          })
+        );
+        shadow.rotation.x = -Math.PI / 2;
+        shadow.position.y = 0.025;
+        holder.add(shadow);
+
+        holder.position.set(LANE_CENTERS[sp.lane], 0, sp.z);
+        this.scene.add(holder);
+
+        this.trafficCars.push({
+          mesh: holder,
+          lane: sp.lane,
+          dir: sp.dir,
+          speed: sp.speed,
+          z: sp.z
+        });
+      });
+    }
+  }
+
+  rotateActiveSlot90() {
+    const slot = this.activeSlot;
+    const st = this.slots[slot];
+    if (!st || !st.isCustom) return;
+    st.rotY = (st.rotY + Math.PI / 2) % (Math.PI * 2);
+    if (slot === 'car' && st.template) {
+      st.template.rotation.y = st.rotY;
+    } else {
+      this.rebuildCustomSlotInstances(slot);
+    }
+    DriveGarageStore.updateTransform(slot, { rotY: st.rotY, scaleMul: st.scaleMul });
+  }
+
+  adjustActiveSlotScale(delta) {
+    const slot = this.activeSlot;
+    const st = this.slots[slot];
+    if (!st || !st.isCustom) return;
+    st.scaleMul = Math.max(0.4, Math.min(2.5, Math.round((st.scaleMul + delta) * 100) / 100));
+    if (slot === 'car' && st.template) {
+      st.template.scale.setScalar(st.scaleMul);
+    } else {
+      this.rebuildCustomSlotInstances(slot);
+    }
+    this.refreshSwapUI();
+    DriveGarageStore.updateTransform(slot, { rotY: st.rotY, scaleMul: st.scaleMul });
+  }
+
+  async resetSlotToBuiltIn(slot, { silent = false } = {}) {
+    if (!GARAGE_SLOTS.includes(slot)) return;
+    this.disposeCustomSlotOnly(slot);
+    this.slots[slot] = {
+      isCustom: false,
+      name: SLOT_META[slot].defaultDesc,
+      template: null,
+      rotY: 0,
+      scaleMul: 1,
+      baseSize: null,
+      bytes: null
+    };
+
+    if (slot === 'car') {
+      if (this.builtInBmwGroup) {
+        this.builtInBmwGroup.visible = true;
+      }
+    } else if (slot === 'road') {
+      this.buildProceduralRoadLoop();
+    } else if (slot === 'buildings') {
+      this.buildProceduralSideScenery();
+    } else if (slot === 'traffic') {
+      this.buildProceduralTrafficPool();
+    }
+
+    await DriveGarageStore.deleteModel(slot);
+    this.refreshSwapUI();
+    if (!silent && this.statusBadgeEl) {
+      this.statusBadgeEl.textContent = `${SLOT_META[slot].label} reset to built-in Night Boulevard.`;
+    }
+  }
+
+  async resetAllSlotsToBuiltIn({ silent = false } = {}) {
+    for (const slot of GARAGE_SLOTS) {
+      await this.resetSlotToBuiltIn(slot, { silent: true });
+    }
+    await DriveGarageStore.clearAll();
+    this.refreshSwapUI();
+    if (!silent && this.statusBadgeEl) {
+      this.statusBadgeEl.textContent = 'All 3D slots restored to built-in BMW & Night Boulevard.';
+    }
+  }
+
+  async exportWorldPreset() {
     if (this.statusBadgeEl) {
-      this.statusBadgeEl.textContent = 'WASD / Arrows drive · Shift boost · C camera · Drop or upload .GLB model';
+      this.statusBadgeEl.textContent = 'Packaging World Preset...';
+    }
+    try {
+      const saved = await DriveGarageStore.getAllModels();
+      const presetSlots = {};
+      let packedCount = 0;
+
+      for (const slot of GARAGE_SLOTS) {
+        const st = this.slots[slot];
+        const rec = saved[slot];
+        const bytes = st?.bytes || rec?.bytes || null;
+        if (st?.isCustom && bytes) {
+          presetSlots[slot] = {
+            name: st.name || rec?.name || `${slot}.glb`,
+            mimeType: st.mimeType || rec?.mimeType || 'model/gltf-binary',
+            rotY: st.rotY || 0,
+            scaleMul: st.scaleMul || 1,
+            dataBase64: arrayBufferToBase64(bytes)
+          };
+          packedCount += 1;
+        }
+      }
+
+      const payload = {
+        format: 'vespera-drive-preset',
+        version: 1,
+        createdAt: new Date().toISOString(),
+        atmosphere: ATMOSPHERE_PRESETS[this.atmosphereIndex]?.id || 'neonRain',
+        paintIndex: this.paintIndex,
+        slots: presetSlots
+      };
+
+      const blob = new Blob([JSON.stringify(payload)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'vespera-drive-preset.json';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1500);
+
+      if (this.statusBadgeEl) {
+        this.statusBadgeEl.textContent = `Downloaded vespera-drive-preset.json (${packedCount} custom ${packedCount === 1 ? 'model' : 'models'}).`;
+      }
+    } catch (err) {
+      console.error('Export preset failed:', err);
+      if (this.statusBadgeEl) {
+        this.statusBadgeEl.textContent = 'Could not export World Preset.';
+      }
     }
   }
 
-  cyclePaintFinish() {
-    this.paintIndex = (this.paintIndex + 1) % PAINT_FINISHES.length;
+  async importWorldPresetFile(file) {
+    if (!file) return;
+    if (this.statusBadgeEl) {
+      this.statusBadgeEl.textContent = `Importing preset "${file.name}"...`;
+    }
+    try {
+      const text = await file.text();
+      const data = JSON.parse(text);
+      if (!data || data.format !== 'vespera-drive-preset' || typeof data.slots !== 'object') {
+        if (this.statusBadgeEl) {
+          this.statusBadgeEl.textContent = 'Invalid preset file. Choose a vespera-drive-preset.json file.';
+        }
+        return;
+      }
+
+      if (typeof data.atmosphere === 'string') {
+        const idx = ATMOSPHERE_PRESETS.findIndex((p) => p.id === data.atmosphere);
+        if (idx >= 0) this.applyAtmosphereByIndex(idx);
+      }
+      if (Number.isInteger(data.paintIndex)) {
+        this.applyPaintByIndex(data.paintIndex);
+      }
+
+      await this.resetAllSlotsToBuiltIn({ silent: true });
+
+      let loadedCount = 0;
+      for (const slot of GARAGE_SLOTS) {
+        const entry = data.slots?.[slot];
+        if (entry && typeof entry.dataBase64 === 'string' && entry.dataBase64.length > 0) {
+          const bytes = base64ToArrayBuffer(entry.dataBase64);
+          const ok = await this.loadSlotFromBytes(slot, bytes, {
+            name: entry.name || `${slot}.glb`,
+            mimeType: entry.mimeType || 'model/gltf-binary',
+            rotY: Number(entry.rotY || 0),
+            scaleMul: Number(entry.scaleMul || 1),
+            persist: true
+          });
+          if (ok) loadedCount += 1;
+        }
+      }
+
+      this.refreshSwapUI();
+      if (this.statusBadgeEl) {
+        this.statusBadgeEl.textContent = `Loaded preset "${file.name}" (${loadedCount} custom ${loadedCount === 1 ? 'model' : 'models'} saved).`;
+      }
+    } catch (err) {
+      console.error('Import preset failed:', err);
+      if (this.statusBadgeEl) {
+        this.statusBadgeEl.textContent = 'Could not read that preset JSON file.';
+      }
+    }
+  }
+
+  applyAtmosphereByIndex(idx) {
+    this.atmosphereIndex = ((idx % ATMOSPHERE_PRESETS.length) + ATMOSPHERE_PRESETS.length) % ATMOSPHERE_PRESETS.length;
+    const preset = ATMOSPHERE_PRESETS[this.atmosphereIndex];
+    if (this.atmoBtnEl) {
+      this.atmoBtnEl.textContent = `Sky: ${preset.name}`;
+    }
+    if (this.skyDomeMat) {
+      this.skyDomeMat.uniforms.topColor.value.setHex(preset.top);
+      this.skyDomeMat.uniforms.midColor.value.setHex(preset.mid);
+      this.skyDomeMat.uniforms.horizonColor.value.setHex(preset.horizon);
+    }
+    if (this.scene) {
+      this.scene.background.setHex(preset.bg);
+      if (this.scene.fog) {
+        this.scene.fog.color.setHex(preset.fogColor);
+        this.scene.fog.density = preset.fogDensity;
+      }
+    }
+    if (this.rainLines) {
+      this.rainLines.visible = preset.rain;
+    }
+  }
+
+  cycleAtmosphere() {
+    this.applyAtmosphereByIndex(this.atmosphereIndex + 1);
+  }
+
+  applyPaintByIndex(idx) {
+    this.paintIndex = ((idx % PAINT_FINISHES.length) + PAINT_FINISHES.length) % PAINT_FINISHES.length;
     const finish = PAINT_FINISHES[this.paintIndex];
     if (this.bmwPaintMat) {
       this.bmwPaintMat.color.setHex(finish.color);
@@ -1700,6 +2479,10 @@ export class Driving3DModule {
     if (this.paintBtnEl) {
       this.paintBtnEl.textContent = `Paint: ${finish.name}`;
     }
+  }
+
+  cyclePaintFinish() {
+    this.applyPaintByIndex(this.paintIndex + 1);
   }
 
   handleKeyDown(e) {
@@ -1918,21 +2701,28 @@ export class Driving3DModule {
   updateWorld(dt) {
     const dz = this.speed * dt;
 
-    const totalRoadLen = SEGMENT_LENGTH * SEGMENT_COUNT;
-    for (let i = 0; i < this.roadSegments.length; i += 1) {
-      const seg = this.roadSegments[i];
-      seg.position.z += dz;
-      if (seg.position.z > SEGMENT_LENGTH * 1.1) {
-        seg.position.z -= totalRoadLen;
+    if (this.roadSegments.length > 0) {
+      const chunkLen = Math.max(8, this.roadChunkLength);
+      const totalRoadLen = chunkLen * this.roadSegments.length;
+      const wrapThreshold = Math.max(24, chunkLen * 1.15);
+      for (let i = 0; i < this.roadSegments.length; i += 1) {
+        const seg = this.roadSegments[i];
+        seg.position.z += dz;
+        if (seg.position.z > wrapThreshold) {
+          seg.position.z -= totalRoadLen;
+        }
       }
     }
 
-    const propCycle = 24 * this.sideProps.length;
-    for (let i = 0; i < this.sideProps.length; i += 1) {
-      const prop = this.sideProps[i];
-      prop.position.z += dz;
-      if (prop.position.z > 28) {
-        prop.position.z -= propCycle;
+    if (this.sideProps.length > 0) {
+      const propCycle = this.sidePropSpacing * this.sideProps.length;
+      const propWrap = Math.max(28, this.sidePropSpacing * 1.25);
+      for (let i = 0; i < this.sideProps.length; i += 1) {
+        const prop = this.sideProps[i];
+        prop.position.z += dz;
+        if (prop.position.z > propWrap) {
+          prop.position.z -= propCycle;
+        }
       }
     }
 
@@ -1962,7 +2752,7 @@ export class Driving3DModule {
       }
     }
 
-    if (this.rainLines && this.rainPositions) {
+    if (this.rainLines && this.rainLines.visible && this.rainPositions) {
       const pos = this.rainPositions;
       const rainFall = 26 * dt;
       const rainShiftZ = dz * 0.72;
@@ -1990,6 +2780,7 @@ export class Driving3DModule {
   }
 
   updateCamera(dt) {
+    if (!this.camera || !this._vecA || !this._vecB) return;
     const mode = CAMERA_MODES[this.cameraModeIndex];
     const speedRatio = Math.max(0, Math.min(1, (this.speed - 8) / 38));
     const targetFov = 58 + speedRatio * 12;
@@ -1997,33 +2788,71 @@ export class Driving3DModule {
     this.camera.updateProjectionMatrix();
 
     if (mode === 'chase') {
-      _vecA.set(this.carX * 0.92, 2.08, 6.1 + speedRatio * 0.7);
-      _vecB.set(this.carX, 0.92, -14);
+      this._vecA.set(this.carX * 0.92, 2.08, 6.1 + speedRatio * 0.7);
+      this._vecB.set(this.carX, 0.92, -14);
     } else if (mode === 'bumper') {
-      _vecA.set(this.carX, 0.7, -2.35);
-      _vecB.set(this.carX + this.carVx * 0.08, 0.66, -28);
+      this._vecA.set(this.carX, 0.7, -2.35);
+      this._vecB.set(this.carX + this.carVx * 0.08, 0.66, -28);
     } else {
-      _vecA.set(this.carX, 1.46, -0.35);
-      _vecB.set(this.carX + this.carVx * 0.06, 0.92, -26);
+      this._vecA.set(this.carX, 1.46, -0.35);
+      this._vecB.set(this.carX + this.carVx * 0.06, 0.92, -26);
     }
 
     if (this.shakeTimer > 0) {
-      _vecA.x += (Math.random() - 0.5) * 0.24;
-      _vecA.y += (Math.random() - 0.5) * 0.16;
+      this._vecA.x += (Math.random() - 0.5) * 0.24;
+      this._vecA.y += (Math.random() - 0.5) * 0.16;
     }
 
-    this.camera.position.lerp(_vecA, Math.min(1, 10 * dt));
-    this.camera.lookAt(_vecB);
+    this.camera.position.lerp(this._vecA, Math.min(1, 10 * dt));
+    this.camera.lookAt(this._vecB);
+  }
+
+  disposeObject3D(root, keepSharedTextures = false) {
+    if (!root) return;
+    const sharedTexSet = keepSharedTextures
+      ? new Set([
+          this.roadTexture,
+          this.roadRoughnessTex,
+          this.roadBumpTex,
+          this.shadowTex,
+          this.pinkPoolTex,
+          this.cyanPoolTex,
+          this.amberPoolTex
+        ].filter(Boolean))
+      : null;
+
+    root.traverse((obj) => {
+      if (obj.geometry && typeof obj.geometry.dispose === 'function') {
+        obj.geometry.dispose();
+      }
+      if (obj.material) {
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        mats.forEach((m) => {
+          if (!m) return;
+          for (const key of Object.keys(m)) {
+            const val = m[key];
+            if (val && typeof val === 'object' && val.isTexture && typeof val.dispose === 'function') {
+              if (!sharedTexSet || !sharedTexSet.has(val)) {
+                val.dispose();
+              }
+            }
+          }
+          if (typeof m.dispose === 'function') m.dispose();
+        });
+      }
+    });
   }
 
   disposeThreeScene() {
-    if (this.customModelObjectUrl) {
-      URL.revokeObjectURL(this.customModelObjectUrl);
-      this.customModelObjectUrl = null;
-    }
+    GARAGE_SLOTS.forEach((slot) => {
+      if (this.slots[slot]?.template) {
+        this.disposeObject3D(this.slots[slot].template, false);
+        this.slots[slot].template = null;
+      }
+    });
 
     if (this.scene) {
-      disposeObject3D(this.scene);
+      this.disposeObject3D(this.scene, false);
     }
 
     if (this.dracoLoader) {
@@ -2071,11 +2900,11 @@ export class Driving3DModule {
 
     this.scene = null;
     this.camera = null;
+    this.skyDomeMat = null;
     this.gl = null;
     this.playerCar = null;
     this.carBodyGroup = null;
     this.builtInBmwGroup = null;
-    this.customModelGroup = null;
     this.customWheelMeshes = [];
     this.bmwPaintMat = null;
     this.bmwTailMat = null;
@@ -2086,5 +2915,6 @@ export class Driving3DModule {
     this.trafficCars = [];
     this.rainLines = null;
     this.rainPositions = null;
+    this.slots = this.createEmptySlotsState();
   }
 }
