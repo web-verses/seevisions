@@ -61,11 +61,12 @@ const THREE_JSDELIVR_BASE = 'https://cdn.jsdelivr.net/npm/three@0.188.0';
 const THREE_ESMSH_BASE = 'https://esm.sh/three@0.188.0';
 const DRACO_CDN_PATH = 'https://cdn.jsdelivr.net/npm/three@0.188.0/examples/jsm/libs/draco/gltf/';
 
-const CAMERA_MODES = ['chase', 'bumper', 'hood'];
+const CAMERA_MODES = ['chase', 'bumper', 'hood', 'interior'];
 const CAMERA_LABELS = {
   chase: 'Chase Cam',
   bumper: 'Low Bumper',
-  hood: 'Hood View'
+  hood: 'Hood View',
+  interior: 'Interior'
 };
 
 const PAINT_FINISHES = [
@@ -112,12 +113,63 @@ const RESERVE_CAN_COST = 15.0;
 const WALLET_STORAGE_KEY = 'vespera_drive_wallet_v2';
 const LEGACY_WALLET_STORAGE_KEY = 'vespera_drive_wallet_v1';
 const FUEL_STORAGE_KEY = 'vespera_drive_fuel_v1';
+const VITALS_STORAGE_KEY = 'vespera_drive_vitals_v1';
 const CUSTOMS_STORAGE_KEY = 'vespera_drive_customs_v1';
 const PAINT_STORAGE_KEY = 'vespera_drive_paint_idx_v1';
 const SLOT_DEFAULT_XFORM_KEY = 'vespera_slot_default_xform_v1';
 const TRAFFIC_DEFAULT_HIDDEN_KEY = 'vespera_traffic_default_hidden_v1';
 const TRAFFIC_DEFAULT_XFORM_KEY = 'vespera_traffic_default_xform_v1';
 const STORE_INTERIOR_IMG_PATH = 'public/assets/aistudio/Neon_24_7_Convenience_Store_at_Night_1be86015.png';
+const FOOD_SHOP_INTERIOR_IMG_PATH = 'public/assets/aistudio/Neon_Night_Takeout_Interior_57ab4b32.png';
+
+const GAS_STATION_SECTIONS = [
+  {
+    title: '24/7 Hot & Cold Snacks',
+    items: [
+      { id: 'chips_chili', name: 'Chili Lime Chips', price: 3.49, hunger: 16, thirst: 0 },
+      { id: 'donut_duo', name: 'Glazed Donut Duo', price: 4.29, hunger: 22, thirst: 0 },
+      { id: 'trail_mix', name: 'Loaded Trail Mix', price: 4.99, hunger: 24, thirst: 0 },
+      { id: 'hot_taquitos', name: 'Hot Roller Taquitos', price: 5.49, hunger: 30, thirst: 0 },
+      { id: 'bbq_jerky', name: 'Honey BBQ Jerky', price: 6.99, hunger: 26, thirst: -2 }
+    ]
+  },
+  {
+    title: 'Cold Drinks Fridge',
+    items: [
+      { id: 'spring_water', name: 'Ice Spring Water', price: 2.49, hunger: 0, thirst: 34 },
+      { id: 'neon_slush', name: 'Mango Neon Slushie', price: 3.79, hunger: 2, thirst: 32 },
+      { id: 'volt_energy', name: 'Midnight Volt Energy', price: 4.49, hunger: 6, thirst: 28 },
+      { id: 'iced_latte', name: 'Iced Caramel Latte', price: 4.99, hunger: 8, thirst: 26 }
+    ]
+  }
+];
+
+const FOOD_SHOP_SECTIONS = [
+  {
+    title: 'Rice Bowls & Noodles',
+    items: [
+      { id: 'teriyaki_bowl', name: 'Teriyaki Chicken Bowl', price: 13.99, hunger: 52, thirst: 0 },
+      { id: 'bulgogi_bowl', name: 'Beef Bulgogi Bowl', price: 14.99, hunger: 58, thirst: 0 },
+      { id: 'spicy_pork_bowl', name: 'Spicy Pork Bowl', price: 14.99, hunger: 56, thirst: 0 },
+      { id: 'tofu_bowl', name: 'Crispy Tofu Bowl', price: 12.99, hunger: 48, thirst: 0 },
+      { id: 'pad_thai', name: 'Wok Pad Thai', price: 13.99, hunger: 52, thirst: 0 },
+      { id: 'chow_mein', name: 'Street Chow Mein', price: 13.99, hunger: 50, thirst: 0 },
+      { id: 'udon_soup', name: 'Hot Udon Soup', price: 14.99, hunger: 48, thirst: 14 },
+      { id: 'spicy_ramen', name: 'Spicy Night Ramen', price: 15.99, hunger: 56, thirst: 16 }
+    ]
+  },
+  {
+    title: 'Sides & Cold Drinks',
+    items: [
+      { id: 'spring_rolls', name: 'Crispy Spring Rolls', price: 5.99, hunger: 24, thirst: 0 },
+      { id: 'dumplings', name: 'Pan-Seared Dumplings', price: 6.99, hunger: 28, thirst: 0 },
+      { id: 'miso_soup', name: 'Warm Miso Soup', price: 3.99, hunger: 14, thirst: 18 },
+      { id: 'edamame', name: 'Steamed Edamame', price: 4.99, hunger: 20, thirst: 0 },
+      { id: 'bottled_tea', name: 'Cold Bottled Tea', price: 3.49, hunger: 0, thirst: 38 },
+      { id: 'yuzu_soda', name: 'Yuzu Sparkling Soda', price: 3.99, hunger: 0, thirst: 42 }
+    ]
+  }
+];
 
 function mergeSimpleGeos(THREE, geometries) {
   let totalVerts = 0;
@@ -271,6 +323,8 @@ export class Driving3DModule {
     this._vecA = null;
     this._vecB = null;
     this._camLookPos = null;
+    this._camLocalA = null;
+    this._camLocalB = null;
     this._box3 = null;
     this._size3 = null;
     this._center3 = null;
@@ -299,6 +353,12 @@ export class Driving3DModule {
     this.playerCar = null;
     this.carBodyGroup = null;
     this.builtInBmwGroup = null;
+    this.bmwGreenhouseMesh = null;
+    this.interiorCockpitGroup = null;
+    this.interiorSteerWheel = null;
+    this.customSteerWheelObj = null;
+    this._interiorEyeOffset = { x: -0.34, y: 1.07, z: 0.14 };
+    this._interiorGlassCache = [];
     this.paintIndex = 0;
     this.atmosphereIndex = 0;
     this.bmwPaintMat = null;
@@ -443,13 +503,31 @@ export class Driving3DModule {
     this.fuelReadoutEl = null;
     this.cashEl = null;
     this.cashReadoutEl = null;
+    this.vitalsHudEl = null;
+    this.hungerRowEl = null;
+    this.hungerValEl = null;
+    this.hungerFillEl = null;
+    this.thirstRowEl = null;
+    this.thirstValEl = null;
+    this.thirstFillEl = null;
+    this.hunger = 88;
+    this.thirst = 84;
+    this.hungerUiRounded = -1;
+    this.thirstUiRounded = -1;
+    this.lastSavedVitalsHash = '';
     this.refuelBtnEl = null;
+    this._refuelDownAt = 0;
+    this._refuelSuppressClick = false;
     this.enterPlaceBtnEl = null;
     this.exitBtnEl = null;
     this.interiorOverlayEl = null;
+    this.interiorImgEl = null;
+    this.interiorKickerEl = null;
     this.interiorTitleEl = null;
     this.interiorStatsEl = null;
-    this.baseControlsHint = 'W/S drive · Space drift · F refuel · Vespera Customs 1 block N on Cross St';
+    this.interiorMenuEl = null;
+    this.interiorNoteEl = null;
+    this.baseControlsHint = 'W/S drive · Space drift · F refuel · C camera · Park at Gas/Food Shops (E)';
 
     // Open-world scenery, colliders, tire smoke, traffic fleet & parked cars
     this.roadSegments = [];
@@ -554,12 +632,74 @@ export class Driving3DModule {
     };
     try {
       localStorage.removeItem(FUEL_STORAGE_KEY);
+      localStorage.removeItem(VITALS_STORAGE_KEY);
     } catch (_err) {
       // Ignore storage access errors
     }
+    this.hunger = 88;
+    this.thirst = 84;
+    this.saveVitals({ hunger: 88, thirst: 84 }, false);
     if (this.isActive) {
       this.stopDrive({ navigateNext: false });
     }
+  }
+
+  loadVitals() {
+    const sm = this.context?.stateManager;
+    const modVitals = sm?.state?.modules?.driveVitals;
+    if (
+      modVitals &&
+      Number.isFinite(Number(modVitals.hunger)) &&
+      Number.isFinite(Number(modVitals.thirst))
+    ) {
+      return {
+        hunger: Math.max(0, Math.min(100, Number(modVitals.hunger))),
+        thirst: Math.max(0, Math.min(100, Number(modVitals.thirst)))
+      };
+    }
+    try {
+      const raw = localStorage.getItem(VITALS_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && Number.isFinite(Number(parsed.hunger)) && Number.isFinite(Number(parsed.thirst))) {
+          const clean = {
+            hunger: Math.max(0, Math.min(100, Number(parsed.hunger))),
+            thirst: Math.max(0, Math.min(100, Number(parsed.thirst)))
+          };
+          if (sm && typeof sm.getModuleState === 'function') {
+            const vState = sm.getModuleState('driveVitals', clean);
+            vState.hunger = clean.hunger;
+            vState.thirst = clean.thirst;
+          }
+          return clean;
+        }
+      }
+    } catch (_err) {
+      // Ignore storage access errors
+    }
+    return { hunger: 88, thirst: 84 };
+  }
+
+  saveVitals(next = { hunger: this.hunger, thirst: this.thirst }, persistStory = false) {
+    const clean = {
+      hunger: Math.max(0, Math.min(100, Math.round((Number(next?.hunger ?? this.hunger) || 0) * 10) / 10)),
+      thirst: Math.max(0, Math.min(100, Math.round((Number(next?.thirst ?? this.thirst) || 0) * 10) / 10))
+    };
+    const sm = this.context?.stateManager;
+    if (sm && typeof sm.getModuleState === 'function') {
+      const vState = sm.getModuleState('driveVitals', { ...clean });
+      vState.hunger = clean.hunger;
+      vState.thirst = clean.thirst;
+      if (persistStory && typeof sm.saveProgress === 'function') {
+        sm.saveProgress();
+      }
+    }
+    try {
+      localStorage.setItem(VITALS_STORAGE_KEY, JSON.stringify(clean));
+    } catch (_err) {
+      // Ignore storage access errors
+    }
+    return clean;
   }
 
   loadFuelLevel(config = {}) {
@@ -747,6 +887,8 @@ export class Driving3DModule {
     this._vecA = new threeMod.Vector3();
     this._vecB = new threeMod.Vector3();
     this._camLookPos = new threeMod.Vector3();
+    this._camLocalA = new threeMod.Vector3();
+    this._camLocalB = new threeMod.Vector3();
     this._box3 = new threeMod.Box3();
     this._size3 = new threeMod.Vector3();
     this._center3 = new threeMod.Vector3();
@@ -841,18 +983,32 @@ export class Driving3DModule {
     this.shakeTimer = 0;
     this.flashCooldown = 0;
     this.fuel = this.loadFuelLevel(config);
+    const savedVitals = this.loadVitals();
+    this.hunger = savedVitals.hunger;
+    this.thirst = savedVitals.thirst;
+    this.hungerUiRounded = -1;
+    this.thirstUiRounded = -1;
+    this.lastSavedVitalsHash = `${Math.round(this.hunger)}:${Math.round(this.thirst)}`;
     this.cash = this.loadWalletCash();
     this.cashUiText = '';
     this.sessionRefuelSpent = 0;
     this.isParked = true;
     this.isRefueling = false;
     this.autoRefuelLatch = false;
+    this._refuelDownAt = 0;
+    this._refuelSuppressClick = false;
     this.nearbyZone = null;
     this.nearbyPump = false;
     this.lowFuelWarned = false;
     this.fuelUiRounded = Math.round(this.fuel);
     this.isInsideBuilding = false;
     this.insideZone = null;
+    this.bmwGreenhouseMesh = null;
+    this.interiorCockpitGroup = null;
+    this.interiorSteerWheel = null;
+    this.customSteerWheelObj = null;
+    this._interiorEyeOffset = { x: -0.34, y: 1.07, z: 0.14 };
+    this._interiorGlassCache = [];
     this.cityColliders = [];
     this.curbAreas = [];
     this.roadCurves = [];
@@ -1243,6 +1399,27 @@ export class Driving3DModule {
         </button>
       </div>
 
+      <div class="driving-vitals-hud" id="driving-vitals-hud" aria-label="Driver Hunger and Thirst">
+        <div class="driving-vital-row is-hunger" id="driving-hunger-row">
+          <div class="driving-vital-top">
+            <span class="driving-vital-label">HUNGER</span>
+            <span class="driving-vital-val" id="driving-hunger-val">${Math.round(this.hunger)}%</span>
+          </div>
+          <div class="driving-vital-bar">
+            <div class="driving-vital-fill" id="driving-hunger-fill"></div>
+          </div>
+        </div>
+        <div class="driving-vital-row is-thirst" id="driving-thirst-row">
+          <div class="driving-vital-top">
+            <span class="driving-vital-label">THIRST</span>
+            <span class="driving-vital-val" id="driving-thirst-val">${Math.round(this.thirst)}%</span>
+          </div>
+          <div class="driving-vital-bar">
+            <div class="driving-vital-fill" id="driving-thirst-fill"></div>
+          </div>
+        </div>
+      </div>
+
       <div class="driving-bottom-dock" id="driving-bottom-dock">
         <div class="driving-swap-drawer is-hidden" id="driving-swap-drawer">
           <div class="driving-slot-tabs" role="tablist" aria-label="3D Studio Customization Tabs">
@@ -1504,17 +1681,18 @@ export class Driving3DModule {
 
       <section class="driving-interior-overlay is-hidden" id="driving-interior-overlay" role="dialog" aria-modal="true" aria-labelledby="driving-interior-title">
         <div class="driving-interior-frame">
-          <img src="${STORE_INTERIOR_IMG_PATH}" alt="24/7 Gas Station Convenience Store Interior" class="driving-interior-img">
+          <img src="${STORE_INTERIOR_IMG_PATH}" alt="24/7 Gas Station Convenience Store Interior" class="driving-interior-img" id="driving-interior-img">
           <div class="driving-interior-scrim" aria-hidden="true"></div>
           <header class="driving-interior-header">
             <div>
-              <span class="driving-interior-kicker">24/7 Convenience Store</span>
+              <span class="driving-interior-kicker" id="driving-interior-kicker">24/7 Convenience Store</span>
               <h2 class="driving-interior-title" id="driving-interior-title">Vespera 24H Fuels</h2>
             </div>
             <div class="driving-interior-stats" id="driving-interior-stats">${this.formatCurrency(this.cash)} &middot; Tank 100%</div>
           </header>
+          <div class="driving-interior-menu" id="driving-interior-menu"></div>
           <footer class="driving-interior-footer">
-            <span class="driving-interior-note">Your car is safely parked in the store customer bay outside.</span>
+            <span class="driving-interior-note" id="driving-interior-note">Your car is safely parked in the customer bay outside.</span>
             <button type="button" class="driving-btn driving-btn-exit" id="btn-drive-leave-interior">
               Return to Car (E)
             </button>
@@ -1640,12 +1818,23 @@ export class Driving3DModule {
     this.fuelReadoutEl = document.getElementById('driving-fuel-readout');
     this.cashEl = document.getElementById('driving-cash-value');
     this.cashReadoutEl = document.getElementById('driving-cash-readout');
+    this.vitalsHudEl = document.getElementById('driving-vitals-hud');
+    this.hungerRowEl = document.getElementById('driving-hunger-row');
+    this.hungerValEl = document.getElementById('driving-hunger-val');
+    this.hungerFillEl = document.getElementById('driving-hunger-fill');
+    this.thirstRowEl = document.getElementById('driving-thirst-row');
+    this.thirstValEl = document.getElementById('driving-thirst-val');
+    this.thirstFillEl = document.getElementById('driving-thirst-fill');
     this.refuelBtnEl = document.getElementById('btn-drive-refuel');
     this.enterPlaceBtnEl = document.getElementById('btn-drive-enter-place');
     this.exitBtnEl = document.getElementById('btn-drive-exit');
     this.interiorOverlayEl = document.getElementById('driving-interior-overlay');
+    this.interiorImgEl = document.getElementById('driving-interior-img');
+    this.interiorKickerEl = document.getElementById('driving-interior-kicker');
     this.interiorTitleEl = document.getElementById('driving-interior-title');
     this.interiorStatsEl = document.getElementById('driving-interior-stats');
+    this.interiorMenuEl = document.getElementById('driving-interior-menu');
+    this.interiorNoteEl = document.getElementById('driving-interior-note');
     this.camBtnEl = document.getElementById('btn-drive-camera');
     this.paintBtnEl = document.getElementById('btn-drive-paint');
     this.atmoBtnEl = document.getElementById('btn-drive-atmosphere');
@@ -1723,15 +1912,25 @@ export class Driving3DModule {
     if (this.refuelBtnEl) {
       this.refuelBtnEl.addEventListener('pointerdown', (e) => {
         e.preventDefault();
+        this._refuelDownAt = performance.now();
+        this._refuelSuppressClick = false;
         this.touch.refuel = true;
       });
       const releaseRefuel = () => {
+        if (this.touch.refuel && this._refuelDownAt > 0 && (performance.now() - this._refuelDownAt) >= 260) {
+          this._refuelSuppressClick = true;
+        }
         this.touch.refuel = false;
       };
       this.refuelBtnEl.addEventListener('pointerup', releaseRefuel);
       this.refuelBtnEl.addEventListener('pointerleave', releaseRefuel);
       this.refuelBtnEl.addEventListener('pointercancel', releaseRefuel);
       this.refuelBtnEl.addEventListener('click', () => {
+        if (this._refuelSuppressClick) {
+          this._refuelSuppressClick = false;
+          this.refuelBtnEl.blur();
+          return;
+        }
         this.triggerRefuelAction();
         this.refuelBtnEl.blur();
       });
@@ -6458,11 +6657,171 @@ export class Driving3DModule {
     const bmwGroup = this.createBuiltInBmwCoupe();
     bodyGroup.add(bmwGroup);
 
+    const cockpitGroup = this.buildInteriorCockpitRig();
+    bodyGroup.add(cockpitGroup);
+    this.interiorCockpitGroup = cockpitGroup;
+
     carRoot.position.set(this.carX, 0, 0);
     this.scene.add(carRoot);
     this.playerCar = carRoot;
     this.carBodyGroup = bodyGroup;
     this.builtInBmwGroup = bmwGroup;
+  }
+
+  buildInteriorCockpitRig() {
+    const THREE = this.THREE;
+    const rig = new THREE.Group();
+    rig.visible = false;
+
+    const dashMat = new THREE.MeshStandardMaterial({
+      color: 0x10131d,
+      roughness: 0.72,
+      metalness: 0.18
+    });
+    const trimMat = new THREE.MeshStandardMaterial({
+      color: 0x222838,
+      roughness: 0.42,
+      metalness: 0.55
+    });
+    const gaugeMat = new THREE.MeshStandardMaterial({
+      color: 0x0b1a2a,
+      emissive: 0x36d6ff,
+      emissiveIntensity: 1.45,
+      roughness: 0.2
+    });
+    const needleMat = new THREE.MeshStandardMaterial({
+      color: 0xff5a6e,
+      emissive: 0xff3b5c,
+      emissiveIntensity: 1.35
+    });
+
+    // Full width dashboard cowl & lower knee bolster
+    const dashBase = new THREE.Mesh(new THREE.BoxGeometry(1.48, 0.22, 0.42), dashMat);
+    dashBase.position.set(0, 0.76, -0.62);
+    rig.add(dashBase);
+
+    // Instrument cluster binnacle behind left driver wheel
+    const binnacle = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.16, 0.18), dashMat);
+    binnacle.position.set(-0.34, 0.89, -0.58);
+    rig.add(binnacle);
+
+    const clusterScreen = new THREE.Mesh(new THREE.PlaneGeometry(0.34, 0.10), gaugeMat);
+    clusterScreen.position.set(-0.34, 0.88, -0.486);
+    rig.add(clusterScreen);
+
+    // Center infotainment display
+    const navScreen = new THREE.Mesh(new THREE.PlaneGeometry(0.24, 0.11), gaugeMat);
+    navScreen.position.set(0.02, 0.88, -0.44);
+    navScreen.rotation.y = -0.14;
+    rig.add(navScreen);
+
+    // Center console divider
+    const consoleTunnel = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.24, 0.85), trimMat);
+    consoleTunnel.position.set(0, 0.56, -0.12);
+    rig.add(consoleTunnel);
+
+    // Slim A-pillars & upper windshield header
+    [-0.69, 0.69].forEach((px) => {
+      const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.48, 0.065), dashMat);
+      pillar.position.set(px, 1.07, -0.56);
+      pillar.rotation.x = 0.54;
+      rig.add(pillar);
+    });
+    const headerBar = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.05, 0.14), dashMat);
+    headerBar.position.set(0, 1.29, -0.34);
+    rig.add(headerBar);
+
+    // Rearview mirror
+    const mirror = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.06, 0.04), trimMat);
+    mirror.position.set(0, 1.22, -0.38);
+    rig.add(mirror);
+
+    // Steering column + rotating 3-spoke sport wheel
+    const column = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.042, 0.26, 10), trimMat);
+    column.rotation.x = Math.PI / 2 - 0.28;
+    column.position.set(-0.34, 0.82, -0.42);
+    rig.add(column);
+
+    const wheelPivot = new THREE.Group();
+    wheelPivot.position.set(-0.34, 0.855, -0.30);
+    wheelPivot.rotation.x = -0.28;
+
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(0.165, 0.021, 10, 24), dashMat);
+    wheelPivot.add(rim);
+
+    const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.045, 0.046), needleMat);
+    stripe.position.set(0, 0.165, 0);
+    wheelPivot.add(stripe);
+
+    const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.052, 0.04, 12), trimMat);
+    hub.rotation.x = Math.PI / 2;
+    wheelPivot.add(hub);
+
+    const spokeH = new THREE.Mesh(new THREE.BoxGeometry(0.30, 0.03, 0.02), trimMat);
+    wheelPivot.add(spokeH);
+
+    const spokeV = new THREE.Mesh(new THREE.BoxGeometry(0.034, 0.15, 0.02), trimMat);
+    spokeV.position.set(0, -0.08, 0);
+    wheelPivot.add(spokeV);
+
+    rig.add(wheelPivot);
+    this.interiorSteerWheel = wheelPivot;
+
+    return rig;
+  }
+
+  syncInteriorCameraVisuals(enableInterior) {
+    const showCockpit = Boolean(enableInterior && !this.isInCustomsGarage);
+
+    for (let i = 0; i < this._interiorGlassCache.length; i += 1) {
+      const entry = this._interiorGlassCache[i];
+      if (entry?.mat) {
+        entry.mat.transparent = entry.transparent;
+        entry.mat.opacity = entry.opacity;
+        entry.mat.depthWrite = entry.depthWrite;
+        entry.mat.needsUpdate = true;
+      }
+    }
+    this._interiorGlassCache = [];
+
+    const st = this.slots?.car;
+    const isCustomCar = Boolean(st?.isCustom && st?.template);
+
+    if (this.bmwGreenhouseMesh) {
+      this.bmwGreenhouseMesh.visible = !showCockpit;
+    }
+    if (this.interiorCockpitGroup) {
+      this.interiorCockpitGroup.visible = showCockpit && (!isCustomCar || !this._customCarHasInterior);
+    }
+
+    if (showCockpit && isCustomCar && st.template) {
+      const seenMats = new Set();
+      st.template.traverse((obj) => {
+        if (!obj.isMesh || !obj.material) return;
+        const objName = obj.name || '';
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        for (let i = 0; i < mats.length; i += 1) {
+          const mat = mats[i];
+          if (!mat || seenMats.has(mat)) continue;
+          const label = `${mat.name || ''} ${objName}`;
+          const isGlass = /glass|window|windscreen|windshield|vetri_nero|vetri_defrost|vitre|glaze/i.test(label);
+          const isLampOrDash = /fanali|lamp|light|faro|posteriori|display|lcd|dial/i.test(label);
+          if (isGlass && !isLampOrDash) {
+            seenMats.add(mat);
+            this._interiorGlassCache.push({
+              mat,
+              transparent: mat.transparent,
+              opacity: mat.opacity,
+              depthWrite: mat.depthWrite
+            });
+            mat.transparent = true;
+            mat.opacity = 0.08;
+            mat.depthWrite = false;
+            mat.needsUpdate = true;
+          }
+        }
+      });
+    }
   }
 
   createBuiltInBmwCoupe() {
@@ -6572,6 +6931,7 @@ export class Driving3DModule {
     greenhouse.castShadow = !this.isSoftwareGl;
     greenhouse.receiveShadow = !this.isSoftwareGl;
     bmw.add(greenhouse);
+    this.bmwGreenhouseMesh = greenhouse;
 
     [-1, 1].forEach((side) => {
       const mirrorArm = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.06, 0.08), carbonMat);
@@ -8583,17 +8943,48 @@ export class Driving3DModule {
         this.carBodyGroup.add(st.template);
       }
       this.customWheelMeshes = [];
+      this.customSteerWheelObj = null;
+      this._customCarHasInterior = false;
       st.template.traverse((obj) => {
-        if (obj.isMesh && /wheel|tire|rim/i.test(obj.name || '')) {
+        const name = obj.name || '';
+        if (obj.isMesh && /wheel|tire|rim/i.test(name)) {
           this.customWheelMeshes.push(obj);
         }
+        if (!this.customSteerWheelObj && /steer_hr|steering_wheel|steeringwheel|volant/i.test(name)) {
+          this.customSteerWheelObj = obj;
+          if (!obj.userData._baseSteerQuat) {
+            obj.userData._baseSteerQuat = obj.quaternion.clone();
+          }
+          this._customCarHasInterior = true;
+        } else if (/cockpit|int_display|geo_int_dials|dash/i.test(name)) {
+          this._customCarHasInterior = true;
+        }
       });
+      this._interiorEyeOffset = { x: -0.34, y: 1.07, z: 0.14 };
+      if (this.customSteerWheelObj && this._box3 && this._center3) {
+        this.carBodyGroup.updateMatrixWorld(true);
+        this._box3.setFromObject(this.customSteerWheelObj);
+        this._box3.getCenter(this._center3);
+        this.carBodyGroup.worldToLocal(this._center3);
+        if (
+          Number.isFinite(this._center3.x) &&
+          Number.isFinite(this._center3.y) &&
+          Number.isFinite(this._center3.z)
+        ) {
+          this._interiorEyeOffset = {
+            x: Math.max(-0.58, Math.min(0.58, this._center3.x)),
+            y: Math.max(0.95, Math.min(1.24, this._center3.y + 0.18)),
+            z: Math.max(-0.15, Math.min(0.55, this._center3.z + 0.44))
+          };
+        }
+      }
       this.resolveHeroCustomsTargets();
       this.syncBackfireRigPositions();
       this.syncUnderglowRigPositions();
       if (this.customsAppliedState?.customized) {
         this.applyCustomsConfigToHeroCar(this.customsAppliedState);
       }
+      this.syncInteriorCameraVisuals(CAMERA_MODES[this.cameraModeIndex] === 'interior');
       this.rebuildRemotePlayerMeshes();
     } else if (slot === 'road') {
       this.clearRoadLoop();
@@ -8810,6 +9201,9 @@ export class Driving3DModule {
       if (this.builtInBmwGroup) {
         this.builtInBmwGroup.visible = true;
       }
+      this.customSteerWheelObj = null;
+      this._customCarHasInterior = false;
+      this._interiorEyeOffset = { x: -0.34, y: 1.07, z: 0.14 };
       if (this.bmwPaintMat) {
         const finish = PAINT_FINISHES[this.paintIndex];
         this.registerSurfaceTarget('car', 'body', 'Hero Car Body', this.bmwPaintMat, {
@@ -8818,6 +9212,7 @@ export class Driving3DModule {
           metalness: finish.metalness
         });
       }
+      this.syncInteriorCameraVisuals(CAMERA_MODES[this.cameraModeIndex] === 'interior');
       this.rebuildRemotePlayerMeshes();
     } else if (slot === 'road') {
       this.buildProceduralRoadLoop();
@@ -9262,11 +9657,144 @@ export class Driving3DModule {
     this.forwardSpeed = 0;
     this.lateralSpeed = 0;
     this.isParked = true;
-    if (this.interiorTitleEl) {
-      this.interiorTitleEl.textContent = this.insideZone?.stationName || this.insideZone?.label || '24/7 Gas Station Store';
+
+    const isFoodShop = this.insideZone?.kind === 'food_shop';
+    if (this.interiorImgEl) {
+      this.interiorImgEl.src = isFoodShop ? FOOD_SHOP_INTERIOR_IMG_PATH : STORE_INTERIOR_IMG_PATH;
+      this.interiorImgEl.alt = isFoodShop
+        ? 'Neon Takeout Restaurant Interior'
+        : '24/7 Gas Station Convenience Store Interior';
     }
+    if (this.interiorKickerEl) {
+      this.interiorKickerEl.textContent = isFoodShop ? 'Takeout & Night Kitchen' : '24/7 Convenience Store';
+    }
+    if (this.interiorTitleEl) {
+      this.interiorTitleEl.textContent = isFoodShop
+        ? (this.insideZone?.shopName || this.insideZone?.label || 'Night Takeout')
+        : (this.insideZone?.stationName || this.insideZone?.label || '24/7 Gas Station Store');
+    }
+    if (this.interiorNoteEl) {
+      this.interiorNoteEl.classList.remove('is-success', 'is-warn');
+      this.interiorNoteEl.textContent = isFoodShop
+        ? 'Fresh rice bowls, hot noodles & cold drinks — pick an item below.'
+        : 'Grab snacks & cold drinks for the road — your car is parked outside.';
+    }
+
+    this.renderInteriorMenu(isFoodShop ? FOOD_SHOP_SECTIONS : GAS_STATION_SECTIONS);
     this.syncInteriorStats();
     this.interiorOverlayEl.classList.remove('is-hidden');
+  }
+
+  renderInteriorMenu(sections) {
+    if (!this.interiorMenuEl) return;
+    this.interiorMenuEl.innerHTML = '';
+
+    sections.forEach((section) => {
+      const secEl = document.createElement('div');
+      secEl.className = 'driving-interior-section';
+
+      const titleEl = document.createElement('span');
+      titleEl.className = 'driving-interior-section-title';
+      titleEl.textContent = section.title;
+      secEl.appendChild(titleEl);
+
+      const gridEl = document.createElement('div');
+      gridEl.className = 'driving-interior-grid';
+
+      section.items.forEach((item) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'driving-shop-item';
+        btn.dataset.price = String(item.price);
+        btn.disabled = this.cash < item.price;
+
+        const head = document.createElement('div');
+        head.className = 'driving-shop-item-head';
+
+        const nameEl = document.createElement('span');
+        nameEl.className = 'driving-shop-item-name';
+        nameEl.textContent = item.name;
+
+        const priceEl = document.createElement('span');
+        priceEl.className = 'driving-shop-item-price';
+        priceEl.textContent = this.formatCurrency(item.price);
+
+        head.appendChild(nameEl);
+        head.appendChild(priceEl);
+        btn.appendChild(head);
+
+        const effects = [];
+        if (item.hunger > 0) effects.push(`+${item.hunger}% Hunger`);
+        else if (item.hunger < 0) effects.push(`${item.hunger}% Hunger`);
+        if (item.thirst > 0) effects.push(`+${item.thirst}% Thirst`);
+        else if (item.thirst < 0) effects.push(`${item.thirst}% Thirst`);
+
+        const metaEl = document.createElement('span');
+        metaEl.className = 'driving-shop-item-meta';
+        metaEl.textContent = effects.join(' · ');
+        btn.appendChild(metaEl);
+
+        btn.addEventListener('click', () => {
+          this.buyShopItem(item);
+        });
+        gridEl.appendChild(btn);
+      });
+
+      secEl.appendChild(gridEl);
+      this.interiorMenuEl.appendChild(secEl);
+    });
+  }
+
+  buyShopItem(item) {
+    if (!item || !this.isInsideBuilding) return;
+    if (this.cash + 0.0001 < item.price) {
+      if (this.interiorNoteEl) {
+        this.interiorNoteEl.classList.remove('is-success');
+        this.interiorNoteEl.classList.add('is-warn');
+        this.interiorNoteEl.textContent = `Not enough cash for ${item.name} (${this.formatCurrency(item.price)}).`;
+      }
+      return;
+    }
+
+    const helpsHunger = (item.hunger || 0) > 0 && this.hunger < 99.9;
+    const helpsThirst = (item.thirst || 0) > 0 && this.thirst < 99.9;
+    if (!helpsHunger && !helpsThirst) {
+      if (this.interiorNoteEl) {
+        this.interiorNoteEl.classList.remove('is-success');
+        this.interiorNoteEl.classList.add('is-warn');
+        this.interiorNoteEl.textContent = (item.thirst || 0) > 0 && (item.hunger || 0) <= 0
+          ? 'Your thirst is already at 100%!'
+          : 'Your hunger & thirst are already full!';
+      }
+      return;
+    }
+
+    this.saveWalletCash(this.cash - item.price, true);
+    this.hunger = Math.max(0, Math.min(100, this.hunger + (item.hunger || 0)));
+    this.thirst = Math.max(0, Math.min(100, this.thirst + (item.thirst || 0)));
+    this.saveVitals({ hunger: this.hunger, thirst: this.thirst }, true);
+    this.lastSavedVitalsHash = `${Math.round(this.hunger)}:${Math.round(this.thirst)}`;
+
+    const audio = this.context?.engine?.moduleManager?.getModule?.('audio');
+    if (audio && typeof audio.playSfx === 'function') {
+      audio.playSfx('choice');
+    }
+
+    if (this.interiorMenuEl) {
+      this.interiorMenuEl.querySelectorAll('.driving-shop-item').forEach((btn) => {
+        const price = Number(btn.dataset.price || 0);
+        btn.disabled = this.cash + 0.0001 < price;
+      });
+    }
+
+    if (this.interiorNoteEl) {
+      this.interiorNoteEl.classList.remove('is-warn');
+      this.interiorNoteEl.classList.add('is-success');
+      this.interiorNoteEl.textContent = `Enjoyed ${item.name} (-${this.formatCurrency(item.price)}) · Hunger ${Math.round(this.hunger)}% · Thirst ${Math.round(this.thirst)}%`;
+    }
+
+    this.syncInteriorStats();
+    this.updateFuelAndStatusUI();
   }
 
   closeStoreInterior() {
@@ -9280,8 +9808,9 @@ export class Driving3DModule {
   syncInteriorStats() {
     if (!this.interiorStatsEl) return;
     const roundedFuel = Math.max(0, Math.min(100, Math.round(this.fuel)));
-    const gallons = ((this.fuel / 100) * FUEL_TANK_GALLONS).toFixed(1);
-    this.interiorStatsEl.textContent = `${this.formatCurrency(this.cash)} · Tank ${roundedFuel}% (${gallons}/${FUEL_TANK_GALLONS} Gal)`;
+    const hRound = Math.max(0, Math.min(100, Math.round(this.hunger)));
+    const tRound = Math.max(0, Math.min(100, Math.round(this.thirst)));
+    this.interiorStatsEl.textContent = `${this.formatCurrency(this.cash)} · Hunger ${hRound}% · Thirst ${tRound}% · Tank ${roundedFuel}%`;
   }
 
   triggerEnterBuildingAction() {
@@ -9294,7 +9823,10 @@ export class Driving3DModule {
       this.stopDrive({ navigateNext: true });
       return;
     }
-    if (this.nearbyZone?.kind === 'gas_store' && this.speed <= 2.2) {
+    if (
+      (this.nearbyZone?.kind === 'gas_store' || this.nearbyZone?.kind === 'food_shop') &&
+      this.speed <= 2.6
+    ) {
       this.openStoreInterior(this.nearbyZone);
     }
   }
@@ -9387,7 +9919,12 @@ export class Driving3DModule {
     } else if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
       this.keys.boost = true;
     } else if (e.code === 'KeyE') {
-      if ((this.nearbyZone?.kind === 'motel_lot' || this.nearbyZone?.kind === 'gas_store') && this.speed <= 2.2) {
+      if (
+        (this.nearbyZone?.kind === 'motel_lot' ||
+          this.nearbyZone?.kind === 'gas_store' ||
+          this.nearbyZone?.kind === 'food_shop') &&
+        this.speed <= 2.6
+      ) {
         e.preventDefault();
         this.triggerEnterBuildingAction();
       }
@@ -9463,9 +10000,11 @@ export class Driving3DModule {
 
   cycleCameraMode() {
     this.cameraModeIndex = (this.cameraModeIndex + 1) % CAMERA_MODES.length;
+    const nextMode = CAMERA_MODES[this.cameraModeIndex];
     if (this.camBtnEl) {
-      this.camBtnEl.textContent = CAMERA_LABELS[CAMERA_MODES[this.cameraModeIndex]];
+      this.camBtnEl.textContent = CAMERA_LABELS[nextMode];
     }
+    this.syncInteriorCameraVisuals(nextMode === 'interior');
   }
 
   toggleHudDock() {
@@ -9664,6 +10203,30 @@ export class Driving3DModule {
       this.gearEl.classList.toggle('is-reverse', this.gearMode === 'R');
     }
 
+    const hRound = Math.max(0, Math.min(100, Math.round(this.hunger)));
+    if (this.hungerValEl && this.hungerUiRounded !== hRound) {
+      this.hungerUiRounded = hRound;
+      this.hungerValEl.textContent = `${hRound}%`;
+    }
+    if (this.hungerFillEl) {
+      this.hungerFillEl.style.transform = `scaleX(${Math.max(0, Math.min(1, this.hunger / 100)).toFixed(4)})`;
+    }
+    if (this.hungerRowEl) {
+      this.hungerRowEl.classList.toggle('is-low', this.hunger <= 25);
+    }
+
+    const tRound = Math.max(0, Math.min(100, Math.round(this.thirst)));
+    if (this.thirstValEl && this.thirstUiRounded !== tRound) {
+      this.thirstUiRounded = tRound;
+      this.thirstValEl.textContent = `${tRound}%`;
+    }
+    if (this.thirstFillEl) {
+      this.thirstFillEl.style.transform = `scaleX(${Math.max(0, Math.min(1, this.thirst / 100)).toFixed(4)})`;
+    }
+    if (this.thirstRowEl) {
+      this.thirstRowEl.classList.toggle('is-low', this.thirst <= 25);
+    }
+
     const rounded = Math.max(0, Math.min(100, Math.round(this.fuel)));
     if (this.fuelEl && this.fuelUiRounded !== rounded) {
       this.fuelUiRounded = rounded;
@@ -9710,14 +10273,17 @@ export class Driving3DModule {
     }
 
     const parkedInMotel = Boolean(this.nearbyZone?.kind === 'motel_lot' && this.speed <= 2.2);
-    const parkedInGasStore = Boolean(this.nearbyZone?.kind === 'gas_store' && this.speed <= 2.2);
+    const parkedInGasStore = Boolean(this.nearbyZone?.kind === 'gas_store' && this.speed <= 2.6);
+    const parkedInFoodShop = Boolean(this.nearbyZone?.kind === 'food_shop' && this.speed <= 2.6);
 
     if (this.enterPlaceBtnEl) {
-      this.enterPlaceBtnEl.classList.toggle('is-hidden', !parkedInMotel && !parkedInGasStore);
+      this.enterPlaceBtnEl.classList.toggle('is-hidden', !parkedInMotel && !parkedInGasStore && !parkedInFoodShop);
       if (parkedInMotel) {
         this.enterPlaceBtnEl.textContent = 'Enter Motel (E)';
       } else if (parkedInGasStore) {
         this.enterPlaceBtnEl.textContent = 'Enter 24/7 Store (E)';
+      } else if (parkedInFoodShop) {
+        this.enterPlaceBtnEl.textContent = 'Order Food (E)';
       }
     }
 
@@ -9732,14 +10298,16 @@ export class Driving3DModule {
       } else if (parkedInMotel) {
         this.statusBadgeEl.textContent = 'Parked at Neon Moonlight Motel · Press [E] or Enter Motel to go back inside';
       } else if (parkedInGasStore) {
-        this.statusBadgeEl.textContent = `Parked at ${this.nearbyZone.stationName || 'Store'} · Press [E] or Enter 24/7 Store to go inside`;
+        this.statusBadgeEl.textContent = `Parked at ${this.nearbyZone.stationName || 'Store'} · Press [E] to buy snacks & drinks inside`;
+      } else if (parkedInFoodShop) {
+        this.statusBadgeEl.textContent = `Parked at ${this.nearbyZone.shopName || this.nearbyZone.label} · Press [E] or Order Food to eat inside`;
       } else if (this.nearbyPump && this.speed <= 6.5) {
         if (this.fuel >= 99.8) {
-          this.statusBadgeEl.textContent = `Tank Full (100%) at ${this.nearbyZone?.label || 'Pump'} · Pull into Store Parking to go inside`;
+          this.statusBadgeEl.textContent = `Tank Full (100%) at ${this.nearbyZone?.label || 'Pump'} · Pull into Store Parking for snacks & drinks`;
         } else if (this.cash <= 0.005) {
           this.statusBadgeEl.textContent = `Out of cash ($0.00) · Tank at ${rounded}%`;
         } else {
-          this.statusBadgeEl.textContent = `Beside Pump ($${FUEL_PRICE_PER_GALLON.toFixed(2)}/gal · Fill ~${this.formatCurrency(fullFillCost)}) — Hold [F] to pay & refuel`;
+          this.statusBadgeEl.textContent = `Beside Pump ($${FUEL_PRICE_PER_GALLON.toFixed(2)}/gal · Fill ~${this.formatCurrency(fullFillCost)}) — Hold or Tap [F] / Refuel`;
         }
       } else if (this.fuel <= 0.1) {
         this.statusBadgeEl.textContent = 'Out of fuel! Click Reserve Can or pull beside a Gas Pump.';
@@ -9748,13 +10316,17 @@ export class Driving3DModule {
       } else if (this.isParked) {
         this.statusBadgeEl.textContent = 'Parked · Hold W / Gas to drive or S to reverse';
       } else if (this.nearbyZone?.kind === 'gas_store') {
-        this.statusBadgeEl.textContent = `${this.nearbyZone.label} · Stop car to enter 24/7 Store`;
+        this.statusBadgeEl.textContent = `${this.nearbyZone.label} · Stop car to buy snacks & drinks inside`;
+      } else if (this.nearbyZone?.kind === 'food_shop') {
+        this.statusBadgeEl.textContent = `${this.nearbyZone.label} · Stop car to enter & order takeout`;
       } else if (this.nearbyZone?.kind === 'motel_lot') {
         this.statusBadgeEl.textContent = 'Neon Moonlight Motel Lot · Pull into a stall and stop to go back inside';
       } else if (this.nearbyZone?.kind === 'customs_garage') {
         this.statusBadgeEl.textContent = 'Vespera Customs — Drive inside the automatic bay door to customize';
       } else if (this.nearbyZone) {
-        this.statusBadgeEl.textContent = `${this.nearbyZone.label} · Pull beside pumps to fuel or into Store Parking to go inside`;
+        this.statusBadgeEl.textContent = `${this.nearbyZone.label} · Pull beside pumps to fuel or into Store Parking for snacks`;
+      } else if (this.hunger <= 20 || this.thirst <= 20) {
+        this.statusBadgeEl.textContent = `Low Vitals (Hunger ${hRound}% · Thirst ${tRound}%) — Visit any Food Shop or 24/7 Gas Store`;
       } else if (this.fuel <= 20) {
         this.statusBadgeEl.textContent = `Low Fuel (${rounded}%) — Pull beside any Gas Pump ahead ($${FUEL_PRICE_PER_GALLON.toFixed(2)}/gal)`;
       } else {
@@ -9871,33 +10443,56 @@ export class Driving3DModule {
     const boost = (this.keys.boost || this.touch.boost) && this.fuel > 0;
     const wantRefuel = this.keys.refuel || this.touch.refuel || this.autoRefuelLatch;
 
-    // 1. Check active parking lots, roadside bays, gas stations, B1 garage, pumps, and road elevation
+    // 1. Check active parking lots, roadside bays, food shops, gas stations, B1 garage, pumps, and road elevation
+    const ZONE_PRIORITY = {
+      motel_lot: 6,
+      gas_store: 5,
+      food_shop: 5,
+      customs_garage: 4,
+      underground_garage: 3,
+      gas: 2,
+      lot: 1,
+      bay: 1
+    };
     let activeZone = null;
+    let activePriority = -1;
     let nearbyPump = false;
+    let pumpStationZone = null;
+
     for (let i = 0; i < this.stopZones.length; i += 1) {
       const zone = this.stopZones[i];
       const zoneMinY = zone.minY ?? -2.5;
       const zoneMaxY = zone.maxY ?? 4.0;
+      const inY = this.carY >= zoneMinY && this.carY <= zoneMaxY;
+
+      if (zone.kind === 'gas' && zone.pumps && inY) {
+        for (let p = 0; p < zone.pumps.length; p += 1) {
+          const pump = zone.pumps[p];
+          if (Math.hypot(this.carX - pump.x, this.carZ - pump.z) <= 6.8) {
+            nearbyPump = true;
+            pumpStationZone = zone;
+            break;
+          }
+        }
+      }
+
       if (
+        inY &&
         this.carX >= zone.minX &&
         this.carX <= zone.maxX &&
         this.carZ >= zone.minZ &&
-        this.carZ <= zone.maxZ &&
-        this.carY >= zoneMinY &&
-        this.carY <= zoneMaxY
+        this.carZ <= zone.maxZ
       ) {
-        activeZone = zone;
-        if (zone.kind === 'gas' && zone.pumps) {
-          for (let p = 0; p < zone.pumps.length; p += 1) {
-            const pump = zone.pumps[p];
-            if (Math.hypot(this.carX - pump.x, this.carZ - pump.z) <= 5.0) {
-              nearbyPump = true;
-              break;
-            }
-          }
+        const prio = ZONE_PRIORITY[zone.kind] || 0;
+        if (prio > activePriority) {
+          activeZone = zone;
+          activePriority = prio;
         }
-        break;
       }
+    }
+
+    if (!activeZone && pumpStationZone) {
+      activeZone = pumpStationZone;
     }
 
     const groundY = this.sampleElevationAt(this.carX, this.carZ, this.carY);
@@ -9920,6 +10515,21 @@ export class Driving3DModule {
 
     this.nearbyZone = activeZone;
     this.nearbyPump = nearbyPump;
+
+    // Gentle hunger & thirst drain outdoors (paused inside shops or Customs Garage)
+    if (!this.isInsideBuilding && !this.isInCustomsGarage) {
+      const moving = Math.abs(this.forwardSpeed) > 0.5;
+      const boosting = boost && this.forwardSpeed > 0.5;
+      const hDrain = moving ? (boosting ? 0.068 : 0.040) : 0.006;
+      const tDrain = moving ? (boosting ? 0.105 : 0.062) : 0.010;
+      this.hunger = Math.max(0, this.hunger - hDrain * dt);
+      this.thirst = Math.max(0, this.thirst - tDrain * dt);
+      const vitalsStepHash = `${Math.floor(this.hunger / 5)}:${Math.floor(this.thirst / 5)}`;
+      if (vitalsStepHash !== this.lastSavedVitalsHash) {
+        this.lastSavedVitalsHash = vitalsStepHash;
+        this.saveVitals({ hunger: this.hunger, thirst: this.thirst }, false);
+      }
+    }
 
     if (!nearbyPump || gas || boost || this.speed > 6.8 || this.fuel >= 99.9 || this.cash <= 0.005) {
       this.autoRefuelLatch = false;
@@ -10371,13 +10981,14 @@ export class Driving3DModule {
         }
       }
 
-      // 2. Yield / Queue behind slower or stopped traffic in the same lane (throttled past 95m)
+      // 2. Yield / Queue behind slower or stopped traffic in the same lane & elevation (throttled past 95m)
       const rightX = -tc.fwdZ;
       const rightZ = tc.fwdX;
       if (preDistSq <= 9025 || ((this._worldFrame + i) & 1) === 0) {
         for (let j = 0; j < this.trafficCars.length; j += 1) {
           if (i === j) continue;
           const other = this.trafficCars[j];
+          if (Math.abs((other.y || 0) - (tc.y || 0)) > 2.4) continue;
           const odx = other.x - tc.x;
           if (odx > 16.0 || odx < -16.0) continue;
           const odz = other.z - tc.z;
@@ -10387,8 +10998,21 @@ export class Driving3DModule {
           const latDist = Math.abs(odx * rightX + odz * rightZ);
           const dirAlign = other.fwdX * tc.fwdX + other.fwdZ * tc.fwdZ;
           if (latDist < 2.15 && dirAlign > 0.55) {
-            const followSpeed = fwdDist < 6.4 ? 0 : Math.min(other.currentSpeed + (fwdDist - 6.4) * 1.9, tc.cruiseSpeed);
-            if (followSpeed < targetSpeed) targetSpeed = followSpeed;
+            if (fwdDist < 4.7) {
+              targetSpeed = 0;
+              const pushBack = (4.7 - fwdDist) * 0.45;
+              if (tc.routeType === 'curve' && tc.curveRef) {
+                const len = tc.curveLength || 1;
+                tc.s = ((tc.s - tc.dir * pushBack) % len + len) % len;
+              } else {
+                tc.pos -= tc.dir * pushBack;
+              }
+            } else {
+              const followSpeed = fwdDist < 6.6
+                ? 0
+                : Math.min(other.currentSpeed + (fwdDist - 6.6) * 1.9, tc.cruiseSpeed);
+              if (followSpeed < targetSpeed) targetSpeed = followSpeed;
+            }
           }
         }
       }
@@ -10472,26 +11096,29 @@ export class Driving3DModule {
         }
       }
 
-      // Solid oriented two-circle collision (runs EVERY frame when on matching elevation)
-      if (sameElevation && distSq < 25.0) {
+      // Solid oriented three-circle capsule collision (runs EVERY frame when on matching elevation)
+      if (sameElevation && distSq < 64.0) {
         const tcVx = tc.fwdX * tc.currentSpeed;
         const tcVz = tc.fwdZ * tc.currentSpeed;
-        const circleOff = 1.15;
-        const minSep = 1.88; // 0.94 + 0.94 radius
+        const circleOffs = [-1.42, 0, 1.42];
+        const minSep = 1.92; // 0.96 + 0.96 capsule radius
+        const minSepSq = minSep * minSep;
         let bestPen = 0;
         let bestNx = 0;
         let bestNz = 1;
 
-        for (let pSign = -1; pSign <= 1; pSign += 2) {
-          const pcx = this.carX + carFwdX * (pSign * circleOff);
-          const pcz = this.carZ + carFwdZ * (pSign * circleOff);
-          for (let tSign = -1; tSign <= 1; tSign += 2) {
-            const tcx = tc.x + tc.fwdX * (tSign * circleOff);
-            const tcz = tc.z + tc.fwdZ * (tSign * circleOff);
+        for (let pi = 0; pi < 3; pi += 1) {
+          const pOff = circleOffs[pi];
+          const pcx = this.carX + carFwdX * pOff;
+          const pcz = this.carZ + carFwdZ * pOff;
+          for (let ti = 0; ti < 3; ti += 1) {
+            const tOff = circleOffs[ti];
+            const tcx = tc.x + tc.fwdX * tOff;
+            const tcz = tc.z + tc.fwdZ * tOff;
             const sx = pcx - tcx;
             const sz = pcz - tcz;
             const dSq = sx * sx + sz * sz;
-            if (dSq < minSep * minSep) {
+            if (dSq < minSepSq) {
               const d = Math.sqrt(dSq);
               const pen = minSep - d;
               if (pen > bestPen) {
@@ -10509,8 +11136,41 @@ export class Driving3DModule {
         }
 
         if (bestPen > 0) {
-          this.carX += bestNx * bestPen;
-          this.carZ += bestNz * bestPen;
+          const playerPush = bestPen * 0.72;
+          const trafficPush = bestPen * 0.28;
+          this.carX += bestNx * playerPush;
+          this.carZ += bestNz * playerPush;
+
+          // Keep player outside buildings & world bounds after collision push
+          const inCountryside = this.carX < -218.0;
+          const maxWorldX = Math.abs(this.carZ) > CITY_HALF_EXTENT ? -220.0 : CITY_HALF_EXTENT;
+          const maxAbsZ = inCountryside ? COUNTRYSIDE_MAX_Z : CITY_HALF_EXTENT;
+          this.carX = Math.max(COUNTRYSIDE_MIN_X, Math.min(maxWorldX, this.carX));
+          this.carZ = Math.max(-maxAbsZ, Math.min(maxAbsZ, this.carZ));
+          const cF = this.resolveCircleCollider(this.carX + carFwdX * 1.15, this.carZ + carFwdZ * 1.15, 0.96, this.carY);
+          const fpx = cF.pushX;
+          const fpz = cF.pushZ;
+          const cR = this.resolveCircleCollider(this.carX - carFwdX * 1.15, this.carZ - carFwdZ * 1.15, 0.96, this.carY);
+          this.carX += fpx + cR.pushX;
+          this.carZ += fpz + cR.pushZ;
+
+          if (this.playerCar) {
+            this.playerCar.position.set(this.carX, this.carY, this.carZ);
+          }
+
+          // Nudge hit traffic car slightly back along its lane and sync mesh immediately
+          const alongRoutePush = (-bestNx * tc.fwdX - bestNz * tc.fwdZ) * trafficPush;
+          if (alongRoutePush !== 0) {
+            if (tc.routeType === 'curve' && tc.curveRef) {
+              const len = tc.curveLength || 1;
+              tc.s = ((tc.s + tc.dir * alongRoutePush) % len + len) % len;
+            } else {
+              tc.pos += tc.dir * alongRoutePush;
+            }
+            this.computeTrafficPose(tc);
+            tc.mesh.position.set(tc.x, tc.y || 0, tc.z);
+          }
+
           const relVn = (carVelX - tcVx) * bestNx + (carVelZ - tcVz) * bestNz;
           if (relVn < 0) {
             const impulse = -relVn * 1.24;
@@ -10518,8 +11178,8 @@ export class Driving3DModule {
             const newVz = carVelZ + bestNz * impulse;
             this.forwardSpeed = (newVx * carFwdX + newVz * carFwdZ) * 0.72;
             this.lateralSpeed = (newVx * carRightX + newVz * carRightZ) * 0.78;
-            tc.currentSpeed *= 0.25;
-            tc.hitTimer = 1.15;
+            tc.currentSpeed = 0;
+            tc.hitTimer = 1.65;
           }
           if (this.flashCooldown <= 0) {
             this.shakeTimer = Math.max(this.shakeTimer, 0.28);
@@ -10712,11 +11372,23 @@ export class Driving3DModule {
 
     const mode = CAMERA_MODES[this.cameraModeIndex];
     const speedRatio = Math.max(0, Math.min(1, (this.speed - 6) / 38));
-    const targetFov = 58 + speedRatio * 10;
+    const targetFov = mode === 'interior' ? (64 + speedRatio * 8) : (58 + speedRatio * 10);
     const fovBlend = 1 - Math.exp(-4.2 * dt);
     if (Math.abs(targetFov - this.camera.fov) > 0.02) {
       this.camera.fov += (targetFov - this.camera.fov) * fovBlend;
       this.camera.updateProjectionMatrix();
+    }
+
+    if (this.interiorSteerWheel) {
+      this.interiorSteerWheel.rotation.z = this.steerAngle * 2.45;
+    }
+    if (this.customSteerWheelObj) {
+      if (this.customSteerWheelObj.userData?._baseSteerQuat) {
+        this.customSteerWheelObj.quaternion.copy(this.customSteerWheelObj.userData._baseSteerQuat);
+        this.customSteerWheelObj.rotateZ(this.steerAngle * 2.35);
+      } else {
+        this.customSteerWheelObj.rotation.z = this.steerAngle * 2.35;
+      }
     }
 
     // Gentle, non-bouncy exponential camera heading follow around turns & parking maneuvers
@@ -10734,7 +11406,14 @@ export class Driving3DModule {
     const carFwdZ = -Math.cos(this.carYaw);
     const cy = this.carY || 0;
 
-    if (mode === 'chase') {
+    if (mode === 'interior' && this.carBodyGroup && this._camLocalA && this._camLocalB) {
+      this.carBodyGroup.updateMatrixWorld();
+      const eye = this._interiorEyeOffset || { x: -0.34, y: 1.07, z: 0.14 };
+      this._camLocalA.set(eye.x, eye.y, eye.z);
+      this._camLocalB.set(eye.x - Math.sin(this.steerAngle) * 2.2, eye.y - 0.11, -24.0);
+      this._vecA.copy(this._camLocalA).applyMatrix4(this.carBodyGroup.matrixWorld);
+      this._vecB.copy(this._camLocalB).applyMatrix4(this.carBodyGroup.matrixWorld);
+    } else if (mode === 'chase') {
       const chaseDist = 6.3 + speedRatio * 0.75;
       this._vecA.set(
         this.carX - fwdX * chaseDist,
@@ -10771,8 +11450,9 @@ export class Driving3DModule {
     }
 
     if (this.shakeTimer > 0) {
-      this._vecA.x += (Math.random() - 0.5) * 0.16;
-      this._vecA.y += (Math.random() - 0.5) * 0.11;
+      const shakeScale = mode === 'interior' ? 0.55 : 1.0;
+      this._vecA.x += (Math.random() - 0.5) * 0.16 * shakeScale;
+      this._vecA.y += (Math.random() - 0.5) * 0.11 * shakeScale;
     }
 
     if (mode === 'chase') {
@@ -10798,7 +11478,11 @@ export class Driving3DModule {
       let targetFocus = 18.0;
       let targetAp = 0.000014;
       let targetMax = 0.0024;
-      if (mode === 'chase') {
+      if (mode === 'interior') {
+        targetFocus = 24.0;
+        targetAp = 0.000006;
+        targetMax = 0.0012;
+      } else if (mode === 'chase') {
         this._vecA.set(this.carX, cy + 0.65, this.carZ);
         targetFocus = Math.max(4.5, this.camera.position.distanceTo(this._vecA));
         targetAp = 0.000028 + speedRatio * 0.000010;
@@ -11008,6 +11692,11 @@ export class Driving3DModule {
     this.playerCar = null;
     this.carBodyGroup = null;
     this.builtInBmwGroup = null;
+    this.bmwGreenhouseMesh = null;
+    this.interiorCockpitGroup = null;
+    this.interiorSteerWheel = null;
+    this.customSteerWheelObj = null;
+    this._interiorGlassCache = [];
     this.customWheelMeshes = [];
     this.bmwPaintMat = null;
     this.bmwRimMat = null;
@@ -11060,11 +11749,22 @@ export class Driving3DModule {
     this.gearEl = null;
     this.cashEl = null;
     this.cashReadoutEl = null;
+    this.vitalsHudEl = null;
+    this.hungerRowEl = null;
+    this.hungerValEl = null;
+    this.hungerFillEl = null;
+    this.thirstRowEl = null;
+    this.thirstValEl = null;
+    this.thirstFillEl = null;
     this.enterPlaceBtnEl = null;
     this.exitBtnEl = null;
     this.interiorOverlayEl = null;
+    this.interiorImgEl = null;
+    this.interiorKickerEl = null;
     this.interiorTitleEl = null;
     this.interiorStatsEl = null;
+    this.interiorMenuEl = null;
+    this.interiorNoteEl = null;
     this.customsPanelEl = null;
     this.customsCashEl = null;
     this.customsStatusNoteEl = null;
@@ -12006,6 +12706,7 @@ export class Driving3DModule {
     this.speed = 0;
     this.gearMode = 'P';
     this.resetInputs();
+    this.syncInteriorCameraVisuals(false);
 
     if (this.swapDrawerOpen) {
       this.toggleSwapDrawer();
@@ -12018,6 +12719,7 @@ export class Driving3DModule {
     this.customsOrbitPitch = 0.24;
     this.customsOrbitRadius = 5.5;
 
+    this.vitalsHudEl?.classList.add('is-hidden');
     this.hudDockEl?.classList.add('is-hidden');
     this.collapsedControlsEl?.classList.add('is-hidden');
     this.customsPanelEl?.classList.remove('is-hidden');
@@ -12053,6 +12755,7 @@ export class Driving3DModule {
     this.customsOrbitDragging = false;
     this.customsExitCooldown = 3.5;
     this.customsNeedsExitClearance = true;
+    this.vitalsHudEl?.classList.remove('is-hidden');
     this.customsPanelEl?.classList.add('is-hidden');
     if (this.hudDockEl) {
       this.hudDockEl.classList.remove('is-hidden');
@@ -12080,6 +12783,7 @@ export class Driving3DModule {
         this.camera.lookAt(this.carX + fwdX * 11.5, 0.95 + this.carY, this.carZ + fwdZ * 11.5);
       }
     }
+    this.syncInteriorCameraVisuals(CAMERA_MODES[this.cameraModeIndex] === 'interior');
     this.updateWorldStreaming(true);
     this.stageEl?.focus({ preventScroll: true });
     this.updateFuelAndStatusUI();

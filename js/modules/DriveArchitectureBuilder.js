@@ -839,6 +839,36 @@ export function buildShopBuilding(THREE, moduleRef, root, opts, pack, mats) {
   const effD = (width + 0.6) * sin + (depth + 1.4) * cos;
   moduleRef.addCityCollider(cx - effW * 0.5, cx + effW * 0.5, cz - effD * 0.5, cz + effD * 0.5);
 
+  if (
+    Array.isArray(moduleRef.stopZones) &&
+    /BODEGA|CAFE|CAFÉ|ESPRESSO|SUSHI|GRILL|DINER|FOOD|DELI|PIZZA|RAMEN|BAKERY|TAKEOUT/i.test(signText || '')
+  ) {
+    const curbDist = fz + 3.6;
+    const sx = cx + Math.sin(rotY) * curbDist;
+    const sz = cz + Math.cos(rotY) * curbDist;
+    if (mats?.amberPoolMat) {
+      const curbZoneGlow = new THREE.Mesh(new THREE.PlaneGeometry(Math.min(width * 0.72, 7.2), 3.6), mats.amberPoolMat);
+      curbZoneGlow.rotation.x = -Math.PI / 2;
+      curbZoneGlow.position.set(0, -baseY + 0.055, curbDist);
+      grp.add(curbZoneGlow);
+    }
+    if (typeof moduleRef.createWorldTagSprite === 'function') {
+      const foodTag = moduleRef.createWorldTagSprite(signText, 'Park Here to Order Food (E)', '#ff9f43', 0.76);
+      foodTag.position.set(0, 6.8, fz + 1.4);
+      grp.add(foodTag);
+    }
+    moduleRef.stopZones.push({
+      kind: 'food_shop',
+      label: `${signText} — Curbside`,
+      shopName: signText,
+      minX: sx - 4.6,
+      maxX: sx + 4.6,
+      minZ: sz - 4.6,
+      maxZ: sz + 4.6,
+      pumps: []
+    });
+  }
+
   return grp;
 }
 
@@ -1022,6 +1052,33 @@ export function buildRestaurantBuilding(THREE, moduleRef, root, opts, pack, mats
   const colCx = cx + Math.sin(rotY) * patCenterShift;
   const colCz = cz + Math.cos(rotY) * patCenterShift;
   moduleRef.addCityCollider(colCx - effW * 0.5, colCx + effW * 0.5, colCz - effD * 0.5, colCz + effD * 0.5);
+
+  if (Array.isArray(moduleRef.stopZones)) {
+    const curbDist = fz + patioD + 3.4;
+    const sx = cx + Math.sin(rotY) * curbDist;
+    const sz = cz + Math.cos(rotY) * curbDist;
+    if (mats?.amberPoolMat) {
+      const curbZoneGlow = new THREE.Mesh(new THREE.PlaneGeometry(Math.min(mainW * 0.72, 7.8), 3.8), mats.amberPoolMat);
+      curbZoneGlow.rotation.x = -Math.PI / 2;
+      curbZoneGlow.position.set(0, -baseY + 0.055, curbDist);
+      grp.add(curbZoneGlow);
+    }
+    if (typeof moduleRef.createWorldTagSprite === 'function') {
+      const foodTag = moduleRef.createWorldTagSprite(signText, 'Park Here to Order Food (E)', '#ff9f43', 0.8);
+      foodTag.position.set(0, 7.2, patioZ + 1.2);
+      grp.add(foodTag);
+    }
+    moduleRef.stopZones.push({
+      kind: 'food_shop',
+      label: `${signText} — Curbside`,
+      shopName: signText,
+      minX: sx - 4.8,
+      maxX: sx + 4.8,
+      minZ: sz - 4.8,
+      maxZ: sz + 4.8,
+      pumps: []
+    });
+  }
 
   return grp;
 }
