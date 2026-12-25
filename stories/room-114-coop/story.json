@@ -1,0 +1,406 @@
+{
+  "id": "room-114-coop",
+  "title": "Room 114: Split Shift (2P Co-op)",
+  "genre": "Co-op Thriller",
+  "startScene": "p1_courtyard_arrival",
+  "modules": ["audio", "driving3d"],
+  "audioConfig": {
+    "defaultMusic": "tension",
+    "defaultAmbient": "rain"
+  },
+  "coop": {
+    "enabled": true,
+    "promptOnStart": true,
+    "roles": {
+      "p1": {
+        "characterName": "Taleel",
+        "area": "Exterior Courtyard & Breaker Shed",
+        "startScene": "p1_courtyard_arrival",
+        "description": "Search the rain-soaked lot, restore motel breaker power, and unlock the trunk once Iris relays the manager's code."
+      },
+      "p2": {
+        "characterName": "Iris",
+        "area": "Room 114 & Night Manager's Desk",
+        "startScene": "p2_room_interior",
+        "description": "Search the dark interior once Taleel restores power, pull the ledger override code, and unlatch the rear fire door."
+      }
+    }
+  },
+  "initialState": {
+    "flags": {},
+    "sharedFlags": {
+      "breaker_power_on": false,
+      "ledger_code_shared": false,
+      "trunk_keys_retrieved": false,
+      "fire_door_unlatched": false
+    }
+  },
+  "endings": [
+    {
+      "id": "coop_getaway",
+      "number": 1,
+      "title": "Clean Break",
+      "subtitle": "2-Player Co-op Complete",
+      "epilogue": "Working from opposite sides of the motel, Taleel and Iris cleared the courtyard, recovered the keys, and hit Midnight Boulevard together."
+    }
+  ],
+  "scenes": {
+    "p1_courtyard_arrival": {
+      "id": "p1_courtyard_arrival",
+      "title": "Courtyard Lot (Taleel POV)",
+      "background": "stories/room-114/images/bg-motel-night.png",
+      "fx": "rain",
+      "tint": "neon-motel",
+      "letterbox": true,
+      "camera": "wide",
+      "kenburns": true,
+      "pov": "Taleel — Exterior",
+      "ambient": "rain",
+      "music": "tension",
+      "characters": [
+        {
+          "id": "taleel",
+          "name": "Taleel",
+          "slot": "left",
+          "framing": "waistUp",
+          "frames": {
+            "idle": "stories/room-114/images/taleel-idle.png"
+          }
+        }
+      ],
+      "lines": [
+        {
+          "type": "narration",
+          "camera": "wide",
+          "text": "You're outside by the flooded parking stalls while Iris is locked in upstairs. Every second floor bulb just went dead."
+        },
+        {
+          "type": "thought",
+          "camera": "closeupLeft",
+          "text": "Breaker box is bolted to the brick utility shed behind the ice machine. Meanwhile the car's trunk keypad won't take my old PIN—the spare code is inside the manager's office."
+        }
+      ],
+      "choicePrompt": "Taleel's Exterior Objective",
+      "choices": [
+        {
+          "label": "Open the courtyard breaker box & throw the main switch",
+          "nextScene": "p1_breaker_shed",
+          "effects": {
+            "setSharedFlags": {
+              "breaker_power_on": true
+            }
+          }
+        },
+        {
+          "label": "Inspect the trunk keypad (Requires Iris's Ledger Code)",
+          "nextScene": "p1_trunk_unlock",
+          "whenLocked": "disable",
+          "conditions": [
+            { "type": "sharedFlag", "key": "ledger_code_shared", "equals": true }
+          ],
+          "lockedReason": "Waiting for Iris to unlock & send the code"
+        }
+      ]
+    },
+    "p1_breaker_shed": {
+      "id": "p1_breaker_shed",
+      "title": "Utility Shed — Power Restored",
+      "background": "stories/room-114/images/bg-motel-night.png",
+      "fx": "rain",
+      "tint": "amber-heat",
+      "letterbox": true,
+      "camera": "impact",
+      "pov": "Taleel — Exterior",
+      "characters": [
+        {
+          "id": "taleel",
+          "name": "Taleel",
+          "slot": "left",
+          "framing": "waistUp",
+          "frames": {
+            "idle": "stories/room-114/images/taleel-idle.png"
+          }
+        }
+      ],
+      "lines": [
+        {
+          "type": "narration",
+          "camera": "impact",
+          "shake": true,
+          "flash": "amber",
+          "sfx": "danger",
+          "text": "CLUNK! You heave the rusted lever up. Neon tubes overhead buzz back to life, spilling pink light across Room 114 and the Night Manager's desk inside."
+        },
+        {
+          "type": "thought",
+          "camera": "closeupLeft",
+          "text": "Power's up for Iris. Now wait for her signal from inside—or check your status bar to radio each other."
+        }
+      ],
+      "choicePrompt": "Wait for Iris or proceed once she sends the ledger code",
+      "choices": [
+        {
+          "label": "Unlock the trunk with override PIN 4920",
+          "nextScene": "p1_trunk_unlock",
+          "whenLocked": "disable",
+          "conditions": [
+            { "type": "sharedFlag", "key": "ledger_code_shared", "equals": true }
+          ],
+          "lockedReason": "Needs Iris's Manager Desk override code"
+        },
+        {
+          "label": "Step back to the courtyard stalls",
+          "nextScene": "p1_courtyard_arrival"
+        }
+      ]
+    },
+    "p1_trunk_unlock": {
+      "id": "p1_trunk_unlock",
+      "title": "Alley Gate & Car Keys",
+      "background": "stories/room-114/images/bg-motel-night.png",
+      "fx": "rain",
+      "tint": "neon-motel",
+      "letterbox": true,
+      "camera": "pushIn",
+      "pov": "Taleel — Exterior",
+      "characters": [
+        {
+          "id": "taleel",
+          "name": "Taleel",
+          "slot": "left",
+          "framing": "waistUp",
+          "frames": {
+            "idle": "stories/room-114/images/taleel-idle.png"
+          }
+        }
+      ],
+      "onEnterEffects": {
+        "setSharedFlags": {
+          "trunk_keys_retrieved": true
+        }
+      },
+      "lines": [
+        {
+          "type": "narration",
+          "camera": "pushIn",
+          "text": "You punch in 4-9-2-0. The latch pops open—spare fobs and the duffel are intact. From the alley side, you pop the courtyard gate chain so Iris can slip out the rear fire exit."
+        }
+      ],
+      "choicePrompt": "Head to the street",
+      "choices": [
+        {
+          "label": "Pull the cars onto Midnight Boulevard (Wait if Iris is still unlatching the fire door)",
+          "nextScene": "shared_night_drive",
+          "whenLocked": "disable",
+          "conditions": [
+            { "type": "sharedFlag", "key": "fire_door_unlatched", "equals": true }
+          ],
+          "lockedReason": "Waiting for Iris to reach the rear fire exit"
+        }
+      ]
+    },
+    "p2_room_interior": {
+      "id": "p2_room_interior",
+      "title": "Room 114 Interior (Iris POV)",
+      "background": "stories/room-114/images/bg-motel-night.png",
+      "fx": "rain",
+      "tint": "danger",
+      "letterbox": true,
+      "camera": "closeupRight",
+      "kenburns": true,
+      "pov": "Iris — Interior",
+      "ambient": "rain",
+      "music": "tension",
+      "characters": [
+        {
+          "id": "iris",
+          "name": "Iris",
+          "slot": "right",
+          "framing": "waistUp",
+          "frames": {
+            "idle": "stories/room-114/images/iris-idle.png"
+          }
+        }
+      ],
+      "lines": [
+        {
+          "type": "narration",
+          "camera": "wide",
+          "text": "Room 114 plunges pitch-black as the corridor breaker trips. The electronic mag-lock on the manager's office won't budge without power."
+        },
+        {
+          "type": "thought",
+          "camera": "closeupRight",
+          "text": "Through the blinds I can see Taleel heading toward the courtyard utility shed. As soon as he flips the breaker, I can pull the trunk code off the desk terminal."
+        }
+      ],
+      "choicePrompt": "Iris's Interior Objective",
+      "choices": [
+        {
+          "label": "Slip into the Night Manager's Office (Needs Courtyard Power)",
+          "nextScene": "p2_manager_desk",
+          "whenLocked": "disable",
+          "conditions": [
+            { "type": "sharedFlag", "key": "breaker_power_on", "equals": true }
+          ],
+          "lockedReason": "Waiting for Taleel to flip the courtyard breaker"
+        }
+      ]
+    },
+    "p2_manager_desk": {
+      "id": "p2_manager_desk",
+      "title": "Night Manager's Desk",
+      "background": "stories/room-114/images/bg-motel-night.png",
+      "fx": "rain",
+      "tint": "neon-motel",
+      "letterbox": true,
+      "camera": "pushIn",
+      "pov": "Iris — Interior",
+      "characters": [
+        {
+          "id": "iris",
+          "name": "Iris",
+          "slot": "right",
+          "framing": "waistUp",
+          "frames": {
+            "idle": "stories/room-114/images/iris-idle.png"
+          }
+        }
+      ],
+      "lines": [
+        {
+          "type": "narration",
+          "camera": "pushIn",
+          "text": "The corridor strips flicker back on and the mag-lock clicks open. Behind the desk, an old CRT ledger displays the valet/trunk override PIN: 4920."
+        },
+        {
+          "type": "thought",
+          "camera": "closeupRight",
+          "text": "Got it—4920. Let's transmit the override to Taleel right now so he can grab the keys."
+        }
+      ],
+      "choicePrompt": "Transmit Code to Courtyard",
+      "choices": [
+        {
+          "label": "Relay override PIN 4920 to Taleel",
+          "nextScene": "p2_rear_exit",
+          "effects": {
+            "setSharedFlags": {
+              "ledger_code_shared": true
+            }
+          }
+        }
+      ]
+    },
+    "p2_rear_exit": {
+      "id": "p2_rear_exit",
+      "title": "Rear Fire Exit",
+      "background": "stories/room-114/images/bg-motel-night.png",
+      "fx": "rain",
+      "tint": "amber-heat",
+      "letterbox": true,
+      "camera": "wide",
+      "pov": "Iris — Interior",
+      "characters": [
+        {
+          "id": "iris",
+          "name": "Iris",
+          "slot": "right",
+          "framing": "waistUp",
+          "frames": {
+            "idle": "stories/room-114/images/iris-idle.png"
+          }
+        }
+      ],
+      "onEnterEffects": {
+        "setSharedFlags": {
+          "fire_door_unlatched": true
+        }
+      },
+      "lines": [
+        {
+          "type": "narration",
+          "camera": "wide",
+          "text": "You push open the heavy steel fire door overlooking the back lane, waiting for Taleel's signal that he's unlocked the alley gate and grabbed the keys."
+        }
+      ],
+      "choicePrompt": "Rendezvous at the Street",
+      "choices": [
+        {
+          "label": "Meet Taleel on Midnight Boulevard (Live 2P Drive)",
+          "nextScene": "shared_night_drive",
+          "whenLocked": "disable",
+          "conditions": [
+            { "type": "sharedFlag", "key": "trunk_keys_retrieved", "equals": true }
+          ],
+          "lockedReason": "Waiting for Taleel to unlock the trunk & alley gate"
+        }
+      ]
+    },
+    "shared_night_drive": {
+      "id": "shared_night_drive",
+      "title": "Midnight Boulevard — Shared Server Drive",
+      "background": "stories/room-114/images/bg-motel-night.png",
+      "ambient": "rain",
+      "music": "tense",
+      "drive3d": {
+        "enabled": true,
+        "title": "Midnight Boulevard — Live Multiplayer Server",
+        "driveRoomId": "night-boulevard",
+        "carModelUrl": "assets/ac_-_bmw_1m_free.glb",
+        "carModelName": "BMW 1M Coupe",
+        "carModelRotDeg": 180,
+        "trafficModelUrl": "assets/nissan_silvia_s14.glb",
+        "trafficModelName": "Nissan Silvia S14",
+        "trafficModelRotDeg": 180,
+        "nextScene": "coop_ending"
+      },
+      "lines": []
+    },
+    "coop_ending": {
+      "id": "coop_ending",
+      "title": "Room 114: Split Shift",
+      "background": "stories/room-114/images/bg-motel-night.png",
+      "fx": "rain",
+      "tint": "neon-motel",
+      "letterbox": true,
+      "camera": "wide",
+      "pov": "Taleel & Iris",
+      "characters": [
+        {
+          "id": "taleel",
+          "name": "Taleel",
+          "slot": "left",
+          "framing": "waistUp",
+          "frames": {
+            "idle": "stories/room-114/images/taleel-idle.png"
+          }
+        },
+        {
+          "id": "iris",
+          "name": "Iris",
+          "slot": "right",
+          "framing": "waistUp",
+          "frames": {
+            "idle": "stories/room-114/images/iris-idle.png"
+          }
+        }
+      ],
+      "lines": [
+        {
+          "type": "narration",
+          "camera": "wide",
+          "text": "Tires hiss on wet asphalt down Midnight Boulevard. Both sides of Room 114 made it out in one piece."
+        }
+      ],
+      "ending": {
+        "id": "coop_getaway",
+        "number": 1,
+        "total": 1,
+        "title": "Clean Break",
+        "subtitle": "2-Player Co-op Complete",
+        "epilogue": "Working from opposite sides of the motel, Taleel and Iris cleared the courtyard, recovered the keys, and hit Midnight Boulevard together."
+      }
+    }
+  }
+}

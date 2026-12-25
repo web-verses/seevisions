@@ -3121,9 +3121,317 @@ body[data-font-size='large'] .choice-btn {
     padding: 0.45rem 0.65rem;
     font-size: 0.78rem;
   }
+
+  .coop-status-bar {
+    width: calc(100% - 1rem);
+    padding: 0.5rem 0.65rem;
+  }
+
+  .coop-ping-form {
+    width: 100%;
+  }
+
+  .coop-roles-preview,
+  .coop-active-roster {
+    grid-template-columns: 1fr;
+  }
 }
 
-/* 13. Reduced Motion Accessibility */
+/* 13. Shared 3D Drive Online Badge & Optional 2-Player Co-op UI */
+.driving-online-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.38rem;
+  padding: 0.32rem 0.62rem;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: #b7ffdd;
+  background: rgba(16, 44, 36, 0.9);
+  border: 1px solid rgba(94, 255, 178, 0.48);
+  border-radius: var(--radius-sm);
+  white-space: nowrap;
+}
+
+.driving-online-badge.is-offline {
+  color: var(--text-secondary);
+  background: rgba(20, 24, 36, 0.88);
+  border-color: var(--border-subtle);
+}
+
+.driving-online-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #5effb2;
+  box-shadow: 0 0 8px rgba(94, 255, 178, 0.75);
+}
+
+.driving-online-badge.is-offline .driving-online-dot {
+  background: var(--text-muted);
+  box-shadow: none;
+}
+
+.hud-btn-coop {
+  border-color: rgba(82, 236, 255, 0.38);
+}
+
+.hud-btn-coop.is-hidden {
+  display: none;
+}
+
+.hud-btn-coop.is-connected {
+  border-color: rgba(94, 255, 178, 0.65);
+  color: #d9fff0;
+}
+
+.coop-hud-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--text-muted);
+}
+
+.hud-btn-coop.is-connected .coop-hud-dot {
+  background: #5effb2;
+  box-shadow: 0 0 8px rgba(94, 255, 178, 0.75);
+}
+
+.coop-status-bar {
+  position: relative;
+  z-index: 21;
+  width: min(880px, calc(100% - 2rem));
+  margin: 0 auto 0.5rem;
+  padding: 0.55rem 0.9rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.55rem 0.85rem;
+  background: rgba(11, 14, 24, 0.88);
+  border: 1px solid rgba(82, 236, 255, 0.36);
+  border-radius: var(--radius-md);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+.coop-status-bar.is-hidden {
+  display: none;
+}
+
+.player-stage.is-driving-3d .coop-status-bar {
+  display: none;
+}
+
+.coop-bar-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+  min-width: 0;
+}
+
+.coop-room-chip {
+  padding: 0.2rem 0.55rem;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  color: #091119;
+  background: #52ecff;
+  border-radius: var(--radius-sm);
+}
+
+.coop-role-chip {
+  padding: 0.2rem 0.55rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--accent-primary);
+  background: var(--accent-glow);
+  border: 1px solid var(--border-accent);
+  border-radius: var(--radius-sm);
+}
+
+.coop-partner-chip {
+  font-size: 0.76rem;
+  color: var(--text-secondary);
+}
+
+.coop-partner-chip.is-online {
+  color: #b7ffdd;
+}
+
+.coop-mini-btn {
+  padding: 0.24rem 0.6rem;
+  font-size: 0.73rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  transition: all var(--transition-fast);
+}
+
+.coop-mini-btn:hover {
+  border-color: var(--accent-primary);
+}
+
+.coop-mini-btn.is-primary {
+  color: #090a0f;
+  background: var(--accent-primary);
+  border-color: var(--accent-primary);
+}
+
+.coop-ping-form {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex: 1 1 220px;
+  max-width: 340px;
+}
+
+.coop-ping-input {
+  flex: 1;
+  min-width: 0;
+  padding: 0.3rem 0.6rem;
+  font-size: 0.78rem;
+  color: var(--text-primary);
+  background: rgba(6, 8, 14, 0.85);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+}
+
+.coop-ping-input:focus {
+  outline: none;
+  border-color: #52ecff;
+}
+
+.coop-clue-toast {
+  width: 100%;
+  padding: 0.38rem 0.7rem;
+  font-size: 0.8rem;
+  color: #d7f5ff;
+  background: rgba(20, 44, 62, 0.92);
+  border-left: 3px solid #52ecff;
+  border-radius: var(--radius-sm);
+}
+
+.coop-clue-toast.is-hidden {
+  display: none;
+}
+
+.coop-roles-preview,
+.coop-active-roster {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.65rem;
+}
+
+.coop-role-card,
+.coop-roster-item {
+  padding: 0.75rem 0.9rem;
+  border-radius: var(--radius-md);
+  background: rgba(18, 22, 34, 0.75);
+  border: 1px solid var(--border-subtle);
+}
+
+.coop-roster-item.is-online {
+  border-color: rgba(94, 255, 178, 0.45);
+}
+
+.coop-role-kicker {
+  display: block;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #52ecff;
+  margin-bottom: 0.2rem;
+}
+
+.coop-role-name {
+  display: block;
+  font-size: 0.94rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  margin-bottom: 0.2rem;
+}
+
+.coop-role-desc {
+  font-size: 0.78rem;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.coop-setup-section,
+.coop-active-section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+}
+
+.coop-setup-section.is-hidden,
+.coop-active-section.is-hidden {
+  display: none;
+}
+
+.coop-input {
+  width: 100%;
+  margin-top: 0.45rem;
+  padding: 0.55rem 0.75rem;
+  font-size: 0.88rem;
+  color: var(--text-primary);
+  background: rgba(9, 11, 18, 0.92);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+}
+
+.coop-input:focus {
+  outline: none;
+  border-color: var(--accent-primary);
+}
+
+.coop-join-row {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+}
+
+.coop-code-input {
+  margin-top: 0;
+  flex: 1;
+  text-transform: uppercase;
+  letter-spacing: 0.16em;
+  font-weight: 700;
+}
+
+.coop-active-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.coop-feedback {
+  padding: 0.6rem 0.85rem;
+  font-size: 0.82rem;
+  border-radius: var(--radius-sm);
+  color: #ffd7dc;
+  background: rgba(92, 22, 34, 0.65);
+  border: 1px solid rgba(255, 110, 128, 0.45);
+}
+
+.coop-feedback.is-info {
+  color: #d4f8ff;
+  background: rgba(16, 48, 66, 0.72);
+  border-color: rgba(82, 236, 255, 0.45);
+}
+
+.coop-feedback.is-hidden {
+  display: none;
+}
+
+/* 14. Reduced Motion Accessibility */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

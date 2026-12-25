@@ -16,8 +16,9 @@ import { RelationshipModule } from '../modules/RelationshipModule.js';
 import { ExplorationModule } from '../modules/ExplorationModule.js';
 import { EconomyModule } from '../modules/EconomyModule.js';
 import { AudioModule } from '../modules/AudioModule.js';
-import { Driving3DModule } from '../modules/Driving3DModule.js?v=30';
+import { Driving3DModule } from '../modules/Driving3DModule.js?v=31';
 import { AccountService } from '../services/AccountService.js?v=30';
+import { MultiplayerService } from '../services/MultiplayerService.js?v=31';
 
 export class StoryEngine {
   constructor() {
@@ -32,6 +33,15 @@ export class StoryEngine {
     this.isAwaitingChoice = false;
     this.discoveredEndings = new Set();
     this.pendingSavedProgress = null;
+    this.coopState = {
+      enabled: false,
+      roomId: null,
+      role: null,
+      players: {},
+      hasEnteredRoleScene: false
+    };
+    this.coopUnsubs = [];
+    this.coopToastTimer = null;
 
     this.moduleManager.register('inventory', new InventoryModule());
     this.moduleManager.register('crafting', new CraftingModule());
@@ -152,9 +162,11 @@ export class StoryEngine {
       });
 
       this.renderer.setStoryHeader(this.story.title);
+      const inviteRoomCode = new URLSearchParams(window.location.search).get('room') || '';
+      this.initCoopForStory(inviteRoomCode);
 
       const saved = this.stateManager.loadSavedProgress();
-      if (this.hasMeaningfulProgress(saved)) {
+      if (!inviteRoomCode && this.hasMeaningfulProgress(saved)) {
         this.pendingSavedProgress = saved;
         const savedScene = this.story.scenes[saved.currentSceneId];
         this.renderer.setSceneTitle(savedScene.title || '');
@@ -167,7 +179,17 @@ export class StoryEngine {
           totalEndings: Array.isArray(this.story.endings) ? this.story.endings.length : 0
         });
       } else {
-        this.enterScene(this.story.startScene, 0);
+        if (this.story.coop?.enabled && !this.stateManager.getCoopRole()) {
+          this.stateManager.setCoopRole('p1');
+        }
+        const initialSceneId =
+          this.story.coop?.enabled && this.story.coop?.roles?.p1?.startScene
+            ? this.story.coop.roles.p1.startScene
+            : this.story.startScene;
+        this.enterScene(initialSceneId, 0);
+        if (this.story.coop?.enabled && this.story.coop?.promptOnStart && !inviteRoomCode) {
+          this.openCoopModal();
+        }
       }
     } catch (error) {
       console.error(error);
@@ -226,10 +248,17 @@ export class StoryEngine {
 
     this.pendingSavedProgress = null;
     this.renderer.hideResumePrompt();
+    const activeRole = this.coopState.roomId ? this.coopState.role : this.stateManager.getCoopRole();
     this.stateManager.clearSavedProgress();
     this.stateManager.reset();
+    if (activeRole) {
+      this.stateManager.setCoopRole(activeRole);
+    }
     this.moduleManager.notify('onReset', { state: this.stateManager.state });
-    this.enterScene(this.story.startScene, 0);
+    const startId = activeRole && this.story.coop?.roles?.[activeRole]?.startScene
+      ? this.story.coop.roles[activeRole].startScene
+      : this.story.startScene;
+    this.enterScene(startId, 0);
   }
 
   getVisibleLines(scene, sceneId = this.stateManager?.state?.currentSceneId) {
@@ -281,8 +310,13 @@ export class StoryEngine {
     if (!isResume && lineIndex === 0 && scene.onEnterEffects) {
       this.conditionEngine.applyEffects(scene.onEnterEffects, this.stateManager, {
         story: this.story,
-        sceneId
+        sceneId,
+        onSharedFlagsChanged: (delta) => this.handleLocalSharedFlagsChanged(delta)
       });
+    }
+
+    if (this.coopState.roomId) {
+      MultiplayerService.sendCoopScene(sceneId, scene.title || sceneId);
     }
 
     if (!isResume && lineIndex === 0) {
@@ -448,7 +482,8 @@ export class StoryEngine {
     if (choice.effects) {
       this.conditionEngine.applyEffects(choice.effects, this.stateManager, {
         story: this.story,
-        sceneId: currentSceneId
+        sceneId: currentSceneId,
+        onSharedFlagsChanged: (delta) => this.handleLocalSharedFlagsChanged(delta)
       });
       this.moduleManager.notify('onEffectsApplied', {
         effects: choice.effects,
@@ -468,6 +503,7 @@ export class StoryEngine {
     if (!this.story || !this.stateManager) return;
     if (
       this.moduleManager.hasOpenOverlay() ||
+      this.isCoopModalOpen() ||
       this.renderer.isLogOpen() ||
       this.renderer.isSettingsOpen() ||
       this.renderer.isEndingOpen() ||
@@ -542,14 +578,26 @@ export class StoryEngine {
     this.moduleManager.closeOpenOverlays();
     this.renderer.closeLog();
     this.renderer.closeSettings();
+    this.closeCoopModal();
     this.renderer.hideEndingScreen();
     this.renderer.hideResumePrompt();
     this.activeChoices = [];
     this.isAwaitingChoice = false;
+    if (this.coopState.roomId) {
+      MultiplayerService.resetCoopRoom();
+      return;
+    }
+    const soloRole = this.stateManager.getCoopRole();
     this.stateManager.clearSavedProgress();
     this.stateManager.reset();
+    if (soloRole) {
+      this.stateManager.setCoopRole(soloRole);
+    }
     this.moduleManager.notify('onReset', { state: this.stateManager.state });
-    this.enterScene(this.story.startScene, 0);
+    const startId = soloRole && this.story.coop?.roles?.[soloRole]?.startScene
+      ? this.story.coop.roles[soloRole].startScene
+      : this.story.startScene;
+    this.enterScene(startId, 0);
   }
 
   bindEvents() {
@@ -749,11 +797,21 @@ export class StoryEngine {
       });
     }
 
+    this.bindCoopEvents();
+
     document.addEventListener('keydown', (event) => {
       if (this.moduleManager.hasOpenOverlay()) {
         if (event.key === 'Escape') {
           event.preventDefault();
           this.moduleManager.closeOpenOverlays();
+        }
+        return;
+      }
+
+      if (this.isCoopModalOpen()) {
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          this.closeCoopModal();
         }
         return;
       }
@@ -778,6 +836,10 @@ export class StoryEngine {
         return;
       }
 
+      if (event.target && event.target.closest && event.target.closest('input, textarea, select')) {
+        return;
+      }
+
       // Number keys 1-9 select visible unlocked choices
       if (this.isAwaitingChoice && !this.renderer.isTyping) {
         const num = Number(event.key);
@@ -797,6 +859,421 @@ export class StoryEngine {
       event.preventDefault();
       this.advance();
     });
+  }
+
+  // ==========================================================================
+  // OPTIONAL 2-PLAYER ASYMMETRIC CO-OP STORY MODE
+  // ==========================================================================
+  getCoopPlayerName() {
+    const input = document.getElementById('coop-player-name');
+    const typed = input?.value?.trim();
+    if (typed) return typed;
+    const acc = AccountService.getState?.();
+    const raw = acc?.profile?.displayName || acc?.user?.displayName || '';
+    return raw.trim() || 'Player';
+  }
+
+  isCoopModalOpen() {
+    const modal = document.getElementById('coop-modal');
+    return Boolean(modal && !modal.classList.contains('is-hidden'));
+  }
+
+  openCoopModal() {
+    const modal = document.getElementById('coop-modal');
+    if (!modal || !this.coopState.enabled) return;
+    modal.classList.remove('is-hidden');
+    modal.setAttribute('aria-hidden', 'false');
+    this.updateCoopUI();
+  }
+
+  closeCoopModal() {
+    const modal = document.getElementById('coop-modal');
+    if (!modal) return;
+    modal.classList.add('is-hidden');
+    modal.setAttribute('aria-hidden', 'true');
+  }
+
+  setCoopFeedback(message = '', isInfo = false) {
+    const el = document.getElementById('coop-feedback');
+    if (!el) return;
+    if (!message) {
+      el.textContent = '';
+      el.classList.add('is-hidden');
+      return;
+    }
+    el.textContent = message;
+    el.classList.toggle('is-info', Boolean(isInfo));
+    el.classList.remove('is-hidden');
+  }
+
+  showCoopToast(text) {
+    const toastEl = document.getElementById('coop-clue-toast');
+    if (!toastEl || !text) return;
+    toastEl.textContent = text;
+    toastEl.classList.remove('is-hidden');
+    clearTimeout(this.coopToastTimer);
+    this.coopToastTimer = setTimeout(() => {
+      toastEl.classList.add('is-hidden');
+    }, 8500);
+  }
+
+  handleLocalSharedFlagsChanged(delta) {
+    if (this.coopState.roomId && delta && typeof delta === 'object') {
+      MultiplayerService.sendCoopFlags(delta);
+    }
+  }
+
+  cleanupCoopListeners() {
+    if (Array.isArray(this.coopUnsubs)) {
+      this.coopUnsubs.forEach((unsub) => {
+        if (typeof unsub === 'function') unsub();
+      });
+    }
+    this.coopUnsubs = [];
+  }
+
+  bindCoopEvents() {
+    const coopBtn = document.getElementById('btn-coop');
+    const closeCoopBtn = document.getElementById('btn-close-coop');
+    const coopModal = document.getElementById('coop-modal');
+    const createBtn = document.getElementById('btn-coop-create');
+    const joinBtn = document.getElementById('btn-coop-join');
+    const roomInput = document.getElementById('coop-room-input');
+    const copyLinkBtn = document.getElementById('btn-coop-copy-link');
+    const barCopyBtn = document.getElementById('btn-coop-bar-copy');
+    const leaveBtn = document.getElementById('btn-coop-leave');
+    const resetBtn = document.getElementById('btn-coop-reset');
+    const soloP1Btn = document.getElementById('btn-coop-solo-p1');
+    const soloP2Btn = document.getElementById('btn-coop-solo-p2');
+    const pingForm = document.getElementById('coop-ping-form');
+    const pingInput = document.getElementById('coop-ping-input');
+
+    coopBtn?.addEventListener('click', () => this.openCoopModal());
+    closeCoopBtn?.addEventListener('click', () => this.closeCoopModal());
+    coopModal?.addEventListener('click', (event) => {
+      if (event.target === coopModal) this.closeCoopModal();
+    });
+
+    createBtn?.addEventListener('click', async () => {
+      if (!this.story) return;
+      this.setCoopFeedback('Creating co-op room...', true);
+      const ok = await MultiplayerService.createCoopRoom(this.story.id, this.getCoopPlayerName());
+      if (!ok) {
+        this.setCoopFeedback('Unable to reach server right now. Check connection and try again.', false);
+      }
+    });
+
+    const handleJoin = async () => {
+      if (!this.story) return;
+      const code = roomInput?.value?.trim().toUpperCase() || '';
+      if (!code) {
+        this.setCoopFeedback('Enter the 4-character room code first.', false);
+        return;
+      }
+      this.setCoopFeedback(`Joining room ${code}...`, true);
+      const ok = await MultiplayerService.joinCoopRoom(code, this.story.id, this.getCoopPlayerName(), {
+        createIfMissing: false
+      });
+      if (!ok) {
+        this.setCoopFeedback('Unable to reach server right now.', false);
+      }
+    };
+
+    joinBtn?.addEventListener('click', handleJoin);
+    roomInput?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        handleJoin();
+      }
+    });
+
+    const copyInviteUrl = async () => {
+      if (!this.coopState.roomId || !this.story) return;
+      const url = new URL(window.location.href);
+      url.searchParams.set('story', this.story.id);
+      url.searchParams.set('room', this.coopState.roomId);
+      try {
+        await navigator.clipboard.writeText(url.toString());
+        this.setCoopFeedback(`Invite link copied for room ${this.coopState.roomId}.`, true);
+        this.showCoopToast(`Invite link copied — share room ${this.coopState.roomId} with Player 2!`);
+      } catch (_err) {
+        this.showCoopToast(`Share room code: ${this.coopState.roomId}`);
+      }
+    };
+
+    copyLinkBtn?.addEventListener('click', copyInviteUrl);
+    barCopyBtn?.addEventListener('click', copyInviteUrl);
+
+    leaveBtn?.addEventListener('click', () => {
+      MultiplayerService.leaveCoopRoom();
+      this.coopState.roomId = null;
+      this.coopState.players = {};
+      this.coopState.hasEnteredRoleScene = false;
+      this.setCoopFeedback('Left co-op room. Playing solo preview.', true);
+      this.updateUrlRoomParam('');
+      this.updateCoopUI();
+    });
+
+    resetBtn?.addEventListener('click', () => {
+      if (this.coopState.roomId) {
+        MultiplayerService.resetCoopRoom();
+      }
+    });
+
+    const enterSoloRole = (roleKey) => {
+      if (!this.story || !this.stateManager) return;
+      if (this.coopState.roomId) {
+        MultiplayerService.leaveCoopRoom();
+        this.coopState.roomId = null;
+        this.coopState.players = {};
+        this.updateUrlRoomParam('');
+      }
+      this.coopState.role = roleKey;
+      this.stateManager.setCoopRole(roleKey);
+      this.closeCoopModal();
+      this.updateCoopUI();
+      const targetScene = this.story.coop?.roles?.[roleKey]?.startScene || this.story.startScene;
+      this.enterScene(targetScene, 0);
+    };
+
+    soloP1Btn?.addEventListener('click', () => enterSoloRole('p1'));
+    soloP2Btn?.addEventListener('click', () => enterSoloRole('p2'));
+
+    pingForm?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const text = pingInput?.value?.trim();
+      if (!text || !this.coopState.roomId) return;
+      const curScene = this.story?.scenes?.[this.stateManager?.state?.currentSceneId];
+      MultiplayerService.sendCoopPing(text, curScene?.title || '');
+      pingInput.value = '';
+    });
+  }
+
+  updateUrlRoomParam(roomId) {
+    try {
+      const url = new URL(window.location.href);
+      if (roomId) url.searchParams.set('room', roomId);
+      else url.searchParams.delete('room');
+      window.history.replaceState({}, '', url.toString());
+    } catch (_err) {
+      // Ignore URL update issues
+    }
+  }
+
+  initCoopForStory(inviteRoomCode = '') {
+    this.cleanupCoopListeners();
+    const coopCfg = this.story?.coop;
+    const coopBtn = document.getElementById('btn-coop');
+    const statusBar = document.getElementById('coop-status-bar');
+
+    if (!coopCfg || coopCfg.enabled !== true) {
+      this.coopState = { enabled: false, roomId: null, role: null, players: {}, hasEnteredRoleScene: false };
+      coopBtn?.classList.add('is-hidden');
+      statusBar?.classList.add('is-hidden');
+      return;
+    }
+
+    this.coopState = { enabled: true, roomId: null, role: 'p1', players: {}, hasEnteredRoleScene: false };
+    coopBtn?.classList.remove('is-hidden');
+
+    const roles = coopCfg.roles || {};
+    const previewEl = document.getElementById('coop-roles-preview');
+    if (previewEl) {
+      previewEl.innerHTML = ['p1', 'p2']
+        .map((rk, i) => {
+          const r = roles[rk] || {};
+          return `
+            <div class="coop-role-card">
+              <span class="coop-role-kicker">Player ${i + 1} · ${this.renderer.escapeHtml(r.area || 'Assigned Area')}</span>
+              <span class="coop-role-name">${this.renderer.escapeHtml(r.characterName || `Role ${i + 1}`)}</span>
+              <p class="coop-role-desc">${this.renderer.escapeHtml(r.description || '')}</p>
+            </div>
+          `;
+        })
+        .join('');
+    }
+
+    const p1Btn = document.getElementById('btn-coop-solo-p1');
+    const p2Btn = document.getElementById('btn-coop-solo-p2');
+    if (p1Btn) p1Btn.textContent = `Preview ${roles.p1?.characterName || 'Player 1'}`;
+    if (p2Btn) p2Btn.textContent = `Preview ${roles.p2?.characterName || 'Player 2'}`;
+
+    const nameInput = document.getElementById('coop-player-name');
+    if (nameInput && !nameInput.value) {
+      const acc = AccountService.getState?.();
+      const accName = acc?.profile?.displayName || acc?.user?.displayName || '';
+      if (accName) nameInput.value = accName;
+    }
+
+    this.coopUnsubs.push(
+      MultiplayerService.on('coop:joined', (msg) => {
+        if (!this.coopState.enabled) return;
+        const prevRole = this.coopState.role;
+        this.coopState.roomId = msg.roomId;
+        this.coopState.role = msg.role;
+        this.coopState.players = msg.players || {};
+
+        this.stateManager.setCoopRole(msg.role);
+        this.stateManager.replaceSharedFlags(msg.sharedFlags || {});
+        this.setCoopFeedback('', true);
+        this.updateUrlRoomParam(msg.roomId);
+        this.updateCoopUI();
+        this.closeCoopModal();
+
+        const roleStart = this.story.coop?.roles?.[msg.role]?.startScene || this.story.startScene;
+        if (!this.coopState.hasEnteredRoleScene || prevRole !== msg.role) {
+          this.coopState.hasEnteredRoleScene = true;
+          this.enterScene(roleStart, 0);
+        } else {
+          const curSceneId = this.stateManager?.state?.currentSceneId;
+          const curScene = this.story?.scenes?.[curSceneId];
+          MultiplayerService.sendCoopScene(curSceneId, curScene?.title || '');
+          this.refreshActiveChoices();
+        }
+
+        const clues = Array.isArray(msg.clues) ? msg.clues : [];
+        if (clues.length > 0) {
+          const last = clues[clues.length - 1];
+          this.showCoopToast(`${last.fromName}: ${last.text}`);
+        } else {
+          const partnerKey = msg.role === 'p1' ? 'p2' : 'p1';
+          if (!this.coopState.players?.[partnerKey]?.connected) {
+            this.showCoopToast(`Room ${msg.roomId} ready — share the room code or Copy Invite Link for Player 2!`);
+          }
+        }
+      }),
+      MultiplayerService.on('coop:presence', (msg) => {
+        if (!this.coopState.enabled || msg.roomId !== this.coopState.roomId) return;
+        this.coopState.players = msg.players || {};
+        this.updateCoopUI();
+      }),
+      MultiplayerService.on('coop:flags_updated', (msg) => {
+        if (!this.coopState.enabled || msg.roomId !== this.coopState.roomId) return;
+        this.stateManager.replaceSharedFlags(msg.sharedFlags || {});
+        if (msg.fromRole && msg.fromRole !== this.coopState.role) {
+          this.showCoopToast(`${msg.fromName || 'Partner'} unlocked a new interaction in your area!`);
+          const audioModule = this.moduleManager.getModule('audio');
+          if (audioModule && typeof audioModule.playSfx === 'function') {
+            audioModule.playSfx('choice');
+          }
+        }
+        this.refreshActiveChoices();
+      }),
+      MultiplayerService.on('coop:clue', (msg) => {
+        if (!this.coopState.enabled || msg.roomId !== this.coopState.roomId || !msg.clue) return;
+        const c = msg.clue;
+        const loc = c.sceneTitle ? ` (${c.sceneTitle})` : '';
+        this.showCoopToast(`${c.fromName}${loc}: ${c.text}`);
+        if (c.fromRole !== this.coopState.role) {
+          const audioModule = this.moduleManager.getModule('audio');
+          if (audioModule && typeof audioModule.playSfx === 'function') {
+            audioModule.playSfx('choice');
+          }
+        }
+      }),
+      MultiplayerService.on('coop:reset', (msg) => {
+        if (!this.coopState.enabled || msg.roomId !== this.coopState.roomId) return;
+        this.stateManager.reset();
+        this.stateManager.setCoopRole(this.coopState.role);
+        this.stateManager.replaceSharedFlags(msg.sharedFlags || {});
+        const roleStart = this.story.coop?.roles?.[this.coopState.role]?.startScene || this.story.startScene;
+        this.enterScene(roleStart, 0);
+        this.showCoopToast('Co-op room reset from the beginning.');
+      }),
+      MultiplayerService.on('coop:error', (msg) => {
+        if (!this.coopState.enabled) return;
+        this.setCoopFeedback(msg.message || 'Co-op error.', false);
+        if (!this.coopState.roomId) {
+          this.openCoopModal();
+        }
+      })
+    );
+
+    if (inviteRoomCode) {
+      const code = inviteRoomCode.trim().toUpperCase();
+      const roomInput = document.getElementById('coop-room-input');
+      if (roomInput) roomInput.value = code;
+      MultiplayerService.joinCoopRoom(code, this.story.id, this.getCoopPlayerName(), {
+        createIfMissing: false
+      });
+    }
+
+    this.updateCoopUI();
+  }
+
+  updateCoopUI() {
+    const coopBtn = document.getElementById('btn-coop');
+    const coopHudLabel = document.getElementById('coop-hud-label');
+    const statusBar = document.getElementById('coop-status-bar');
+    const setupSection = document.getElementById('coop-setup-section');
+    const activeSection = document.getElementById('coop-active-section');
+    const activeCode = document.getElementById('coop-active-code');
+    const activeRoleDesc = document.getElementById('coop-active-role-desc');
+    const rosterEl = document.getElementById('coop-active-roster');
+    const barRoom = document.getElementById('coop-bar-room');
+    const barYou = document.getElementById('coop-bar-you');
+    const barPartner = document.getElementById('coop-bar-partner');
+
+    if (!this.coopState.enabled) return;
+
+    const inRoom = Boolean(this.coopState.roomId);
+    const roles = this.story?.coop?.roles || {};
+    const myRole = this.coopState.role || 'p1';
+    const partnerRole = myRole === 'p1' ? 'p2' : 'p1';
+    const myCfg = roles[myRole] || {};
+    const partnerCfg = roles[partnerRole] || {};
+    const partnerSlot = this.coopState.players?.[partnerRole];
+
+    if (coopBtn) {
+      coopBtn.classList.toggle('is-connected', inRoom);
+    }
+    if (coopHudLabel) {
+      coopHudLabel.textContent = inRoom ? `Co-op (${this.coopState.roomId})` : 'Co-op';
+    }
+
+    if (statusBar) {
+      statusBar.classList.toggle('is-hidden', !inRoom);
+    }
+
+    if (setupSection && activeSection) {
+      setupSection.classList.toggle('is-hidden', inRoom);
+      activeSection.classList.toggle('is-hidden', !inRoom);
+    }
+
+    if (inRoom) {
+      if (barRoom) barRoom.textContent = `ROOM ${this.coopState.roomId}`;
+      if (barYou) barYou.textContent = `You: ${myCfg.characterName || myRole.toUpperCase()} (${myCfg.area || 'Area'})`;
+      if (barPartner) {
+        if (partnerSlot?.connected) {
+          const areaNote = partnerSlot.sceneTitle ? ` · ${partnerSlot.sceneTitle}` : '';
+          barPartner.textContent = `Partner: ${partnerSlot.name}${areaNote}`;
+          barPartner.classList.add('is-online');
+        } else {
+          barPartner.textContent = `Waiting for ${partnerCfg.characterName || 'Player 2'}...`;
+          barPartner.classList.remove('is-online');
+        }
+      }
+      if (activeCode) activeCode.textContent = this.coopState.roomId;
+      if (activeRoleDesc) {
+        activeRoleDesc.textContent = `Playing as ${myCfg.characterName || myRole.toUpperCase()} — ${myCfg.area || ''}`;
+      }
+      if (rosterEl) {
+        rosterEl.innerHTML = ['p1', 'p2']
+          .map((rk) => {
+            const rCfg = roles[rk] || {};
+            const slot = this.coopState.players?.[rk];
+            const online = Boolean(slot?.connected);
+            return `
+              <div class="coop-roster-item ${online ? 'is-online' : ''}">
+                <span class="coop-role-kicker">${rk === myRole ? 'You' : 'Partner'} · ${online ? 'Online' : 'Waiting'}</span>
+                <span class="coop-role-name">${this.renderer.escapeHtml(slot?.name || rCfg.characterName || rk.toUpperCase())}</span>
+                <p class="coop-role-desc">${this.renderer.escapeHtml(slot?.sceneTitle || rCfg.area || 'Not joined yet')}</p>
+              </div>
+            `;
+          })
+          .join('');
+      }
+    }
   }
 }
 

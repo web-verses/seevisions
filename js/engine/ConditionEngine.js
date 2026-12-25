@@ -38,6 +38,19 @@ export class ConditionEngine {
       return !state.flags?.[rule.key];
     });
 
+    this.registerEvaluator('sharedFlag', (rule, state) => {
+      const expected = rule.equals !== undefined ? rule.equals : true;
+      return state.sharedFlags?.[rule.key] === expected;
+    });
+
+    this.registerEvaluator('notSharedFlag', (rule, state) => {
+      return !state.sharedFlags?.[rule.key];
+    });
+
+    this.registerEvaluator('role', (rule, state) => {
+      return state.coopRole === rule.role;
+    });
+
     this.registerEvaluator('visited', (rule, state) => {
       return Array.isArray(state.visitedScenes) && state.visitedScenes.includes(rule.sceneId);
     });
@@ -49,6 +62,16 @@ export class ConditionEngine {
       Object.entries(payload).forEach(([key, value]) => {
         stateManager.setFlag(key, value);
       });
+    });
+
+    this.registerEffectHandler('setSharedFlags', (payload, stateManager, context) => {
+      if (!payload || typeof payload !== 'object') return;
+      if (typeof stateManager.mergeSharedFlags === 'function') {
+        stateManager.mergeSharedFlags(payload);
+      }
+      if (typeof context?.onSharedFlagsChanged === 'function') {
+        context.onSharedFlagsChanged(payload);
+      }
     });
   }
 
