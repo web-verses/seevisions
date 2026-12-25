@@ -97,6 +97,8 @@ export class Driving3DModule {
     this.fullscreenBtnEl = null;
     this.collapsedControlsEl = null;
     this.collapsedFullscreenBtnEl = null;
+    this.fadeCurtainEl = null;
+    this.fadeLabelEl = null;
     this.statusBadgeEl = null;
     this.fileInputEl = null;
     this.dropHintEl = null;
@@ -508,12 +510,22 @@ export class Driving3DModule {
         this.disposeThreeScene();
         return;
       }
+
+      if (this.fadeLabelEl) {
+        this.fadeLabelEl.textContent = 'Loading 3D vehicles & world...';
+      }
+      await this.restoreSavedAndConfiguredModels(config, myToken);
+      if (!this.isActive || this.launchToken !== myToken) {
+        this.disposeThreeScene();
+        return;
+      }
     } catch (err) {
       console.error('3D Drive init failed:', err);
       const reason = err instanceof Error && err.message ? err.message.slice(0, 120) : 'WebGL unavailable';
       if (this.statusBadgeEl) {
         this.statusBadgeEl.textContent = `3D Drive could not start (${reason}). Click Park & Return.`;
       }
+      this.revealDriveCurtain();
       return;
     }
 
@@ -526,15 +538,20 @@ export class Driving3DModule {
 
     this.lastTime = performance.now();
     this.handleResize();
-    requestAnimationFrame(() => this.handleResize());
     this.updatePhysics(0.016);
     this.updateWorld(0.016);
     this.updateCamera(0.016);
     this.renderFrame();
     this.scheduleNextFrame();
 
-    // Restore saved GLBs, surface textures, and AAA sky settings from IndexedDB
-    this.restoreSavedAndConfiguredModels(config, myToken);
+    requestAnimationFrame(() => {
+      this.handleResize();
+      requestAnimationFrame(() => {
+        if (this.isActive && this.launchToken === myToken) {
+          this.revealDriveCurtain();
+        }
+      });
+    });
   }
 
   async restoreSavedAndConfiguredModels(config = {}, token) {
@@ -672,6 +689,12 @@ export class Driving3DModule {
 
     this.stageEl.innerHTML = `
       <div class="driving-canvas-wrap" id="driving-canvas-wrap"></div>
+      <div class="driving-fade-curtain" id="driving-fade-curtain" aria-hidden="true">
+        <div class="driving-fade-loader">
+          <span class="driving-fade-spinner" aria-hidden="true"></span>
+          <span class="driving-fade-label" id="driving-fade-label">Loading 3D Night Boulevard...</span>
+        </div>
+      </div>
       <div class="driving-drop-hint is-hidden" id="driving-drop-hint">
         Drop your .GLB or .GLTF file to swap Hero Car (saved permanently)
       </div>
@@ -945,6 +968,8 @@ export class Driving3DModule {
     this.fullscreenBtnEl = document.getElementById('btn-drive-fullscreen');
     this.collapsedControlsEl = document.getElementById('driving-collapsed-bar');
     this.collapsedFullscreenBtnEl = document.getElementById('btn-drive-collapsed-fullscreen');
+    this.fadeCurtainEl = document.getElementById('driving-fade-curtain');
+    this.fadeLabelEl = document.getElementById('driving-fade-label');
     this.statusBadgeEl = document.getElementById('driving-status-badge');
     this.fileInputEl = document.getElementById('input-drive-glb');
     this.dropHintEl = document.getElementById('driving-drop-hint');
@@ -1289,11 +1314,29 @@ export class Driving3DModule {
       });
     }
 
+    this.stageEl.addEventListener('contextmenu', (e) => {
+      if (!['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target?.tagName)) {
+        e.preventDefault();
+      }
+    });
+    this.stageEl.addEventListener('selectstart', (e) => {
+      if (!['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target?.tagName)) {
+        e.preventDefault();
+      }
+    });
+
     this.stageEl.querySelectorAll('[data-drive-hold]').forEach((btn) => {
       const action = btn.dataset.driveHold;
       const press = (e) => {
         e.preventDefault();
         this.driveAudio?.unlock();
+        if (typeof btn.setPointerCapture === 'function' && Number.isFinite(e.pointerId)) {
+          try {
+            btn.setPointerCapture(e.pointerId);
+          } catch (_err) {
+            // Ignore if pointer capture is unavailable
+          }
+        }
         this.touch[action] = true;
         btn.classList.add('is-pressed');
       };
@@ -1301,10 +1344,20 @@ export class Driving3DModule {
         this.touch[action] = false;
         btn.classList.remove('is-pressed');
       };
+      btn.addEventListener('touchstart', (e) => {
+        e.preventDefault();
+      }, { passive: false });
+      btn.addEventListener('contextmenu', (e) => e.preventDefault());
       btn.addEventListener('pointerdown', press);
       btn.addEventListener('pointerup', release);
-      btn.addEventListener('pointerleave', release);
       btn.addEventListener('pointercancel', release);
+      btn.addEventListener('lostpointercapture', release);
+      btn.addEventListener('pointerleave', (e) => {
+        if (typeof btn.hasPointerCapture === 'function' && Number.isFinite(e.pointerId) && btn.hasPointerCapture(e.pointerId)) {
+          return;
+        }
+        release();
+      });
     });
 
     this.refreshSwapUI();
@@ -4927,13 +4980,18 @@ export class Driving3DModule {
     this.handleResize();
   }
 
+  revealDriveCurtain() {
+    if (!this.fadeCurtainEl) return;
+    this.fadeCurtainEl.classList.add('is-revealed');
+  }
+
   getFullscreenElement() {
     return document.fullscreenElement || document.webkitFullscreenElement || null;
   }
 
   async toggleFullscreen() {
     const nextState = !this.isFullscreen;
-    const targetEl = document.getElementById('player-stage') || this.stageEl || document.documentElement;
+    const targetEl = document.documentElement || document.getElementById('player-stage') || this.stageEl;
 
     if (nextState) {
       this.isFullscreen = true;
@@ -4941,7 +4999,12 @@ export class Driving3DModule {
       const req = targetEl?.requestFullscreen || targetEl?.webkitRequestFullscreen;
       if (typeof req === 'function') {
         try {
-          const res = req.call(targetEl);
+          let res;
+          try {
+            res = req.call(targetEl, { navigationUI: 'hide' });
+          } catch (_optErr) {
+            res = req.call(targetEl);
+          }
           if (res && typeof res.then === 'function') {
             await res;
           }
@@ -4951,6 +5014,9 @@ export class Driving3DModule {
         } catch (_err) {
           this.usingNativeFullscreen = false;
         }
+      }
+      if (!this.usingNativeFullscreen && typeof window.scrollTo === 'function') {
+        window.scrollTo(0, 1);
       }
     } else {
       await this.exitFullscreen();
