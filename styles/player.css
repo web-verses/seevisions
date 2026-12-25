@@ -3172,6 +3172,17 @@ body[data-font-size='large'] .choice-btn {
   box-shadow: none;
 }
 
+.driving-btn-meet {
+  border-color: rgba(82, 236, 255, 0.55);
+  background: rgba(14, 34, 48, 0.94);
+  color: #bdf4ff;
+}
+
+.driving-btn-meet:hover {
+  border-color: #52ecff;
+  background: rgba(20, 48, 68, 0.98);
+}
+
 .hud-btn-coop {
   border-color: rgba(82, 236, 255, 0.38);
 }

@@ -53,15 +53,49 @@ const server = http.createServer(app);
 const wss = new WebSocketServer({ server, path: '/ws' });
 
 const DRIVE_SPAWN_SLOTS = [
-  { x: 3.5, z: 34 },
-  { x: -3.5, z: 34 },
-  { x: 3.5, z: 43 },
-  { x: -3.5, z: 43 },
-  { x: 3.5, z: 25 },
-  { x: -3.5, z: 25 },
-  { x: 6.2, z: 38 },
-  { x: -6.2, z: 38 }
+  { x: 3.5, z: 34, yaw: 0 },
+  { x: 1.3, z: 22, yaw: 0 },
+  { x: -1.8, z: 18, yaw: 0 },
+  { x: 3.5, z: 12, yaw: 0 },
+  { x: -2.4, z: 8, yaw: 0 },
+  { x: 5.2, z: 20, yaw: 0 },
+  { x: -5.2, z: 20, yaw: 0 },
+  { x: 0.5, z: 6, yaw: 0 }
 ];
+
+function computeDriveSpawn(room) {
+  if (!room || room.size === 0) {
+    return { ...DRIVE_SPAWN_SLOTS[0] };
+  }
+  const active = Array.from(room.values());
+  const host = active[0]?.state;
+  if (host && Number.isFinite(host.x) && Number.isFinite(host.z)) {
+    const yaw = Number.isFinite(host.yaw) ? host.yaw : 0;
+    const fwdX = -Math.sin(yaw);
+    const fwdZ = -Math.cos(yaw);
+    const rightX = Math.cos(yaw);
+    const rightZ = -Math.sin(yaw);
+    const formation = [
+      { fwd: 12, side: -2.2 },
+      { fwd: 12, side: 2.2 },
+      { fwd: 18, side: -2.2 },
+      { fwd: 18, side: 2.2 },
+      { fwd: -11, side: -2.4 },
+      { fwd: -11, side: 2.4 },
+      { fwd: 24, side: 0 }
+    ];
+    for (let i = 0; i < formation.length; i += 1) {
+      const f = formation[(room.size - 1 + i) % formation.length];
+      const cx = clampNum(host.x + fwdX * f.fwd + rightX * f.side, -188, 188, 0);
+      const cz = clampNum(host.z + fwdZ * f.fwd + rightZ * f.side, -188, 188, 0);
+      const tooClose = active.some((entry) => Math.hypot((entry.state?.x ?? 0) - cx, (entry.state?.z ?? 0) - cz) < 4.0);
+      if (!tooClose) {
+        return { x: Number(cx.toFixed(2)), z: Number(cz.toFixed(2)), yaw: Number(yaw.toFixed(4)) };
+      }
+    }
+  }
+  return { ...DRIVE_SPAWN_SLOTS[room.size % DRIVE_SPAWN_SLOTS.length] };
+}
 
 const driveRooms = new Map(); // roomId -> Map<playerId, { ws, state }>
 const coopRooms = new Map();  // roomCode -> { roomId, storyId, roles, sharedFlags, clues, createdAt }
@@ -259,12 +293,12 @@ wss.on('connection', (ws) => {
       }
 
       const playerId = ws.clientId;
-      const spawnSlot = DRIVE_SPAWN_SLOTS[room.size % DRIVE_SPAWN_SLOTS.length];
+      const spawnSlot = computeDriveSpawn(room);
       const spawn = {
         x: clampNum(msg.x, -200, 200, spawnSlot.x),
         y: clampNum(msg.y, -2, 10, 0),
         z: clampNum(msg.z, -200, 200, spawnSlot.z),
-        yaw: clampNum(msg.yaw, -10, 10, 0)
+        yaw: clampNum(msg.yaw, -10, 10, spawnSlot.yaw ?? 0)
       };
 
       const initialState = {

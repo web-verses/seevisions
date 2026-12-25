@@ -22,7 +22,7 @@ import {
   createAaaSkyShaderMaterial
 } from './DriveTextureLibrary.js?v=30';
 import { DriveAudioSynth } from './DriveAudioSynth.js?v=30';
-import { MultiplayerService } from '../services/MultiplayerService.js?v=31';
+import { MultiplayerService } from '../services/MultiplayerService.js?v=32';
 import { AccountService } from '../services/AccountService.js?v=30';
 
 const THREE_JSDELIVR_BASE = 'https://cdn.jsdelivr.net/npm/three@0.188.0';
@@ -104,6 +104,8 @@ export class Driving3DModule {
     this.statusBadgeEl = null;
     this.onlineBadgeEl = null;
     this.onlineCountEl = null;
+    this.meetDriverBtnEl = null;
+    this.lastOnlineText = '';
     this.remotePlayers = new Map();
     this.multiplayerUnsubs = [];
     this.lastNetSyncMs = 0;
@@ -921,6 +923,9 @@ export class Driving3DModule {
               <span class="driving-online-dot" aria-hidden="true"></span>
               <span id="driving-online-count">Connecting...</span>
             </div>
+            <button type="button" class="driving-btn driving-btn-sm driving-btn-meet is-hidden" id="btn-drive-meet" title="Warp near the closest online driver">
+              Meet Driver
+            </button>
             <div class="driving-meta-block">
               <span class="driving-test-title">${title}</span>
               <span class="driving-controls-hint" id="driving-status-badge">
@@ -994,6 +999,7 @@ export class Driving3DModule {
     this.statusBadgeEl = document.getElementById('driving-status-badge');
     this.onlineBadgeEl = document.getElementById('driving-online-badge');
     this.onlineCountEl = document.getElementById('driving-online-count');
+    this.meetDriverBtnEl = document.getElementById('btn-drive-meet');
     this.fileInputEl = document.getElementById('input-drive-glb');
     this.dropHintEl = document.getElementById('driving-drop-hint');
     this.slotStatusEl = document.getElementById('driving-slot-status');
@@ -1287,6 +1293,12 @@ export class Driving3DModule {
       showHudBtn.addEventListener('click', () => {
         this.toggleHudDock();
         showHudBtn.blur();
+      });
+    }
+    if (this.meetDriverBtnEl) {
+      this.meetDriverBtnEl.addEventListener('click', () => {
+        this.meetNearestDriver();
+        this.meetDriverBtnEl.blur();
       });
     }
     if (exitBtn) {
@@ -5966,20 +5978,85 @@ export class Driving3DModule {
     this.multiplayerUnsubs = [];
   }
 
+  getNearestRemoteDriver() {
+    if (!this.remotePlayers || this.remotePlayers.size === 0) return null;
+    let nearest = null;
+    let minDist = Infinity;
+    this.remotePlayers.forEach((rp) => {
+      const dist = Math.hypot((rp.x ?? 0) - this.carX, (rp.z ?? 0) - this.carZ);
+      if (dist < minDist) {
+        minDist = dist;
+        nearest = rp;
+      }
+    });
+    return nearest ? { rp: nearest, dist: minDist } : null;
+  }
+
+  meetNearestDriver() {
+    const found = this.getNearestRemoteDriver();
+    if (!found) return;
+    const { rp } = found;
+    const yaw = Number.isFinite(rp.yaw) ? rp.yaw : 0;
+    const fwdX = -Math.sin(yaw);
+    const fwdZ = -Math.cos(yaw);
+    const rightX = Math.cos(yaw);
+    const rightZ = -Math.sin(yaw);
+
+    // Place local car 9m behind and 2.5m beside target driver so they are dead-center ahead
+    let nextX = Math.max(-188, Math.min(188, rp.x - fwdX * 9.5 - rightX * 2.4));
+    let nextZ = Math.max(-188, Math.min(188, rp.z - fwdZ * 9.5 - rightZ * 2.4));
+    const push = this.resolveCircleCollider(nextX, nextZ, 1.4);
+    nextX += push.pushX;
+    nextZ += push.pushZ;
+
+    this.carX = nextX;
+    this.carZ = nextZ;
+    this.carYaw = yaw;
+    this.camYaw = yaw;
+    this.forwardSpeed = 0;
+    this.lateralSpeed = 0;
+    this.hasMovedFromSpawn = true;
+    if (this.playerCar) {
+      this.playerCar.position.set(this.carX, this.carY, this.carZ);
+      this.playerCar.rotation.y = this.carYaw;
+    }
+    if (this.camera) {
+      this.camera.position.set(this.carX - fwdX * 6.4, 2.2 + (this.carY || 0), this.carZ - fwdZ * 6.4);
+      this.camera.lookAt(this.carX + fwdX * 11, 0.95 + (this.carY || 0), this.carZ + fwdZ * 11);
+    }
+    this.updateOnlineBadge();
+    this.syncDriveMultiplayer(performance.now(), true);
+  }
+
   updateOnlineBadge() {
     if (!this.onlineBadgeEl || !this.onlineCountEl) return;
     if (!this.netConnected) {
       this.onlineBadgeEl.classList.add('is-offline');
-      this.onlineCountEl.textContent = 'Solo';
+      if (this.lastOnlineText !== 'Offline · Solo') {
+        this.onlineCountEl.textContent = 'Offline · Solo';
+        this.lastOnlineText = 'Offline · Solo';
+      }
+      this.meetDriverBtnEl?.classList.add('is-hidden');
       return;
     }
     this.onlineBadgeEl.classList.remove('is-offline');
     const total = 1 + this.remotePlayers.size;
-    this.onlineCountEl.textContent = total === 1 ? 'Online: 1' : `Online: ${total}`;
+    let nextText = 'Online: 1';
+    if (total > 1) {
+      const nearest = this.getNearestRemoteDriver();
+      const distStr = nearest ? ` · ${Math.max(1, Math.round(nearest.dist))}m` : '';
+      nextText = `Online: ${total}${distStr}`;
+    }
+    if (this.lastOnlineText !== nextText) {
+      this.onlineCountEl.textContent = nextText;
+      this.lastOnlineText = nextText;
+    }
+    this.meetDriverBtnEl?.classList.toggle('is-hidden', this.remotePlayers.size === 0);
   }
 
   initDriveMultiplayer(config = {}, token) {
     this.cleanupDriveMultiplayerListeners();
+    this.lastOnlineText = '';
     this.netConnected = Boolean(MultiplayerService.connected);
     this.updateOnlineBadge();
 
@@ -5996,11 +6073,18 @@ export class Driving3DModule {
         if (!this.hasMovedFromSpawn && msg.spawn) {
           this.carX = Number.isFinite(Number(msg.spawn.x)) ? Number(msg.spawn.x) : this.carX;
           this.carZ = Number.isFinite(Number(msg.spawn.z)) ? Number(msg.spawn.z) : this.carZ;
-          this.carYaw = 0;
-          this.camYaw = 0;
+          const spawnYaw = Number.isFinite(Number(msg.spawn.yaw)) ? Number(msg.spawn.yaw) : 0;
+          this.carYaw = spawnYaw;
+          this.camYaw = spawnYaw;
           if (this.playerCar) {
             this.playerCar.position.set(this.carX, this.carY, this.carZ);
             this.playerCar.rotation.y = this.carYaw;
+          }
+          if (this.camera) {
+            const fwdX = -Math.sin(spawnYaw);
+            const fwdZ = -Math.cos(spawnYaw);
+            this.camera.position.set(this.carX - fwdX * 6.4, 2.2 + (this.carY || 0), this.carZ - fwdZ * 6.4);
+            this.camera.lookAt(this.carX + fwdX * 11, 0.95 + (this.carY || 0), this.carZ + fwdZ * 11);
           }
         }
 
@@ -6024,6 +6108,10 @@ export class Driving3DModule {
         if (!p || !p.playerId || p.playerId === MultiplayerService.localPlayerId) return;
         this.upsertRemotePlayerCar(p);
         this.updateOnlineBadge();
+        if (this.statusBadgeEl && !this.swapDrawerOpen) {
+          const dist = Math.max(1, Math.round(Math.hypot((p.x ?? 0) - this.carX, (p.z ?? 0) - this.carZ)));
+          this.statusBadgeEl.textContent = `${p.name || 'Driver'} joined Midnight Boulevard (${dist}m away)`;
+        }
       }),
       MultiplayerService.on('drive:state', (msg) => {
         if (!this.isActive || this.launchToken !== token) return;
@@ -6053,11 +6141,15 @@ export class Driving3DModule {
     const ctx = canvas.getContext('2d');
     if (ctx) {
       ctx.clearRect(0, 0, 256, 64);
-      ctx.fillStyle = 'rgba(10, 14, 24, 0.84)';
-      ctx.strokeStyle = 'rgba(82, 236, 255, 0.85)';
+      ctx.fillStyle = 'rgba(10, 14, 24, 0.88)';
+      ctx.strokeStyle = 'rgba(82, 236, 255, 0.92)';
       ctx.lineWidth = 3;
       ctx.beginPath();
-      ctx.roundRect(10, 10, 236, 44, 22);
+      if (typeof ctx.roundRect === 'function') {
+        ctx.roundRect(10, 10, 236, 44, 22);
+      } else {
+        ctx.rect(10, 10, 236, 44);
+      }
       ctx.fill();
       ctx.stroke();
 
@@ -6076,8 +6168,8 @@ export class Driving3DModule {
       depthWrite: false
     });
     const sprite = new THREE.Sprite(mat);
-    sprite.scale.set(2.65, 0.66, 1);
-    sprite.position.set(0, 2.25, 0);
+    sprite.scale.set(3.1, 0.78, 1);
+    sprite.position.set(0, 2.45, 0);
     return { sprite, tex, mat };
   }
 
@@ -6093,19 +6185,31 @@ export class Driving3DModule {
 
     const customWheels = [];
     const st = this.slots.car;
+    let builtCarBody = false;
+
     if (st && st.isCustom && st.template) {
-      const mesh = st.template.clone(true);
-      mesh.rotation.y = st.rotY;
-      mesh.scale.setScalar(st.scaleMul);
-      mesh.traverse((obj) => {
-        if (obj.isMesh && /wheel|tire|rim/i.test(obj.name || '')) {
-          customWheels.push(obj);
-        }
-      });
-      bodyGroup.add(mesh);
-    } else if (this.builtInBmwGroup) {
+      try {
+        const mesh = st.template.clone(true);
+        mesh.visible = true;
+        mesh.rotation.y = st.rotY;
+        mesh.scale.setScalar(st.scaleMul);
+        mesh.traverse((obj) => {
+          obj.visible = true;
+          if (obj.isMesh && /wheel|tire|rim/i.test(obj.name || '')) {
+            customWheels.push(obj);
+          }
+        });
+        bodyGroup.add(mesh);
+        builtCarBody = true;
+      } catch (cloneErr) {
+        console.warn('Remote custom car clone fallback:', cloneErr);
+      }
+    }
+
+    if (!builtCarBody && this.builtInBmwGroup) {
       const mesh = this.builtInBmwGroup.clone(true);
       mesh.visible = true;
+      mesh.traverse((obj) => { obj.visible = true; });
       const paint = PAINT_FINISHES[(rp.paintIndex || 0) % PAINT_FINISHES.length] || PAINT_FINISHES[1];
       const remotePaintMat = new THREE.MeshPhysicalMaterial({
         color: paint.color,
@@ -6121,6 +6225,17 @@ export class Driving3DModule {
       });
       rp.ownedMaterials.push(remotePaintMat);
       bodyGroup.add(mesh);
+      builtCarBody = true;
+    }
+
+    if (!builtCarBody) {
+      const fallbackGeo = new THREE.BoxGeometry(1.9, 0.85, 4.3);
+      const fallbackMat = new THREE.MeshStandardMaterial({ color: 0x52ecff, roughness: 0.3, metalness: 0.6 });
+      const fallbackMesh = new THREE.Mesh(fallbackGeo, fallbackMat);
+      fallbackMesh.position.y = 0.65;
+      bodyGroup.add(fallbackMesh);
+      rp.ownedGeometries.push(fallbackGeo);
+      rp.ownedMaterials.push(fallbackMat);
     }
 
     // Contact shadow plane
@@ -6139,17 +6254,48 @@ export class Driving3DModule {
     rp.ownedGeometries.push(shadowGeo);
     rp.ownedMaterials.push(shadowMat);
 
-    // Subtle brake glow bar
-    const brakeGeo = new THREE.BoxGeometry(1.38, 0.08, 0.06);
-    const brakeMat = new THREE.MeshStandardMaterial({
-      color: 0xff2044,
-      emissive: 0xff163a,
-      emissiveIntensity: 1.2,
-      roughness: 0.2
+    // Front headlights + subtle headlight beam cones so remote drivers stand out at night
+    const headLampGeo = new THREE.BoxGeometry(0.38, 0.14, 0.08);
+    const headLampMat = new THREE.MeshStandardMaterial({
+      color: 0xeef8ff,
+      emissive: 0xdcf4ff,
+      emissiveIntensity: 3.4,
+      roughness: 0.12
     });
-    const brakeBar = new THREE.Mesh(brakeGeo, brakeMat);
-    brakeBar.position.set(0, 0.72, 2.26);
-    bodyGroup.add(brakeBar);
+    const beamGeo = new THREE.ConeGeometry(1.9, 12, 14, 1, true);
+    beamGeo.rotateX(-Math.PI / 2);
+    const beamMat = new THREE.MeshBasicMaterial({
+      color: 0xdff2ff,
+      transparent: true,
+      opacity: 0.06,
+      depthWrite: false,
+      side: THREE.DoubleSide
+    });
+    [-0.66, 0.66].forEach((hx) => {
+      const lamp = new THREE.Mesh(headLampGeo, headLampMat);
+      lamp.position.set(hx, 0.6, -2.26);
+      bodyGroup.add(lamp);
+
+      const beam = new THREE.Mesh(beamGeo, beamMat);
+      beam.position.set(hx, 0.44, -8.2);
+      bodyGroup.add(beam);
+    });
+    rp.ownedGeometries.push(headLampGeo, beamGeo);
+    rp.ownedMaterials.push(headLampMat, beamMat);
+
+    // Twin rear tail & brake lamps
+    const brakeGeo = new THREE.BoxGeometry(0.46, 0.11, 0.08);
+    const brakeMat = new THREE.MeshStandardMaterial({
+      color: 0xff2248,
+      emissive: 0xff163a,
+      emissiveIntensity: 2.2,
+      roughness: 0.15
+    });
+    [-0.66, 0.66].forEach((tx) => {
+      const tail = new THREE.Mesh(brakeGeo, brakeMat);
+      tail.position.set(tx, 0.72, 2.28);
+      bodyGroup.add(tail);
+    });
     rp.ownedGeometries.push(brakeGeo);
     rp.ownedMaterials.push(brakeMat);
 
@@ -6207,13 +6353,13 @@ export class Driving3DModule {
         id,
         name: state.name || 'Driver',
         paintIndex: Number.isFinite(Number(state.paintIndex)) ? Number(state.paintIndex) : 1,
-        x: Number.isFinite(Number(state.x)) ? Number(state.x) : -3.5,
+        x: Number.isFinite(Number(state.x)) ? Number(state.x) : 1.3,
         y: Number.isFinite(Number(state.y)) ? Number(state.y) : 0,
-        z: Number.isFinite(Number(state.z)) ? Number(state.z) : 34,
+        z: Number.isFinite(Number(state.z)) ? Number(state.z) : 22,
         yaw: Number.isFinite(Number(state.yaw)) ? Number(state.yaw) : 0,
-        targetX: Number.isFinite(Number(state.x)) ? Number(state.x) : -3.5,
+        targetX: Number.isFinite(Number(state.x)) ? Number(state.x) : 1.3,
         targetY: Number.isFinite(Number(state.y)) ? Number(state.y) : 0,
-        targetZ: Number.isFinite(Number(state.z)) ? Number(state.z) : 34,
+        targetZ: Number.isFinite(Number(state.z)) ? Number(state.z) : 22,
         targetYaw: Number.isFinite(Number(state.yaw)) ? Number(state.yaw) : 0,
         forwardSpeed: Number(state.forwardSpeed) || 0,
         lateralSpeed: Number(state.lateralSpeed) || 0,
@@ -6233,6 +6379,7 @@ export class Driving3DModule {
       };
       this.remotePlayers.set(id, rp);
       this.buildRemoteCarVisual(rp);
+      this.updateOnlineBadge();
       return;
     }
 
@@ -6250,7 +6397,7 @@ export class Driving3DModule {
       rp.paintIndex = Number(state.paintIndex);
     }
 
-    if (rp.renderedName !== rp.name || (!this.slots.car?.isCustom && rp.renderedPaintIndex !== rp.paintIndex)) {
+    if (!rp.group || rp.renderedName !== rp.name || (!this.slots.car?.isCustom && rp.renderedPaintIndex !== rp.paintIndex)) {
       this.buildRemoteCarVisual(rp);
     }
   }
@@ -6279,8 +6426,8 @@ export class Driving3DModule {
       // Subtle velocity extrapolation + smooth exponential convergence
       const extSin = Math.sin(rp.targetYaw);
       const extCos = Math.cos(rp.targetYaw);
-      rp.targetX += (-extSin * rp.forwardSpeed + extCos * rp.lateralSpeed) * dt * 0.35;
-      rp.targetZ += (-extCos * rp.forwardSpeed - extSin * rp.lateralSpeed) * dt * 0.35;
+      rp.targetX = Math.max(-205, Math.min(205, rp.targetX + (-extSin * rp.forwardSpeed + extCos * rp.lateralSpeed) * dt * 0.35));
+      rp.targetZ = Math.max(-205, Math.min(205, rp.targetZ + (-extCos * rp.forwardSpeed - extSin * rp.lateralSpeed) * dt * 0.35));
 
       const posBlend = Math.min(1, 14 * dt);
       rp.x += (rp.targetX - rp.x) * posBlend;
@@ -6300,7 +6447,7 @@ export class Driving3DModule {
       }
 
       if (rp.brakeMat) {
-        rp.brakeMat.emissiveIntensity = rp.braking ? 3.8 : 1.2;
+        rp.brakeMat.emissiveIntensity = rp.braking ? 4.4 : 2.1;
       }
 
       // Live car-to-car collision against local driver
@@ -6321,6 +6468,8 @@ export class Driving3DModule {
         }
       }
     });
+
+    this.updateOnlineBadge();
   }
 
   syncDriveMultiplayer(timestamp, force = false) {

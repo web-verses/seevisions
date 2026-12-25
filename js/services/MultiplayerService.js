@@ -47,7 +47,7 @@ class MultiplayerServiceClass {
     });
   }
 
-  async connect() {
+  async connect(autoRejoin = false) {
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       return true;
     }
@@ -76,21 +76,23 @@ class MultiplayerServiceClass {
           this.reconnectAttempt = 0;
           this.emit('connection', { connected: true });
 
-          // Auto-rejoin active rooms on reconnect
-          if (this.activeDriveSession) {
-            this.send({
-              type: 'drive:join',
-              ...this.activeDriveSession
-            });
-          }
-          if (this.activeCoopSession && this.activeCoopSession.roomId) {
-            this.send({
-              type: 'coop:join',
-              roomId: this.activeCoopSession.roomId,
-              storyId: this.activeCoopSession.storyId,
-              name: this.activeCoopSession.name,
-              preferredRole: this.activeCoopSession.role
-            });
+          // Auto-rejoin only when recovering from a dropped connection
+          if (autoRejoin) {
+            if (this.activeDriveSession) {
+              this.send({
+                type: 'drive:join',
+                ...this.activeDriveSession
+              });
+            }
+            if (this.activeCoopSession && this.activeCoopSession.roomId) {
+              this.send({
+                type: 'coop:join',
+                roomId: this.activeCoopSession.roomId,
+                storyId: this.activeCoopSession.storyId,
+                name: this.activeCoopSession.name,
+                preferredRole: this.activeCoopSession.role
+              });
+            }
           }
           finish(true);
         });
@@ -149,7 +151,7 @@ class MultiplayerServiceClass {
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;
       if (this.activeDriveSession || this.activeCoopSession) {
-        this.connect();
+        this.connect(true);
       }
     }, delay);
   }
@@ -168,7 +170,7 @@ class MultiplayerServiceClass {
   // 3D DRIVING MULTIPLAYER API
   // --------------------------------------------------------------------------
   async joinDrive(roomId = 'night-boulevard', profile = {}) {
-    this.activeDriveSession = {
+    const session = {
       roomId: roomId || 'night-boulevard',
       name: profile.name || 'Driver',
       paintIndex: profile.paintIndex || 0,
@@ -177,18 +179,25 @@ class MultiplayerServiceClass {
       z: profile.z,
       yaw: profile.yaw
     };
-    const ok = await this.connect();
-    if (ok) {
+    this.activeDriveSession = session;
+    const ok = await this.connect(false);
+    if (ok && this.activeDriveSession === session) {
       this.send({
         type: 'drive:join',
-        ...this.activeDriveSession
+        ...session
       });
     }
     return ok;
   }
 
   sendDriveState(state) {
-    if (!this.activeDriveSession) return;
+    if (!this.activeDriveSession || !state) return;
+    if (Number.isFinite(Number(state.x))) this.activeDriveSession.x = Number(state.x);
+    if (Number.isFinite(Number(state.y))) this.activeDriveSession.y = Number(state.y);
+    if (Number.isFinite(Number(state.z))) this.activeDriveSession.z = Number(state.z);
+    if (Number.isFinite(Number(state.yaw))) this.activeDriveSession.yaw = Number(state.yaw);
+    if (Number.isFinite(Number(state.paintIndex))) this.activeDriveSession.paintIndex = Number(state.paintIndex);
+    if (state.name) this.activeDriveSession.name = state.name;
     this.send({
       type: 'drive:state',
       ...state
@@ -205,14 +214,15 @@ class MultiplayerServiceClass {
   // OPTIONAL 2-PLAYER CO-OP STORY API
   // --------------------------------------------------------------------------
   async createCoopRoom(storyId, name = 'Player 1') {
-    this.activeCoopSession = {
+    const session = {
       roomId: null,
       storyId,
       name,
       role: 'p1'
     };
-    const ok = await this.connect();
-    if (!ok) return false;
+    this.activeCoopSession = session;
+    const ok = await this.connect(false);
+    if (!ok || this.activeCoopSession !== session) return false;
     return this.send({
       type: 'coop:create',
       storyId,
@@ -221,17 +231,18 @@ class MultiplayerServiceClass {
   }
 
   async joinCoopRoom(roomId, storyId, name = 'Player 2', { createIfMissing = false, preferredRole = null } = {}) {
-    this.activeCoopSession = {
+    const session = {
       roomId: String(roomId || '').trim().toUpperCase(),
       storyId,
       name,
       role: preferredRole
     };
-    const ok = await this.connect();
-    if (!ok) return false;
+    this.activeCoopSession = session;
+    const ok = await this.connect(false);
+    if (!ok || this.activeCoopSession !== session) return false;
     return this.send({
       type: 'coop:join',
-      roomId: this.activeCoopSession.roomId,
+      roomId: session.roomId,
       storyId,
       name,
       createIfMissing,

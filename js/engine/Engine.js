@@ -16,9 +16,9 @@ import { RelationshipModule } from '../modules/RelationshipModule.js';
 import { ExplorationModule } from '../modules/ExplorationModule.js';
 import { EconomyModule } from '../modules/EconomyModule.js';
 import { AudioModule } from '../modules/AudioModule.js';
-import { Driving3DModule } from '../modules/Driving3DModule.js?v=31';
+import { Driving3DModule } from '../modules/Driving3DModule.js?v=32';
 import { AccountService } from '../services/AccountService.js?v=30';
-import { MultiplayerService } from '../services/MultiplayerService.js?v=31';
+import { MultiplayerService } from '../services/MultiplayerService.js?v=32';
 
 export class StoryEngine {
   constructor() {
