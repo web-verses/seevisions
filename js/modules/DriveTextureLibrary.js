@@ -47,6 +47,27 @@ export const TEXTURE_PATTERNS = [
 
 export const AAA_SKY_PRESETS = [
   {
+    id: 'miamiNight',
+    name: 'Miami Biscayne',
+    top: 0x050a1e,
+    mid: 0x102248,
+    horizon: 0x521d4b,
+    cityBounce: 0xff5ec4,
+    lightColor: 0xffe4f6,
+    bg: 0x0d1024,
+    fogColor: 0x171430,
+    fogDensity: 0.0046,
+    lightDir: [0.18, 0.24, -0.95],
+    sunSize: 0.22,
+    cloudDensity: 0.44,
+    cloudSpeed: 0.34,
+    starIntensity: 0.78,
+    horizonGlow: 1.12,
+    auroraIntensity: 0.0,
+    lightning: false,
+    rain: false
+  },
+  {
     id: 'neonRain',
     name: 'Neon Rain',
     top: 0x040714,
