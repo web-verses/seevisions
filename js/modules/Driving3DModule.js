@@ -13,7 +13,8 @@ import {
   base64ToArrayBuffer
 } from './DriveGarageStore.js';
 
-const THREE_CDN_BASE = 'https://esm.sh/three@0.188.0';
+const THREE_JSDELIVR_BASE = 'https://cdn.jsdelivr.net/npm/three@0.188.0';
+const THREE_ESMSH_BASE = 'https://esm.sh/three@0.188.0';
 const DRACO_CDN_PATH = 'https://cdn.jsdelivr.net/npm/three@0.188.0/examples/jsm/libs/draco/gltf/';
 
 const CAMERA_MODES = ['chase', 'bumper', 'hood'];
@@ -99,6 +100,7 @@ export class Driving3DModule {
     this.postProcessing = null;
     this.gltfTools = null;
     this.usingCdnThree = false;
+    this.cdnProvider = 'local';
 
     this.isActive = false;
     this.launchToken = 0;
@@ -262,14 +264,22 @@ export class Driving3DModule {
   }
 
   async importAddon(subpath) {
-    if (!this.usingCdnThree) {
+    if (this.cdnProvider === 'local') {
       try {
         return await import(`three/addons/${subpath}`);
       } catch (_localErr) {
         this.usingCdnThree = true;
+        this.cdnProvider = 'jsdelivr';
       }
     }
-    return import(`${THREE_CDN_BASE}/examples/jsm/${subpath}`);
+    if (this.cdnProvider === 'jsdelivr') {
+      try {
+        return await import(`${THREE_JSDELIVR_BASE}/examples/jsm/${subpath}/+esm`);
+      } catch (_jsdErr) {
+        this.cdnProvider = 'esmsh';
+      }
+    }
+    return import(`${THREE_ESMSH_BASE}/examples/jsm/${subpath}`);
   }
 
   async ensureThreeCore() {
@@ -282,12 +292,22 @@ export class Driving3DModule {
         import('three/addons/environments/RoomEnvironment.js')
       ]);
       this.usingCdnThree = false;
+      this.cdnProvider = 'local';
     } catch (_localErr) {
       this.usingCdnThree = true;
-      [threeMod, roomMod] = await Promise.all([
-        import(THREE_CDN_BASE),
-        import(`${THREE_CDN_BASE}/examples/jsm/environments/RoomEnvironment.js`)
-      ]);
+      try {
+        this.cdnProvider = 'jsdelivr';
+        [threeMod, roomMod] = await Promise.all([
+          import(`${THREE_JSDELIVR_BASE}/+esm`),
+          import(`${THREE_JSDELIVR_BASE}/examples/jsm/environments/RoomEnvironment.js/+esm`)
+        ]);
+      } catch (_jsdErr) {
+        this.cdnProvider = 'esmsh';
+        [threeMod, roomMod] = await Promise.all([
+          import(THREE_ESMSH_BASE),
+          import(`${THREE_ESMSH_BASE}/examples/jsm/environments/RoomEnvironment.js`)
+        ]);
+      }
     }
     this.THREE = threeMod;
     this.RoomEnvironment = roomMod.RoomEnvironment;
@@ -389,8 +409,9 @@ export class Driving3DModule {
       }
     } catch (err) {
       console.error('3D Drive init failed:', err);
+      const reason = err instanceof Error && err.message ? err.message.slice(0, 120) : 'WebGL unavailable';
       if (this.statusBadgeEl) {
-        this.statusBadgeEl.textContent = '3D WebGL preview could not start in this browser. Click Park & Return.';
+        this.statusBadgeEl.textContent = `3D Drive could not start (${reason}). Click Park & Return.`;
       }
       return;
     }
@@ -1038,11 +1059,21 @@ export class Driving3DModule {
     }
     this.isSoftwareGl = detectedSoftware;
 
-    const renderer = new THREE.WebGLRenderer({
-      antialias: !this.isSoftwareGl,
-      powerPreference: 'high-performance',
-      alpha: false
-    });
+    let renderer;
+    try {
+      renderer = new THREE.WebGLRenderer({
+        antialias: !this.isSoftwareGl,
+        powerPreference: 'high-performance',
+        alpha: false
+      });
+    } catch (_firstRendererErr) {
+      this.isSoftwareGl = true;
+      renderer = new THREE.WebGLRenderer({
+        antialias: false,
+        alpha: false,
+        failIfMajorPerformanceCaveat: false
+      });
+    }
     renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
     renderer.setSize(width, height);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
