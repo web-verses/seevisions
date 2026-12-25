@@ -1,0 +1,1131 @@
+/* ==========================================================================
+   VESPERA 3D ARCHITECTURE & NEIGHBORHOOD BUILDER
+   Generates procedural architectural CanvasTextures (shingles, terracotta
+   tiles, siding, brickwork, illuminated curtain walls, striped awnings,
+   shop/restaurant signs) and composite multi-part Three.js builders for
+   neighborhood houses, retail shops, restaurants/diners, and Art Deco towers.
+   ========================================================================== */
+
+function createCanvasTex(THREE, width, height, drawFn, {
+  maxAnisotropy = 4,
+  repeatX = 1,
+  repeatY = 1,
+  wrap = true
+} = {}) {
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (ctx) drawFn(ctx, width, height);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = maxAnisotropy;
+  if (wrap) {
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(repeatX, repeatY);
+  } else {
+    tex.wrapS = THREE.ClampToEdgeWrapping;
+    tex.wrapT = THREE.ClampToEdgeWrapping;
+  }
+  return tex;
+}
+
+function drawSignTexture(THREE, title, subtitle, {
+  bg = '#0c1220',
+  border = '#52ecff',
+  titleColor = '#fff7ec',
+  subColor = '#7cf6ff',
+  maxAnisotropy = 4
+} = {}) {
+  return createCanvasTex(THREE, 512, 160, (ctx, w, h) => {
+    const grad = ctx.createLinearGradient(0, 0, 0, h);
+    grad.addColorStop(0, bg);
+    grad.addColorStop(1, '#070a14');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, w, h);
+
+    ctx.strokeStyle = border;
+    ctx.lineWidth = 8;
+    ctx.strokeRect(8, 8, w - 16, h - 16);
+
+    ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(18, 18, w - 36, h - 36);
+
+    ctx.fillStyle = titleColor;
+    ctx.font = '800 50px Inter, system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(title, w / 2, subtitle ? 64 : h / 2);
+
+    if (subtitle) {
+      ctx.fillStyle = subColor;
+      ctx.font = '700 24px Inter, system-ui, sans-serif';
+      ctx.fillText(subtitle, w / 2, 114);
+    }
+  }, { maxAnisotropy, wrap: false });
+}
+
+export function createArchitectureAssetPack(THREE, maxAnisotropy = 4) {
+  // 1. Roof & Wall Procedural Textures
+  const shingleTex = createCanvasTex(THREE, 256, 256, (ctx, w, h) => {
+    ctx.fillStyle = '#242938';
+    ctx.fillRect(0, 0, w, h);
+    const rows = 12;
+    const rh = h / rows;
+    for (let r = 0; r < rows; r += 1) {
+      const y = r * rh;
+      const cols = 8;
+      const cw = w / cols;
+      const offset = (r % 2) * (cw * 0.5);
+      for (let c = -1; c <= cols; c += 1) {
+        const shade = 30 + ((r * 7 + c * 13) & 15);
+        ctx.fillStyle = `rgb(${shade}, ${shade + 5}, ${shade + 14})`;
+        ctx.fillRect(c * cw + offset + 1, y + 1, cw - 2, rh - 3);
+      }
+      ctx.fillStyle = 'rgba(6, 8, 14, 0.55)';
+      ctx.fillRect(0, y + rh - 3, w, 3);
+    }
+  }, { maxAnisotropy, repeatX: 3, repeatY: 3 });
+
+  const terracottaTex = createCanvasTex(THREE, 256, 256, (ctx, w, h) => {
+    ctx.fillStyle = '#6f3224';
+    ctx.fillRect(0, 0, w, h);
+    const rows = 10;
+    const cols = 10;
+    const rh = h / rows;
+    const cw = w / cols;
+    for (let r = 0; r < rows; r += 1) {
+      for (let c = 0; c < cols; c += 1) {
+        const x = c * cw;
+        const y = r * rh;
+        const g = ctx.createLinearGradient(x, y, x + cw, y);
+        g.addColorStop(0, '#502116');
+        g.addColorStop(0.45, '#964733');
+        g.addColorStop(0.85, '#7c3625');
+        g.addColorStop(1, '#431a11');
+        ctx.fillStyle = g;
+        ctx.fillRect(x, y, cw, rh - 2);
+      }
+      ctx.fillStyle = 'rgba(20, 6, 4, 0.5)';
+      ctx.fillRect(0, r * rh + rh - 3, w, 3);
+    }
+  }, { maxAnisotropy, repeatX: 3, repeatY: 3 });
+
+  const sidingTex = createCanvasTex(THREE, 256, 256, (ctx, w, h) => {
+    ctx.fillStyle = '#d4d8df';
+    ctx.fillRect(0, 0, w, h);
+    const planks = 14;
+    const ph = h / planks;
+    for (let p = 0; p < planks; p += 1) {
+      const y = p * ph;
+      const g = ctx.createLinearGradient(0, y, 0, y + ph);
+      g.addColorStop(0, '#b9c0cc');
+      g.addColorStop(0.25, '#e8ecf2');
+      g.addColorStop(0.9, '#cfd5e0');
+      g.addColorStop(1, '#8c94a3');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, y, w, ph);
+    }
+  }, { maxAnisotropy, repeatX: 2, repeatY: 2 });
+
+  const brickTex = createCanvasTex(THREE, 256, 256, (ctx, w, h) => {
+    ctx.fillStyle = '#3a3438';
+    ctx.fillRect(0, 0, w, h);
+    const rows = 16;
+    const cols = 8;
+    const rh = h / rows;
+    const cw = w / cols;
+    for (let r = 0; r < rows; r += 1) {
+      const offset = (r % 2) * (cw * 0.5);
+      for (let c = -1; c <= cols; c += 1) {
+        const v = ((r * 19 + c * 31) & 15) - 7;
+        const rr = Math.max(70, Math.min(170, 128 + v * 2));
+        const gg = Math.max(40, Math.min(100, 68 + v));
+        const bb = Math.max(35, Math.min(95, 62 + v));
+        ctx.fillStyle = `rgb(${rr}, ${gg}, ${bb})`;
+        ctx.fillRect(c * cw + offset + 2, r * rh + 2, cw - 3, rh - 3);
+      }
+    }
+  }, { maxAnisotropy, repeatX: 2, repeatY: 2 });
+
+  const stuccoTex = createCanvasTex(THREE, 256, 256, (ctx, w, h) => {
+    ctx.fillStyle = '#dcd6cc';
+    ctx.fillRect(0, 0, w, h);
+    for (let i = 0; i < 1600; i += 1) {
+      const x = (i * 97) % w;
+      const y = (i * 53) % h;
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.08)' : 'rgba(20,18,24,0.08)';
+      ctx.fillRect(x, y, 3, 2);
+    }
+    ctx.strokeStyle = 'rgba(40,45,60,0.12)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(2, 2, w - 4, h - 4);
+  }, { maxAnisotropy, repeatX: 2, repeatY: 2 });
+
+  const towerFacadeTex = createCanvasTex(THREE, 256, 512, (ctx, w, h) => {
+    ctx.fillStyle = '#171c30';
+    ctx.fillRect(0, 0, w, h);
+    const cols = 6;
+    const rows = 14;
+    const padX = 14;
+    const padY = 18;
+    const cellW = (w - padX * 2) / cols;
+    const cellH = (h - padY * 2) / rows;
+    for (let r = 0; r < rows; r += 1) {
+      for (let c = 0; c < cols; c += 1) {
+        const hash = ((r * 37 + c * 17) % 19);
+        const lit = hash < 7;
+        const warm = hash < 5;
+        const x = padX + c * cellW + 4;
+        const y = padY + r * cellH + 5;
+        const ww = cellW - 8;
+        const wh = cellH - 10;
+        if (lit) {
+          const g = ctx.createLinearGradient(x, y, x, y + wh);
+          g.addColorStop(0, warm ? '#ffe3a8' : '#7cf6ff');
+          g.addColorStop(1, warm ? '#d88b3a' : '#2f8da8');
+          ctx.fillStyle = g;
+        } else {
+          ctx.fillStyle = '#0e1424';
+        }
+        ctx.fillRect(x, y, ww, wh);
+        ctx.strokeStyle = '#2b3450';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(x, y, ww, wh);
+      }
+    }
+  }, { maxAnisotropy, repeatX: 1, repeatY: 1 });
+
+  const makeAwningTex = (c1, c2) => createCanvasTex(THREE, 256, 128, (ctx, w, h) => {
+    const stripes = 8;
+    const sw = w / stripes;
+    for (let i = 0; i < stripes; i += 1) {
+      ctx.fillStyle = i % 2 === 0 ? c1 : c2;
+      ctx.fillRect(i * sw, 0, sw, h);
+    }
+    ctx.fillStyle = 'rgba(0,0,0,0.22)';
+    ctx.fillRect(0, h - 16, w, 16);
+  }, { maxAnisotropy, repeatX: 2, repeatY: 1 });
+
+  const awningTealTex = makeAwningTex('#168a86', '#f2efe8');
+  const awningCoralTex = makeAwningTex('#c63d58', '#f6efe6');
+  const awningAmberTex = makeAwningTex('#c77a24', '#f6efe2');
+  const awningNavyTex = makeAwningTex('#1f355e', '#edf1f7');
+
+  // 2. Shared Architectural Materials (contrasting roughness/metalness)
+  const roofShingleMat = new THREE.MeshStandardMaterial({
+    map: shingleTex,
+    roughness: 0.88,
+    metalness: 0.04
+  });
+  const roofTerracottaMat = new THREE.MeshStandardMaterial({
+    map: terracottaTex,
+    roughness: 0.78,
+    metalness: 0.05
+  });
+  const brickMat = new THREE.MeshStandardMaterial({
+    map: brickTex,
+    roughness: 0.85,
+    metalness: 0.04
+  });
+  const stonePlinthMat = new THREE.MeshStandardMaterial({
+    color: 0x3b4254,
+    roughness: 0.82,
+    metalness: 0.08
+  });
+  const fasciaWhiteMat = new THREE.MeshStandardMaterial({
+    color: 0xe2e6ee,
+    roughness: 0.54,
+    metalness: 0.06
+  });
+  const darkMetalMat = new THREE.MeshStandardMaterial({
+    color: 0x1a1f2c,
+    roughness: 0.34,
+    metalness: 0.78
+  });
+  const chromeMat = new THREE.MeshStandardMaterial({
+    color: 0xd0dae8,
+    roughness: 0.18,
+    metalness: 0.9
+  });
+  const porchFloorMat = new THREE.MeshStandardMaterial({
+    color: 0x4b4744,
+    roughness: 0.84,
+    metalness: 0.05
+  });
+  const lawnMat = new THREE.MeshStandardMaterial({
+    color: 0x13281d,
+    roughness: 0.95,
+    metalness: 0.02
+  });
+  const drivewayMat = new THREE.MeshStandardMaterial({
+    color: 0x262b38,
+    roughness: 0.78,
+    metalness: 0.08
+  });
+  const hedgeMat = new THREE.MeshStandardMaterial({
+    color: 0x173c2a,
+    roughness: 0.9,
+    metalness: 0.02
+  });
+  const fenceMat = new THREE.MeshStandardMaterial({
+    color: 0xcbd2de,
+    roughness: 0.68,
+    metalness: 0.05
+  });
+  const garageDoorMat = new THREE.MeshStandardMaterial({
+    color: 0xcfd6e2,
+    roughness: 0.48,
+    metalness: 0.25
+  });
+  const glassDarkMat = new THREE.MeshPhysicalMaterial({
+    color: 0x111a2b,
+    roughness: 0.1,
+    metalness: 0.25,
+    clearcoat: 0.9
+  });
+  const warmWinMat = new THREE.MeshStandardMaterial({
+    color: 0xffd592,
+    emissive: 0xffaa44,
+    emissiveIntensity: 1.55,
+    roughness: 0.2,
+    metalness: 0.1
+  });
+  const coolWinMat = new THREE.MeshStandardMaterial({
+    color: 0x9deeff,
+    emissive: 0x42d6ff,
+    emissiveIntensity: 1.35,
+    roughness: 0.2,
+    metalness: 0.1
+  });
+  const porchBulbMat = new THREE.MeshBasicMaterial({ color: 0xffd27d });
+
+  const awningMaterials = {
+    teal: new THREE.MeshStandardMaterial({ map: awningTealTex, roughness: 0.76, metalness: 0.04 }),
+    coral: new THREE.MeshStandardMaterial({ map: awningCoralTex, roughness: 0.76, metalness: 0.04 }),
+    amber: new THREE.MeshStandardMaterial({ map: awningAmberTex, roughness: 0.76, metalness: 0.04 }),
+    navy: new THREE.MeshStandardMaterial({ map: awningNavyTex, roughness: 0.76, metalness: 0.04 })
+  };
+
+  const houseWallPalettes = [
+    new THREE.MeshStandardMaterial({ map: sidingTex, color: 0xc5d2de, roughness: 0.68, metalness: 0.04 }),
+    new THREE.MeshStandardMaterial({ map: stuccoTex, color: 0xead8be, roughness: 0.78, metalness: 0.03 }),
+    new THREE.MeshStandardMaterial({ map: sidingTex, color: 0x9cb8ae, roughness: 0.68, metalness: 0.04 }),
+    new THREE.MeshStandardMaterial({ map: stuccoTex, color: 0xe6bcae, roughness: 0.78, metalness: 0.03 }),
+    new THREE.MeshStandardMaterial({ map: sidingTex, color: 0xbac3d4, roughness: 0.68, metalness: 0.04 })
+  ];
+
+  const shopWallPalettes = [
+    new THREE.MeshStandardMaterial({ map: brickTex, color: 0xc69888, roughness: 0.82, metalness: 0.05 }),
+    new THREE.MeshStandardMaterial({ map: stuccoTex, color: 0x3b4868, roughness: 0.68, metalness: 0.12 }),
+    new THREE.MeshStandardMaterial({ map: brickTex, color: 0x9aa4b4, roughness: 0.8, metalness: 0.06 }),
+    new THREE.MeshStandardMaterial({ map: stuccoTex, color: 0x624658, roughness: 0.7, metalness: 0.1 })
+  ];
+
+  const towerCurtainMat = new THREE.MeshStandardMaterial({
+    map: towerFacadeTex,
+    emissiveMap: towerFacadeTex,
+    emissive: new THREE.Color(0xffffff),
+    emissiveIntensity: 0.68,
+    roughness: 0.24,
+    metalness: 0.55
+  });
+
+  // 3. Pre-generated Shop & Restaurant Marquee Sign Materials
+  const signConfigs = {
+    'VINYL & CO': { sub: 'RECORDS · TAPES', bg: '#160d26', border: '#ff52c4', subColor: '#ffd4f2' },
+    '24H BODEGA': { sub: 'SNACKS · COFFEE', bg: '#0a1e24', border: '#38f2e8', subColor: '#b7fff9' },
+    'NEON THREADS': { sub: 'BOUTIQUE · VINTAGE', bg: '#1c0f24', border: '#ff74b8', subColor: '#ffe0f0' },
+    'BOOK NOOK': { sub: 'LATE NIGHT BOOKS', bg: '#141a28', border: '#ffa64d', subColor: '#ffe2bd' },
+    'SURF & SKATE': { sub: 'COASTAL GEAR', bg: '#091f2a', border: '#2ff2da', subColor: '#c2fff5' },
+    'ESPRESSO BAR': { sub: 'ROASTERY · PASTRIES', bg: '#1e130e', border: '#ffb258', subColor: '#ffe5c4' },
+    'MIDNIGHT DINER': { sub: 'OPEN 24 HOURS', bg: '#1b0b1a', border: '#ff4ec2', subColor: '#52ecff' },
+    'BAYSIDE GRILL': { sub: 'SEAFOOD & PATIO', bg: '#091d28', border: '#48f0e4', subColor: '#ffd38a' },
+    'BELLA NOTTE': { sub: 'TRATTORIA · PIZZA', bg: '#1f1014', border: '#ff8e52', subColor: '#ffe6cb' },
+    'KITSUNE SUSHI': { sub: 'RAMEN · IZAKAYA', bg: '#170d1e', border: '#ff5888', subColor: '#ffd0df' },
+    'PALM CAFE': { sub: 'GELATO · BAKERY', bg: '#0d221e', border: '#66f2b2', subColor: '#fff1cc' },
+    'SOL Y MAR': { sub: 'TACOS · COCKTAILS', bg: '#1f1210', border: '#ffad42', subColor: '#7ef7ec' },
+    'MOONLIGHT MOTEL': { sub: 'VACANCY · ROOM 114', bg: '#180c24', border: '#ff54c8', subColor: '#66f6ff' },
+    'VESPERA 24H': { sub: 'FUELS · $4.20/GAL', bg: '#0b1824', border: '#5effb2', subColor: '#ffe099' }
+  };
+
+  const signMaterials = {};
+  Object.entries(signConfigs).forEach(([key, cfg]) => {
+    const tex = drawSignTexture(THREE, key, cfg.sub, {
+      bg: cfg.bg,
+      border: cfg.border,
+      subColor: cfg.subColor,
+      maxAnisotropy
+    });
+    signMaterials[key] = new THREE.MeshStandardMaterial({
+      map: tex,
+      emissiveMap: tex,
+      emissive: new THREE.Color(0xffffff),
+      emissiveIntensity: 0.92,
+      roughness: 0.25,
+      metalness: 0.1
+    });
+  });
+
+  // 4. Shared Reusable Geometries
+  const geos = {
+    unitBox: new THREE.BoxGeometry(1, 1, 1),
+    unitCyl: new THREE.CylinderGeometry(0.5, 0.5, 1, 10),
+    umbrellaCone: new THREE.ConeGeometry(1.45, 0.58, 8)
+  };
+
+  return {
+    textures: {
+      shingleTex,
+      terracottaTex,
+      sidingTex,
+      brickTex,
+      stuccoTex,
+      towerFacadeTex,
+      awningTealTex,
+      awningCoralTex,
+      awningAmberTex,
+      awningNavyTex
+    },
+    mats: {
+      roofShingleMat,
+      roofTerracottaMat,
+      brickMat,
+      stonePlinthMat,
+      fasciaWhiteMat,
+      darkMetalMat,
+      chromeMat,
+      porchFloorMat,
+      lawnMat,
+      drivewayMat,
+      hedgeMat,
+      fenceMat,
+      garageDoorMat,
+      glassDarkMat,
+      warmWinMat,
+      coolWinMat,
+      porchBulbMat,
+      awningMaterials,
+      houseWallPalettes,
+      shopWallPalettes,
+      towerCurtainMat,
+      signMaterials
+    },
+    geos
+  };
+}
+
+export function createGableRoofGeo(THREE, width, depth, peakH = 2.2) {
+  const hw = width * 0.5;
+  const shape = new THREE.Shape();
+  shape.moveTo(-hw, 0);
+  shape.lineTo(hw, 0);
+  shape.lineTo(0, peakH);
+  shape.closePath();
+
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth,
+    bevelEnabled: false,
+    steps: 1
+  });
+  geo.translate(0, 0, -depth * 0.5);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+export function createHippedRoofGeo(THREE, width, depth, peakH = 2.0) {
+  const hw = width * 0.5;
+  const hd = depth * 0.5;
+  const ridgeHalf = Math.max(0.2, Math.abs(width - depth) * 0.45);
+  const alongX = width >= depth;
+
+  const r1 = alongX ? [-ridgeHalf, peakH, 0] : [0, peakH, -ridgeHalf];
+  const r2 = alongX ? [ridgeHalf, peakH, 0] : [0, peakH, ridgeHalf];
+
+  const fl = [-hw, 0, hd];
+  const fr = [hw, 0, hd];
+  const br = [hw, 0, -hd];
+  const bl = [-hw, 0, -hd];
+
+  const verts = [];
+  const uvs = [];
+  const pushTri = (a, b, c) => {
+    verts.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]);
+    uvs.push(0, 0, 1, 0, 0.5, 1);
+  };
+
+  if (alongX) {
+    // Front slope, Back slope, Left hip, Right hip
+    pushTri(fl, fr, r2);
+    pushTri(fl, r2, r1);
+    pushTri(br, bl, r1);
+    pushTri(br, r1, r2);
+    pushTri(bl, fl, r1);
+    pushTri(fr, br, r2);
+  } else {
+    // Front hip (+Z), Back hip (-Z), Right slope (+X), Left slope (-X)
+    pushTri(fl, fr, r2);
+    pushTri(br, bl, r1);
+    pushTri(fr, br, r2);
+    pushTri(br, r1, r2);
+    pushTri(bl, fl, r1);
+    pushTri(fl, r2, r1);
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function addFramedWindow(THREE, parent, x, y, z, w, h, rotY, pack, isWarm = true) {
+  const winGrp = new THREE.Group();
+  winGrp.position.set(x, y, z);
+  winGrp.rotation.y = rotY;
+
+  const frame = new THREE.Mesh(new THREE.BoxGeometry(w + 0.22, h + 0.22, 0.12), pack.mats.fasciaWhiteMat);
+  winGrp.add(frame);
+
+  const pane = new THREE.Mesh(
+    new THREE.BoxGeometry(w, h, 0.14),
+    isWarm ? pack.mats.warmWinMat : pack.mats.coolWinMat
+  );
+  winGrp.add(pane);
+
+  const mullionV = new THREE.Mesh(new THREE.BoxGeometry(0.06, h, 0.16), pack.mats.fasciaWhiteMat);
+  winGrp.add(mullionV);
+  const mullionH = new THREE.Mesh(new THREE.BoxGeometry(w, 0.06, 0.16), pack.mats.fasciaWhiteMat);
+  winGrp.add(mullionH);
+
+  const sill = new THREE.Mesh(new THREE.BoxGeometry(w + 0.34, 0.09, 0.22), pack.mats.stonePlinthMat);
+  sill.position.set(0, -h * 0.5 - 0.1, 0.05);
+  winGrp.add(sill);
+
+  parent.add(winGrp);
+}
+
+/**
+ * Builds a multi-part neighborhood house with lawn, driveway, garage/wing,
+ * pitched or hipped roof, chimney, covered front porch with columns & lights,
+ * framed glowing windows, and perimeter hedges/fence.
+ */
+export function buildNeighborhoodHouse(THREE, moduleRef, root, opts, pack, mats) {
+  const {
+    cx,
+    cz,
+    rotY = 0,
+    variant = 0,
+    baseY = 0.12,
+    width = 11.4,
+    depth = 9.2,
+    twoStory = false
+  } = opts;
+
+  const lotW = width + 6.4;
+  const lotD = depth + 7.2;
+  const grp = new THREE.Group();
+  grp.position.set(cx, baseY, cz);
+  grp.rotation.y = rotY;
+
+  const wallMat = pack.mats.houseWallPalettes[variant % pack.mats.houseWallPalettes.length];
+  const isMediterranean = variant % 3 === 1;
+  const roofMat = isMediterranean ? pack.mats.roofTerracottaMat : pack.mats.roofShingleMat;
+
+  // 1. Yard Lawn Pad & Paved Driveway Apron (front faces +Z local)
+  const lawn = new THREE.Mesh(new THREE.BoxGeometry(lotW, 0.04, lotD), pack.mats.lawnMat);
+  lawn.position.set(0, 0.02, 0.4);
+  lawn.receiveShadow = !moduleRef.isSoftwareGl;
+  grp.add(lawn);
+
+  const driveW = 3.8;
+  const driveLen = lotD * 0.52;
+  const drive = new THREE.Mesh(new THREE.BoxGeometry(driveW, 0.05, driveLen), pack.mats.drivewayMat);
+  drive.position.set(width * 0.3, 0.035, lotD * 0.28);
+  grp.add(drive);
+
+  // Front walkway
+  const walkway = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.05, lotD * 0.38), pack.mats.stonePlinthMat);
+  walkway.position.set(-width * 0.18, 0.035, lotD * 0.33);
+  grp.add(walkway);
+
+  // 2. Foundation Plinth + Main Residence Body
+  const mainW = width * 0.66;
+  const mainD = depth * 0.86;
+  const mainH = twoStory ? 6.2 : 3.7;
+  const mainX = -width * 0.17;
+  const mainZ = -0.6;
+
+  const foundation = new THREE.Mesh(new THREE.BoxGeometry(mainW + 0.35, 0.34, mainD + 0.35), pack.mats.stonePlinthMat);
+  foundation.position.set(mainX, 0.17, mainZ);
+  grp.add(foundation);
+
+  const body = new THREE.Mesh(new THREE.BoxGeometry(mainW, mainH, mainD), wallMat);
+  body.position.set(mainX, 0.34 + mainH * 0.5, mainZ);
+  body.castShadow = !moduleRef.isSoftwareGl;
+  body.receiveShadow = !moduleRef.isSoftwareGl;
+  body.userData = { editSlot: 'buildings', editTarget: 'block' };
+  grp.add(body);
+
+  // 3. Pitched Gable or Hipped Roof + Fascia + Chimney
+  const roofY = 0.34 + mainH;
+  const roofGeo = isMediterranean
+    ? createHippedRoofGeo(THREE, mainW + 0.9, mainD + 0.9, twoStory ? 2.2 : 2.0)
+    : createGableRoofGeo(THREE, mainW + 0.9, mainD + 0.9, twoStory ? 2.4 : 2.1);
+  const roof = new THREE.Mesh(roofGeo, roofMat);
+  roof.position.set(mainX, roofY, mainZ);
+  roof.castShadow = !moduleRef.isSoftwareGl;
+  roof.userData = { editSlot: 'buildings', editTarget: 'trim' };
+  grp.add(roof);
+
+  const eaveTrim = new THREE.Mesh(new THREE.BoxGeometry(mainW + 0.96, 0.16, mainD + 0.96), pack.mats.fasciaWhiteMat);
+  eaveTrim.position.set(mainX, roofY - 0.04, mainZ);
+  grp.add(eaveTrim);
+
+  const chimney = new THREE.Mesh(new THREE.BoxGeometry(0.85, 2.5, 0.85), pack.mats.brickMat);
+  chimney.position.set(mainX - mainW * 0.3, roofY + 1.15, mainZ - mainD * 0.25);
+  grp.add(chimney);
+  const chimneyCap = new THREE.Mesh(new THREE.BoxGeometry(1.02, 0.14, 1.02), pack.mats.stonePlinthMat);
+  chimneyCap.position.set(mainX - mainW * 0.3, roofY + 2.42, mainZ - mainD * 0.25);
+  grp.add(chimneyCap);
+
+  // 4. Attached Garage Wing (right side, +X)
+  const garW = width * 0.38;
+  const garD = depth * 0.72;
+  const garH = 3.1;
+  const garX = mainX + mainW * 0.5 + garW * 0.5 - 0.15;
+  const garZ = mainZ + 0.55;
+
+  const garPlinth = new THREE.Mesh(new THREE.BoxGeometry(garW + 0.25, 0.3, garD + 0.25), pack.mats.stonePlinthMat);
+  garPlinth.position.set(garX, 0.15, garZ);
+  grp.add(garPlinth);
+
+  const garBody = new THREE.Mesh(new THREE.BoxGeometry(garW, garH, garD), wallMat);
+  garBody.position.set(garX, 0.3 + garH * 0.5, garZ);
+  garBody.castShadow = !moduleRef.isSoftwareGl;
+  garBody.userData = { editSlot: 'buildings', editTarget: 'block' };
+  grp.add(garBody);
+
+  const garRoof = new THREE.Mesh(
+    createHippedRoofGeo(THREE, garW + 0.65, garD + 0.65, 1.35),
+    roofMat
+  );
+  garRoof.position.set(garX, 0.3 + garH, garZ);
+  grp.add(garRoof);
+
+  const garDoor = new THREE.Mesh(new THREE.BoxGeometry(garW * 0.74, 2.15, 0.14), pack.mats.garageDoorMat);
+  garDoor.position.set(garX, 1.38, garZ + garD * 0.5 + 0.04);
+  grp.add(garDoor);
+
+  // 5. Covered Front Porch with Columns, Steps & Warm Porch Light
+  const porchW = mainW * 0.78;
+  const porchD = 2.0;
+  const porchZ = mainZ + mainD * 0.5 + porchD * 0.5;
+
+  const porchDeck = new THREE.Mesh(new THREE.BoxGeometry(porchW, 0.32, porchD), pack.mats.porchFloorMat);
+  porchDeck.position.set(mainX, 0.16, porchZ);
+  grp.add(porchDeck);
+
+  const step1 = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.16, 0.55), pack.mats.stonePlinthMat);
+  step1.position.set(mainX, 0.08, porchZ + porchD * 0.5 + 0.25);
+  grp.add(step1);
+
+  const porchRoof = new THREE.Mesh(new THREE.BoxGeometry(porchW + 0.4, 0.22, porchD + 0.45), roofMat);
+  porchRoof.position.set(mainX, 3.05, porchZ + 0.05);
+  porchRoof.rotation.x = 0.14;
+  grp.add(porchRoof);
+
+  [-porchW * 0.44, 0, porchW * 0.44].forEach((px) => {
+    const col = new THREE.Mesh(new THREE.BoxGeometry(0.22, 2.75, 0.22), pack.mats.fasciaWhiteMat);
+    col.position.set(mainX + px, 1.66, porchZ + porchD * 0.5 - 0.18);
+    grp.add(col);
+  });
+
+  // Entry door + porch sconce + warm light pool
+  const frontDoor = new THREE.Mesh(new THREE.BoxGeometry(1.05, 2.15, 0.14), pack.mats.darkMetalMat);
+  frontDoor.position.set(mainX - 0.5, 1.42, mainZ + mainD * 0.5 + 0.02);
+  grp.add(frontDoor);
+
+  const sconce = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.28, 0.18), pack.mats.porchBulbMat);
+  sconce.position.set(mainX + 0.4, 2.18, mainZ + mainD * 0.5 + 0.06);
+  grp.add(sconce);
+
+  if (mats?.amberPoolMat) {
+    const porchPool = new THREE.Mesh(new THREE.PlaneGeometry(5.5, 5.5), mats.amberPoolMat);
+    porchPool.rotation.x = -Math.PI / 2;
+    porchPool.position.set(mainX, 0.055, porchZ + 1.2);
+    grp.add(porchPool);
+  }
+
+  // 6. Framed Recessed Windows (Ground + Optional 2nd Story + Sides)
+  const frontWinZ = mainZ + mainD * 0.5 + 0.03;
+  addFramedWindow(THREE, grp, mainX + mainW * 0.26, 1.85, frontWinZ, 1.45, 1.25, 0, pack, true);
+  if (twoStory) {
+    addFramedWindow(THREE, grp, mainX - mainW * 0.24, 4.75, frontWinZ, 1.3, 1.25, 0, pack, variant % 2 === 0);
+    addFramedWindow(THREE, grp, mainX + mainW * 0.24, 4.75, frontWinZ, 1.3, 1.25, 0, pack, true);
+  }
+  addFramedWindow(THREE, grp, mainX - mainW * 0.5 - 0.03, 1.85, mainZ - 0.6, 1.3, 1.15, -Math.PI / 2, pack, true);
+  addFramedWindow(THREE, grp, mainX - mainW * 0.5 - 0.03, 1.85, mainZ + 1.6, 1.3, 1.15, -Math.PI / 2, pack, false);
+  addFramedWindow(THREE, grp, mainX, 1.85, mainZ - mainD * 0.5 - 0.03, 1.6, 1.2, Math.PI, pack, true);
+
+  // 7. Low Perimeter Hedges & Front Picket Fence
+  const fenceLeft = new THREE.Mesh(new THREE.BoxGeometry(lotW * 0.36, 0.72, 0.14), pack.mats.fenceMat);
+  fenceLeft.position.set(-lotW * 0.3, 0.38, lotD * 0.48);
+  grp.add(fenceLeft);
+
+  const hedgeFront = new THREE.Mesh(new THREE.BoxGeometry(mainW * 0.65, 0.62, 0.55), pack.mats.hedgeMat);
+  hedgeFront.position.set(mainX + 0.6, 0.32, porchZ + porchD * 0.5 + 0.38);
+  grp.add(hedgeFront);
+
+  const sideHedge = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.68, depth * 0.9), pack.mats.hedgeMat);
+  sideHedge.position.set(-lotW * 0.45, 0.34, 0);
+  grp.add(sideHedge);
+
+  root.add(grp);
+
+  // Register tight AABB collider aligned to world rotation
+  const cos = Math.abs(Math.cos(rotY));
+  const sin = Math.abs(Math.sin(rotY));
+  const effW = (width + 1.0) * cos + (depth + 1.8) * sin;
+  const effD = (width + 1.0) * sin + (depth + 1.8) * cos;
+  moduleRef.addCityCollider(cx - effW * 0.5, cx + effW * 0.5, cz - effD * 0.5, cz + effD * 0.5);
+
+  return grp;
+}
+
+/**
+ * Builds a realistic retail shop building with ground-floor display glazing,
+ * sloped striped awning, illuminated marquee sign, upper cornice/second floor,
+ * rooftop HVAC units, and sidewalk planters.
+ */
+export function buildShopBuilding(THREE, moduleRef, root, opts, pack, mats) {
+  const {
+    cx,
+    cz,
+    rotY = 0,
+    baseY = 0.12,
+    width = 14.0,
+    depth = 10.5,
+    floors = 2,
+    signText = '24H BODEGA',
+    awningStyle = 'teal',
+    paletteIdx = 0
+  } = opts;
+
+  const grp = new THREE.Group();
+  grp.position.set(cx, baseY, cz);
+  grp.rotation.y = rotY;
+
+  const wallMat = pack.mats.shopWallPalettes[paletteIdx % pack.mats.shopWallPalettes.length];
+  const awningMat = pack.mats.awningMaterials[awningStyle] || pack.mats.awningMaterials.teal;
+  const signMat = pack.mats.signMaterials[signText] || pack.mats.signMaterials['24H BODEGA'];
+
+  const groundH = 4.0;
+  const upperH = floors > 1 ? (floors - 1) * 3.4 : 0;
+  const totalH = groundH + upperH;
+
+  // 1. Stone Plinth + Main Building Mass + Molded Parapet Cornice
+  const plinth = new THREE.Mesh(new THREE.BoxGeometry(width + 0.3, 0.45, depth + 0.3), pack.mats.stonePlinthMat);
+  plinth.position.set(0, 0.225, 0);
+  grp.add(plinth);
+
+  const mainMass = new THREE.Mesh(new THREE.BoxGeometry(width, totalH, depth), wallMat);
+  mainMass.position.set(0, 0.45 + totalH * 0.5, 0);
+  mainMass.castShadow = !moduleRef.isSoftwareGl;
+  mainMass.receiveShadow = !moduleRef.isSoftwareGl;
+  mainMass.userData = { editSlot: 'buildings', editTarget: 'shop' };
+  grp.add(mainMass);
+
+  // Parapet coping ledges + cornice
+  const cornice = new THREE.Mesh(new THREE.BoxGeometry(width + 0.65, 0.36, depth + 0.65), pack.mats.fasciaWhiteMat);
+  cornice.position.set(0, 0.45 + totalH + 0.14, 0);
+  cornice.userData = { editSlot: 'buildings', editTarget: 'trim' };
+  grp.add(cornice);
+
+  const parapetCrown = new THREE.Mesh(new THREE.BoxGeometry(width * 0.6, 0.9, 0.6), wallMat);
+  parapetCrown.position.set(0, 0.45 + totalH + 0.72, depth * 0.5 - 0.3);
+  grp.add(parapetCrown);
+
+  // 2. Ground-Floor Glazed Storefront (+Z local front)
+  const fz = depth * 0.5;
+  const kneeWall = new THREE.Mesh(new THREE.BoxGeometry(width * 0.88, 0.68, 0.26), pack.mats.stonePlinthMat);
+  kneeWall.position.set(0, 0.79, fz + 0.04);
+  grp.add(kneeWall);
+
+  // Left & Right Display Windows + Recessed Center Entrance Door
+  [-width * 0.28, width * 0.28].forEach((wx) => {
+    const winW = width * 0.3;
+    const winPane = new THREE.Mesh(new THREE.BoxGeometry(winW, 2.25, 0.12), pack.mats.warmWinMat);
+    winPane.position.set(wx, 2.26, fz + 0.02);
+    grp.add(winPane);
+
+    const mullion = new THREE.Mesh(new THREE.BoxGeometry(0.1, 2.28, 0.18), pack.mats.darkMetalMat);
+    mullion.position.set(wx, 2.26, fz + 0.05);
+    grp.add(mullion);
+  });
+
+  // Recessed glazed entrance bay
+  const doorFrame = new THREE.Mesh(new THREE.BoxGeometry(2.3, 2.55, 0.24), pack.mats.darkMetalMat);
+  doorFrame.position.set(0, 1.72, fz - 0.02);
+  grp.add(doorFrame);
+  const doorGlass = new THREE.Mesh(new THREE.BoxGeometry(1.9, 2.25, 0.14), pack.mats.coolWinMat);
+  doorGlass.position.set(0, 1.68, fz + 0.04);
+  grp.add(doorGlass);
+
+  // Brick/stone vertical storefront pilasters
+  [-width * 0.48, -width * 0.12, width * 0.12, width * 0.48].forEach((px) => {
+    const pil = new THREE.Mesh(new THREE.BoxGeometry(0.36, groundH, 0.32), pack.mats.stonePlinthMat);
+    pil.position.set(px, 0.45 + groundH * 0.5, fz + 0.08);
+    grp.add(pil);
+  });
+
+  // 3. Cantilevered Sloped Canvas Awning + Illuminated Marquee Sign
+  const awning = new THREE.Mesh(new THREE.BoxGeometry(width * 0.92, 0.16, 2.1), awningMat);
+  awning.position.set(0, 3.65, fz + 0.98);
+  awning.rotation.x = 0.28;
+  grp.add(awning);
+
+  const awningValance = new THREE.Mesh(new THREE.BoxGeometry(width * 0.92, 0.28, 0.08), awningMat);
+  awningValance.position.set(0, 3.24, fz + 1.98);
+  grp.add(awningValance);
+
+  const signBox = new THREE.Mesh(new THREE.BoxGeometry(Math.min(width * 0.72, 7.6), 1.45, 0.34), pack.mats.darkMetalMat);
+  signBox.position.set(0, 4.65, fz + 0.16);
+  grp.add(signBox);
+  const signFace = new THREE.Mesh(new THREE.BoxGeometry(Math.min(width * 0.7, 7.3), 1.25, 0.38), signMat);
+  signFace.position.set(0, 4.65, fz + 0.17);
+  grp.add(signFace);
+
+  // 4. Upper Floor Apartment/Loft Windows
+  if (floors > 1) {
+    const winCount = Math.max(2, Math.floor(width / 3.4));
+    for (let i = 0; i < winCount; i += 1) {
+      const wx = -width * 0.34 + (winCount === 1 ? 0 : (i / (winCount - 1)) * width * 0.68);
+      addFramedWindow(THREE, grp, wx, 0.45 + groundH + 1.65, fz + 0.02, 1.35, 1.5, 0, pack, i % 2 === 0);
+    }
+  }
+
+  // 5. Rooftop HVAC Units & Sidewalk Planters
+  const hvac = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.95, 1.6), pack.mats.chromeMat);
+  hvac.position.set(-width * 0.22, 0.45 + totalH + 0.65, -depth * 0.15);
+  grp.add(hvac);
+  const hvac2 = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.75, 1.2), pack.mats.darkMetalMat);
+  hvac2.position.set(width * 0.22, 0.45 + totalH + 0.55, -depth * 0.1);
+  grp.add(hvac2);
+
+  [-width * 0.4, width * 0.4].forEach((px) => {
+    const pot = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.55, 0.7), pack.mats.stonePlinthMat);
+    pot.position.set(px, 0.28, fz + 0.65);
+    grp.add(pot);
+    const bush = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.55, 0.56), pack.mats.hedgeMat);
+    bush.position.set(px, 0.68, fz + 0.65);
+    grp.add(bush);
+  });
+
+  if (mats?.amberPoolMat) {
+    const spill = new THREE.Mesh(new THREE.PlaneGeometry(width * 0.95, 4.4), mats.amberPoolMat);
+    spill.rotation.x = -Math.PI / 2;
+    spill.position.set(0, 0.04, fz + 2.1);
+    grp.add(spill);
+  }
+
+  root.add(grp);
+
+  const cos = Math.abs(Math.cos(rotY));
+  const sin = Math.abs(Math.sin(rotY));
+  const effW = (width + 0.6) * cos + (depth + 1.4) * sin;
+  const effD = (width + 0.6) * sin + (depth + 1.4) * cos;
+  moduleRef.addCityCollider(cx - effW * 0.5, cx + effW * 0.5, cz - effD * 0.5, cz + effD * 0.5);
+
+  return grp;
+}
+
+/**
+ * Builds a detailed Restaurant / Café / Retro Midnight Diner with an outdoor
+ * dining patio (fenced railing, patio deck, tables, chairs, umbrellas),
+ * illuminated menu/signage, and architectural roofline.
+ */
+export function buildRestaurantBuilding(THREE, moduleRef, root, opts, pack, mats) {
+  const {
+    cx,
+    cz,
+    rotY = 0,
+    baseY = 0.12,
+    width = 16.0,
+    depth = 11.0,
+    style = 'bistro', // 'diner' | 'bistro'
+    signText = 'BAYSIDE GRILL',
+    awningStyle = 'coral'
+  } = opts;
+
+  const grp = new THREE.Group();
+  grp.position.set(cx, baseY, cz);
+  grp.rotation.y = rotY;
+
+  const isDiner = style === 'diner';
+  const signMat = pack.mats.signMaterials[signText] || pack.mats.signMaterials['BAYSIDE GRILL'];
+  const awningMat = pack.mats.awningMaterials[awningStyle] || pack.mats.awningMaterials.coral;
+
+  const mainW = width;
+  const mainD = depth;
+  const mainH = isDiner ? 4.4 : 4.9;
+  const fz = mainD * 0.5;
+
+  // 1. Building Base & Walls
+  const plinth = new THREE.Mesh(
+    new THREE.BoxGeometry(mainW + 0.4, 0.42, mainD + 0.4),
+    isDiner ? pack.mats.chromeMat : pack.mats.stonePlinthMat
+  );
+  plinth.position.set(0, 0.21, 0);
+  grp.add(plinth);
+
+  const wallMat = isDiner ? pack.mats.houseWallPalettes[4] : pack.mats.brickMat;
+  const body = new THREE.Mesh(new THREE.BoxGeometry(mainW, mainH, mainD), wallMat);
+  body.position.set(0, 0.42 + mainH * 0.5, 0);
+  body.castShadow = !moduleRef.isSoftwareGl;
+  body.receiveShadow = !moduleRef.isSoftwareGl;
+  body.userData = { editSlot: 'buildings', editTarget: 'shop' };
+  grp.add(body);
+
+  if (isDiner) {
+    // Stainless steel chrome wainscoting & neon trim strips
+    const chromeBand = new THREE.Mesh(new THREE.BoxGeometry(mainW + 0.18, 1.05, mainD + 0.18), pack.mats.chromeMat);
+    chromeBand.position.set(0, 0.95, 0);
+    grp.add(chromeBand);
+
+    const roofCap = new THREE.Mesh(new THREE.BoxGeometry(mainW + 0.9, 0.42, mainD + 0.9), pack.mats.chromeMat);
+    roofCap.position.set(0, 0.42 + mainH + 0.18, 0);
+    grp.add(roofCap);
+
+    if (mats?.neonPinkMat) {
+      const neonRoof = new THREE.Mesh(new THREE.BoxGeometry(mainW + 0.98, 0.18, mainD + 0.98), mats.neonPinkMat);
+      neonRoof.position.set(0, 0.42 + mainH + 0.24, 0);
+      grp.add(neonRoof);
+    }
+    if (mats?.neonCyanMat) {
+      const neonMid = new THREE.Mesh(new THREE.BoxGeometry(mainW + 0.24, 0.14, mainD + 0.24), mats.neonCyanMat);
+      neonMid.position.set(0, 1.52, 0);
+      grp.add(neonMid);
+    }
+  } else {
+    // Hipped terracotta roof + cornice for Bistro / Trattoria / Grill
+    const roof = new THREE.Mesh(
+      createHippedRoofGeo(THREE, mainW + 1.0, mainD + 1.0, 2.0),
+      pack.mats.roofTerracottaMat
+    );
+    roof.position.set(0, 0.42 + mainH, 0);
+    roof.castShadow = !moduleRef.isSoftwareGl;
+    grp.add(roof);
+
+    const cornice = new THREE.Mesh(new THREE.BoxGeometry(mainW + 0.85, 0.22, mainD + 0.85), pack.mats.fasciaWhiteMat);
+    cornice.position.set(0, 0.42 + mainH - 0.05, 0);
+    grp.add(cornice);
+  }
+
+  // 2. Panoramic Warm Interior Windows + Double Entry
+  const winSpan = mainW * 0.34;
+  [-mainW * 0.26, mainW * 0.26].forEach((wx) => {
+    const boothWin = new THREE.Mesh(new THREE.BoxGeometry(winSpan, 2.0, 0.14), pack.mats.warmWinMat);
+    boothWin.position.set(wx, 2.45, fz + 0.03);
+    grp.add(boothWin);
+    const frame = new THREE.Mesh(new THREE.BoxGeometry(winSpan + 0.2, 2.18, 0.1), pack.mats.darkMetalMat);
+    frame.position.set(wx, 2.45, fz + 0.01);
+    grp.add(frame);
+  });
+
+  const entryDoor = new THREE.Mesh(new THREE.BoxGeometry(2.1, 2.5, 0.18), pack.mats.coolWinMat);
+  entryDoor.position.set(0, 1.68, fz + 0.04);
+  grp.add(entryDoor);
+
+  // 3. Striped Patio Awning + Large Rooftop/Facade Marquee Sign
+  const awning = new THREE.Mesh(new THREE.BoxGeometry(mainW * 0.94, 0.16, 2.5), awningMat);
+  awning.position.set(0, 3.82, fz + 1.15);
+  awning.rotation.x = 0.24;
+  grp.add(awning);
+
+  const signBox = new THREE.Mesh(new THREE.BoxGeometry(Math.min(mainW * 0.68, 8.8), 1.7, 0.42), pack.mats.darkMetalMat);
+  signBox.position.set(0, 0.42 + mainH + (isDiner ? 1.15 : 0.95), fz + 0.25);
+  grp.add(signBox);
+  const signFace = new THREE.Mesh(new THREE.BoxGeometry(Math.min(mainW * 0.65, 8.4), 1.48, 0.46), signMat);
+  signFace.position.set(0, 0.42 + mainH + (isDiner ? 1.15 : 0.95), fz + 0.26);
+  grp.add(signFace);
+
+  // 4. Outdoor Sidewalk Dining Patio (+Z local front terrace)
+  const patioW = mainW * 0.92;
+  const patioD = 4.2;
+  const patioZ = fz + patioD * 0.5 + 0.2;
+
+  const patioDeck = new THREE.Mesh(new THREE.BoxGeometry(patioW, 0.12, patioD), pack.mats.porchFloorMat);
+  patioDeck.position.set(0, 0.06, patioZ);
+  grp.add(patioDeck);
+
+  // Low perimeter patio railing (split at center walkway)
+  const sideRailW = patioW * 0.36;
+  [-patioW * 0.32, patioW * 0.32].forEach((rx) => {
+    const frontRail = new THREE.Mesh(new THREE.BoxGeometry(sideRailW, 0.72, 0.14), pack.mats.darkMetalMat);
+    frontRail.position.set(rx, 0.42, patioZ + patioD * 0.5 - 0.12);
+    grp.add(frontRail);
+  });
+  [-patioW * 0.5 + 0.1, patioW * 0.5 - 0.1].forEach((rx) => {
+    const sideRail = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.72, patioD), pack.mats.darkMetalMat);
+    sideRail.position.set(rx, 0.42, patioZ);
+    grp.add(sideRail);
+  });
+
+  // Outdoor Patio Café Tables + Chairs + Patio Umbrellas
+  const tableXs = [-patioW * 0.34, -patioW * 0.18, patioW * 0.18, patioW * 0.34];
+  tableXs.forEach((tx, idx) => {
+    const tz = patioZ + 0.25;
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.07, 2.3, 6), pack.mats.darkMetalMat);
+    pole.position.set(tx, 1.25, tz);
+    grp.add(pole);
+
+    const tableTop = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.62, 0.07, 10), pack.mats.fasciaWhiteMat);
+    tableTop.position.set(tx, 0.85, tz);
+    grp.add(tableTop);
+
+    [-0.78, 0.78].forEach((cxOff) => {
+      const chair = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.48, 0.38), pack.mats.darkMetalMat);
+      chair.position.set(tx + cxOff, 0.34, tz);
+      grp.add(chair);
+    });
+
+    if (idx === 0 || idx === 3) {
+      const umb = new THREE.Mesh(pack.geos.umbrellaCone, awningMat);
+      umb.position.set(tx, 2.48, tz);
+      grp.add(umb);
+    }
+  });
+
+  if (mats?.amberPoolMat) {
+    const patioGlow = new THREE.Mesh(new THREE.PlaneGeometry(patioW * 1.05, patioD * 1.35), mats.amberPoolMat);
+    patioGlow.rotation.x = -Math.PI / 2;
+    patioGlow.position.set(0, 0.13, patioZ);
+    grp.add(patioGlow);
+  }
+
+  // Rooftop kitchen exhaust hood & vents
+  const exhaust = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.55, 1.2, 8), pack.mats.chromeMat);
+  exhaust.position.set(-mainW * 0.28, 0.42 + mainH + 1.0, -mainD * 0.2);
+  grp.add(exhaust);
+
+  root.add(grp);
+
+  const cos = Math.abs(Math.cos(rotY));
+  const sin = Math.abs(Math.sin(rotY));
+  const fullD = mainD + patioD + 0.6;
+  const effW = (mainW + 0.6) * cos + fullD * sin;
+  const effD = (mainW + 0.6) * sin + fullD * cos;
+  const patCenterShift = patioD * 0.42;
+  const colCx = cx + Math.sin(rotY) * patCenterShift;
+  const colCz = cz + Math.cos(rotY) * patCenterShift;
+  moduleRef.addCityCollider(colCx - effW * 0.5, colCx + effW * 0.5, colCz - effD * 0.5, colCz + effD * 0.5);
+
+  return grp;
+}
+
+/**
+ * Builds a stepped Art Deco / Mixed-Use Urban Mid-Rise Tower with a ground-floor
+ * retail base, illuminated multi-story curtain wall windows, setback upper crown,
+ * neon accent fins, and rooftop water tower / HVAC penthouse.
+ */
+export function buildDetailedMidriseTower(THREE, moduleRef, root, opts, pack, mats) {
+  const {
+    cx,
+    cz,
+    width = 18,
+    depth = 16,
+    height = 18,
+    baseY = 0.12,
+    rotY = 0,
+    accent = 'aqua'
+  } = opts;
+
+  const grp = new THREE.Group();
+  grp.position.set(cx, baseY, cz);
+  grp.rotation.y = rotY;
+
+  const neonMat = accent === 'pink'
+    ? (mats.neonPinkMat || pack.mats.warmWinMat)
+    : accent === 'sunset'
+      ? (mats.neonSunsetMat || pack.mats.warmWinMat)
+      : (mats.neonAquaMat || pack.mats.coolWinMat);
+
+  // 1. Stone Ground-Floor Retail Podium
+  const podiumH = 4.0;
+  const podium = new THREE.Mesh(new THREE.BoxGeometry(width + 0.5, podiumH, depth + 0.5), pack.mats.stonePlinthMat);
+  podium.position.set(0, podiumH * 0.5, 0);
+  podium.userData = { editSlot: 'buildings', editTarget: 'trim' };
+  grp.add(podium);
+
+  // Ground-floor glass storefront wrap
+  const lobbyGlass = new THREE.Mesh(new THREE.BoxGeometry(width + 0.56, 2.3, depth * 0.72), pack.mats.warmWinMat);
+  lobbyGlass.position.set(0, 1.5, 0);
+  grp.add(lobbyGlass);
+  const lobbyGlassZ = new THREE.Mesh(new THREE.BoxGeometry(width * 0.72, 2.3, depth + 0.56), pack.mats.warmWinMat);
+  lobbyGlassZ.position.set(0, 1.5, 0);
+  grp.add(lobbyGlassZ);
+
+  const canopy = new THREE.Mesh(new THREE.BoxGeometry(width + 1.4, 0.24, depth + 1.4), pack.mats.darkMetalMat);
+  canopy.position.set(0, podiumH, 0);
+  grp.add(canopy);
+
+  // 2. Main Upper Shaft with Curtain-Wall Window Texture
+  const shaftH = Math.max(6, height - podiumH);
+  const shaft = new THREE.Mesh(new THREE.BoxGeometry(width, shaftH, depth), pack.mats.towerCurtainMat);
+  shaft.position.set(0, podiumH + shaftH * 0.5, 0);
+  shaft.castShadow = !moduleRef.isSoftwareGl;
+  shaft.receiveShadow = !moduleRef.isSoftwareGl;
+  shaft.userData = { editSlot: 'buildings', editTarget: 'block' };
+  grp.add(shaft);
+
+  // Corner structural pilasters
+  [-width * 0.5, width * 0.5].forEach((px) => {
+    [-depth * 0.5, depth * 0.5].forEach((pz) => {
+      const col = new THREE.Mesh(new THREE.BoxGeometry(0.65, shaftH + 0.6, 0.65), mats.trimMat || pack.mats.stonePlinthMat);
+      col.position.set(px, podiumH + shaftH * 0.5, pz);
+      grp.add(col);
+    });
+  });
+
+  // 3. Stepped Art Deco Setback Crown + Neon Parapet + Rooftop Water Tower
+  const roofTopY = podiumH + shaftH;
+  const parapet = new THREE.Mesh(new THREE.BoxGeometry(width + 0.45, 0.45, depth + 0.45), pack.mats.fasciaWhiteMat);
+  parapet.position.set(0, roofTopY + 0.22, 0);
+  grp.add(parapet);
+
+  const crown = new THREE.Mesh(new THREE.BoxGeometry(width * 0.58, 2.8, depth * 0.58), mats.blockMat || pack.mats.stonePlinthMat);
+  crown.position.set(0, roofTopY + 1.4, 0);
+  grp.add(crown);
+
+  const neonCrown = new THREE.Mesh(new THREE.BoxGeometry(width * 0.6, 0.26, depth * 0.6), neonMat);
+  neonCrown.position.set(0, roofTopY + 2.65, 0);
+  grp.add(neonCrown);
+
+  // Rooftop Water Tower on steel legs
+  const wtX = width * 0.24;
+  const wtZ = -depth * 0.22;
+  const tank = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.15, 2.1, 10), pack.mats.brickMat);
+  tank.position.set(wtX, roofTopY + 2.4, wtZ);
+  grp.add(tank);
+  const tankRoof = new THREE.Mesh(new THREE.ConeGeometry(1.28, 0.85, 10), pack.mats.darkMetalMat);
+  tankRoof.position.set(wtX, roofTopY + 3.85, wtZ);
+  grp.add(tankRoof);
+  [[-0.65, -0.65], [0.65, -0.65], [-0.65, 0.65], [0.65, 0.65]].forEach(([lx, lz]) => {
+    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.6, 0.14), pack.mats.darkMetalMat);
+    leg.position.set(wtX + lx, roofTopY + 0.8, wtZ + lz);
+    grp.add(leg);
+  });
+
+  root.add(grp);
+
+  const cos = Math.abs(Math.cos(rotY));
+  const sin = Math.abs(Math.sin(rotY));
+  const effW = (width + 0.6) * cos + (depth + 0.6) * sin;
+  const effD = (width + 0.6) * sin + (depth + 0.6) * cos;
+  moduleRef.addCityCollider(cx - effW * 0.5, cx + effW * 0.5, cz - effD * 0.5, cz + effD * 0.5);
+
+  return grp;
+}

@@ -2,7 +2,6 @@
    VESPERA REAL-TIME MULTIPLAYER SERVICE
    Manages WebSocket connection to /ws for:
    - Shared 3D Drive server rooms (auto-joining drivers together)
-   - Optional 2-player asymmetric Co-op story rooms
    ========================================================================== */
 
 class MultiplayerServiceClass {
@@ -16,7 +15,6 @@ class MultiplayerServiceClass {
     this.listeners = new Map(); // event -> Set<fn>
 
     this.activeDriveSession = null; // { roomId, name, paintIndex, x, y, z, yaw }
-    this.activeCoopSession = null;  // { roomId, storyId, name, role }
     this.localPlayerId = null;
   }
 
@@ -77,22 +75,11 @@ class MultiplayerServiceClass {
           this.emit('connection', { connected: true });
 
           // Auto-rejoin only when recovering from a dropped connection
-          if (autoRejoin) {
-            if (this.activeDriveSession) {
-              this.send({
-                type: 'drive:join',
-                ...this.activeDriveSession
-              });
-            }
-            if (this.activeCoopSession && this.activeCoopSession.roomId) {
-              this.send({
-                type: 'coop:join',
-                roomId: this.activeCoopSession.roomId,
-                storyId: this.activeCoopSession.storyId,
-                name: this.activeCoopSession.name,
-                preferredRole: this.activeCoopSession.role
-              });
-            }
+          if (autoRejoin && this.activeDriveSession) {
+            this.send({
+              type: 'drive:join',
+              ...this.activeDriveSession
+            });
           }
           finish(true);
         });
@@ -109,14 +96,6 @@ class MultiplayerServiceClass {
           if (msg.type === 'drive:welcome') {
             this.localPlayerId = msg.playerId || null;
           }
-          if (msg.type === 'coop:joined') {
-            this.activeCoopSession = {
-              roomId: msg.roomId,
-              storyId: msg.storyId,
-              name: this.activeCoopSession?.name || (msg.role === 'p1' ? 'Player 1' : 'Player 2'),
-              role: msg.role
-            };
-          }
           this.emit(msg.type, msg);
         });
 
@@ -128,7 +107,7 @@ class MultiplayerServiceClass {
             this.emit('connection', { connected: false });
           }
           finish(false);
-          if (wasCurrent && (this.activeDriveSession || this.activeCoopSession)) {
+          if (wasCurrent && this.activeDriveSession) {
             this.scheduleReconnect();
           }
         });
@@ -150,7 +129,7 @@ class MultiplayerServiceClass {
     this.reconnectAttempt += 1;
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;
-      if (this.activeDriveSession || this.activeCoopSession) {
+      if (this.activeDriveSession) {
         this.connect(true);
       }
     }, delay);
@@ -208,82 +187,6 @@ class MultiplayerServiceClass {
     this.activeDriveSession = null;
     this.localPlayerId = null;
     this.send({ type: 'drive:leave' });
-  }
-
-  // --------------------------------------------------------------------------
-  // OPTIONAL 2-PLAYER CO-OP STORY API
-  // --------------------------------------------------------------------------
-  async createCoopRoom(storyId, name = 'Player 1') {
-    const session = {
-      roomId: null,
-      storyId,
-      name,
-      role: 'p1'
-    };
-    this.activeCoopSession = session;
-    const ok = await this.connect(false);
-    if (!ok || this.activeCoopSession !== session) return false;
-    return this.send({
-      type: 'coop:create',
-      storyId,
-      name
-    });
-  }
-
-  async joinCoopRoom(roomId, storyId, name = 'Player 2', { createIfMissing = false, preferredRole = null } = {}) {
-    const session = {
-      roomId: String(roomId || '').trim().toUpperCase(),
-      storyId,
-      name,
-      role: preferredRole
-    };
-    this.activeCoopSession = session;
-    const ok = await this.connect(false);
-    if (!ok || this.activeCoopSession !== session) return false;
-    return this.send({
-      type: 'coop:join',
-      roomId: session.roomId,
-      storyId,
-      name,
-      createIfMissing,
-      preferredRole
-    });
-  }
-
-  sendCoopFlags(flags) {
-    if (!this.activeCoopSession?.roomId || !flags) return;
-    this.send({
-      type: 'coop:set_flags',
-      flags
-    });
-  }
-
-  sendCoopScene(sceneId, sceneTitle = '') {
-    if (!this.activeCoopSession?.roomId) return;
-    this.send({
-      type: 'coop:scene',
-      sceneId,
-      sceneTitle
-    });
-  }
-
-  sendCoopPing(text, sceneTitle = '') {
-    if (!this.activeCoopSession?.roomId || !text) return;
-    this.send({
-      type: 'coop:ping',
-      text,
-      sceneTitle
-    });
-  }
-
-  resetCoopRoom() {
-    if (!this.activeCoopSession?.roomId) return;
-    this.send({ type: 'coop:reset' });
-  }
-
-  leaveCoopRoom() {
-    this.activeCoopSession = null;
-    this.send({ type: 'coop:leave' });
   }
 }
 

@@ -16,21 +16,6 @@
       "modules": ["audio"]
     },
     {
-      "id": "room-114-coop",
-      "title": "Room 114: Split Shift (2P Co-op)",
-      "genre": "Co-op Thriller",
-      "tags": ["Optional 2P Co-op", "Split Areas", "3D Drive"],
-      "playtime": "~4 min",
-      "endingsCount": 1,
-      "featured": false,
-      "addedDate": "2026-12-25",
-      "cover": "stories/room-114/images/bg-motel-night.png",
-      "synopsis": "An optional 2-player asymmetric chapter: one player scouts the flooded motel courtyard while the other works inside the manager's office, sharing live codes and clues before hitting Midnight Boulevard together.",
-      "shortDesc": "Optional 2-player co-op mode with separate areas, shared clues, and live multiplayer 3D driving.",
-      "storyFile": "stories/room-114-coop/story.json",
-      "modules": ["audio", "driving3d"]
-    },
-    {
       "id": "sunken-observatory",
       "title": "The Sunken Observatory",
       "genre": "Mystery",

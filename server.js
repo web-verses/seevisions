@@ -99,17 +99,12 @@ function computeDriveSpawn(room) {
 }
 
 const driveRooms = new Map(); // roomId -> Map<playerId, { ws, state }>
-const coopRooms = new Map();  // roomCode -> { roomId, storyId, roles, sharedFlags, clues, createdAt }
 
 let nextClientSeq = 1;
 
 function sanitizeRoomId(raw, fallback = 'night-boulevard') {
   const cleaned = String(raw || fallback).trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
   return cleaned || fallback;
-}
-
-function sanitizeCoopCode(raw) {
-  return String(raw || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12);
 }
 
 function sanitizeName(raw, fallback = 'Driver') {
@@ -164,103 +159,6 @@ function leaveDriveRoom(ws) {
       type: 'drive:player_left',
       playerId
     });
-  }
-}
-
-function generateCoopCode() {
-  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  for (let attempt = 0; attempt < 20; attempt += 1) {
-    let code = '';
-    for (let i = 0; i < 4; i += 1) {
-      code += alphabet[Math.floor(Math.random() * alphabet.length)];
-    }
-    if (!coopRooms.has(code)) return code;
-  }
-  return `V${Date.now().toString(36).slice(-4).toUpperCase()}`;
-}
-
-function serializeCoopPlayers(room) {
-  const out = {};
-  ['p1', 'p2'].forEach((roleKey) => {
-    const slot = room.roles[roleKey];
-    if (slot) {
-      out[roleKey] = {
-        role: roleKey,
-        name: slot.name,
-        sceneId: slot.sceneId || '',
-        sceneTitle: slot.sceneTitle || '',
-        connected: Boolean(slot.ws && slot.ws.readyState === WebSocket.OPEN)
-      };
-    } else {
-      out[roleKey] = null;
-    }
-  });
-  return out;
-}
-
-function broadcastCoopRoom(room, payload, excludeWs = null) {
-  const serialized = JSON.stringify(payload);
-  ['p1', 'p2'].forEach((roleKey) => {
-    const slot = room.roles[roleKey];
-    if (!slot || !slot.ws || slot.ws === excludeWs) return;
-    if (slot.ws.readyState === WebSocket.OPEN) {
-      try {
-        slot.ws.send(serialized);
-      } catch (_err) {
-        // Ignore
-      }
-    }
-  });
-}
-
-function leaveCoopRoom(ws, explicit = false) {
-  const info = ws._coopInfo;
-  if (!info) return;
-  const { roomId, role } = info;
-  ws._coopInfo = null;
-
-  const room = coopRooms.get(roomId);
-  if (!room) return;
-  const slot = room.roles[role];
-  if (!slot || slot.ws !== ws) return;
-
-  if (explicit) {
-    room.roles[role] = null;
-  } else {
-    slot.ws = null;
-  }
-
-  const anyOnline = ['p1', 'p2'].some((r) => room.roles[r]?.ws && room.roles[r].ws.readyState === WebSocket.OPEN);
-  if (!anyOnline && explicit) {
-    coopRooms.delete(roomId);
-    return;
-  }
-
-  broadcastCoopRoom(room, {
-    type: 'coop:presence',
-    roomId,
-    players: serializeCoopPlayers(room)
-  });
-
-  if (!explicit) {
-    // Clean up abandoned rooms/slots if nobody reconnects
-    setTimeout(() => {
-      const currentRoom = coopRooms.get(roomId);
-      if (!currentRoom) return;
-      const curSlot = currentRoom.roles[role];
-      if (curSlot && !curSlot.ws) {
-        currentRoom.roles[role] = null;
-        broadcastCoopRoom(currentRoom, {
-          type: 'coop:presence',
-          roomId,
-          players: serializeCoopPlayers(currentRoom)
-        });
-      }
-      const stillActive = ['p1', 'p2'].some((r) => currentRoom.roles[r]?.ws);
-      if (!stillActive) {
-        coopRooms.delete(roomId);
-      }
-    }, 30000);
   }
 }
 
@@ -376,227 +274,15 @@ wss.on('connection', (ws) => {
 
     if (msg.type === 'drive:leave') {
       leaveDriveRoom(ws);
-      return;
-    }
-
-    // ------------------------------------------------------------------------
-    // OPTIONAL 2-PLAYER CO-OP STORY ROOM HANDLERS
-    // ------------------------------------------------------------------------
-    if (msg.type === 'coop:create') {
-      leaveCoopRoom(ws, true);
-      const roomId = generateCoopCode();
-      const storyId = sanitizeRoomId(msg.storyId, 'room-114-coop');
-      const playerName = sanitizeName(msg.name, 'Player 1');
-
-      const room = {
-        roomId,
-        storyId,
-        roles: {
-          p1: { ws, name: playerName, sceneId: '', sceneTitle: '' },
-          p2: null
-        },
-        sharedFlags: {},
-        clues: [],
-        createdAt: Date.now()
-      };
-      coopRooms.set(roomId, room);
-      ws._coopInfo = { roomId, role: 'p1' };
-
-      sendJson(ws, {
-        type: 'coop:joined',
-        roomId,
-        storyId,
-        role: 'p1',
-        players: serializeCoopPlayers(room),
-        sharedFlags: room.sharedFlags,
-        clues: room.clues
-      });
-      return;
-    }
-
-    if (msg.type === 'coop:join') {
-      const roomId = sanitizeCoopCode(msg.roomId);
-      if (!roomId) {
-        sendJson(ws, { type: 'coop:error', message: 'Enter a valid room code.' });
-        return;
-      }
-
-      let room = coopRooms.get(roomId);
-      if (!room) {
-        if (msg.createIfMissing) {
-          room = {
-            roomId,
-            storyId: sanitizeRoomId(msg.storyId, 'room-114-coop'),
-            roles: { p1: null, p2: null },
-            sharedFlags: {},
-            clues: [],
-            createdAt: Date.now()
-          };
-          coopRooms.set(roomId, room);
-        } else {
-          sendJson(ws, { type: 'coop:error', message: `Room "${roomId}" was not found.` });
-          return;
-        }
-      }
-
-      // If switching rooms, clean up old room first
-      if (ws._coopInfo && ws._coopInfo.roomId !== roomId) {
-        leaveCoopRoom(ws, true);
-      }
-
-      let assignedRole = null;
-      const preferred = ['p1', 'p2'].includes(msg.preferredRole) ? msg.preferredRole : null;
-      if (preferred && (!room.roles[preferred] || !room.roles[preferred].ws || room.roles[preferred].ws === ws)) {
-        assignedRole = preferred;
-      } else if (!room.roles.p1 || !room.roles.p1.ws || room.roles.p1.ws === ws) {
-        assignedRole = 'p1';
-      } else if (!room.roles.p2 || !room.roles.p2.ws || room.roles.p2.ws === ws) {
-        assignedRole = 'p2';
-      }
-
-      if (!assignedRole) {
-        sendJson(ws, { type: 'coop:error', message: `Room "${roomId}" already has 2 players.` });
-        return;
-      }
-
-      const defaultName = assignedRole === 'p1' ? 'Player 1' : 'Player 2';
-      const prevSlot = room.roles[assignedRole];
-      room.roles[assignedRole] = {
-        ws,
-        name: sanitizeName(msg.name, prevSlot?.name || defaultName),
-        sceneId: prevSlot?.sceneId || '',
-        sceneTitle: prevSlot?.sceneTitle || ''
-      };
-      ws._coopInfo = { roomId, role: assignedRole };
-
-      sendJson(ws, {
-        type: 'coop:joined',
-        roomId,
-        storyId: room.storyId,
-        role: assignedRole,
-        players: serializeCoopPlayers(room),
-        sharedFlags: room.sharedFlags,
-        clues: room.clues
-      });
-
-      broadcastCoopRoom(room, {
-        type: 'coop:presence',
-        roomId,
-        players: serializeCoopPlayers(room)
-      }, ws);
-      return;
-    }
-
-    if (msg.type === 'coop:set_flags') {
-      const info = ws._coopInfo;
-      if (!info) return;
-      const room = coopRooms.get(info.roomId);
-      if (!room || !msg.flags || typeof msg.flags !== 'object') return;
-
-      const delta = {};
-      Object.entries(msg.flags).slice(0, 32).forEach(([k, v]) => {
-        const key = String(k).slice(0, 96);
-        if (!key) return;
-        if (typeof v === 'boolean' || typeof v === 'number' || typeof v === 'string') {
-          const val = typeof v === 'string' ? v.slice(0, 200) : v;
-          room.sharedFlags[key] = val;
-          delta[key] = val;
-        }
-      });
-
-      if (Object.keys(delta).length === 0) return;
-
-      const senderName = room.roles[info.role]?.name || info.role.toUpperCase();
-      broadcastCoopRoom(room, {
-        type: 'coop:flags_updated',
-        roomId: room.roomId,
-        sharedFlags: room.sharedFlags,
-        delta,
-        fromRole: info.role,
-        fromName: senderName
-      });
-      return;
-    }
-
-    if (msg.type === 'coop:scene') {
-      const info = ws._coopInfo;
-      if (!info) return;
-      const room = coopRooms.get(info.roomId);
-      const slot = room?.roles?.[info.role];
-      if (!slot) return;
-
-      slot.sceneId = String(msg.sceneId || '').slice(0, 96);
-      slot.sceneTitle = String(msg.sceneTitle || '').slice(0, 120);
-
-      broadcastCoopRoom(room, {
-        type: 'coop:presence',
-        roomId: room.roomId,
-        players: serializeCoopPlayers(room)
-      });
-      return;
-    }
-
-    if (msg.type === 'coop:ping') {
-      const info = ws._coopInfo;
-      if (!info) return;
-      const room = coopRooms.get(info.roomId);
-      const slot = room?.roles?.[info.role];
-      if (!room || !slot) return;
-
-      const text = String(msg.text || '').trim().slice(0, 220);
-      if (!text) return;
-
-      const clue = {
-        id: `clue_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-        fromRole: info.role,
-        fromName: slot.name,
-        sceneTitle: String(msg.sceneTitle || slot.sceneTitle || '').slice(0, 120),
-        text,
-        ts: Date.now()
-      };
-      room.clues.push(clue);
-      if (room.clues.length > 30) {
-        room.clues = room.clues.slice(-30);
-      }
-
-      broadcastCoopRoom(room, {
-        type: 'coop:clue',
-        roomId: room.roomId,
-        clue
-      });
-      return;
-    }
-
-    if (msg.type === 'coop:reset') {
-      const info = ws._coopInfo;
-      if (!info) return;
-      const room = coopRooms.get(info.roomId);
-      if (!room) return;
-      room.sharedFlags = {};
-      room.clues = [];
-
-      broadcastCoopRoom(room, {
-        type: 'coop:reset',
-        roomId: room.roomId,
-        sharedFlags: {},
-        clues: []
-      });
-      return;
-    }
-
-    if (msg.type === 'coop:leave') {
-      leaveCoopRoom(ws, true);
     }
   });
 
   ws.on('close', () => {
     leaveDriveRoom(ws);
-    leaveCoopRoom(ws, false);
   });
 
   ws.on('error', () => {
     leaveDriveRoom(ws);
-    leaveCoopRoom(ws, false);
   });
 });
 

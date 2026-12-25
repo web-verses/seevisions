@@ -24,9 +24,7 @@ export class StateManager {
       storyId: this.storyId,
       currentSceneId: null,
       lineIndex: 0,
-      coopRole: null,
       flags: cloneData(this.initialState.flags || {}),
-      sharedFlags: cloneData(this.initialState.sharedFlags || {}),
       visitedScenes: [],
       history: [],
       modules: cloneData(this.initialState.modules || {})
@@ -52,31 +50,6 @@ export class StateManager {
 
   getFlag(key) {
     return this.state.flags[key];
-  }
-
-  setCoopRole(role) {
-    this.state.coopRole = role || null;
-  }
-
-  getCoopRole() {
-    return this.state.coopRole || null;
-  }
-
-  setSharedFlag(key, value = true) {
-    if (!this.state.sharedFlags) this.state.sharedFlags = {};
-    this.state.sharedFlags[key] = value;
-  }
-
-  mergeSharedFlags(flags = {}) {
-    if (!this.state.sharedFlags) this.state.sharedFlags = {};
-    if (!flags || typeof flags !== 'object') return;
-    Object.entries(flags).forEach(([key, value]) => {
-      this.state.sharedFlags[key] = value;
-    });
-  }
-
-  replaceSharedFlags(flags = {}) {
-    this.state.sharedFlags = cloneData(flags || {});
   }
 
   /**
@@ -180,9 +153,7 @@ export class StateManager {
       lineIndex: Number.isInteger(savedData.lineIndex) && savedData.lineIndex >= 0
         ? savedData.lineIndex
         : 0,
-      coopRole: savedData.coopRole || null,
       flags: cloneData(savedData.flags || this.initialState.flags || {}),
-      sharedFlags: cloneData(savedData.sharedFlags || this.initialState.sharedFlags || {}),
       visitedScenes: Array.isArray(savedData.visitedScenes)
         ? cloneData(savedData.visitedScenes)
         : [],
