@@ -769,6 +769,9 @@ function buildOverheadHighwayGantry(THREE, moduleRef, root, sample, signTex, mat
   grp.add(signBoard);
 
   root.add(grp);
+  if (typeof moduleRef.registerStreamChunk === 'function') {
+    moduleRef.registerStreamChunk(grp, sample.x, sample.z, 220);
+  }
 }
 
 function buildOakwoodFarmstead(THREE, moduleRef, root, cx, cz, baseY, texPack, mats) {
@@ -913,6 +916,9 @@ function buildOakwoodFarmstead(THREE, moduleRef, root, cx, cz, baseY, texPack, m
   });
 
   root.add(grp);
+  if (typeof moduleRef.registerStreamChunk === 'function') {
+    moduleRef.registerStreamChunk(grp, cx, cz, 220);
+  }
   moduleRef.addCityCollider(cx - 10, cx + 11, cz - 10, cz + 10, baseY - 1, baseY + 10);
 }
 
@@ -971,6 +977,9 @@ function buildScenicOverlook(THREE, moduleRef, root, cx, cz, baseY, mats) {
   grp.add(tag);
 
   root.add(grp);
+  if (typeof moduleRef.registerStreamChunk === 'function') {
+    moduleRef.registerStreamChunk(grp, cx, cz, 195);
+  }
   moduleRef.addCityCollider(cx + px - 2.3, cx + px + 2.3, cz + pz - 1.9, cz + pz + 1.9, baseY - 1, baseY + 5);
 
   if (Array.isArray(moduleRef.stopZones)) {
@@ -996,58 +1005,17 @@ function buildScenicOverlook(THREE, moduleRef, root, cx, cz, baseY, mats) {
 export function buildCountrysideLandscapeAndVegetation(moduleRef, root, highwayIndex, mats, texPack) {
   const THREE = moduleRef.THREE;
 
-  // 1. Continuous High-Resolution Countryside Terrain Heightfield (x: -690..-208, z: -390..390)
+  // 1. Streamed 3x3 Countryside Terrain Heightfield Tiles (x: -690..-208, z: -390..390)
   const minX = -690;
   const maxX = -208;
   const minZ = -390;
   const maxZ = 390;
-  const segX = 192;
-  const segZ = 208;
-
-  const terrainGeo = new THREE.PlaneGeometry(maxX - minX, maxZ - minZ, segX, segZ);
-  terrainGeo.rotateX(-Math.PI / 2);
-  terrainGeo.translate((minX + maxX) * 0.5, 0, (minZ + maxZ) * 0.5);
-
-  const posAttr = terrainGeo.attributes.position;
-  const colors = new Float32Array(posAttr.count * 3);
-  const cTmp = new THREE.Color();
-
-  for (let i = 0; i < posAttr.count; i += 1) {
-    const vx = posAttr.getX(i);
-    const vz = posAttr.getZ(i);
-    const vy = getCountrysideTerrainY(vx, vz, highwayIndex);
-    posAttr.setY(i, vy);
-
-    const creekDist = Math.abs(vx - getSilverCreekCenterX(vz));
-    const nearRoad = getClosestHighwaySample(highwayIndex, vx, vz);
-
-    if (vx >= -222) {
-      // Blend smoothly from city edge dark soil into lush meadow
-      const t = smoothstep(-208, -226, vx);
-      cTmp.setRGB(0.24 + t * 0.44, 0.27 + t * 0.58, 0.28 + t * 0.34);
-    } else if (creekDist < 12.5) {
-      // Sandy pebbled creek banks
-      cTmp.setRGB(0.56, 0.54, 0.44);
-    } else if (nearRoad && nearRoad.dist < 14.2 && !nearRoad.sample.isBridge) {
-      // Gravel/loam shoulder grading into grass
-      const shoulderMix = smoothstep(10.2, 14.2, nearRoad.dist);
-      cTmp.setRGB(0.45 + shoulderMix * 0.35, 0.46 + shoulderMix * 0.44, 0.42 + shoulderMix * 0.22);
-    } else if (vy > 6.5) {
-      // Pine-needle highland ridge tint
-      cTmp.setRGB(0.55, 0.72, 0.48);
-    } else {
-      // Natural sunlit/moonlit meadow grass variation
-      const patch = 0.88 + 0.22 * Math.sin(vx * 0.045 + vz * 0.038);
-      cTmp.setRGB(0.76 * patch, 0.96 * patch, 0.68 * patch);
-    }
-
-    colors[i * 3] = cTmp.r;
-    colors[i * 3 + 1] = cTmp.g;
-    colors[i * 3 + 2] = cTmp.b;
-  }
-
-  terrainGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-  terrainGeo.computeVertexNormals();
+  const tilesX = 3;
+  const tilesZ = 3;
+  const segPerTileX = 64;
+  const segPerTileZ = 68;
+  const tileW = (maxX - minX) / tilesX;
+  const tileD = (maxZ - minZ) / tilesZ;
 
   const terrainMat = new THREE.MeshStandardMaterial({
     map: texPack.meadowTex,
@@ -1058,24 +1026,99 @@ export function buildCountrysideLandscapeAndVegetation(moduleRef, root, highwayI
     metalness: 0.02
   });
 
-  const terrainMesh = new THREE.Mesh(terrainGeo, terrainMat);
-  terrainMesh.receiveShadow = !moduleRef.isSoftwareGl;
-  terrainMesh.userData = { editSlot: 'road', editTarget: 'shoulder' };
-  root.add(terrainMesh);
+  const cTmp = new THREE.Color();
+  for (let tx = 0; tx < tilesX; tx += 1) {
+    for (let tz = 0; tz < tilesZ; tz += 1) {
+      const tMinX = minX + tx * tileW;
+      const tMinZ = minZ + tz * tileD;
+      const tileCx = tMinX + tileW * 0.5;
+      const tileCz = tMinZ + tileD * 0.5;
 
-  // 2. Winding Silver Creek Flowing Water Ribbon
-  const creekPts = [];
-  for (let cz = -370; cz <= 370; cz += 20) {
-    creekPts.push(new THREE.Vector3(getSilverCreekCenterX(cz), -1.12, cz));
+      const tileGeo = new THREE.PlaneGeometry(tileW, tileD, segPerTileX, segPerTileZ);
+      tileGeo.rotateX(-Math.PI / 2);
+      tileGeo.translate(tileCx, 0, tileCz);
+
+      // Keep global UV tiling continuous across tile seams
+      const uvAttr = tileGeo.attributes.uv;
+      const posAttr = tileGeo.attributes.position;
+      const normAttr = tileGeo.attributes.normal;
+      const colors = new Float32Array(posAttr.count * 3);
+
+      for (let i = 0; i < posAttr.count; i += 1) {
+        const vx = posAttr.getX(i);
+        const vz = posAttr.getZ(i);
+        const vy = getCountrysideTerrainY(vx, vz, highwayIndex);
+        posAttr.setY(i, vy);
+
+        if (uvAttr) {
+          uvAttr.setXY(i, (vx - minX) / (maxX - minX), 1 - (vz - minZ) / (maxZ - minZ));
+        }
+
+        // Exact finite-difference surface normal so lighting is seamless across tile edges
+        const hL = getCountrysideTerrainY(vx - 0.5, vz, highwayIndex);
+        const hR = getCountrysideTerrainY(vx + 0.5, vz, highwayIndex);
+        const hD = getCountrysideTerrainY(vx, vz - 0.5, highwayIndex);
+        const hU = getCountrysideTerrainY(vx, vz + 0.5, highwayIndex);
+        const nx = hL - hR;
+        const ny = 1.0;
+        const nz = hD - hU;
+        const nLen = Math.hypot(nx, ny, nz) || 1;
+        normAttr.setXYZ(i, nx / nLen, ny / nLen, nz / nLen);
+
+        const creekDist = Math.abs(vx - getSilverCreekCenterX(vz));
+        const nearRoad = getClosestHighwaySample(highwayIndex, vx, vz);
+
+        if (vx >= -222) {
+          const t = smoothstep(-208, -226, vx);
+          cTmp.setRGB(0.24 + t * 0.44, 0.27 + t * 0.58, 0.28 + t * 0.34);
+        } else if (creekDist < 12.5) {
+          cTmp.setRGB(0.56, 0.54, 0.44);
+        } else if (nearRoad && nearRoad.dist < 14.2 && !nearRoad.sample.isBridge) {
+          const shoulderMix = smoothstep(10.2, 14.2, nearRoad.dist);
+          cTmp.setRGB(0.45 + shoulderMix * 0.35, 0.46 + shoulderMix * 0.44, 0.42 + shoulderMix * 0.22);
+        } else if (vy > 6.5) {
+          cTmp.setRGB(0.55, 0.72, 0.48);
+        } else {
+          const patch = 0.88 + 0.22 * Math.sin(vx * 0.045 + vz * 0.038);
+          cTmp.setRGB(0.76 * patch, 0.96 * patch, 0.68 * patch);
+        }
+
+        colors[i * 3] = cTmp.r;
+        colors[i * 3 + 1] = cTmp.g;
+        colors[i * 3 + 2] = cTmp.b;
+      }
+
+      tileGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+      tileGeo.computeBoundingSphere();
+
+      const tileMesh = new THREE.Mesh(tileGeo, terrainMat);
+      tileMesh.receiveShadow = !moduleRef.isSoftwareGl;
+      tileMesh.userData = { editSlot: 'road', editTarget: 'shoulder' };
+      root.add(tileMesh);
+      if (typeof moduleRef.registerStreamChunk === 'function') {
+        moduleRef.registerStreamChunk(tileMesh, tileCx, tileCz, 330);
+      }
+    }
   }
-  const creekCurve = new THREE.CatmullRomCurve3(creekPts, false, 'centripetal', 0.4);
+
+  // 2. Winding Silver Creek Flowing Water Ribbon (split North/South for streaming)
   const creekWaterMat = createSilverCreekWaterMaterial(THREE);
-  const creekRibbon = new THREE.Mesh(
-    moduleRef.createCurvedRoadRibbonGeo(creekCurve, 13.5, 110),
-    creekWaterMat
-  );
-  root.add(creekRibbon);
   moduleRef.creekWaterMat = creekWaterMat;
+  [[-370, 10, -180], [-10, 370, 180]].forEach(([zStart, zEnd, streamZ]) => {
+    const pts = [];
+    for (let cz = zStart; cz <= zEnd; cz += 20) {
+      pts.push(new THREE.Vector3(getSilverCreekCenterX(cz), -1.12, cz));
+    }
+    const segCurve = new THREE.CatmullRomCurve3(pts, false, 'centripetal', 0.4);
+    const ribbon = new THREE.Mesh(
+      moduleRef.createCurvedRoadRibbonGeo(segCurve, 13.5, 56),
+      creekWaterMat
+    );
+    root.add(ribbon);
+    if (typeof moduleRef.registerStreamChunk === 'function') {
+      moduleRef.registerStreamChunk(ribbon, getSilverCreekCenterX(streamZ), streamZ, 300);
+    }
+  });
 
   // 3. Overhead Green Highway Gantries & Cobra-Head Highway Streetlights
   if (highwayIndex?.curves?.[0] && highwayIndex?.curves?.[1]) {
@@ -1269,22 +1312,44 @@ export function buildCountrysideLandscapeAndVegetation(moduleRef, root, highwayI
   }
 
   if (grassPlacements.length > 0) {
-    const grassInst = new THREE.InstancedMesh(grassTuftGeo, grassBladeMat, grassPlacements.length);
+    const sectorSize = 160;
+    const grassSectors = new Map();
+    grassPlacements.forEach((gp) => {
+      const sx = Math.floor(gp.x / sectorSize);
+      const sz = Math.floor(gp.z / sectorSize);
+      const key = `${sx},${sz}`;
+      let list = grassSectors.get(key);
+      if (!list) {
+        list = [];
+        grassSectors.set(key, list);
+      }
+      list.push(gp);
+    });
+
     const dummy = new THREE.Object3D();
     const color = new THREE.Color();
-    grassPlacements.forEach((gp, idx) => {
-      dummy.position.set(gp.x, gp.y - 0.03, gp.z);
-      dummy.rotation.set(0, gp.ry, 0);
-      dummy.scale.set(gp.scaleXZ, gp.scaleY, gp.scaleXZ);
-      dummy.updateMatrix();
-      grassInst.setMatrixAt(idx, dummy.matrix);
-      color.setHex(gp.colorHex);
-      grassInst.setColorAt(idx, color);
+    grassSectors.forEach((list, key) => {
+      const [sx, sz] = key.split(',').map(Number);
+      const sectorCx = (sx + 0.5) * sectorSize;
+      const sectorCz = (sz + 0.5) * sectorSize;
+      const grassInst = new THREE.InstancedMesh(grassTuftGeo, grassBladeMat, list.length);
+      list.forEach((gp, idx) => {
+        dummy.position.set(gp.x, gp.y - 0.03, gp.z);
+        dummy.rotation.set(0, gp.ry, 0);
+        dummy.scale.set(gp.scaleXZ, gp.scaleY, gp.scaleXZ);
+        dummy.updateMatrix();
+        grassInst.setMatrixAt(idx, dummy.matrix);
+        color.setHex(gp.colorHex);
+        grassInst.setColorAt(idx, color);
+      });
+      grassInst.instanceMatrix.needsUpdate = true;
+      if (grassInst.instanceColor) grassInst.instanceColor.needsUpdate = true;
+      grassInst.computeBoundingSphere();
+      root.add(grassInst);
+      if (typeof moduleRef.registerStreamChunk === 'function') {
+        moduleRef.registerStreamChunk(grassInst, sectorCx, sectorCz, 175);
+      }
     });
-    grassInst.instanceMatrix.needsUpdate = true;
-    if (grassInst.instanceColor) grassInst.instanceColor.needsUpdate = true;
-    grassInst.computeBoundingSphere();
-    root.add(grassInst);
   }
 
   // 5B. Composite Multi-Tier Pine Trees (bark trunk + root flare + 3 overlapping needle bough skirts)
@@ -1454,38 +1519,61 @@ export function buildCountrysideLandscapeAndVegetation(moduleRef, root, highwayI
     });
   }
 
-  const spawnInstanced = (geo, mat, list, castShadow = false, hasColor = true) => {
+  // Partition trees, shrubs & boulders into 160m spatial sectors for distance streaming
+  const vegSectorSize = 160;
+  const dummy = new THREE.Object3D();
+  const col = new THREE.Color();
+  const spawnStreamedInstanced = (geo, mat, list, castShadow = false, hasColor = true, streamRadius = 250) => {
     if (!list.length) return;
-    const mesh = new THREE.InstancedMesh(geo, mat, list.length);
-    mesh.castShadow = castShadow && !moduleRef.isSoftwareGl;
-    mesh.receiveShadow = !moduleRef.isSoftwareGl;
-    const dummy = new THREE.Object3D();
-    const col = new THREE.Color();
-    list.forEach((item, idx) => {
-      dummy.position.set(item.x, item.y, item.z);
-      dummy.rotation.set(0, item.ry, 0);
-      dummy.scale.setScalar(item.sc);
-      dummy.updateMatrix();
-      mesh.setMatrixAt(idx, dummy.matrix);
-      if (hasColor && item.colorHex) {
-        col.setHex(item.colorHex);
-        mesh.setColorAt(idx, col);
+    const buckets = new Map();
+    list.forEach((item) => {
+      const sx = Math.floor(item.x / vegSectorSize);
+      const sz = Math.floor(item.z / vegSectorSize);
+      const key = `${sx},${sz}`;
+      let arr = buckets.get(key);
+      if (!arr) {
+        arr = [];
+        buckets.set(key, arr);
+      }
+      arr.push(item);
+    });
+
+    buckets.forEach((items, key) => {
+      const [sx, sz] = key.split(',').map(Number);
+      const sectorCx = (sx + 0.5) * vegSectorSize;
+      const sectorCz = (sz + 0.5) * vegSectorSize;
+      const mesh = new THREE.InstancedMesh(geo, mat, items.length);
+      mesh.castShadow = castShadow && !moduleRef.isSoftwareGl;
+      mesh.receiveShadow = !moduleRef.isSoftwareGl;
+      items.forEach((item, idx) => {
+        dummy.position.set(item.x, item.y, item.z);
+        dummy.rotation.set(0, item.ry, 0);
+        dummy.scale.setScalar(item.sc);
+        dummy.updateMatrix();
+        mesh.setMatrixAt(idx, dummy.matrix);
+        if (hasColor && item.colorHex) {
+          col.setHex(item.colorHex);
+          mesh.setColorAt(idx, col);
+        }
+      });
+      mesh.instanceMatrix.needsUpdate = true;
+      if (hasColor && mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      mesh.computeBoundingSphere();
+      root.add(mesh);
+      if (typeof moduleRef.registerStreamChunk === 'function') {
+        moduleRef.registerStreamChunk(mesh, sectorCx, sectorCz, streamRadius);
       }
     });
-    mesh.instanceMatrix.needsUpdate = true;
-    if (hasColor && mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-    mesh.computeBoundingSphere();
-    root.add(mesh);
   };
 
-  spawnInstanced(pineTrunkGeo, barkMat, pinePlacements, true, false);
-  spawnInstanced(pineCanopyGeo, foliageMat, pinePlacements, true, true);
+  spawnStreamedInstanced(pineTrunkGeo, barkMat, pinePlacements, true, false, 255);
+  spawnStreamedInstanced(pineCanopyGeo, foliageMat, pinePlacements, true, true, 255);
 
-  spawnInstanced(oakTrunkGeo, barkMat, oakPlacements, true, false);
-  spawnInstanced(oakCanopyGeo, foliageMat, oakPlacements, true, true);
+  spawnStreamedInstanced(oakTrunkGeo, barkMat, oakPlacements, true, false, 255);
+  spawnStreamedInstanced(oakCanopyGeo, foliageMat, oakPlacements, true, true, 255);
 
-  spawnInstanced(shrubGeo, foliageMat, shrubPlacements, false, true);
-  spawnInstanced(boulderGeo, rockMat, rockPlacements, false, true);
+  spawnStreamedInstanced(shrubGeo, foliageMat, shrubPlacements, false, true, 215);
+  spawnStreamedInstanced(boulderGeo, rockMat, rockPlacements, false, true, 230);
 
   // Add subtle boundary pine barrier lines along west border (x = -218, |z| = 216..345)
   // so driving off-road north/south cannot snap into the city grid edge

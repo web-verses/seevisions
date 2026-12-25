@@ -289,15 +289,15 @@ export function createArchitectureAssetPack(THREE, maxAnisotropy = 4) {
   const warmWinMat = new THREE.MeshStandardMaterial({
     color: 0xffd592,
     emissive: 0xffaa44,
-    emissiveIntensity: 1.55,
-    roughness: 0.2,
+    emissiveIntensity: 1.05,
+    roughness: 0.24,
     metalness: 0.1
   });
   const coolWinMat = new THREE.MeshStandardMaterial({
     color: 0x9deeff,
     emissive: 0x42d6ff,
-    emissiveIntensity: 1.35,
-    roughness: 0.2,
+    emissiveIntensity: 0.95,
+    roughness: 0.24,
     metalness: 0.1
   });
   const porchBulbMat = new THREE.MeshBasicMaterial({ color: 0xffd27d });
@@ -328,8 +328,8 @@ export function createArchitectureAssetPack(THREE, maxAnisotropy = 4) {
     map: towerFacadeTex,
     emissiveMap: towerFacadeTex,
     emissive: new THREE.Color(0xffffff),
-    emissiveIntensity: 0.68,
-    roughness: 0.24,
+    emissiveIntensity: 0.50,
+    roughness: 0.26,
     metalness: 0.55
   });
 
@@ -363,8 +363,8 @@ export function createArchitectureAssetPack(THREE, maxAnisotropy = 4) {
       map: tex,
       emissiveMap: tex,
       emissive: new THREE.Color(0xffffff),
-      emissiveIntensity: 0.92,
-      roughness: 0.25,
+      emissiveIntensity: 0.68,
+      roughness: 0.28,
       metalness: 0.1
     });
   });

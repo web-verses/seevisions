@@ -950,20 +950,20 @@ export function buildCustomsGarageLocation(moduleRef, root, mats) {
   const neonCyanMat = new THREE.MeshStandardMaterial({
     color: 0x62f4ff,
     emissive: 0x38e8ff,
-    emissiveIntensity: 2.8,
-    roughness: 0.2
+    emissiveIntensity: 1.45,
+    roughness: 0.24
   });
   const neonAmberMat = new THREE.MeshStandardMaterial({
     color: 0xffd078,
     emissive: 0xffa834,
-    emissiveIntensity: 2.4,
-    roughness: 0.25
+    emissiveIntensity: 1.35,
+    roughness: 0.28
   });
   const ledStripMat = new THREE.MeshStandardMaterial({
     color: 0xf4f9ff,
     emissive: 0xdff2ff,
-    emissiveIntensity: 2.6,
-    roughness: 0.2
+    emissiveIntensity: 1.45,
+    roughness: 0.24
   });
   const doorPanelMat = new THREE.MeshStandardMaterial({
     color: 0x343d50,
@@ -978,7 +978,7 @@ export function buildCustomsGarageLocation(moduleRef, root, mats) {
   const doorGlassMat = new THREE.MeshPhysicalMaterial({
     color: 0x6bcce8,
     emissive: 0x164a62,
-    emissiveIntensity: 0.75,
+    emissiveIntensity: 0.52,
     roughness: 0.08,
     metalness: 0.15,
     transparent: true,
@@ -1276,6 +1276,10 @@ export function buildCustomsGarageLocation(moduleRef, root, mats) {
   }
 
   root.add(grp);
+  moduleRef.registerStreamChunk?.(grp, cx, cz, 175, { isCustomsBay: true });
+  moduleRef.registerStreamLight?.(centerLight, parkX, parkZ, 56, { isCustomsBay: true });
+  moduleRef.registerStreamLight?.(showcaseKeyLight, parkX, parkZ, 56, { isCustomsBay: true });
+  moduleRef.registerStreamLight?.(rimAccentLight, parkX, parkZ, 56, { isCustomsBay: true });
 
   // 6. Colliders: Left/Right/Back walls, Front Piers, Pylon Sign, Dynamic Door Blocker
   moduleRef.addCityCollider(cx - bayW * 0.5 - 0.2, cx - bayW * 0.5 + wallT + 0.2, cz - bayD * 0.5, cz + bayD * 0.5);
@@ -1350,14 +1354,14 @@ export function buildCustomsGarageLocation(moduleRef, root, mats) {
       }
     },
     setShowroomLights(active) {
-      centerLight.intensity = active ? 6.8 : 3.4;
-      showcaseKeyLight.intensity = active ? 4.4 : 1.8;
-      rimAccentLight.intensity = active ? 3.8 : 1.8;
-      showcaseSpot.intensity = active ? 26.0 : 0;
+      centerLight.intensity = active ? 4.8 : 2.4;
+      showcaseKeyLight.intensity = active ? 3.2 : 1.5;
+      rimAccentLight.intensity = active ? 2.8 : 1.4;
+      showcaseSpot.intensity = active ? 18.0 : 0;
       if (!isSoft) {
         showcaseSpot.castShadow = Boolean(active);
       }
-      turntableGlowRing.material.emissiveIntensity = active ? 4.6 : 2.4;
+      turntableGlowRing.material.emissiveIntensity = active ? 2.1 : 1.25;
     }
   };
 
