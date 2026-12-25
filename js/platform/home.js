@@ -12,7 +12,7 @@ import {
   getSavedProgress,
   getUnlockedEndings
 } from './catalog.js';
-import { AccountService } from '../services/AccountService.js?v=28';
+import { AccountService } from '../services/AccountService.js?v=29';
 
 let allStories = [];
 let activeGenre = 'All Stories';

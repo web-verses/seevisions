@@ -2423,6 +2423,84 @@ body[data-font-size='large'] .choice-btn {
   color: var(--text-secondary);
 }
 
+.driving-fuel-readout {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 0.28rem;
+  min-width: 82px;
+  padding: 0.34rem 0.65rem;
+  background: rgba(18, 22, 36, 0.9);
+  border: 1px solid rgba(82, 236, 255, 0.32);
+  border-radius: var(--radius-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.driving-fuel-readout.is-low {
+  border-color: rgba(255, 118, 72, 0.72);
+  background: rgba(46, 18, 16, 0.92);
+}
+
+.driving-fuel-readout.is-refueling {
+  border-color: rgba(94, 255, 178, 0.78);
+  background: rgba(16, 40, 32, 0.92);
+}
+
+.driving-fuel-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.45rem;
+}
+
+.driving-fuel-label {
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--text-secondary);
+}
+
+.driving-fuel-value {
+  font-size: 0.82rem;
+  font-weight: 700;
+  line-height: 1;
+  color: #7eeeff;
+}
+
+.driving-fuel-readout.is-low .driving-fuel-value {
+  color: #ff8e62;
+}
+
+.driving-fuel-readout.is-refueling .driving-fuel-value {
+  color: #5effb2;
+}
+
+.driving-fuel-bar {
+  width: 100%;
+  height: 5px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+}
+
+.driving-fuel-fill {
+  width: 100%;
+  height: 100%;
+  border-radius: 3px;
+  background: #52ecff;
+  transform-origin: left center;
+  transform: scaleX(1);
+  transition: transform 0.12s linear, background-color 0.2s ease;
+}
+
+.driving-fuel-readout.is-low .driving-fuel-fill {
+  background: #ff7a48;
+}
+
+.driving-fuel-readout.is-refueling .driving-fuel-fill {
+  background: #5effb2;
+}
+
 .driving-meta-block {
   display: flex;
   flex-direction: column;
@@ -2480,6 +2558,23 @@ body[data-font-size='large'] .choice-btn {
 .driving-btn-upload:hover {
   border-color: rgba(74, 224, 255, 0.85);
   background: rgba(26, 42, 58, 0.98);
+}
+
+.driving-btn-refuel {
+  border-color: rgba(94, 255, 178, 0.68);
+  background: rgba(16, 46, 36, 0.96);
+  color: #b7ffdd;
+}
+
+.driving-btn-refuel:hover {
+  border-color: rgba(94, 255, 178, 0.95);
+  background: rgba(22, 62, 48, 0.98);
+}
+
+.driving-btn-refuel.is-active {
+  border-color: #5effb2;
+  background: #1b5c44;
+  color: #ffffff;
 }
 
 .driving-btn-sm {

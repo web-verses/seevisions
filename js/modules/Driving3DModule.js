@@ -11,7 +11,7 @@ import {
   GARAGE_SLOTS,
   arrayBufferToBase64,
   base64ToArrayBuffer
-} from './DriveGarageStore.js?v=28';
+} from './DriveGarageStore.js?v=29';
 import {
   SURFACE_TARGETS_BY_SLOT,
   TEXTURE_PATTERNS,
@@ -20,7 +20,7 @@ import {
   loadTextureFromDataUrl,
   readFileAsDataUrl,
   createAaaSkyShaderMaterial
-} from './DriveTextureLibrary.js?v=28';
+} from './DriveTextureLibrary.js?v=29';
 
 const THREE_JSDELIVR_BASE = 'https://cdn.jsdelivr.net/npm/three@0.188.0';
 const THREE_ESMSH_BASE = 'https://esm.sh/three@0.188.0';
@@ -109,6 +109,9 @@ export class Driving3DModule {
     this.pinkPoolTex = null;
     this.cyanPoolTex = null;
     this.amberPoolTex = null;
+    this.parkingBayTex = null;
+    this.parkingLotTex = null;
+    this.forecourtTex = null;
 
     this.isSoftwareGl = false;
     this.gl = null;
@@ -162,20 +165,35 @@ export class Driving3DModule {
 
     this.slots = this.createEmptySlotsState();
 
-    // Physics
+    // Physics, parking & fuel
     this.carX = 1.85;
+    this.carY = 0;
     this.carVx = 0;
     this.speed = 25;
     this.steerInput = 0;
     this.cameraModeIndex = 0;
     this.shakeTimer = 0;
     this.flashCooldown = 0;
+    this.fuel = 100;
+    this.isParked = false;
+    this.isRefueling = false;
+    this.autoRefuelLatch = false;
+    this.nearbyZone = null;
+    this.nearbyPump = false;
+    this.lowFuelWarned = false;
+    this.fuelUiRounded = 100;
+    this.fuelEl = null;
+    this.fuelFillEl = null;
+    this.fuelReadoutEl = null;
+    this.refuelBtnEl = null;
+    this.baseControlsHint = 'WASD / Arrows drive · S/Space stop · Pull off at P lots or beside Gas Pumps (F)';
 
     // Scenery & traffic
     this.roadSegments = [];
     this.roadIsProcedural = true;
     this.roadChunkLength = DEFAULT_SEGMENT_LENGTH;
     this.sideProps = [];
+    this.stopZones = [];
     this.propsAreProcedural = true;
     this.sidePropSpacing = DEFAULT_PROP_SPACING;
     this.trafficCars = [];
@@ -183,8 +201,8 @@ export class Driving3DModule {
     this.rainLines = null;
     this.rainPositions = null;
 
-    this.keys = { left: false, right: false, gas: false, brake: false, boost: false };
-    this.touch = { left: false, right: false, gas: false, brake: false, boost: false };
+    this.keys = { left: false, right: false, gas: false, brake: false, boost: false, refuel: false };
+    this.touch = { left: false, right: false, gas: false, brake: false, boost: false, refuel: false };
 
     this.boundKeyDown = (e) => this.handleKeyDown(e);
     this.boundKeyUp = (e) => this.handleKeyUp(e);
@@ -375,10 +393,19 @@ export class Driving3DModule {
     this.textureEdits = {};
     this.createdTextureSets = new Map();
     this.carX = 1.85;
+    this.carY = 0;
     this.carVx = 0;
     this.speed = 25;
     this.shakeTimer = 0;
     this.flashCooldown = 0;
+    this.fuel = 100;
+    this.isParked = false;
+    this.isRefueling = false;
+    this.autoRefuelLatch = false;
+    this.nearbyZone = null;
+    this.nearbyPump = false;
+    this.lowFuelWarned = false;
+    this.fuelUiRounded = 100;
     this.cameraModeIndex = 0;
     this.paintIndex = 0;
     const initialAtmo = Math.max(
@@ -501,10 +528,11 @@ export class Driving3DModule {
     this.refreshSwapUI();
     if (this.isActive && this.launchToken === token && this.statusBadgeEl) {
       if (restoredCount > 0 || restoredTextures > 0) {
-        this.statusBadgeEl.textContent = `Restored ${restoredCount} custom .GLB & ${restoredTextures} surface textures · Open Studio to edit`;
+        this.baseControlsHint = `Restored ${restoredCount} .GLB & ${restoredTextures} textures · Stop at P lots or Gas Pumps (F)`;
       } else {
-        this.statusBadgeEl.textContent = 'WASD / Arrows drive · Shift boost · C camera · Open Studio to edit textures & AAA Sky';
+        this.baseControlsHint = 'WASD / Arrows drive · S/Space stop · Pull off at P lots or beside Gas Pumps (F)';
       }
+      this.statusBadgeEl.textContent = this.baseControlsHint;
     }
   }
 
@@ -742,15 +770,27 @@ export class Driving3DModule {
               <span class="driving-speed-value" id="driving-speed-value">56</span>
               <span class="driving-speed-unit">MPH</span>
             </div>
+            <div class="driving-fuel-readout" id="driving-fuel-readout" title="Fuel Level">
+              <div class="driving-fuel-top">
+                <span class="driving-fuel-label">FUEL</span>
+                <span class="driving-fuel-value" id="driving-fuel-value">100%</span>
+              </div>
+              <div class="driving-fuel-bar">
+                <div class="driving-fuel-fill" id="driving-fuel-fill"></div>
+              </div>
+            </div>
             <div class="driving-meta-block">
               <span class="driving-test-title">${title}</span>
               <span class="driving-controls-hint" id="driving-status-badge">
-                WASD / Arrows drive &middot; Shift boost &middot; C camera &middot; Open Studio to edit textures &amp; AAA Sky
+                WASD / Arrows drive &middot; S/Space stop &middot; Pull off at P lots or beside Gas Pumps (F)
               </span>
             </div>
           </div>
 
           <div class="driving-dock-actions">
+            <button type="button" class="driving-btn driving-btn-refuel is-hidden" id="btn-drive-refuel" title="Hold or tap to refuel beside a gas pump (F)">
+              Refuel (F)
+            </button>
             <button type="button" class="driving-btn driving-btn-upload" id="btn-drive-swap-toggle">
               3D Studio
             </button>
@@ -794,6 +834,10 @@ export class Driving3DModule {
     this.hudDockEl = document.getElementById('driving-bottom-dock');
     this.swapDrawerEl = document.getElementById('driving-swap-drawer');
     this.speedEl = document.getElementById('driving-speed-value');
+    this.fuelEl = document.getElementById('driving-fuel-value');
+    this.fuelFillEl = document.getElementById('driving-fuel-fill');
+    this.fuelReadoutEl = document.getElementById('driving-fuel-readout');
+    this.refuelBtnEl = document.getElementById('btn-drive-refuel');
     this.camBtnEl = document.getElementById('btn-drive-camera');
     this.paintBtnEl = document.getElementById('btn-drive-paint');
     this.atmoBtnEl = document.getElementById('btn-drive-atmosphere');
@@ -845,6 +889,23 @@ export class Driving3DModule {
         tab.blur();
       });
     });
+
+    if (this.refuelBtnEl) {
+      this.refuelBtnEl.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        this.touch.refuel = true;
+      });
+      const releaseRefuel = () => {
+        this.touch.refuel = false;
+      };
+      this.refuelBtnEl.addEventListener('pointerup', releaseRefuel);
+      this.refuelBtnEl.addEventListener('pointerleave', releaseRefuel);
+      this.refuelBtnEl.addEventListener('pointercancel', releaseRefuel);
+      this.refuelBtnEl.addEventListener('click', () => {
+        this.triggerRefuelAction();
+        this.refuelBtnEl.blur();
+      });
+    }
 
     if (this.swapToggleBtnEl) {
       this.swapToggleBtnEl.addEventListener('click', () => {
@@ -1463,6 +1524,106 @@ export class Driving3DModule {
     return tex;
   }
 
+  createParkingAndStationTextures(maxAnisotropy) {
+    const THREE = this.THREE;
+
+    // 1. Roadside Parking Bay Striping (overlay on dark pad)
+    const bayCanvas = document.createElement('canvas');
+    bayCanvas.width = 256;
+    bayCanvas.height = 512;
+    const bCtx = bayCanvas.getContext('2d');
+    bCtx.clearRect(0, 0, 256, 512);
+    bCtx.strokeStyle = 'rgba(232, 240, 255, 0.85)';
+    bCtx.lineWidth = 8;
+    bCtx.strokeRect(22, 26, 206, 460);
+    bCtx.setLineDash([20, 16]);
+    bCtx.beginPath();
+    bCtx.moveTo(22, 256);
+    bCtx.lineTo(228, 256);
+    bCtx.stroke();
+    bCtx.setLineDash([]);
+    bCtx.fillStyle = 'rgba(75, 224, 255, 0.72)';
+    bCtx.font = 'bold 92px sans-serif';
+    bCtx.textAlign = 'center';
+    bCtx.textBaseline = 'middle';
+    bCtx.fillText('P', 128, 140);
+    bCtx.fillText('P', 128, 372);
+    const parkingBayTex = new THREE.CanvasTexture(bayCanvas);
+    parkingBayTex.colorSpace = THREE.SRGBColorSpace;
+    parkingBayTex.anisotropy = maxAnisotropy;
+
+    // 2. Multi-Stall Parking Lot Striping
+    const lotCanvas = document.createElement('canvas');
+    lotCanvas.width = 512;
+    lotCanvas.height = 512;
+    const lCtx = lotCanvas.getContext('2d');
+    lCtx.clearRect(0, 0, 512, 512);
+    // Driving lane divider & border
+    lCtx.strokeStyle = 'rgba(242, 188, 86, 0.85)';
+    lCtx.lineWidth = 8;
+    lCtx.strokeRect(18, 18, 476, 476);
+    // 4 stalls along back/side (right half in UV space)
+    lCtx.strokeStyle = 'rgba(236, 242, 255, 0.88)';
+    lCtx.lineWidth = 9;
+    [130, 256, 382].forEach((y) => {
+      lCtx.beginPath();
+      lCtx.moveTo(250, y);
+      lCtx.lineTo(486, y);
+      lCtx.stroke();
+    });
+    lCtx.fillStyle = 'rgba(75, 224, 255, 0.65)';
+    lCtx.font = 'bold 64px sans-serif';
+    lCtx.textAlign = 'center';
+    lCtx.textBaseline = 'middle';
+    [76, 194, 318, 438].forEach((y) => {
+      lCtx.fillText('P', 370, y);
+    });
+    // Entry guide arrows in driving aisle
+    lCtx.fillStyle = 'rgba(242, 188, 86, 0.78)';
+    lCtx.font = 'bold 54px sans-serif';
+    lCtx.fillText('\u2191', 120, 140);
+    lCtx.fillText('\u2191', 120, 370);
+    const parkingLotTex = new THREE.CanvasTexture(lotCanvas);
+    parkingLotTex.colorSpace = THREE.SRGBColorSpace;
+    parkingLotTex.anisotropy = maxAnisotropy;
+
+    // 3. Gas Station Forecourt Stripes & Pump Lanes
+    const gasCanvas = document.createElement('canvas');
+    gasCanvas.width = 512;
+    gasCanvas.height = 512;
+    const gCtx = gasCanvas.getContext('2d');
+    gCtx.clearRect(0, 0, 512, 512);
+    // Outer forecourt border
+    gCtx.strokeStyle = 'rgba(242, 176, 72, 0.82)';
+    gCtx.lineWidth = 9;
+    gCtx.strokeRect(16, 16, 480, 480);
+    // Inner lane (near road) & outer lane (near kiosk) beside pump island center (x ~ 210 in UV)
+    gCtx.strokeStyle = 'rgba(82, 236, 255, 0.75)';
+    gCtx.lineWidth = 6;
+    gCtx.setLineDash([22, 14]);
+    gCtx.strokeRect(48, 36, 118, 440);
+    gCtx.strokeRect(256, 36, 118, 440);
+    gCtx.setLineDash([]);
+    // Safety hatching under pump islands
+    gCtx.fillStyle = 'rgba(242, 188, 82, 0.36)';
+    gCtx.fillRect(184, 72, 54, 140);
+    gCtx.fillRect(184, 300, 54, 140);
+    // Fuel lane markers
+    gCtx.fillStyle = 'rgba(118, 255, 180, 0.82)';
+    gCtx.font = 'bold 34px sans-serif';
+    gCtx.textAlign = 'center';
+    gCtx.textBaseline = 'middle';
+    gCtx.fillText('FUEL', 107, 145);
+    gCtx.fillText('FUEL', 107, 365);
+    gCtx.fillText('FUEL', 315, 145);
+    gCtx.fillText('FUEL', 315, 365);
+    const forecourtTex = new THREE.CanvasTexture(gasCanvas);
+    forecourtTex.colorSpace = THREE.SRGBColorSpace;
+    forecourtTex.anisotropy = maxAnisotropy;
+
+    return { parkingBayTex, parkingLotTex, forecourtTex };
+  }
+
   registerSurfaceTarget(slot, target, label, materialOrList, defaults = {}) {
     const key = `${slot}:${target}`;
     const list = Array.isArray(materialOrList) ? materialOrList.filter(Boolean) : [materialOrList].filter(Boolean);
@@ -1784,6 +1945,10 @@ export class Driving3DModule {
     this.pinkPoolTex = this.createRoadReflectionPoolTexture('240, 82, 200');
     this.cyanPoolTex = this.createRoadReflectionPoolTexture('74, 224, 255');
     this.amberPoolTex = this.createRoadReflectionPoolTexture('255, 178, 86');
+    const stopTextures = this.createParkingAndStationTextures(maxAnisotropy);
+    this.parkingBayTex = stopTextures.parkingBayTex;
+    this.parkingLotTex = stopTextures.parkingLotTex;
+    this.forecourtTex = stopTextures.forecourtTex;
 
     this.buildLighting();
     this.buildSkyAndCityHorizon(preset);
@@ -2077,6 +2242,424 @@ export class Driving3DModule {
       }
     });
     this.sideProps = [];
+    this.stopZones = [];
+  }
+
+  buildParkedDecoyCar(THREE, bodyColor, padY) {
+    const car = new THREE.Group();
+    const bodyMat = new THREE.MeshStandardMaterial({
+      color: bodyColor,
+      roughness: 0.34,
+      metalness: 0.62
+    });
+    const glassMat = new THREE.MeshStandardMaterial({
+      color: 0x090d18,
+      roughness: 0.14,
+      metalness: 0.4
+    });
+    const wheelMat = new THREE.MeshStandardMaterial({
+      color: 0x12151f,
+      roughness: 0.72,
+      metalness: 0.15
+    });
+    const parkTailMat = new THREE.MeshBasicMaterial({ color: 0xff3b52 });
+
+    const chassis = new THREE.Mesh(new THREE.BoxGeometry(1.86, 0.56, 4.1), bodyMat);
+    chassis.position.y = padY + 0.46;
+    car.add(chassis);
+
+    const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.56, 0.46, 2.0), glassMat);
+    cabin.position.set(0, padY + 0.94, 0.12);
+    car.add(cabin);
+
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(1.48, 0.08, 1.55), bodyMat);
+    roof.position.set(0, padY + 1.18, 0.15);
+    car.add(roof);
+
+    const wheelGeo = new THREE.CylinderGeometry(0.32, 0.32, 0.22, 12);
+    wheelGeo.rotateZ(Math.PI / 2);
+    [[-0.86, -1.25], [0.86, -1.25], [-0.86, 1.25], [0.86, 1.25]].forEach(([wx, wz]) => {
+      const w = new THREE.Mesh(wheelGeo, wheelMat);
+      w.position.set(wx, padY + 0.32, wz);
+      car.add(w);
+    });
+
+    const tail = new THREE.Mesh(new THREE.BoxGeometry(1.36, 0.08, 0.08), parkTailMat);
+    tail.position.set(0, padY + 0.56, 2.06);
+    car.add(tail);
+
+    return car;
+  }
+
+  buildParkingAreaZone(chunk, side, mats, label) {
+    const THREE = this.THREE;
+    const padY = 0.20;
+    const padWidth = 6.6;
+    const padDepth = 22.0;
+
+    // Apron ramp covering curb seamlessly at x = side * 8.95..9.7
+    const ramp = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.20, padDepth), mats.lotAsphaltMat);
+    ramp.position.set(side * 9.3, 0.105, 0);
+    ramp.rotation.z = side * 0.11;
+    ramp.receiveShadow = !this.isSoftwareGl;
+    ramp.userData = { editSlot: 'road', editTarget: 'asphalt' };
+    chunk.add(ramp);
+
+    // Asphalt parking bay pad
+    const pad = new THREE.Mesh(new THREE.BoxGeometry(padWidth, 0.22, padDepth), mats.lotAsphaltMat);
+    pad.position.set(side * (9.65 + padWidth * 0.5), 0.10, 0);
+    pad.receiveShadow = !this.isSoftwareGl;
+    pad.userData = { editSlot: 'road', editTarget: 'asphalt' };
+    chunk.add(pad);
+
+    // Painted striping overlay
+    const stripeMat = new THREE.MeshBasicMaterial({
+      map: this.parkingBayTex,
+      transparent: true,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2
+    });
+    const stripePlane = new THREE.Mesh(new THREE.PlaneGeometry(padWidth - 0.6, padDepth - 0.8), stripeMat);
+    stripePlane.rotation.x = -Math.PI / 2;
+    stripePlane.position.set(side * (9.65 + padWidth * 0.5), padY + 0.02, 0);
+    chunk.add(stripePlane);
+
+    // Wheel stops & protective edge bollards along outer side
+    const outerEdgeX = side * (9.65 + padWidth - 0.55);
+    [-6.2, 6.2].forEach((bz) => {
+      const bumper = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.16, 2.3), mats.curbConcreteMat);
+      bumper.position.set(outerEdgeX - side * 0.65, padY + 0.08, bz);
+      chunk.add(bumper);
+    });
+    [-10.2, 0, 10.2].forEach((bz) => {
+      const bollard = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.12, 0.85, 10), mats.safetyYellowMat);
+      bollard.position.set(outerEdgeX, padY + 0.42, bz);
+      chunk.add(bollard);
+    });
+
+    // Illuminated Parking 'P' Pole Sign at entry
+    const signGroup = new THREE.Group();
+    signGroup.position.set(side * 10.35, 0, -10.4);
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.12, 4.4, 10), mats.poleMat);
+    post.position.y = 2.2;
+    post.userData = { editSlot: 'buildings', editTarget: 'poles' };
+    signGroup.add(post);
+
+    const signBacking = new THREE.Mesh(new THREE.BoxGeometry(1.15, 1.15, 0.18), mats.trimMat);
+    signBacking.position.y = 4.35;
+    signGroup.add(signBacking);
+
+    const pFace = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.86, 0.22), mats.neonCyanMat);
+    pFace.position.y = 4.35;
+    signGroup.add(pFace);
+    chunk.add(signGroup);
+
+    // Warm bay overhead lamp pool
+    const bayPool = new THREE.Mesh(new THREE.PlaneGeometry(7.0, 14.0), mats.cyanPoolMat);
+    bayPool.rotation.x = -Math.PI / 2;
+    bayPool.position.set(side * 12.6, padY + 0.026, 0);
+    chunk.add(bayPool);
+
+    this.stopZones.push({
+      chunk,
+      kind: 'bay',
+      label,
+      side,
+      zLocalMin: -10.8,
+      zLocalMax: 10.8,
+      outerXAbs: 14.6,
+      obstacles: [],
+      pumps: []
+    });
+  }
+
+  buildParkingLotZone(chunk, side, mats, label) {
+    const THREE = this.THREE;
+    const padY = 0.20;
+    const lotWidth = 17.5;
+    const lotDepth = 22.8;
+    const lotCenterX = side * (9.65 + lotWidth * 0.5);
+
+    const ramp = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.20, lotDepth), mats.lotAsphaltMat);
+    ramp.position.set(side * 9.3, 0.105, 0);
+    ramp.rotation.z = side * 0.11;
+    ramp.receiveShadow = !this.isSoftwareGl;
+    ramp.userData = { editSlot: 'road', editTarget: 'asphalt' };
+    chunk.add(ramp);
+
+    const pad = new THREE.Mesh(new THREE.BoxGeometry(lotWidth, 0.22, lotDepth), mats.lotAsphaltMat);
+    pad.position.set(lotCenterX, 0.10, 0);
+    pad.receiveShadow = !this.isSoftwareGl;
+    pad.userData = { editSlot: 'road', editTarget: 'asphalt' };
+    chunk.add(pad);
+
+    const lotStripeMat = new THREE.MeshBasicMaterial({
+      map: this.parkingLotTex,
+      transparent: true,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2
+    });
+    const stripePlane = new THREE.Mesh(new THREE.PlaneGeometry(lotWidth - 0.8, lotDepth - 0.8), lotStripeMat);
+    stripePlane.rotation.x = -Math.PI / 2;
+    stripePlane.rotation.z = side < 0 ? Math.PI : 0;
+    stripePlane.position.set(lotCenterX, padY + 0.02, 0);
+    chunk.add(stripePlane);
+
+    // Concrete wheel stops at back of stalls
+    const stallStopX = side * 24.4;
+    [-8.0, -2.7, 2.7, 8.0].forEach((sz) => {
+      const bumper = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.16, 2.2), mats.curbConcreteMat);
+      bumper.position.set(stallStopX, padY + 0.08, sz);
+      chunk.add(bumper);
+    });
+
+    // Rear lot perimeter curb wall & hedge strip
+    const backWall = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.55, lotDepth), mats.trimMat);
+    backWall.position.set(side * (9.65 + lotWidth - 0.3), padY + 0.27, 0);
+    backWall.userData = { editSlot: 'buildings', editTarget: 'trim' };
+    chunk.add(backWall);
+
+    // Center lot floodlight pole
+    const poleX = side * 26.2;
+    const lotPole = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.16, 7.6, 10), mats.poleMat);
+    lotPole.position.set(poleX, padY + 3.8, 0);
+    lotPole.userData = { editSlot: 'buildings', editTarget: 'poles' };
+    chunk.add(lotPole);
+
+    const lampHead = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.22, 0.55), mats.lampGlowMat);
+    lampHead.position.set(poleX - side * 0.7, padY + 7.5, 0);
+    chunk.add(lampHead);
+
+    const lotPool = new THREE.Mesh(new THREE.PlaneGeometry(13.5, 17.0), mats.amberPoolMat);
+    lotPool.rotation.x = -Math.PI / 2;
+    lotPool.position.set(side * 19.2, padY + 0.026, 0);
+    chunk.add(lotPool);
+
+    // Entry illuminated 'P' pylon sign
+    const signGroup = new THREE.Group();
+    signGroup.position.set(side * 10.4, 0, -10.6);
+    const sPost = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.13, 4.8, 10), mats.poleMat);
+    sPost.position.y = 2.4;
+    signGroup.add(sPost);
+    const sBoard = new THREE.Mesh(new THREE.BoxGeometry(1.3, 1.3, 0.22), mats.trimMat);
+    sBoard.position.y = 4.7;
+    signGroup.add(sBoard);
+    const sNeon = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.95, 0.26), mats.neonCyanMat);
+    sNeon.position.y = 4.7;
+    signGroup.add(sNeon);
+    chunk.add(signGroup);
+
+    // Two stationary parked cars in stalls (leaving middle stalls wide open for player!)
+    const obstacles = [];
+    const parkedSpecs = [
+      { z: -8.0, color: 0x3b4866 },
+      { z: 8.0, color: 0x732339 }
+    ];
+    parkedSpecs.forEach((ps) => {
+      const decoy = this.buildParkedDecoyCar(THREE, ps.color, padY);
+      decoy.position.set(side * 21.8, 0, ps.z);
+      decoy.rotation.y = side > 0 ? Math.PI / 2 : -Math.PI / 2;
+      chunk.add(decoy);
+      obstacles.push({ x: side * 21.8, zLocal: ps.z, halfW: 2.1, halfD: 1.05 });
+    });
+
+    this.stopZones.push({
+      chunk,
+      kind: 'lot',
+      label,
+      side,
+      zLocalMin: -11.0,
+      zLocalMax: 11.0,
+      outerXAbs: 23.8,
+      obstacles,
+      pumps: []
+    });
+  }
+
+  buildGasStationZone(chunk, side, mats, label) {
+    const THREE = this.THREE;
+    const padY = 0.20;
+    const padWidth = 19.0;
+    const padDepth = 23.2;
+    const padCenterX = side * (9.65 + padWidth * 0.5);
+
+    // Apron ramp flush to highway edge
+    const ramp = new THREE.Mesh(new THREE.BoxGeometry(0.96, 0.20, padDepth), mats.lotAsphaltMat);
+    ramp.position.set(side * 9.3, 0.105, 0);
+    ramp.rotation.z = side * 0.11;
+    ramp.receiveShadow = !this.isSoftwareGl;
+    ramp.userData = { editSlot: 'road', editTarget: 'asphalt' };
+    chunk.add(ramp);
+
+    // Main concrete/asphalt forecourt
+    const pad = new THREE.Mesh(new THREE.BoxGeometry(padWidth, 0.22, padDepth), mats.lotAsphaltMat);
+    pad.position.set(padCenterX, 0.10, 0);
+    pad.receiveShadow = !this.isSoftwareGl;
+    pad.userData = { editSlot: 'road', editTarget: 'asphalt' };
+    chunk.add(pad);
+
+    // Forecourt lane striping & fuel bay markings
+    const forecourtMat = new THREE.MeshBasicMaterial({
+      map: this.forecourtTex,
+      transparent: true,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2
+    });
+    const forecourtPlane = new THREE.Mesh(new THREE.PlaneGeometry(padWidth - 0.8, padDepth - 0.8), forecourtMat);
+    forecourtPlane.rotation.x = -Math.PI / 2;
+    forecourtPlane.rotation.z = side < 0 ? Math.PI : 0;
+    forecourtPlane.position.set(padCenterX, padY + 0.02, 0);
+    chunk.add(forecourtPlane);
+
+    // Canopy overhead structure spanning pump islands at x = side * 16.6
+    const islandX = side * 16.6;
+    const canopyGroup = new THREE.Group();
+    canopyGroup.position.set(islandX, 0, 0);
+
+    const roofDeck = new THREE.Mesh(new THREE.BoxGeometry(9.2, 0.62, 16.8), mats.trimMat);
+    roofDeck.position.y = padY + 5.1;
+    roofDeck.userData = { editSlot: 'buildings', editTarget: 'trim' };
+    canopyGroup.add(roofDeck);
+
+    // Glowing neon fascia wrapping canopy perimeter
+    const fasciaBand = new THREE.Mesh(new THREE.BoxGeometry(9.38, 0.22, 16.96), mats.neonCyanMat);
+    fasciaBand.position.y = padY + 5.12;
+    canopyGroup.add(fasciaBand);
+
+    const fasciaTopAccent = new THREE.Mesh(new THREE.BoxGeometry(9.3, 0.14, 16.9), mats.neonPinkMat);
+    fasciaTopAccent.position.y = padY + 5.42;
+    canopyGroup.add(fasciaTopAccent);
+
+    // Underside bright LED light panels
+    [-4.2, 4.2].forEach((lz) => {
+      const ledPanel = new THREE.Mesh(new THREE.BoxGeometry(6.4, 0.08, 3.6), mats.lampGlowMat);
+      ledPanel.position.set(0, padY + 4.76, lz);
+      canopyGroup.add(ledPanel);
+    });
+
+    if (!this.isSoftwareGl) {
+      const stationLight = new THREE.PointLight(0xffe8c4, 18, 28, 1.5);
+      stationLight.position.set(0, padY + 4.4, 0);
+      canopyGroup.add(stationLight);
+    }
+
+    // Ground glow pools in both refueling lanes
+    [-3.1, 3.1].forEach((laneDx) => {
+      const laneGlow = new THREE.Mesh(new THREE.PlaneGeometry(5.6, 15.5), mats.amberPoolMat);
+      laneGlow.rotation.x = -Math.PI / 2;
+      laneGlow.position.set(laneDx, padY + 0.026, 0);
+      canopyGroup.add(laneGlow);
+    });
+
+    // Two composite fuel pump islands (each has plinth, 2 safety bollards, column, pump cabinet, LCD displays, nozzle holsters)
+    const pumpZOffsets = [-4.4, 4.4];
+    const obstacles = [];
+    const pumps = [];
+
+    pumpZOffsets.forEach((pz) => {
+      const island = new THREE.Group();
+      island.position.set(0, 0, pz);
+
+      const plinth = new THREE.Mesh(new THREE.BoxGeometry(1.25, 0.22, 3.6), mats.curbConcreteMat);
+      plinth.position.y = padY + 0.11;
+      island.add(plinth);
+
+      // Canopy support pillar mounted cleanly at island edge so lanes remain clear
+      const col = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.2, 4.85, 12), mats.poleMat);
+      col.position.set(0, padY + 2.42, pz < 0 ? -1.2 : 1.2);
+      col.userData = { editSlot: 'buildings', editTarget: 'poles' };
+      island.add(col);
+
+      // Yellow safety bollards at ends of island
+      [-1.55, 1.55].forEach((bz) => {
+        const bollard = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.92, 10), mats.safetyYellowMat);
+        bollard.position.set(0, padY + 0.65, bz);
+        island.add(bollard);
+      });
+
+      // Composite fuel dispenser unit
+      const cabinet = new THREE.Mesh(new THREE.BoxGeometry(0.86, 1.58, 0.68), mats.pumpBodyMat);
+      cabinet.position.set(0, padY + 1.0, 0);
+      island.add(cabinet);
+
+      const topCrown = new THREE.Mesh(new THREE.BoxGeometry(0.94, 0.28, 0.76), mats.neonCyanMat);
+      topCrown.position.set(0, padY + 1.88, 0);
+      island.add(topCrown);
+
+      // Backlit fuel price / gallon display screens on both sides
+      [-0.44, 0.44].forEach((fx) => {
+        const screen = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.42, 0.48), mats.pumpScreenMat);
+        screen.position.set(fx, padY + 1.28, 0);
+        island.add(screen);
+
+        const nozzle = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.42, 8), mats.safetyYellowMat);
+        nozzle.position.set(fx * 1.06, padY + 0.96, 0.18);
+        nozzle.rotation.x = 0.35;
+        island.add(nozzle);
+      });
+
+      canopyGroup.add(island);
+      obstacles.push({ x: islandX, zLocal: pz, halfW: 0.72, halfD: 1.9 });
+      pumps.push({ x: islandX, zLocal: pz });
+    });
+
+    chunk.add(canopyGroup);
+
+    // Night Convenience Store / Kiosk in the back of the forecourt
+    const kiosk = new THREE.Group();
+    kiosk.position.set(side * 25.4, padY, 0);
+
+    const kioskBody = new THREE.Mesh(new THREE.BoxGeometry(5.8, 4.4, 15.2), mats.shopMat);
+    kioskBody.position.y = 2.2;
+    kioskBody.userData = { editSlot: 'buildings', editTarget: 'shop' };
+    kiosk.add(kioskBody);
+
+    const kioskAwning = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.28, 15.4), mats.trimMat);
+    kioskAwning.position.set(-side * 3.2, 3.25, 0);
+    kioskAwning.userData = { editSlot: 'buildings', editTarget: 'trim' };
+    kiosk.add(kioskAwning);
+
+    const kioskNeon = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.34, 14.8), mats.neonPinkMat);
+    kioskNeon.position.set(-side * 3.95, 3.85, 0);
+    kiosk.add(kioskNeon);
+
+    const kioskGlass = new THREE.Mesh(new THREE.BoxGeometry(0.16, 2.1, 10.6), mats.windowWarmMat);
+    kioskGlass.position.set(-side * 2.92, 1.35, 0);
+    kiosk.add(kioskGlass);
+
+    chunk.add(kiosk);
+
+    // Tall Roadside Gas Station Price Pylon Totem (easy to spot down the boulevard)
+    const pylon = new THREE.Group();
+    pylon.position.set(side * 10.55, 0, -10.8);
+    const pylonPole = new THREE.Mesh(new THREE.BoxGeometry(0.38, 7.2, 0.38), mats.poleMat);
+    pylonPole.position.y = 3.6;
+    pylon.add(pylonPole);
+    const pylonSign = new THREE.Mesh(new THREE.BoxGeometry(1.55, 2.7, 0.34), mats.trimMat);
+    pylonSign.position.y = 5.95;
+    pylon.add(pylonSign);
+    const pylonGlowTop = new THREE.Mesh(new THREE.BoxGeometry(1.36, 0.55, 0.38), mats.neonPinkMat);
+    pylonGlowTop.position.y = 6.75;
+    pylon.add(pylonGlowTop);
+    const pylonGlowMid = new THREE.Mesh(new THREE.BoxGeometry(1.3, 1.2, 0.38), mats.pumpScreenMat);
+    pylonGlowMid.position.y = 5.65;
+    pylon.add(pylonGlowMid);
+    chunk.add(pylon);
+
+    this.stopZones.push({
+      chunk,
+      kind: 'gas',
+      label,
+      side,
+      zLocalMin: -11.2,
+      zLocalMax: 11.2,
+      outerXAbs: 21.1,
+      obstacles,
+      pumps
+    });
   }
 
   buildProceduralSideScenery() {
@@ -2093,6 +2676,10 @@ export class Driving3DModule {
     const shopMat = new THREE.MeshStandardMaterial({ color: 0x181d30, roughness: 0.64, metalness: 0.2 });
     const blockMat = new THREE.MeshStandardMaterial({ color: 0x141828, roughness: 0.7, metalness: 0.16 });
     const trimMat = new THREE.MeshStandardMaterial({ color: 0x28304a, roughness: 0.45, metalness: 0.35 });
+    const lotAsphaltMat = new THREE.MeshStandardMaterial({ color: 0x151926, roughness: 0.52, metalness: 0.14 });
+    const curbConcreteMat = new THREE.MeshStandardMaterial({ color: 0x4b536b, roughness: 0.78, metalness: 0.08 });
+    const safetyYellowMat = new THREE.MeshStandardMaterial({ color: 0xe6a62c, roughness: 0.45, metalness: 0.22 });
+    const pumpBodyMat = new THREE.MeshStandardMaterial({ color: 0xbec9dd, roughness: 0.28, metalness: 0.68 });
 
     this.registerSurfaceTarget('buildings', 'motel', 'Motel Buildings', motelMat, {
       colorHex: '#161a2b',
@@ -2122,6 +2709,7 @@ export class Driving3DModule {
 
     const neonPinkMat = new THREE.MeshBasicMaterial({ color: 0xff5ce0 });
     const neonCyanMat = new THREE.MeshBasicMaterial({ color: 0x52ecff });
+    const pumpScreenMat = new THREE.MeshBasicMaterial({ color: 0x5effb2 });
     const windowWarmMat = new THREE.MeshBasicMaterial({ color: 0xf0b564 });
 
     const palmTrunkMat = new THREE.MeshStandardMaterial({ color: 0x161926, roughness: 0.85 });
@@ -2149,36 +2737,37 @@ export class Driving3DModule {
       polygonOffsetFactor: -1
     });
 
+    const zoneMats = {
+      poleMat,
+      lampGlowMat,
+      shopMat,
+      trimMat,
+      lotAsphaltMat,
+      curbConcreteMat,
+      safetyYellowMat,
+      pumpBodyMat,
+      pumpScreenMat,
+      neonPinkMat,
+      neonCyanMat,
+      windowWarmMat,
+      amberPoolMat,
+      cyanPoolMat
+    };
+
+    const zonePlan = {
+      '1:-1': { kind: 'bay', label: 'Westbound Rest Bay' },
+      '3:1': { kind: 'gas', label: 'Vespera 24H Fuels' },
+      '5:-1': { kind: 'lot', label: 'Neon Plaza Lot' },
+      '6:1': { kind: 'lot', label: 'Motel Courtyard Lot' },
+      '7:1': { kind: 'bay', label: 'Vista Parking Area' },
+      '9:1': { kind: 'gas', label: 'Starlight Petrol' },
+      '11:-1': { kind: 'bay', label: 'Harbor Rest Bay' }
+    };
+
     const totalBlocks = 12;
     for (let i = 0; i < totalBlocks; i += 1) {
       const chunk = new THREE.Group();
       chunk.position.set(0, 0, 24 - i * DEFAULT_PROP_SPACING);
-
-      [-1, 1].forEach((side) => {
-        const lamp = new THREE.Group();
-        lamp.position.set(side * (ROAD_WIDTH * 0.5 + 1.25), 0, 0);
-
-        const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.16, 7.1, 10), poleMat);
-        pole.position.y = 3.55;
-        pole.userData = { editSlot: 'buildings', editTarget: 'poles' };
-        lamp.add(pole);
-
-        const arm = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.12, 0.14), poleMat);
-        arm.position.set(-side * 1.0, 6.95, 0);
-        arm.userData = { editSlot: 'buildings', editTarget: 'poles' };
-        lamp.add(arm);
-
-        const bulb = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.16, 0.36), lampGlowMat);
-        bulb.position.set(-side * 1.85, 6.82, 0);
-        lamp.add(bulb);
-
-        const pool = new THREE.Mesh(new THREE.PlaneGeometry(7.2, 11.5), amberPoolMat);
-        pool.rotation.x = -Math.PI / 2;
-        pool.position.set(-side * 2.4, 0.024, 0);
-        lamp.add(pool);
-
-        chunk.add(lamp);
-      });
 
       if (i % 4 === 2) {
         const gantry = new THREE.Group();
@@ -2219,6 +2808,46 @@ export class Driving3DModule {
       }
 
       [-1, 1].forEach((side, sideIdx) => {
+        const assignedZone = zonePlan[`${i}:${side}`];
+
+        // Only place the mid-chunk curb streetlamp if this side is NOT an open pull-off driveway
+        if (!assignedZone) {
+          const lamp = new THREE.Group();
+          lamp.position.set(side * (ROAD_WIDTH * 0.5 + 1.25), 0, 0);
+
+          const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.16, 7.1, 10), poleMat);
+          pole.position.y = 3.55;
+          pole.userData = { editSlot: 'buildings', editTarget: 'poles' };
+          lamp.add(pole);
+
+          const arm = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.12, 0.14), poleMat);
+          arm.position.set(-side * 1.0, 6.95, 0);
+          arm.userData = { editSlot: 'buildings', editTarget: 'poles' };
+          lamp.add(arm);
+
+          const bulb = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.16, 0.36), lampGlowMat);
+          bulb.position.set(-side * 1.85, 6.82, 0);
+          lamp.add(bulb);
+
+          const pool = new THREE.Mesh(new THREE.PlaneGeometry(7.2, 11.5), amberPoolMat);
+          pool.rotation.x = -Math.PI / 2;
+          pool.position.set(-side * 2.4, 0.024, 0);
+          lamp.add(pool);
+
+          chunk.add(lamp);
+        }
+
+        if (assignedZone) {
+          if (assignedZone.kind === 'gas') {
+            this.buildGasStationZone(chunk, side, zoneMats, assignedZone.label);
+          } else if (assignedZone.kind === 'lot') {
+            this.buildParkingLotZone(chunk, side, zoneMats, assignedZone.label);
+          } else {
+            this.buildParkingAreaZone(chunk, side, zoneMats, assignedZone.label);
+          }
+          return;
+        }
+
         const variant = (i + sideIdx) % 3;
         const xBase = side * (ROAD_WIDTH * 0.5 + 7.8);
 
@@ -3055,9 +3684,15 @@ export class Driving3DModule {
       this.disposeObject3D(st.template, false);
       st.template = null;
     }
+    if (this.customSlotTargets[slot]) {
+      this.customSlotTargets[slot] = [];
+    }
   }
 
   discoverCustomSlotTargets(slot, templateRoot) {
+    if (Array.isArray(this.customSlotTargets[slot]) && this.customSlotTargets[slot].length > 0) {
+      return;
+    }
     this.clearSlotSurfaceEntries(slot, false);
     const seenMats = new Map();
     const targets = [];
@@ -3172,8 +3807,8 @@ export class Driving3DModule {
         holder.add(clone);
 
         const shadow = new this.THREE.Mesh(
-          new THREE.PlaneGeometry(3.0, 5.2),
-          new THREE.MeshBasicMaterial({
+          new this.THREE.PlaneGeometry(3.0, 5.2),
+          new this.THREE.MeshBasicMaterial({
             map: this.shadowTex,
             transparent: true,
             depthWrite: false,
@@ -3637,6 +4272,24 @@ export class Driving3DModule {
     this.applyPaintByIndex(this.paintIndex + 1);
   }
 
+  triggerRefuelAction() {
+    if (this.nearbyPump && this.speed <= 6.5 && this.fuel < 99.9) {
+      this.autoRefuelLatch = !this.autoRefuelLatch;
+      this.isParked = true;
+      return;
+    }
+    if (this.fuel <= 0.1 && this.speed <= 0.5 && !this.nearbyPump) {
+      this.fuel = 25;
+      this.lowFuelWarned = false;
+      this.isParked = false;
+      const audio = this.context?.engine?.moduleManager?.getModule?.('audio');
+      if (audio && typeof audio.playSfx === 'function') {
+        audio.playSfx('choice');
+      }
+      this.updateFuelAndStatusUI();
+    }
+  }
+
   handleKeyDown(e) {
     if (!this.isActive) return;
 
@@ -3654,6 +4307,12 @@ export class Driving3DModule {
       this.keys.brake = true;
     } else if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
       this.keys.boost = true;
+    } else if (e.code === 'KeyF') {
+      e.preventDefault();
+      if (!this.keys.refuel && this.fuel <= 0.1 && !this.nearbyPump && this.speed <= 0.5) {
+        this.triggerRefuelAction();
+      }
+      this.keys.refuel = true;
     } else if (e.code === 'KeyC') {
       e.preventDefault();
       this.cycleCameraMode();
@@ -3669,6 +4328,7 @@ export class Driving3DModule {
     else if (e.code === 'ArrowUp' || e.code === 'KeyW') this.keys.gas = false;
     else if (e.code === 'ArrowDown' || e.code === 'KeyS' || e.code === 'Space') this.keys.brake = false;
     else if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') this.keys.boost = false;
+    else if (e.code === 'KeyF') this.keys.refuel = false;
   }
 
   resetInputs() {
@@ -3786,45 +4446,233 @@ export class Driving3DModule {
     this.timeoutId = setTimeout(() => cb(performance.now()), 24);
   }
 
+  updateFuelAndStatusUI() {
+    const rounded = Math.max(0, Math.min(100, Math.round(this.fuel)));
+    if (this.fuelEl && this.fuelUiRounded !== rounded) {
+      this.fuelUiRounded = rounded;
+      this.fuelEl.textContent = `${rounded}%`;
+    }
+    if (this.fuelFillEl) {
+      const ratio = Math.max(0, Math.min(1, this.fuel / 100));
+      this.fuelFillEl.style.transform = `scaleX(${ratio.toFixed(4)})`;
+    }
+    if (this.fuelReadoutEl) {
+      this.fuelReadoutEl.classList.toggle('is-low', this.fuel <= 20);
+      this.fuelReadoutEl.classList.toggle('is-refueling', this.isRefueling);
+    }
+
+    if (this.refuelBtnEl) {
+      const canRefuelPump = this.nearbyPump && this.speed <= 6.5 && this.fuel < 99.8;
+      const canRescue = this.fuel <= 0.1 && this.speed <= 0.5 && !this.nearbyPump;
+      this.refuelBtnEl.classList.toggle('is-hidden', !canRefuelPump && !canRescue);
+      this.refuelBtnEl.classList.toggle('is-active', this.isRefueling);
+      if (canRescue) {
+        this.refuelBtnEl.textContent = 'Reserve Can (+25%)';
+      } else if (this.isRefueling) {
+        this.refuelBtnEl.textContent = `Refueling ${rounded}%`;
+      } else {
+        this.refuelBtnEl.textContent = 'Refuel (F)';
+      }
+    }
+
+    if (this.statusBadgeEl && !this.swapDrawerOpen) {
+      if (this.isRefueling) {
+        this.statusBadgeEl.textContent = `Refueling at ${this.nearbyZone?.label || 'Gas Pump'} (${rounded}%)...`;
+      } else if (this.nearbyPump && this.speed <= 6.5) {
+        this.statusBadgeEl.textContent = this.fuel >= 99.8
+          ? `Tank Full (100%) at ${this.nearbyZone?.label || 'Pump'} · Press W / Gas to pull out`
+          : `Beside Gas Pump — Hold [F] or click Refuel (${rounded}%)`;
+      } else if (this.fuel <= 0.1) {
+        this.statusBadgeEl.textContent = 'Out of fuel! Click Reserve Can (+25%) or pull beside a Gas Pump next drive.';
+      } else if (this.isParked && this.nearbyZone) {
+        this.statusBadgeEl.textContent = `Parked in ${this.nearbyZone.label} · Press W / Gas to pull back onto road`;
+      } else if (this.isParked) {
+        this.statusBadgeEl.textContent = 'Stopped · Press W / Gas to resume driving';
+      } else if (this.nearbyZone) {
+        this.statusBadgeEl.textContent = `${this.nearbyZone.label} · Slow down / brake to stop${this.nearbyZone.kind === 'gas' ? ' beside a pump' : ''}`;
+      } else if (this.fuel <= 20) {
+        this.statusBadgeEl.textContent = `Low Fuel (${rounded}%) — Pull up beside a Gas Pump ahead to refuel`;
+      } else {
+        this.statusBadgeEl.textContent = this.baseControlsHint;
+      }
+    }
+  }
+
   updatePhysics(dt) {
     const steerLeft = this.keys.left || this.touch.left;
     const steerRight = this.keys.right || this.touch.right;
-    const gas = this.keys.gas || this.touch.gas;
+    const gas = (this.keys.gas || this.touch.gas) && this.fuel > 0;
     const brake = this.keys.brake || this.touch.brake;
-    const boost = this.keys.boost || this.touch.boost;
+    const boost = (this.keys.boost || this.touch.boost) && this.fuel > 0;
+    const wantRefuel = this.keys.refuel || this.touch.refuel || this.autoRefuelLatch;
 
-    const maxSpeed = boost ? 46 : 35;
-    const minSpeed = 7;
+    const roadClamp = ROAD_WIDTH * 0.5 - 1.45;
+    let minX = -roadClamp;
+    let maxX = roadClamp;
+    let activeZone = null;
+    let nearbyPump = false;
+    let targetCarY = 0;
 
-    if (brake) {
-      this.speed = Math.max(minSpeed, this.speed - 30 * dt);
-    } else if (gas || boost) {
-      const accel = boost ? 24 : 15;
-      this.speed = Math.min(maxSpeed, this.speed + accel * dt);
+    // Evaluate active parking areas, parking lots, and gas stations (zero per-frame allocations)
+    for (let i = 0; i < this.stopZones.length; i += 1) {
+      const zone = this.stopZones[i];
+      const chunkZ = zone.chunk.position.z;
+      const zMin = chunkZ + zone.zLocalMin;
+      const zMax = chunkZ + zone.zLocalMax;
+
+      if (zMax >= -2.2 && zMin <= 2.2) {
+        const entryTaper = Math.min(1, Math.max(0, (2.2 - zMin) / 2.6));
+        const exitTaper = Math.min(1, Math.max(0, (zMax + 2.2) / 2.6));
+        const edgeFactor = Math.min(entryTaper, exitTaper);
+        const allowedAbs = roadClamp + (zone.outerXAbs - roadClamp) * Math.min(1, edgeFactor * 1.15);
+
+        if (zone.side > 0) {
+          maxX = Math.max(maxX, allowedAbs);
+        } else {
+          minX = Math.min(minX, -allowedAbs);
+        }
+
+        const absX = Math.abs(this.carX);
+        if ((zone.side > 0 && this.carX > 8.1) || (zone.side < 0 && this.carX < -8.1)) {
+          activeZone = zone;
+          const rampT = Math.max(0, Math.min(1, (absX - 8.9) / 0.75));
+          targetCarY = rampT * 0.20;
+
+          if (zone.kind === 'gas' && zone.pumps) {
+            for (let p = 0; p < zone.pumps.length; p += 1) {
+              const pump = zone.pumps[p];
+              const pumpWorldZ = chunkZ + pump.zLocal;
+              if (Math.abs(this.carX - pump.x) <= 4.7 && Math.abs(pumpWorldZ) <= 4.8) {
+                nearbyPump = true;
+                break;
+              }
+            }
+          }
+
+          if (zone.obstacles && zone.obstacles.length > 0) {
+            for (let o = 0; o < zone.obstacles.length; o += 1) {
+              const obs = zone.obstacles[o];
+              const obsZ = chunkZ + obs.zLocal;
+              const reqX = obs.halfW + 0.98;
+              const reqZ = obs.halfD + 2.05;
+              const dx = this.carX - obs.x;
+              const dz = -obsZ;
+              const ox = reqX - Math.abs(dx);
+              const oz = reqZ - Math.abs(dz);
+              if (ox > 0 && oz > 0) {
+                if (ox < oz) {
+                  this.carX += (dx >= 0 ? ox : -ox);
+                  this.carVx = 0;
+                } else {
+                  this.speed = Math.min(this.speed, 4);
+                  this.carX += (dx >= 0 ? 0.35 : -0.35);
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    this.nearbyZone = activeZone;
+    this.nearbyPump = nearbyPump;
+
+    if (!nearbyPump || gas || boost || this.speed > 6.8 || this.fuel >= 99.9) {
+      this.autoRefuelLatch = false;
+    }
+
+    const canRefuelNow = Boolean(nearbyPump && this.speed <= 6.5 && this.fuel < 99.9 && wantRefuel);
+    this.isRefueling = canRefuelNow;
+
+    if (canRefuelNow) {
+      this.speed = Math.max(0, this.speed - 28 * dt);
+      if (this.speed <= 0.35) this.speed = 0;
+      this.isParked = true;
+      const prevFuel = this.fuel;
+      this.fuel = Math.min(100, this.fuel + 28 * dt);
+      this.lowFuelWarned = false;
+      if (prevFuel < 99.9 && this.fuel >= 99.9) {
+        this.fuel = 100;
+        this.autoRefuelLatch = false;
+        const audio = this.context?.engine?.moduleManager?.getModule?.('audio');
+        if (audio && typeof audio.playSfx === 'function') {
+          audio.playSfx('choice');
+        }
+      }
     } else {
-      const targetCruise = 25;
-      this.speed += (targetCruise - this.speed) * Math.min(1, 0.9 * dt);
+      const maxSpeed = boost ? 46 : 35;
+
+      if (brake) {
+        this.speed = Math.max(0, this.speed - 28 * dt);
+        if (this.speed <= 0.35) {
+          this.speed = 0;
+          this.isParked = true;
+        }
+      } else if (gas || boost) {
+        this.isParked = false;
+        const accel = boost ? 24 : 15;
+        this.speed = Math.min(maxSpeed, this.speed + accel * dt);
+      } else if (this.fuel <= 0) {
+        this.speed = Math.max(0, this.speed - 8 * dt);
+        if (this.speed <= 0.35) {
+          this.speed = 0;
+          this.isParked = true;
+        }
+      } else if (this.isParked) {
+        this.speed = 0;
+      } else if (activeZone) {
+        // Inside a parking area, parking lot, or gas station forecourt, coast gently down to stop unless accelerating
+        this.speed = Math.max(0, this.speed - 9.5 * dt);
+        if (this.speed <= 0.35) {
+          this.speed = 0;
+          this.isParked = true;
+        }
+      } else {
+        const targetCruise = 25;
+        this.speed += (targetCruise - this.speed) * Math.min(1, 0.9 * dt);
+      }
+
+      // Very slow fuel burn only while driving forward
+      if (this.speed > 0.4 && this.fuel > 0) {
+        const burnRate = boost ? 0.34 : (0.10 + (this.speed / 35) * 0.08);
+        this.fuel = Math.max(0, this.fuel - burnRate * dt);
+        if (this.fuel <= 20 && !this.lowFuelWarned) {
+          this.lowFuelWarned = true;
+        }
+      }
     }
 
     const rawSteer = (steerRight ? 1 : 0) - (steerLeft ? 1 : 0);
     this.steerInput += (rawSteer - this.steerInput) * Math.min(1, 10 * dt);
 
-    const lateralSpeed = 8.6 * (0.65 + (this.speed / 36) * 0.55);
+    const lateralSpeed = this.speed < 0.25 ? 0 : 8.6 * (0.65 + (this.speed / 36) * 0.55);
     const targetVx = this.steerInput * lateralSpeed;
     this.carVx += (targetVx - this.carVx) * Math.min(1, 9 * dt);
 
     this.carX += this.carVx * dt;
-    const roadClamp = ROAD_WIDTH * 0.5 - 1.45;
-    if (this.carX < -roadClamp) {
-      this.carX = -roadClamp;
+    if (this.carX < minX) {
+      const overshoot = minX - this.carX;
+      if (overshoot > 0.65) {
+        this.carX = Math.min(minX, this.carX + 18 * dt);
+      } else {
+        this.carX = minX;
+      }
       this.carVx = Math.max(0, this.carVx);
-    } else if (this.carX > roadClamp) {
-      this.carX = roadClamp;
+    } else if (this.carX > maxX) {
+      const overshoot = this.carX - maxX;
+      if (overshoot > 0.65) {
+        this.carX = Math.max(maxX, this.carX - 18 * dt);
+      } else {
+        this.carX = maxX;
+      }
       this.carVx = Math.min(0, this.carVx);
     }
 
+    this.carY += (targetCarY - this.carY) * Math.min(1, 14 * dt);
+
     if (this.playerCar && this.carBodyGroup) {
       this.playerCar.position.x = this.carX;
+      this.playerCar.position.y = this.carY;
       const targetRoll = -this.carVx * 0.013;
       const targetPitch = brake ? 0.032 : (boost || gas ? -0.02 : 0);
       this.carBodyGroup.rotation.z += (targetRoll - this.carBodyGroup.rotation.z) * Math.min(1, 10 * dt);
@@ -3845,12 +4693,14 @@ export class Driving3DModule {
     }
 
     if (this.bmwTailMat) {
-      this.bmwTailMat.emissiveIntensity = brake ? 4.2 : 2.3;
+      this.bmwTailMat.emissiveIntensity = (brake || this.isParked) ? 4.2 : 2.3;
     }
 
     if (this.speedEl) {
       this.speedEl.textContent = String(Math.round(this.speed * 2.237));
     }
+
+    this.updateFuelAndStatusUI();
 
     if (this.shakeTimer > 0) this.shakeTimer = Math.max(0, this.shakeTimer - dt);
     if (this.flashCooldown > 0) this.flashCooldown = Math.max(0, this.flashCooldown - dt);
@@ -3968,15 +4818,17 @@ export class Driving3DModule {
     this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, 6 * dt);
     this.camera.updateProjectionMatrix();
 
+    const cy = this.carY || 0;
     if (mode === 'chase') {
-      this._vecA.set(this.carX * 0.92, 2.08, 6.1 + speedRatio * 0.7);
-      this._vecB.set(this.carX, 0.92, -14);
+      const chaseOffset = Math.max(-0.85, Math.min(0.85, this.carX * 0.08));
+      this._vecA.set(this.carX - chaseOffset, 2.08 + cy, 6.1 + speedRatio * 0.7);
+      this._vecB.set(this.carX, 0.92 + cy, -14);
     } else if (mode === 'bumper') {
-      this._vecA.set(this.carX, 0.7, -2.35);
-      this._vecB.set(this.carX + this.carVx * 0.08, 0.66, -28);
+      this._vecA.set(this.carX, 0.7 + cy, -2.35);
+      this._vecB.set(this.carX + this.carVx * 0.08, 0.66 + cy, -28);
     } else {
-      this._vecA.set(this.carX, 1.46, -0.35);
-      this._vecB.set(this.carX + this.carVx * 0.06, 0.92, -26);
+      this._vecA.set(this.carX, 1.46 + cy, -0.35);
+      this._vecB.set(this.carX + this.carVx * 0.06, 0.92 + cy, -26);
     }
 
     if (this.shakeTimer > 0) {
@@ -4002,7 +4854,10 @@ export class Driving3DModule {
           this.shadowTex,
           this.pinkPoolTex,
           this.cyanPoolTex,
-          this.amberPoolTex
+          this.amberPoolTex,
+          this.parkingBayTex,
+          this.parkingLotTex,
+          this.forecourtTex
         ].filter(Boolean))
       : null;
 
@@ -4080,7 +4935,10 @@ export class Driving3DModule {
       'shadowTex',
       'pinkPoolTex',
       'cyanPoolTex',
-      'amberPoolTex'
+      'amberPoolTex',
+      'parkingBayTex',
+      'parkingLotTex',
+      'forecourtTex'
     ].forEach((prop) => {
       if (this[prop]) {
         this[prop].dispose();
@@ -4118,6 +4976,7 @@ export class Driving3DModule {
     this.frontWheelSteerPivots = [];
     this.roadSegments = [];
     this.sideProps = [];
+    this.stopZones = [];
     this.trafficCars = [];
     this.rainLines = null;
     this.rainPositions = null;
