@@ -37,6 +37,17 @@ import {
   buildCountrysideHighways,
   buildCountrysideLandscapeAndVegetation
 } from './DriveCountrysideBuilder.js?v=1';
+import {
+  CUSTOMS_BODY_COLORS,
+  CUSTOMS_FINISHES,
+  CUSTOMS_RIM_COLORS,
+  CUSTOMS_LIVERIES,
+  CUSTOMS_ACCENT_COLORS,
+  CUSTOMS_CAMERA_PRESETS,
+  generateLiveryCanvasTexture,
+  attachLivreaShaderHook,
+  buildCustomsGarageLocation
+} from './DriveCustomsBuilder.js?v=1';
 import { MultiplayerService } from '../services/MultiplayerService.js?v=32';
 import { AccountService } from '../services/AccountService.js?v=30';
 
@@ -93,6 +104,7 @@ const FUEL_PRICE_PER_GALLON = 4.20;
 const RESERVE_CAN_COST = 15.0;
 const WALLET_STORAGE_KEY = 'vespera_drive_wallet_v1';
 const FUEL_STORAGE_KEY = 'vespera_drive_fuel_v1';
+const CUSTOMS_STORAGE_KEY = 'vespera_drive_customs_v1';
 const TRAFFIC_DEFAULT_HIDDEN_KEY = 'vespera_traffic_default_hidden_v1';
 const TRAFFIC_DEFAULT_XFORM_KEY = 'vespera_traffic_default_xform_v1';
 const STORE_INTERIOR_IMG_PATH = 'public/assets/aistudio/Neon_24_7_Convenience_Store_at_Night_1be86015.png';
@@ -217,12 +229,17 @@ export class Driving3DModule {
     this.paintIndex = 0;
     this.atmosphereIndex = 0;
     this.bmwPaintMat = null;
+    this.bmwRimMat = null;
     this.bmwTailMat = null;
     this.bmwReverseMat = null;
     this.towerWallMat = null;
     this.wheels = [];
     this.frontWheelSteerPivots = [];
     this.customWheelMeshes = [];
+    this.heroLivreaMats = [];
+    this.heroRimMats = [];
+    this.livreaShaderState = { uLiveryMap: { value: null }, uUseLivery: { value: 0 } };
+    this.customsLiveryTexture = null;
 
     this.gltfLoader = null;
     this.dracoLoader = null;
@@ -259,6 +276,36 @@ export class Driving3DModule {
     this.isInsideBuilding = false;
     this.insideZone = null;
     this.motelLocation = { x: 22, z: 30, label: 'Neon Moonlight Motel' };
+
+    // Vespera Customs Garage state & inspection orbit camera
+    this.customsBay = null;
+    this.customsDoorOpenRatio = 0;
+    this.isInCustomsGarage = false;
+    this.customsExitCooldown = 0;
+    this.customsNeedsExitClearance = false;
+    this.customsActiveTab = 'paint';
+    this.customsCamPreset = 'auto';
+    this.customsAutoOrbit = true;
+    this.customsOrbitYaw = 0.65;
+    this.customsOrbitPitch = 0.24;
+    this.customsOrbitRadius = 5.6;
+    this.customsOrbitDragging = false;
+    this.customsDragLast = { x: 0, y: 0 };
+    this.customsAppliedState = {
+      customized: false,
+      bodyColorId: 'obsidian_black',
+      finishId: 'gloss',
+      liveryId: 'none',
+      accentColorId: 'accent_white',
+      rimColorId: 'satin_black'
+    };
+    this.customsDraftState = { ...this.customsAppliedState };
+    this.customsPanelEl = null;
+    this.customsCashEl = null;
+    this.customsStatusNoteEl = null;
+    this.customsCostEl = null;
+    this.customsApplyBtnEl = null;
+
     this.roadCurves = [];
     this.roadCorridorSamples = [];
     this.elevatedCurveSamples = [];
@@ -277,7 +324,7 @@ export class Driving3DModule {
     this.interiorOverlayEl = null;
     this.interiorTitleEl = null;
     this.interiorStatsEl = null;
-    this.baseControlsHint = 'W/S drive & reverse · Space drift · F refuel · Park in Motel Lot to enter';
+    this.baseControlsHint = 'W/S drive · Space drift · F refuel · Vespera Customs 1 block N on Cross St';
 
     // Open-world scenery, colliders, tire smoke, traffic fleet & parked cars
     this.roadSegments = [];
@@ -365,8 +412,18 @@ export class Driving3DModule {
 
   onReset() {
     this.saveWalletCash(DEFAULT_STARTING_CASH);
+    this.customsAppliedState = {
+      customized: false,
+      bodyColorId: 'obsidian_black',
+      finishId: 'gloss',
+      liveryId: 'none',
+      accentColorId: 'accent_white',
+      rimColorId: 'satin_black'
+    };
+    this.customsDraftState = { ...this.customsAppliedState };
     try {
       localStorage.removeItem(FUEL_STORAGE_KEY);
+      localStorage.removeItem(CUSTOMS_STORAGE_KEY);
     } catch (_err) {
       // Ignore storage access errors
     }
@@ -863,13 +920,19 @@ export class Driving3DModule {
       }
     }
 
+    this.customsAppliedState = this.loadSavedCustomsState();
+    this.customsDraftState = { ...this.customsAppliedState };
+    if (this.customsAppliedState.customized) {
+      this.applyCustomsConfigToHeroCar(this.customsAppliedState);
+    }
+
     this.refreshSwapUI();
     if (this.isActive && this.launchToken === token && this.statusBadgeEl) {
       const totalModels = restoredCount + bundledCount;
       if (totalModels > 0 || restoredTextures > 0) {
-        this.baseControlsHint = `Loaded ${totalModels} .GLB · W/S drive · Space drift · F refuel · Park in Motel Lot to return`;
+        this.baseControlsHint = `Loaded ${totalModels} .GLB · W/S drive · Space drift · Vespera Customs 1 block N on Cross St`;
       } else {
-        this.baseControlsHint = 'W/S drive & reverse · Space drift · F refuel · Park in Motel Lot to return';
+        this.baseControlsHint = 'W/S drive · Space drift · F refuel · Vespera Customs 1 block N on Cross St';
       }
       this.statusBadgeEl.textContent = this.baseControlsHint;
     }
@@ -882,6 +945,7 @@ export class Driving3DModule {
     this.launchToken += 1;
     this.isActive = false;
     this.isInsideBuilding = false;
+    this.isInCustomsGarage = false;
     this.insideZone = null;
     this.activeConfig = null;
     this.cleanupDriveMultiplayerListeners();
@@ -1235,6 +1299,91 @@ export class Driving3DModule {
               Return to Car (E)
             </button>
           </footer>
+        </div>
+      </section>
+
+      <section class="driving-customs-panel is-hidden" id="driving-customs-panel" role="dialog" aria-label="Vespera Customs Garage">
+        <div class="customs-header">
+          <div class="customs-brand">
+            <span class="customs-kicker">Drive-In Tuning Bay &middot; Car Parked</span>
+            <h2 class="customs-title">Vespera Customs</h2>
+          </div>
+          <div class="customs-header-right">
+            <span class="customs-cash-pill" id="customs-cash-badge">${this.formatCurrency(this.cash)}</span>
+            <button type="button" class="driving-btn driving-btn-sm" id="btn-customs-leave">
+              Leave Garage (E)
+            </button>
+          </div>
+        </div>
+
+        <div class="customs-cam-bar" role="group" aria-label="Inspection Camera Angles">
+          <span class="customs-cam-label">Camera</span>
+          <div class="customs-cam-btns" id="customs-cam-btns">
+            ${CUSTOMS_CAMERA_PRESETS.map((c) => `
+              <button type="button" class="customs-cam-btn${c.id === 'auto' ? ' is-active' : ''}" data-customs-cam="${c.id}">
+                ${c.label}
+              </button>
+            `).join('')}
+          </div>
+          <span class="customs-cam-hint">Drag 3D view &middot; Scroll zoom</span>
+        </div>
+
+        <div class="customs-tabs" role="tablist" aria-label="Customs Categories">
+          <button type="button" class="customs-tab is-active" data-customs-tab="paint">
+            Body Paint <span class="customs-part-tag">LIVREA</span>
+          </button>
+          <button type="button" class="customs-tab" data-customs-tab="livery">
+            Unique Liveries <span class="customs-part-tag">LIVREA</span>
+          </button>
+          <button type="button" class="customs-tab" data-customs-tab="rims">
+            Tire &amp; Rim Paint <span class="customs-part-tag">RT_rim</span>
+          </button>
+        </div>
+
+        <div class="customs-body">
+          <div class="customs-tab-pane" id="customs-pane-paint">
+            <div class="customs-subrow">
+              <span class="customs-sublabel">Finish Type</span>
+              <div class="customs-finish-row" id="customs-finish-list"></div>
+            </div>
+            <div class="customs-subrow">
+              <span class="customs-sublabel">Body Colors (${CUSTOMS_BODY_COLORS.length})</span>
+              <div class="customs-swatch-grid" id="customs-body-colors"></div>
+            </div>
+          </div>
+
+          <div class="customs-tab-pane is-hidden" id="customs-pane-livery">
+            <div class="customs-subrow" id="customs-accent-wrap">
+              <span class="customs-sublabel">Livery Accent Color</span>
+              <div class="customs-accent-row" id="customs-accent-colors"></div>
+            </div>
+            <div class="customs-subrow">
+              <span class="customs-sublabel">Custom Wraps &amp; Liveries (${CUSTOMS_LIVERIES.length})</span>
+              <div class="customs-livery-grid" id="customs-livery-list"></div>
+            </div>
+          </div>
+
+          <div class="customs-tab-pane is-hidden" id="customs-pane-rims">
+            <div class="customs-subrow">
+              <span class="customs-sublabel">Wheel &amp; Rim Finishes (${CUSTOMS_RIM_COLORS.length})</span>
+              <div class="customs-swatch-grid" id="customs-rim-colors"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="customs-footer">
+          <div class="customs-checkout-info">
+            <span class="customs-cost-line" id="customs-cost-line">Select paint, livery, or rims to preview</span>
+            <span class="customs-status-note" id="customs-status-note">Changes target LIVREA body &amp; RT_rim wheels</span>
+          </div>
+          <div class="customs-footer-actions">
+            <button type="button" class="driving-btn driving-btn-sm" id="btn-customs-revert">
+              Revert
+            </button>
+            <button type="button" class="driving-btn driving-btn-enter" id="btn-customs-apply">
+              No Changes ($0)
+            </button>
+          </div>
         </div>
       </section>
     `;
@@ -1598,14 +1747,41 @@ export class Driving3DModule {
         this.driveAudio?.unlock();
         this._pointerDownPos.x = e.clientX;
         this._pointerDownPos.y = e.clientY;
+        if (this.isInCustomsGarage) {
+          this.customsOrbitDragging = true;
+          this.customsAutoOrbit = false;
+          this.customsDragLast.x = e.clientX;
+          this.customsDragLast.y = e.clientY;
+        }
       });
+      this.canvasWrapEl.addEventListener('pointermove', (e) => {
+        if (!this.isInCustomsGarage || !this.customsOrbitDragging) return;
+        const dx = e.clientX - this.customsDragLast.x;
+        const dy = e.clientY - this.customsDragLast.y;
+        this.customsDragLast.x = e.clientX;
+        this.customsDragLast.y = e.clientY;
+        this.customsOrbitYaw -= dx * 0.0085;
+        this.customsOrbitPitch = Math.max(0.06, Math.min(1.18, this.customsOrbitPitch + dy * 0.0065));
+        this.syncCustomsCameraButtons();
+      });
+      const stopCustomsDrag = () => {
+        this.customsOrbitDragging = false;
+      };
       this.canvasWrapEl.addEventListener('pointerup', (e) => {
+        stopCustomsDrag();
         const dx = Math.abs(e.clientX - this._pointerDownPos.x);
         const dy = Math.abs(e.clientY - this._pointerDownPos.y);
-        if (dx <= 6 && dy <= 6 && this.swapDrawerOpen) {
+        if (dx <= 6 && dy <= 6 && this.swapDrawerOpen && !this.isInCustomsGarage) {
           this.handleViewportPick(e);
         }
       });
+      this.canvasWrapEl.addEventListener('pointercancel', stopCustomsDrag);
+      this.canvasWrapEl.addEventListener('pointerleave', stopCustomsDrag);
+      this.canvasWrapEl.addEventListener('wheel', (e) => {
+        if (!this.isInCustomsGarage) return;
+        e.preventDefault();
+        this.customsOrbitRadius = Math.max(2.3, Math.min(7.8, this.customsOrbitRadius + Math.sign(e.deltaY) * 0.35));
+      }, { passive: false });
 
       this.canvasWrapEl.addEventListener('dragover', (e) => {
         e.preventDefault();
@@ -1684,6 +1860,7 @@ export class Driving3DModule {
       });
     });
 
+    this.initCustomsPanelBindings();
     this.refreshSwapUI();
   }
 
@@ -3580,6 +3757,7 @@ export class Driving3DModule {
     this.parkedCarSpots = [];
     this.trafficSignalMats = null;
     this.creekWaterMat = null;
+    this.customsBay = null;
   }
 
   addCityCollider(minX, maxX, minZ, maxZ, minY = -8.0, maxY = 12.0) {
@@ -5481,7 +5659,7 @@ export class Driving3DModule {
           this.buildCitySlabAndBuildings(root, { minX: -93, maxX: -51, minZ: -188, maxZ: -107 }, mats, 'shops_plaza');
           this.buildCitySlabAndBuildings(root, { minX: -49, maxX: -9, minZ: -188, maxZ: -150 }, mats, 'neighborhood_strip');
         } else if (key === '2:0') {
-          this.buildOpenParkingLot(root, { minX: 12, maxX: 48, minZ: -142, maxZ: -110, label: 'Northgate Lot', stallSide: 1 }, mats);
+          this.customsBay = buildCustomsGarageLocation(this, root, mats);
           this.buildCitySlabAndBuildings(root, { minX: 53, maxX: 93, minZ: -188, maxZ: -107 }, mats, 4);
           this.buildCitySlabAndBuildings(root, { minX: 9, maxX: 51, minZ: -188, maxZ: -150 }, mats, 'corner_bistro_shops');
         } else if (key === '3:2') {
@@ -5523,7 +5701,7 @@ export class Driving3DModule {
       if (!this.isNearCurvedRoad(px, 110.2, 1.5)) {
         root.add(this.buildDetailedPalmTree(px, 110.2, mats, { scale: 1.05, leanX: 0.1, leanZ: 0.24 }));
       }
-      if (i % 2 === 0 && !this.isNearCurvedRoad(px, -110.2, 1.5)) {
+      if (i % 2 === 0 && Math.abs(px - 30) > 10 && !this.isNearCurvedRoad(px, -110.2, 1.5)) {
         root.add(this.buildDetailedPalmTree(px, -110.2, mats, { scale: 0.96, leanX: -0.14, leanZ: -0.22 }));
       }
     });
@@ -5843,6 +6021,7 @@ export class Driving3DModule {
 
     const tireMat = new THREE.MeshStandardMaterial({ color: 0x101218, roughness: 0.78, metalness: 0.08 });
     const alloyMat = new THREE.MeshStandardMaterial({ color: 0xc2cce2, roughness: 0.2, metalness: 0.88, envMapIntensity: 1.8 });
+    this.bmwRimMat = alloyMat;
     const caliperMat = new THREE.MeshStandardMaterial({ color: 0xc81f36, roughness: 0.35, metalness: 0.4 });
 
     this.registerSurfaceTarget('car', 'wheels', 'Rims & Chrome', [alloyMat, chromeMat], {
@@ -6866,6 +7045,8 @@ export class Driving3DModule {
 
     if (slot === 'car') {
       this.customWheelMeshes = [];
+      this.heroLivreaMats = [];
+      this.heroRimMats = [];
       if (st.template && this.carBodyGroup) {
         this.carBodyGroup.remove(st.template);
       }
@@ -6945,6 +7126,10 @@ export class Driving3DModule {
           this.customWheelMeshes.push(obj);
         }
       });
+      this.resolveHeroCustomsTargets();
+      if (this.customsAppliedState?.customized) {
+        this.applyCustomsConfigToHeroCar(this.customsAppliedState);
+      }
       this.rebuildRemotePlayerMeshes();
     } else if (slot === 'road') {
       this.clearRoadLoop();
@@ -7669,6 +7854,14 @@ export class Driving3DModule {
     if (!this.isActive) return;
     this.driveAudio?.unlock();
 
+    if (this.isInCustomsGarage) {
+      if (e.code === 'KeyE' || e.code === 'Escape') {
+        e.preventDefault();
+        this.exitCustomsGarage();
+      }
+      return;
+    }
+
     if (this.isInsideBuilding) {
       if (e.code === 'KeyE' || e.code === 'Escape') {
         e.preventDefault();
@@ -8037,6 +8230,8 @@ export class Driving3DModule {
         this.statusBadgeEl.textContent = `${this.nearbyZone.label} · Stop car to enter 24/7 Store`;
       } else if (this.nearbyZone?.kind === 'motel_lot') {
         this.statusBadgeEl.textContent = 'Neon Moonlight Motel Lot · Pull into a stall and stop to go back inside';
+      } else if (this.nearbyZone?.kind === 'customs_garage') {
+        this.statusBadgeEl.textContent = 'Vespera Customs — Drive inside the automatic bay door to customize';
       } else if (this.nearbyZone) {
         this.statusBadgeEl.textContent = `${this.nearbyZone.label} · Pull beside pumps to fuel or into Store Parking to go inside`;
       } else if (this.fuel <= 20) {
@@ -8052,6 +8247,9 @@ export class Driving3DModule {
     let pushZ = 0;
     for (let i = 0; i < this.cityColliders.length; i += 1) {
       const box = this.cityColliders[i];
+      if (box.isCustomsDoor && this.customsDoorOpenRatio > 0.55) {
+        continue;
+      }
       if ((cy + 1.8) < (box.minY ?? -8.0) || cy > (box.maxY ?? 12.0)) {
         continue;
       }
@@ -8083,6 +8281,56 @@ export class Driving3DModule {
   }
 
   updatePhysics(dt) {
+    if (this.isInCustomsGarage && this.customsBay) {
+      const bay = this.customsBay;
+      this.forwardSpeed = 0;
+      this.lateralSpeed = 0;
+      this.speed = 0;
+      this.gearMode = 'P';
+      this.isParked = true;
+      this.isRefueling = false;
+      this.steerInput = 0;
+      this.steerAngle = 0;
+
+      const parkBlend = 1 - Math.exp(-7.5 * dt);
+      this.carX += (bay.parkX - this.carX) * parkBlend;
+      this.carY += ((bay.parkY || 0.1) - this.carY) * parkBlend;
+      this.carZ += (bay.parkZ - this.carZ) * parkBlend;
+      let yawDelta = bay.parkYaw - this.carYaw;
+      yawDelta = Math.atan2(Math.sin(yawDelta), Math.cos(yawDelta));
+      this.carYaw += yawDelta * parkBlend;
+
+      if (this.playerCar && this.carBodyGroup) {
+        this.playerCar.position.set(this.carX, this.carY, this.carZ);
+        this.playerCar.rotation.y = this.carYaw;
+        this.carBodyGroup.rotation.z *= Math.exp(-8 * dt);
+        this.carBodyGroup.rotation.x *= Math.exp(-8 * dt);
+      }
+      if (this.bmwTailMat) this.bmwTailMat.emissiveIntensity = 4.2;
+      if (this.bmwReverseMat) this.bmwReverseMat.emissiveIntensity = 0.0;
+      if (this.speedEl) this.speedEl.textContent = '0';
+      this.driveAudio?.update({
+        speed: 0,
+        throttle: false,
+        boost: false,
+        isReverse: false,
+        slip: 0,
+        isRefueling: false,
+        outOfFuel: false
+      });
+      this.updateFuelAndStatusUI();
+      return;
+    }
+
+    if (this.customsExitCooldown > 0) {
+      this.customsExitCooldown = Math.max(0, this.customsExitCooldown - dt);
+    }
+    if (this.customsNeedsExitClearance && this.customsBay) {
+      if (this.carZ > this.customsBay.apronMinZ || Math.abs(this.carX - this.customsBay.portalX) > 7.5) {
+        this.customsNeedsExitClearance = false;
+      }
+    }
+
     const steerLeft = this.keys.left || this.touch.left;
     const steerRight = this.keys.right || this.touch.right;
     const gas = (this.keys.gas || this.touch.gas) && this.fuel > 0;
@@ -8424,6 +8672,22 @@ export class Driving3DModule {
       this.speedEl.textContent = String(Math.round(this.speed * 2.237));
     }
 
+    // Enter Vespera Customs showroom automatically when driving onto the interior bay turntable pad
+    if (
+      this.customsBay &&
+      !this.isInCustomsGarage &&
+      !this.customsNeedsExitClearance &&
+      this.customsExitCooldown <= 0 &&
+      Math.abs(this.carY) < 1.2 &&
+      this.carX >= this.customsBay.padMinX &&
+      this.carX <= this.customsBay.padMaxX &&
+      this.carZ >= this.customsBay.padMinZ &&
+      this.carZ <= this.customsBay.padMaxZ
+    ) {
+      this.enterCustomsGarage();
+      return;
+    }
+
     this.updateFuelAndStatusUI();
 
     if (this.shakeTimer > 0) this.shakeTimer = Math.max(0, this.shakeTimer - dt);
@@ -8435,6 +8699,21 @@ export class Driving3DModule {
     if (this.lightingRefs.moonKey && this.lightingRefs.moonKey.target) {
       this.lightingRefs.moonKey.position.set(this.carX - 24, this.carY + 38, this.carZ - 24);
       this.lightingRefs.moonKey.target.position.set(this.carX, this.carY, this.carZ);
+    }
+
+    // Animate Vespera Customs automatic sectional bay door
+    if (this.customsBay) {
+      const distToBay = Math.hypot(this.carX - this.customsBay.portalX, this.carZ - this.customsBay.portalZ);
+      const wantOpen =
+        this.isInCustomsGarage ||
+        this.customsNeedsExitClearance ||
+        (Math.abs(this.carY) < 2.2 && distToBay < 22.0);
+      const targetRatio = wantOpen ? 1 : 0;
+      const doorRate = wantOpen ? 3.0 : 2.1;
+      const blend = 1 - Math.exp(-doorRate * dt);
+      this.customsDoorOpenRatio += (targetRatio - this.customsDoorOpenRatio) * blend;
+      this.customsBay.updateDoor(this.customsDoorOpenRatio);
+      this.customsBay.setShowroomLights(this.isInCustomsGarage || distToBay < 28.0);
     }
 
     // Advance Miami traffic lights & shimmer Biscayne Bay + Silver Creek water
@@ -8719,6 +8998,69 @@ export class Driving3DModule {
 
   updateCamera(dt) {
     if (!this.camera || !this._vecA || !this._vecB || !this._camLookPos) return;
+
+    if (this.isInCustomsGarage) {
+      const targetFov = this.customsCamPreset === 'rim' ? 46 : 52;
+      const fovBlend = 1 - Math.exp(-5.0 * dt);
+      if (Math.abs(targetFov - this.camera.fov) > 0.02) {
+        this.camera.fov += (targetFov - this.camera.fov) * fovBlend;
+        this.camera.updateProjectionMatrix();
+      }
+
+      if (this.customsAutoOrbit && !this.customsOrbitDragging) {
+        this.customsOrbitYaw += dt * 0.36;
+      } else if (!this.customsOrbitDragging) {
+        const presetTarget = this.getCustomsCameraPresetAngles(this.customsCamPreset);
+        if (presetTarget) {
+          let yawDiff = presetTarget.yaw - this.customsOrbitYaw;
+          yawDiff = Math.atan2(Math.sin(yawDiff), Math.cos(yawDiff));
+          const angBlend = 1 - Math.exp(-6.5 * dt);
+          this.customsOrbitYaw += yawDiff * angBlend;
+          this.customsOrbitPitch += (presetTarget.pitch - this.customsOrbitPitch) * angBlend;
+          this.customsOrbitRadius += (presetTarget.radius - this.customsOrbitRadius) * angBlend;
+        }
+      }
+
+      const cy = this.carY || 0;
+      if (this.customsCamPreset === 'rim') {
+        const carFwdX = -Math.sin(this.carYaw);
+        const carFwdZ = -Math.cos(this.carYaw);
+        const carRightX = Math.cos(this.carYaw);
+        const carRightZ = -Math.sin(this.carYaw);
+        this._vecB.set(
+          this.carX - carRightX * 0.8 + carFwdX * 1.32,
+          cy + 0.36,
+          this.carZ - carRightZ * 0.8 + carFwdZ * 1.32
+        );
+      } else {
+        this._vecB.set(this.carX, cy + 0.72, this.carZ);
+      }
+
+      const cosP = Math.cos(this.customsOrbitPitch);
+      const camOffX = Math.sin(this.customsOrbitYaw) * cosP * this.customsOrbitRadius;
+      const camOffY = Math.sin(this.customsOrbitPitch) * this.customsOrbitRadius;
+      const camOffZ = Math.cos(this.customsOrbitYaw) * cosP * this.customsOrbitRadius;
+      this._vecA.set(
+        this._vecB.x + camOffX,
+        Math.max(0.45, this._vecB.y + camOffY),
+        this._vecB.z + camOffZ
+      );
+
+      const posBlend = 1 - Math.exp(-8.5 * dt);
+      if (this._camLookPos.lengthSq() < 0.0001) {
+        this._camLookPos.copy(this._vecB);
+      } else {
+        this._camLookPos.lerp(this._vecB, posBlend);
+      }
+      this.camera.position.lerp(this._vecA, posBlend);
+      this.camera.lookAt(this._camLookPos);
+
+      if (this.skyDomeMesh) {
+        this.skyDomeMesh.position.set(this.camera.position.x, 0, this.camera.position.z);
+      }
+      return;
+    }
+
     const mode = CAMERA_MODES[this.cameraModeIndex];
     const speedRatio = Math.max(0, Math.min(1, (this.speed - 6) / 38));
     const targetFov = 58 + speedRatio * 10;
@@ -8944,6 +9286,17 @@ export class Driving3DModule {
       this.renderer = null;
     }
 
+    if (this.customsLiveryTexture) {
+      this.customsLiveryTexture.dispose();
+      this.customsLiveryTexture = null;
+    }
+    this.livreaShaderState = { uLiveryMap: { value: null }, uUseLivery: { value: 0 } };
+    this.heroLivreaMats = [];
+    this.heroRimMats = [];
+    this.customsBay = null;
+    this.customsDoorOpenRatio = 0;
+    this.isInCustomsGarage = false;
+
     this.scene = null;
     this.camera = null;
     this.skyDomeMesh = null;
@@ -8955,6 +9308,7 @@ export class Driving3DModule {
     this.builtInBmwGroup = null;
     this.customWheelMeshes = [];
     this.bmwPaintMat = null;
+    this.bmwRimMat = null;
     this.bmwTailMat = null;
     this.bmwReverseMat = null;
     this.towerWallMat = null;
@@ -8986,6 +9340,11 @@ export class Driving3DModule {
     this.interiorOverlayEl = null;
     this.interiorTitleEl = null;
     this.interiorStatsEl = null;
+    this.customsPanelEl = null;
+    this.customsCashEl = null;
+    this.customsStatusNoteEl = null;
+    this.customsCostEl = null;
+    this.customsApplyBtnEl = null;
     this.clearAllRemotePlayers();
     this.slots = this.createEmptySlotsState();
   }
@@ -9535,5 +9894,633 @@ export class Driving3DModule {
       paintIndex: this.paintIndex,
       name: this.getLocalDriverDisplayName()
     });
+  }
+
+  // ==========================================================================
+  // VESPERA CUSTOMS GARAGE — LIVREA & RT_RIM CUSTOMIZATION ENGINE
+  // ==========================================================================
+  loadSavedCustomsState() {
+    const defaults = {
+      customized: false,
+      bodyColorId: 'obsidian_black',
+      finishId: 'gloss',
+      liveryId: 'none',
+      accentColorId: 'accent_white',
+      rimColorId: 'satin_black'
+    };
+    const sm = this.context?.stateManager;
+    if (sm && typeof sm.getModuleState === 'function') {
+      const saved = sm.getModuleState('driveCustoms', null);
+      if (saved && typeof saved === 'object') {
+        return { ...defaults, ...saved };
+      }
+    }
+    try {
+      const raw = localStorage.getItem(CUSTOMS_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') {
+          return { ...defaults, ...parsed };
+        }
+      }
+    } catch (_err) {
+      // Ignore storage access errors
+    }
+    return defaults;
+  }
+
+  saveCustomsState(state = this.customsAppliedState) {
+    const clean = {
+      customized: Boolean(state?.customized),
+      bodyColorId: String(state?.bodyColorId || 'obsidian_black'),
+      finishId: String(state?.finishId || 'gloss'),
+      liveryId: String(state?.liveryId || 'none'),
+      accentColorId: String(state?.accentColorId || 'accent_white'),
+      rimColorId: String(state?.rimColorId || 'satin_black')
+    };
+    const sm = this.context?.stateManager;
+    if (sm && typeof sm.getModuleState === 'function') {
+      const slot = sm.getModuleState('driveCustoms', clean);
+      Object.assign(slot, clean);
+      if (typeof sm.saveProgress === 'function') {
+        sm.saveProgress();
+      }
+    }
+    try {
+      localStorage.setItem(CUSTOMS_STORAGE_KEY, JSON.stringify(clean));
+    } catch (_err) {
+      // Ignore storage access errors
+    }
+  }
+
+  resolveHeroCustomsTargets() {
+    const THREE = this.THREE;
+    this.heroLivreaMats = [];
+    this.heroRimMats = [];
+    const st = this.slots.car;
+    if (!THREE || !st?.isCustom || !st.template || !this.carBodyGroup) return;
+
+    const livreaMeshes = [];
+    const seenLivrea = new Set();
+    const seenRim = new Set();
+
+    st.template.traverse((obj) => {
+      if (!obj.isMesh || !obj.material) return;
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      const meshName = obj.name || '';
+      let meshHasLivrea = false;
+
+      mats.forEach((mat) => {
+        if (!mat) return;
+        const matName = mat.name || '';
+        if (/livrea/i.test(matName) || /livrea/i.test(meshName)) {
+          meshHasLivrea = true;
+          if (!seenLivrea.has(mat)) {
+            seenLivrea.add(mat);
+            attachLivreaShaderHook(mat, this.livreaShaderState);
+            this.heroLivreaMats.push(mat);
+          }
+        } else if (/rt_rim/i.test(matName) || /rt_rim/i.test(meshName)) {
+          if (!seenRim.has(mat)) {
+            seenRim.add(mat);
+            this.heroRimMats.push(mat);
+          }
+        }
+      });
+
+      if (meshHasLivrea) {
+        livreaMeshes.push(obj);
+      }
+    });
+
+    if (livreaMeshes.length === 0) return;
+
+    // Compute normalized car-space coordinates (aCarCoord & aCarNormal) relative to carBodyGroup
+    // so Top & Side liveries project cleanly across every LIVREA body panel without UV seams
+    this.carBodyGroup.updateMatrixWorld(true);
+    const invCarBody = new THREE.Matrix4().copy(this.carBodyGroup.matrixWorld).invert();
+    const toCarSpace = new THREE.Matrix4();
+    const normMat = new THREE.Matrix3();
+    const vTmp = new THREE.Vector3();
+    const nTmp = new THREE.Vector3();
+
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    let minZ = Infinity;
+    let maxZ = -Infinity;
+
+    livreaMeshes.forEach((mesh) => {
+      const posAttr = mesh.geometry?.attributes?.position;
+      if (!posAttr) return;
+      toCarSpace.multiplyMatrices(invCarBody, mesh.matrixWorld);
+      for (let i = 0; i < posAttr.count; i += 1) {
+        vTmp.fromBufferAttribute(posAttr, i).applyMatrix4(toCarSpace);
+        if (vTmp.x < minX) minX = vTmp.x;
+        if (vTmp.x > maxX) maxX = vTmp.x;
+        if (vTmp.y < minY) minY = vTmp.y;
+        if (vTmp.y > maxY) maxY = vTmp.y;
+        if (vTmp.z < minZ) minZ = vTmp.z;
+        if (vTmp.z > maxZ) maxZ = vTmp.z;
+      }
+    });
+
+    const spanX = Math.max(0.01, maxX - minX);
+    const spanY = Math.max(0.01, maxY - minY);
+    const spanZ = Math.max(0.01, maxZ - minZ);
+
+    livreaMeshes.forEach((mesh) => {
+      const geo = mesh.geometry;
+      const posAttr = geo?.attributes?.position;
+      if (!posAttr) return;
+      const normAttr = geo.attributes.normal;
+      toCarSpace.multiplyMatrices(invCarBody, mesh.matrixWorld);
+      normMat.getNormalMatrix(toCarSpace);
+
+      const coords = new Float32Array(posAttr.count * 3);
+      const norms = new Float32Array(posAttr.count * 3);
+      for (let i = 0; i < posAttr.count; i += 1) {
+        vTmp.fromBufferAttribute(posAttr, i).applyMatrix4(toCarSpace);
+        coords[i * 3] = (vTmp.x - minX) / spanX;
+        coords[i * 3 + 1] = (vTmp.y - minY) / spanY;
+        coords[i * 3 + 2] = (maxZ - vTmp.z) / spanZ; // 1 = front (-Z), 0 = rear (+Z)
+
+        if (normAttr) {
+          nTmp.fromBufferAttribute(normAttr, i).applyMatrix3(normMat).normalize();
+          norms[i * 3] = nTmp.x;
+          norms[i * 3 + 1] = nTmp.y;
+          norms[i * 3 + 2] = nTmp.z;
+        } else {
+          norms[i * 3 + 1] = 1;
+        }
+      }
+      geo.setAttribute('aCarCoord', new THREE.BufferAttribute(coords, 3));
+      geo.setAttribute('aCarNormal', new THREE.BufferAttribute(norms, 3));
+    });
+  }
+
+  applyCustomsConfigToHeroCar(cfg) {
+    if (!this.THREE || !cfg) return;
+    const bodyCol = CUSTOMS_BODY_COLORS.find((c) => c.id === cfg.bodyColorId) || CUSTOMS_BODY_COLORS[0];
+    const finish = CUSTOMS_FINISHES.find((f) => f.id === cfg.finishId) || CUSTOMS_FINISHES[0];
+    const livery = CUSTOMS_LIVERIES.find((l) => l.id === cfg.liveryId) || CUSTOMS_LIVERIES[0];
+    const accent = CUSTOMS_ACCENT_COLORS.find((a) => a.id === cfg.accentColorId) || CUSTOMS_ACCENT_COLORS[0];
+    const rimCol = CUSTOMS_RIM_COLORS.find((r) => r.id === cfg.rimColorId) || CUSTOMS_RIM_COLORS[0];
+
+    // Generate or clear procedural LIVREA livery overlay
+    if (this.customsLiveryTexture) {
+      this.customsLiveryTexture.dispose();
+      this.customsLiveryTexture = null;
+    }
+    if (livery.id !== 'none') {
+      this.customsLiveryTexture = generateLiveryCanvasTexture(
+        this.THREE,
+        livery.id,
+        accent.hex,
+        this.maxAnisotropy || 4
+      );
+      this.livreaShaderState.uLiveryMap.value = this.customsLiveryTexture;
+      this.livreaShaderState.uUseLivery.value = 1.0;
+    } else {
+      this.livreaShaderState.uLiveryMap.value = null;
+      this.livreaShaderState.uUseLivery.value = 0.0;
+    }
+
+    // 1. Apply Body Paint & Finish to LIVREA GLB materials (with fallback to built-in BMW paint)
+    const bodyMats = this.heroLivreaMats.length > 0
+      ? this.heroLivreaMats
+      : (this.bmwPaintMat ? [this.bmwPaintMat] : []);
+
+    bodyMats.forEach((mat) => {
+      if (!mat) return;
+      if (mat.color) mat.color.set(bodyCol.hex);
+      if (typeof mat.metalness === 'number') mat.metalness = finish.metalness;
+      if (typeof mat.roughness === 'number') mat.roughness = finish.roughness;
+      if (typeof mat.clearcoat === 'number') mat.clearcoat = finish.clearcoat;
+      if (typeof mat.clearcoatRoughness === 'number') mat.clearcoatRoughness = finish.clearcoatRoughness;
+      if (typeof mat.specularIntensity === 'number') mat.specularIntensity = finish.specularIntensity;
+      if (typeof mat.iridescence === 'number') mat.iridescence = finish.iridescence;
+      if (typeof mat.envMapIntensity === 'number') mat.envMapIntensity = finish.envMapIntensity;
+      mat.needsUpdate = true;
+    });
+
+    // 2. Apply Wheel/Rim Paint & Finish to RT_rim GLB materials (with fallback to built-in BMW rims)
+    const rimMats = this.heroRimMats.length > 0
+      ? this.heroRimMats
+      : (this.bmwRimMat ? [this.bmwRimMat] : []);
+
+    rimMats.forEach((mat) => {
+      if (!mat) return;
+      if (mat.color) mat.color.set(rimCol.hex);
+      if (typeof mat.metalness === 'number') mat.metalness = rimCol.metalness;
+      if (typeof mat.roughness === 'number') mat.roughness = rimCol.roughness;
+      if (typeof mat.specularIntensity === 'number') mat.specularIntensity = 0.95;
+      if (typeof mat.envMapIntensity === 'number') mat.envMapIntensity = 1.85;
+      mat.needsUpdate = true;
+    });
+  }
+
+  getCustomsDraftQuote() {
+    const cur = this.customsAppliedState;
+    const draft = this.customsDraftState;
+    const isFresh = !cur.customized;
+    const items = [];
+
+    const bodyCol = CUSTOMS_BODY_COLORS.find((c) => c.id === draft.bodyColorId) || CUSTOMS_BODY_COLORS[0];
+    const finish = CUSTOMS_FINISHES.find((f) => f.id === draft.finishId) || CUSTOMS_FINISHES[0];
+    const livery = CUSTOMS_LIVERIES.find((l) => l.id === draft.liveryId) || CUSTOMS_LIVERIES[0];
+    const rimCol = CUSTOMS_RIM_COLORS.find((r) => r.id === draft.rimColorId) || CUSTOMS_RIM_COLORS[0];
+
+    if (isFresh ? draft.bodyColorId !== 'obsidian_black' : draft.bodyColorId !== cur.bodyColorId) {
+      items.push({ label: `${bodyCol.name} Paint`, price: bodyCol.price });
+    }
+    if ((isFresh ? draft.finishId !== 'gloss' : draft.finishId !== cur.finishId) && finish.price > 0) {
+      items.push({ label: finish.name, price: finish.price });
+    }
+    const liveryChanged = draft.liveryId !== cur.liveryId ||
+      (livery.usesAccent && draft.liveryId !== 'none' && draft.accentColorId !== cur.accentColorId);
+    if (liveryChanged && livery.price > 0) {
+      items.push({ label: livery.name, price: livery.price });
+    }
+    if (isFresh ? draft.rimColorId !== 'satin_black' : draft.rimColorId !== cur.rimColorId) {
+      items.push({ label: `${rimCol.name} Rims`, price: rimCol.price });
+    }
+
+    const total = items.reduce((sum, it) => sum + it.price, 0);
+    const hasFreeSwitch = items.length === 0 && (
+      draft.bodyColorId !== cur.bodyColorId ||
+      draft.finishId !== cur.finishId ||
+      draft.liveryId !== cur.liveryId ||
+      draft.accentColorId !== cur.accentColorId ||
+      draft.rimColorId !== cur.rimColorId
+    );
+    return { items, total, hasFreeSwitch };
+  }
+
+  getCustomsCameraPresetAngles(presetId) {
+    const yBase = this.carYaw;
+    switch (presetId) {
+      case 'front':
+        return { yaw: yBase + Math.PI - 0.54, pitch: 0.22, radius: 5.2 };
+      case 'side':
+        return { yaw: yBase + Math.PI * 0.5, pitch: 0.14, radius: 5.3 };
+      case 'rear':
+        return { yaw: yBase + 0.54, pitch: 0.24, radius: 5.3 };
+      case 'rim':
+        return { yaw: yBase - Math.PI * 0.42, pitch: 0.1, radius: 2.35 };
+      case 'top':
+        return { yaw: yBase + Math.PI - 0.18, pitch: 1.05, radius: 6.1 };
+      default:
+        return null;
+    }
+  }
+
+  enterCustomsGarage() {
+    if (!this.isActive || this.isInCustomsGarage || !this.customsBay) return;
+    this.isInCustomsGarage = true;
+    this.isParked = true;
+    this.forwardSpeed = 0;
+    this.lateralSpeed = 0;
+    this.speed = 0;
+    this.gearMode = 'P';
+    this.resetInputs();
+
+    if (this.swapDrawerOpen) {
+      this.toggleSwapDrawer();
+    }
+
+    this.customsDraftState = { ...this.customsAppliedState };
+    this.customsCamPreset = 'auto';
+    this.customsAutoOrbit = true;
+    this.customsOrbitYaw = this.customsBay.parkYaw + Math.PI - 0.58;
+    this.customsOrbitPitch = 0.24;
+    this.customsOrbitRadius = 5.5;
+
+    this.hudDockEl?.classList.add('is-hidden');
+    this.collapsedControlsEl?.classList.add('is-hidden');
+    this.customsPanelEl?.classList.remove('is-hidden');
+    this.renderCustomsUI();
+
+    const audio = this.context?.engine?.moduleManager?.getModule?.('audio');
+    if (audio && typeof audio.playSfx === 'function') {
+      audio.playSfx('choice');
+    }
+  }
+
+  exitCustomsGarage() {
+    if (!this.isInCustomsGarage) return;
+    // Restore committed customization if user leaves with unpurchased preview changes
+    if (this.customsAppliedState.customized) {
+      this.applyCustomsConfigToHeroCar(this.customsAppliedState);
+    } else {
+      // Revert LIVREA & RT_rim back to stock preview baseline if never purchased
+      this.applyCustomsConfigToHeroCar({
+        bodyColorId: 'obsidian_black',
+        finishId: 'gloss',
+        liveryId: 'none',
+        accentColorId: 'accent_white',
+        rimColorId: 'satin_black'
+      });
+    }
+
+    this.isInCustomsGarage = false;
+    this.customsOrbitDragging = false;
+    this.customsExitCooldown = 3.5;
+    this.customsNeedsExitClearance = true;
+    this.customsPanelEl?.classList.add('is-hidden');
+    if (this.hudDockEl) {
+      this.hudDockEl.classList.remove('is-hidden');
+      this.hudDockEl.classList.toggle('is-bar-hidden', Boolean(this.hudCollapsed));
+    }
+    this.collapsedControlsEl?.classList.toggle('is-hidden', !this.hudCollapsed);
+
+    if (this.customsBay) {
+      this.carX = this.customsBay.exitX;
+      this.carY = this.customsBay.exitY;
+      this.carZ = this.customsBay.exitZ;
+      this.carYaw = this.customsBay.exitYaw;
+      this.camYaw = this.customsBay.exitYaw;
+      if (this.playerCar) {
+        this.playerCar.position.set(this.carX, this.carY, this.carZ);
+        this.playerCar.rotation.y = this.carYaw;
+      }
+      if (this.camera) {
+        const fwdX = -Math.sin(this.carYaw);
+        const fwdZ = -Math.cos(this.carYaw);
+        this.camera.fov = 58;
+        this.camera.updateProjectionMatrix();
+        this.camera.position.set(this.carX - fwdX * 6.3, 2.2 + this.carY, this.carZ - fwdZ * 6.3);
+        this._camLookPos?.set(this.carX + fwdX * 11.5, 0.95 + this.carY, this.carZ + fwdZ * 11.5);
+        this.camera.lookAt(this.carX + fwdX * 11.5, 0.95 + this.carY, this.carZ + fwdZ * 11.5);
+      }
+    }
+    this.stageEl?.focus({ preventScroll: true });
+    this.updateFuelAndStatusUI();
+  }
+
+  initCustomsPanelBindings() {
+    this.customsPanelEl = document.getElementById('driving-customs-panel');
+    this.customsCashEl = document.getElementById('customs-cash-badge');
+    this.customsStatusNoteEl = document.getElementById('customs-status-note');
+    this.customsCostEl = document.getElementById('customs-cost-line');
+    this.customsApplyBtnEl = document.getElementById('btn-customs-apply');
+
+    const leaveBtn = document.getElementById('btn-customs-leave');
+    const revertBtn = document.getElementById('btn-customs-revert');
+
+    if (leaveBtn) {
+      leaveBtn.addEventListener('click', () => {
+        this.exitCustomsGarage();
+        leaveBtn.blur();
+      });
+    }
+    if (revertBtn) {
+      revertBtn.addEventListener('click', () => {
+        this.customsDraftState = { ...this.customsAppliedState };
+        this.applyCustomsConfigToHeroCar(this.customsDraftState);
+        this.renderCustomsUI();
+        revertBtn.blur();
+      });
+    }
+    if (this.customsApplyBtnEl) {
+      this.customsApplyBtnEl.addEventListener('click', () => {
+        this.purchaseCustomsDraft();
+        this.customsApplyBtnEl.blur();
+      });
+    }
+
+    this.stageEl?.querySelectorAll('[data-customs-cam]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const presetId = btn.dataset.customsCam;
+        this.customsCamPreset = presetId;
+        this.customsAutoOrbit = presetId === 'auto';
+        this.syncCustomsCameraButtons();
+        btn.blur();
+      });
+    });
+
+    this.stageEl?.querySelectorAll('[data-customs-tab]').forEach((tab) => {
+      tab.addEventListener('click', () => {
+        this.customsActiveTab = tab.dataset.customsTab;
+        if (this.customsActiveTab === 'rims' && this.customsCamPreset === 'auto') {
+          this.customsCamPreset = 'rim';
+          this.customsAutoOrbit = false;
+        } else if (this.customsActiveTab !== 'rims' && this.customsCamPreset === 'rim') {
+          this.customsCamPreset = 'auto';
+          this.customsAutoOrbit = true;
+        }
+        this.renderCustomsUI();
+        tab.blur();
+      });
+    });
+  }
+
+  syncCustomsCameraButtons() {
+    this.stageEl?.querySelectorAll('[data-customs-cam]').forEach((btn) => {
+      const id = btn.dataset.customsCam;
+      const active = this.customsAutoOrbit ? id === 'auto' : (this.customsCamPreset === id && id !== 'auto');
+      btn.classList.toggle('is-active', active);
+    });
+  }
+
+  purchaseCustomsDraft() {
+    const quote = this.getCustomsDraftQuote();
+    if (quote.total === 0 && !quote.hasFreeSwitch) return;
+
+    if (quote.total > this.cash + 0.005) {
+      const deficit = quote.total - this.cash;
+      if (this.customsStatusNoteEl) {
+        this.customsStatusNoteEl.textContent = `Insufficient funds — need ${this.formatCurrency(deficit)} more.`;
+        this.customsStatusNoteEl.classList.add('is-error');
+      }
+      return;
+    }
+
+    const nextCash = Math.max(0, this.cash - quote.total);
+    this.saveWalletCash(nextCash, true);
+    this.customsAppliedState = {
+      ...this.customsDraftState,
+      customized: true
+    };
+    this.saveCustomsState(this.customsAppliedState);
+    this.applyCustomsConfigToHeroCar(this.customsAppliedState);
+
+    const audio = this.context?.engine?.moduleManager?.getModule?.('audio');
+    if (audio && typeof audio.playSfx === 'function') {
+      audio.playSfx('choice');
+    }
+
+    this.renderCustomsUI(`Installed! Paid ${this.formatCurrency(quote.total)} · Saved to car.`);
+    this.updateFuelAndStatusUI();
+  }
+
+  renderCustomsUI(customNote = '') {
+    if (!this.customsPanelEl) return;
+
+    if (this.customsCashEl) {
+      this.customsCashEl.textContent = this.formatCurrency(this.cash);
+    }
+
+    this.syncCustomsCameraButtons();
+
+    this.stageEl?.querySelectorAll('[data-customs-tab]').forEach((tab) => {
+      tab.classList.toggle('is-active', tab.dataset.customsTab === this.customsActiveTab);
+    });
+    document.getElementById('customs-pane-paint')?.classList.toggle('is-hidden', this.customsActiveTab !== 'paint');
+    document.getElementById('customs-pane-livery')?.classList.toggle('is-hidden', this.customsActiveTab !== 'livery');
+    document.getElementById('customs-pane-rims')?.classList.toggle('is-hidden', this.customsActiveTab !== 'rims');
+
+    // Finish buttons
+    const finishWrap = document.getElementById('customs-finish-list');
+    if (finishWrap) {
+      finishWrap.innerHTML = '';
+      CUSTOMS_FINISHES.forEach((fin) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `customs-pill-btn${this.customsDraftState.finishId === fin.id ? ' is-selected' : ''}`;
+        btn.innerHTML = `<span>${fin.name}</span><span class="customs-price">${fin.price > 0 ? `$${fin.price}` : 'Incl.'}</span>`;
+        btn.addEventListener('click', () => {
+          this.customsDraftState.finishId = fin.id;
+          this.applyCustomsConfigToHeroCar(this.customsDraftState);
+          this.renderCustomsUI();
+        });
+        finishWrap.appendChild(btn);
+      });
+    }
+
+    // Body Colors (LIVREA)
+    const bodyWrap = document.getElementById('customs-body-colors');
+    if (bodyWrap) {
+      bodyWrap.innerHTML = '';
+      CUSTOMS_BODY_COLORS.forEach((col) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `customs-swatch${this.customsDraftState.bodyColorId === col.id ? ' is-selected' : ''}`;
+        btn.title = `${col.name} ($${col.price})`;
+        btn.innerHTML = `
+          <span class="customs-swatch-dot" style="background:${col.hex}"></span>
+          <span class="customs-swatch-name">${col.name}</span>
+          <span class="customs-swatch-price">$${col.price}</span>
+        `;
+        btn.addEventListener('click', () => {
+          this.customsDraftState.bodyColorId = col.id;
+          this.applyCustomsConfigToHeroCar(this.customsDraftState);
+          this.renderCustomsUI();
+        });
+        bodyWrap.appendChild(btn);
+      });
+    }
+
+    // Livery Accent Swatches & Livery Cards (LIVREA)
+    const selectedLivery = CUSTOMS_LIVERIES.find((l) => l.id === this.customsDraftState.liveryId) || CUSTOMS_LIVERIES[0];
+    const accentWrap = document.getElementById('customs-accent-wrap');
+    if (accentWrap) {
+      accentWrap.classList.toggle('is-hidden', !selectedLivery.usesAccent);
+    }
+    const accentRow = document.getElementById('customs-accent-colors');
+    if (accentRow) {
+      accentRow.innerHTML = '';
+      CUSTOMS_ACCENT_COLORS.forEach((acc) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `customs-accent-chip${this.customsDraftState.accentColorId === acc.id ? ' is-selected' : ''}`;
+        btn.title = acc.name;
+        btn.style.background = acc.hex;
+        btn.addEventListener('click', () => {
+          this.customsDraftState.accentColorId = acc.id;
+          this.applyCustomsConfigToHeroCar(this.customsDraftState);
+          this.renderCustomsUI();
+        });
+        accentRow.appendChild(btn);
+      });
+    }
+
+    const liveryWrap = document.getElementById('customs-livery-list');
+    if (liveryWrap) {
+      liveryWrap.innerHTML = '';
+      CUSTOMS_LIVERIES.forEach((liv) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `customs-livery-card${this.customsDraftState.liveryId === liv.id ? ' is-selected' : ''}`;
+        btn.innerHTML = `
+          <div class="customs-livery-top">
+            <span class="customs-livery-name">${liv.name}</span>
+            <span class="customs-price">${liv.price > 0 ? `$${liv.price}` : 'Free'}</span>
+          </div>
+          <span class="customs-livery-desc">${liv.desc}</span>
+        `;
+        btn.addEventListener('click', () => {
+          this.customsDraftState.liveryId = liv.id;
+          this.applyCustomsConfigToHeroCar(this.customsDraftState);
+          this.renderCustomsUI();
+        });
+        liveryWrap.appendChild(btn);
+      });
+    }
+
+    // Rim Colors (RT_rim)
+    const rimWrap = document.getElementById('customs-rim-colors');
+    if (rimWrap) {
+      rimWrap.innerHTML = '';
+      CUSTOMS_RIM_COLORS.forEach((rim) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `customs-swatch${this.customsDraftState.rimColorId === rim.id ? ' is-selected' : ''}`;
+        btn.title = `${rim.name} ($${rim.price})`;
+        btn.innerHTML = `
+          <span class="customs-swatch-dot is-rim" style="background:${rim.hex}"></span>
+          <span class="customs-swatch-name">${rim.name}</span>
+          <span class="customs-swatch-price">$${rim.price}</span>
+        `;
+        btn.addEventListener('click', () => {
+          this.customsDraftState.rimColorId = rim.id;
+          this.applyCustomsConfigToHeroCar(this.customsDraftState);
+          this.renderCustomsUI();
+        });
+        rimWrap.appendChild(btn);
+      });
+    }
+
+    // Checkout summary
+    const quote = this.getCustomsDraftQuote();
+    const canAfford = quote.total <= this.cash + 0.005;
+
+    if (this.customsCostEl) {
+      if (quote.items.length > 0) {
+        this.customsCostEl.textContent = quote.items.map((i) => `${i.label} ($${i.price})`).join(' + ');
+      } else if (quote.hasFreeSwitch) {
+        this.customsCostEl.textContent = 'Restore / apply stock option ($0)';
+      } else {
+        this.customsCostEl.textContent = 'Previewing current build — pick new options above';
+      }
+    }
+
+    if (this.customsStatusNoteEl) {
+      this.customsStatusNoteEl.classList.remove('is-error');
+      if (customNote) {
+        this.customsStatusNoteEl.textContent = customNote;
+      } else if (!canAfford) {
+        this.customsStatusNoteEl.textContent = `Need ${this.formatCurrency(quote.total - this.cash)} more cash to purchase`;
+        this.customsStatusNoteEl.classList.add('is-error');
+      } else {
+        const targetLabel = this.heroLivreaMats.length > 0 ? 'Targeting GLB LIVREA & RT_rim parts' : 'Customizing car body & alloy rims';
+        this.customsStatusNoteEl.textContent = targetLabel;
+      }
+    }
+
+    if (this.customsApplyBtnEl) {
+      const actionable = (quote.total > 0 || quote.hasFreeSwitch) && canAfford;
+      this.customsApplyBtnEl.disabled = !actionable;
+      if (quote.total > 0) {
+        this.customsApplyBtnEl.textContent = canAfford
+          ? `Buy & Apply (${this.formatCurrency(quote.total)})`
+          : `Need ${this.formatCurrency(quote.total)}`;
+      } else if (quote.hasFreeSwitch) {
+        this.customsApplyBtnEl.textContent = 'Apply ($0.00)';
+      } else {
+        this.customsApplyBtnEl.textContent = 'Installed';
+      }
+    }
   }
 }

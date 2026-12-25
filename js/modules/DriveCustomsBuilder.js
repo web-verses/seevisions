@@ -1,0 +1,1072 @@
+/* ==========================================================================
+   VESPERA 3D CUSTOMS GARAGE BUILDER & LIVERY STUDIO
+   Builds the physical "VESPERA CUSTOMS" drive-in tuning shop with an animated
+   automatic sectional bay door, interior showroom turntable & lighting, rich
+   automotive paint/rim catalogs, and procedural car-space Livery textures.
+   ========================================================================== */
+
+export const CUSTOMS_BODY_COLORS = [
+  { id: 'alpine_white', name: 'Alpine White', hex: '#eef2f8', price: 45 },
+  { id: 'pearl_ivory', name: 'Pearl Ivory', hex: '#f4ead5', price: 60 },
+  { id: 'obsidian_black', name: 'Obsidian Black', hex: '#12151e', price: 45 },
+  { id: 'nardo_grey', name: 'Nardo Grey', hex: '#6f7785', price: 55 },
+  { id: 'cement_slate', name: 'Cement Slate', hex: '#485160', price: 55 },
+  { id: 'liquid_silver', name: 'Liquid Silver', hex: '#c5cddb', price: 65 },
+  { id: 'gunmetal', name: 'Gunmetal Titanium', hex: '#353c48', price: 60 },
+  { id: 'rosso_corsa', name: 'Rosso Corsa', hex: '#cc1624', price: 60 },
+  { id: 'imola_crimson', name: 'Imola Crimson', hex: '#880f24', price: 65 },
+  { id: 'coral_flame', name: 'Coral Flame', hex: '#ff4b3e', price: 70 },
+  { id: 'sunset_orange', name: 'Sunset Orange', hex: '#ea5518', price: 65 },
+  { id: 'speed_yellow', name: 'Speed Yellow', hex: '#f2bf1c', price: 65 },
+  { id: 'desert_sand', name: 'Desert Sand', hex: '#c8b28c', price: 55 },
+  { id: 'bronze_champagne', name: 'Champagne Bronze', hex: '#a17e54', price: 70 },
+  { id: 'copper_sunset', name: 'Copper Sunset', hex: '#ba5228', price: 75 },
+  { id: 'estoril_blue', name: 'Estoril Blue', hex: '#1a58ba', price: 65 },
+  { id: 'midnight_sapphire', name: 'Midnight Sapphire', hex: '#10244f', price: 65 },
+  { id: 'electric_cobalt', name: 'Electric Cobalt', hex: '#2368ff', price: 75 },
+  { id: 'laguna_cyan', name: 'Laguna Cyan', hex: '#18a4ca', price: 70 },
+  { id: 'miami_aqua', name: 'Miami Aqua', hex: '#25e6d8', price: 80 },
+  { id: 'teal_abyss', name: 'Teal Abyss', hex: '#0e5b68', price: 65 },
+  { id: 'british_green', name: 'British Racing Green', hex: '#12442c', price: 65 },
+  { id: 'emerald_mint', name: 'Emerald Mint', hex: '#22b884', price: 70 },
+  { id: 'signal_green', name: 'Signal Acid Green', hex: '#62d422', price: 80 },
+  { id: 'violet_amethyst', name: 'Violet Amethyst', hex: '#6b24b8', price: 80 },
+  { id: 'deep_plum', name: 'Deep Plum', hex: '#4a143e', price: 70 },
+  { id: 'magenta_neon', name: 'Neon Magenta', hex: '#dc269e', price: 85 },
+  { id: 'sakura_rose', name: 'Sakura Rose', hex: '#ea6aa0', price: 80 }
+];
+
+export const CUSTOMS_FINISHES = [
+  {
+    id: 'gloss',
+    name: 'Factory Gloss',
+    price: 0,
+    metalness: 0.24,
+    roughness: 0.14,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.05,
+    specularIntensity: 0.95,
+    iridescence: 0.0,
+    envMapIntensity: 1.65
+  },
+  {
+    id: 'metallic',
+    name: 'Deep Metallic',
+    price: 45,
+    metalness: 0.72,
+    roughness: 0.18,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.07,
+    specularIntensity: 1.0,
+    iridescence: 0.0,
+    envMapIntensity: 1.8
+  },
+  {
+    id: 'satin',
+    name: 'Stealth Satin',
+    price: 65,
+    metalness: 0.44,
+    roughness: 0.46,
+    clearcoat: 0.16,
+    clearcoatRoughness: 0.36,
+    specularIntensity: 0.55,
+    iridescence: 0.0,
+    envMapIntensity: 1.25
+  },
+  {
+    id: 'pearl',
+    name: 'Iridescent Pearl',
+    price: 90,
+    metalness: 0.56,
+    roughness: 0.11,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.03,
+    specularIntensity: 1.0,
+    iridescence: 0.88,
+    envMapIntensity: 1.9
+  },
+  {
+    id: 'chrome',
+    name: 'Liquid Chrome',
+    price: 145,
+    metalness: 0.96,
+    roughness: 0.06,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.02,
+    specularIntensity: 1.0,
+    iridescence: 0.0,
+    envMapIntensity: 2.15
+  }
+];
+
+export const CUSTOMS_RIM_COLORS = [
+  { id: 'satin_black', name: 'Satin Black', hex: '#161922', metalness: 0.35, roughness: 0.42, price: 45 },
+  { id: 'gloss_black', name: 'Piano Black', hex: '#0d1016', metalness: 0.45, roughness: 0.14, price: 55 },
+  { id: 'gunmetal', name: 'Gunmetal Grey', hex: '#495264', metalness: 0.78, roughness: 0.24, price: 55 },
+  { id: 'frozen_titanium', name: 'Frozen Titanium', hex: '#6c7484', metalness: 0.82, roughness: 0.28, price: 65 },
+  { id: 'hyper_silver', name: 'Hyper Silver', hex: '#cfd6e2', metalness: 0.88, roughness: 0.16, price: 65 },
+  { id: 'polished_chrome', name: 'Polished Chrome', hex: '#eef3fc', metalness: 0.97, roughness: 0.06, price: 110 },
+  { id: 'rally_white', name: 'Rally White', hex: '#f2f4f8', metalness: 0.18, roughness: 0.24, price: 55 },
+  { id: 'te37_bronze', name: 'Volk Bronze', hex: '#8e6238', metalness: 0.82, roughness: 0.26, price: 80 },
+  { id: 'champagne_gold', name: 'Champagne Gold', hex: '#d4ae56', metalness: 0.88, roughness: 0.18, price: 90 },
+  { id: 'brushed_copper', name: 'Brushed Copper', hex: '#ba623a', metalness: 0.86, roughness: 0.22, price: 85 },
+  { id: 'rose_gold', name: 'Rose Gold', hex: '#d68b80', metalness: 0.86, roughness: 0.18, price: 95 },
+  { id: 'candy_crimson', name: 'Candy Crimson', hex: '#c8182e', metalness: 0.72, roughness: 0.18, price: 80 },
+  { id: 'blaze_orange', name: 'Blaze Orange', hex: '#f25c1a', metalness: 0.62, roughness: 0.22, price: 80 },
+  { id: 'cobalt_blue', name: 'Anodized Cobalt', hex: '#1e5be0', metalness: 0.76, roughness: 0.20, price: 80 },
+  { id: 'neon_cyan', name: 'Electric Cyan', hex: '#28e6ff', metalness: 0.68, roughness: 0.18, price: 90 },
+  { id: 'acid_lime', name: 'Acid Lime', hex: '#7ae224', metalness: 0.56, roughness: 0.22, price: 90 },
+  { id: 'hot_magenta', name: 'Neon Magenta', hex: '#e832a8', metalness: 0.68, roughness: 0.18, price: 90 },
+  { id: 'electric_violet', name: 'Electric Violet', hex: '#7d34de', metalness: 0.74, roughness: 0.20, price: 90 }
+];
+
+export const CUSTOMS_LIVERIES = [
+  { id: 'none', name: 'Clean Paint Only', desc: 'Pure solid color & finish', price: 0, usesAccent: false },
+  { id: 'gt_stripes', name: 'GT Dual Stripes', desc: 'Twin center Le Mans stripes & side pinstripe', price: 135, usesAccent: true },
+  { id: 'motorsport', name: 'M-Sport Heritage', desc: 'Classic tri-color diagonal slashes & hood flash', price: 175, usesAccent: false },
+  { id: 'carbon_aero', name: 'Forged Carbon Aero', desc: 'Weave carbon hood, roof & accent splitter lip', price: 225, usesAccent: true },
+  { id: 'drift_sunburst', name: 'Kyoto Drift', desc: 'Side sunburst rays & kanji-inspired speed bars', price: 195, usesAccent: true },
+  { id: 'cyber_circuit', name: 'Cyber Circuit', desc: 'Precision neon PCB trace across fenders & hood', price: 215, usesAccent: true },
+  { id: 'apex_roundel', name: 'Apex Club #14', desc: 'Track-day door roundels, hood number & nose band', price: 180, usesAccent: true },
+  { id: 'vaporwave', name: 'Miami Sunset', desc: 'Retro neon horizon bands & aqua/pink fade', price: 205, usesAccent: false },
+  { id: 'geo_camo', name: 'Stealth Splinter', desc: 'Angular urban geometric wrap across flanks', price: 190, usesAccent: true }
+];
+
+export const CUSTOMS_ACCENT_COLORS = [
+  { id: 'accent_white', name: 'Pure White', hex: '#f4f6fa' },
+  { id: 'accent_black', name: 'Carbon Black', hex: '#14171f' },
+  { id: 'accent_gold', name: 'Motorsport Gold', hex: '#eab949' },
+  { id: 'accent_cyan', name: 'Neon Cyan', hex: '#38ecff' },
+  { id: 'accent_pink', name: 'Hot Magenta', hex: '#ff42b2' },
+  { id: 'accent_red', name: 'Rosso Red', hex: '#e31e32' },
+  { id: 'accent_yellow', name: 'Track Yellow', hex: '#ffd01a' },
+  { id: 'accent_lime', name: 'Acid Lime', hex: '#76ee24' },
+  { id: 'accent_blue', name: 'Cobalt Blue', hex: '#2872ff' },
+  { id: 'accent_silver', name: 'Brushed Silver', hex: '#c8d0dc' }
+];
+
+export const CUSTOMS_CAMERA_PRESETS = [
+  { id: 'auto', label: 'Auto Orbit' },
+  { id: 'front', label: 'Front 3/4' },
+  { id: 'side', label: 'Side' },
+  { id: 'rear', label: 'Rear 3/4' },
+  { id: 'rim', label: 'Rims' },
+  { id: 'top', label: 'Top' }
+];
+
+function createCanvasTexture(THREE, width, height, drawFn, { maxAnisotropy = 4, clamp = true } = {}) {
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (ctx) drawFn(ctx, width, height);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = maxAnisotropy;
+  if (clamp) {
+    tex.wrapS = THREE.ClampToEdgeWrapping;
+    tex.wrapT = THREE.ClampToEdgeWrapping;
+  } else {
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+  }
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function hexToRgba(hex, alpha = 1) {
+  const clean = /^#[0-9a-f]{6}$/i.test(hex || '') ? hex.slice(1) : 'ffffff';
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+/**
+ * Generates a 1024x1024 dual-zone car-space livery overlay texture:
+ * - Top half (y: 0..512): Top-down wrap (x = left->right, y = front(0)->rear(512))
+ * - Bottom half (y: 512..1024): Side wrap (x = rear(0)->front(1024), y = roof(512)->rocker(1024))
+ * Background stays transparent so the chosen LIVREA base color + PBR finish show through!
+ */
+export function generateLiveryCanvasTexture(THREE, liveryId, accentHex = '#f4f6fa', maxAnisotropy = 4) {
+  if (!liveryId || liveryId === 'none') return null;
+
+  return createCanvasTexture(THREE, 1024, 1024, (ctx, W, H) => {
+    ctx.clearRect(0, 0, W, H);
+    const halfH = H * 0.5;
+    const accent = /^#[0-9a-f]{6}$/i.test(accentHex) ? accentHex : '#f4f6fa';
+
+    // Helper clipped drawing per zone so nothing bleeds across midline
+    const drawTop = (fn) => {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(0, 0, W, halfH - 2);
+      ctx.clip();
+      fn();
+      ctx.restore();
+    };
+    const drawSide = (fn) => {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(0, halfH + 2, W, halfH - 2);
+      ctx.clip();
+      ctx.translate(0, halfH);
+      fn();
+      ctx.restore();
+    };
+
+    if (liveryId === 'gt_stripes') {
+      drawTop(() => {
+        ctx.fillStyle = accent;
+        ctx.fillRect(W * 0.415, 0, W * 0.068, halfH);
+        ctx.fillRect(W * 0.517, 0, W * 0.068, halfH);
+        ctx.fillStyle = hexToRgba(accent, 0.72);
+        ctx.fillRect(W * 0.398, 0, W * 0.008, halfH);
+        ctx.fillRect(W * 0.594, 0, W * 0.008, halfH);
+      });
+      drawSide(() => {
+        ctx.fillStyle = accent;
+        ctx.fillRect(0, halfH * 0.74, W, halfH * 0.048);
+        ctx.fillStyle = hexToRgba(accent, 0.68);
+        ctx.fillRect(0, halfH * 0.805, W, halfH * 0.014);
+      });
+    } else if (liveryId === 'motorsport') {
+      const mLight = '#34b4ff';
+      const mNavy = '#17389c';
+      const mRed = '#e41e2e';
+      drawTop(() => {
+        const bands = [mLight, mNavy, mRed];
+        const bandW = 54;
+        ctx.save();
+        ctx.translate(W * 0.52, halfH * 0.25);
+        ctx.rotate(-0.38);
+        bands.forEach((col, i) => {
+          ctx.fillStyle = col;
+          ctx.fillRect((i - 1) * bandW - 180, -360, bandW - 4, 720);
+        });
+        ctx.restore();
+
+        // Asymmetric hood & trunk accent slash
+        ctx.fillStyle = mRed;
+        ctx.fillRect(W * 0.14, 0, 18, halfH);
+        ctx.fillStyle = mNavy;
+        ctx.fillRect(W * 0.14 + 22, 0, 18, halfH);
+        ctx.fillStyle = mLight;
+        ctx.fillRect(W * 0.14 + 44, 0, 18, halfH);
+      });
+      drawSide(() => {
+        const bands = [mLight, mNavy, mRed];
+        ctx.save();
+        ctx.translate(W * 0.48, halfH * 0.56);
+        ctx.rotate(-0.54);
+        bands.forEach((col, i) => {
+          ctx.fillStyle = col;
+          ctx.fillRect(-520 + i * 58, -420, 52, 840);
+        });
+        ctx.restore();
+        // Rocker tri-stripe
+        ctx.fillStyle = mLight;
+        ctx.fillRect(0, halfH * 0.80, W, 14);
+        ctx.fillStyle = mNavy;
+        ctx.fillRect(0, halfH * 0.80 + 16, W, 14);
+        ctx.fillStyle = mRed;
+        ctx.fillRect(0, halfH * 0.80 + 32, W, 14);
+      });
+    } else if (liveryId === 'carbon_aero') {
+      const paintCarbonPattern = (pw, ph) => {
+        const off = document.createElement('canvas');
+        off.width = 24;
+        off.height = 24;
+        const octx = off.getContext('2d');
+        octx.fillStyle = '#14171f';
+        octx.fillRect(0, 0, 24, 24);
+        octx.fillStyle = '#242936';
+        octx.fillRect(0, 0, 12, 12);
+        octx.fillRect(12, 12, 12, 12);
+        octx.fillStyle = '#1c202b';
+        octx.fillRect(12, 0, 12, 6);
+        octx.fillRect(0, 12, 12, 6);
+        const pat = ctx.createPattern(off, 'repeat');
+        ctx.fillStyle = pat || '#181c24';
+        ctx.fillRect(0, 0, pw, ph);
+      };
+      drawTop(() => {
+        // Carbon center hood scoop & roof & rear spoiler deck
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(W * 0.24, 18);
+        ctx.lineTo(W * 0.76, 18);
+        ctx.lineTo(W * 0.71, halfH * 0.94);
+        ctx.lineTo(W * 0.29, halfH * 0.94);
+        ctx.closePath();
+        ctx.clip();
+        paintCarbonPattern(W, halfH);
+        ctx.restore();
+
+        // Crisp accent aero pinstripe border around carbon center
+        ctx.strokeStyle = accent;
+        ctx.lineWidth = 10;
+        ctx.beginPath();
+        ctx.moveTo(W * 0.24, 18);
+        ctx.lineTo(W * 0.29, halfH * 0.94);
+        ctx.moveTo(W * 0.76, 18);
+        ctx.lineTo(W * 0.71, halfH * 0.94);
+        ctx.stroke();
+      });
+      drawSide(() => {
+        // Lower carbon aero side skirt + accent trim line
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(0, halfH * 0.76, W, halfH * 0.24);
+        ctx.clip();
+        paintCarbonPattern(W, halfH);
+        ctx.restore();
+        ctx.fillStyle = accent;
+        ctx.fillRect(0, halfH * 0.75, W, 10);
+      });
+    } else if (liveryId === 'drift_sunburst') {
+      drawTop(() => {
+        // Swept hood flash + sun emblem
+        ctx.fillStyle = hexToRgba(accent, 0.9);
+        ctx.beginPath();
+        ctx.arc(W * 0.5, halfH * 0.22, 118, 0, Math.PI * 2);
+        ctx.fill();
+        for (let i = 0; i < 12; i += 1) {
+          const a = (i / 12) * Math.PI * 2;
+          ctx.beginPath();
+          ctx.moveTo(W * 0.5, halfH * 0.22);
+          ctx.lineTo(W * 0.5 + Math.cos(a - 0.09) * 560, halfH * 0.22 + Math.sin(a - 0.09) * 380);
+          ctx.lineTo(W * 0.5 + Math.cos(a + 0.09) * 560, halfH * 0.22 + Math.sin(a + 0.09) * 380);
+          ctx.closePath();
+          ctx.fillStyle = hexToRgba(accent, 0.42);
+          ctx.fill();
+        }
+      });
+      drawSide(() => {
+        // Rising sun over rear fender + forward speed slashes
+        const sunX = W * 0.24;
+        const sunY = halfH * 0.68;
+        ctx.fillStyle = accent;
+        ctx.beginPath();
+        ctx.arc(sunX, sunY, 96, 0, Math.PI * 2);
+        ctx.fill();
+        for (let i = 0; i < 10; i += 1) {
+          const a = -0.35 + i * 0.22;
+          ctx.beginPath();
+          ctx.moveTo(sunX, sunY);
+          ctx.lineTo(sunX + Math.cos(a - 0.06) * 860, sunY + Math.sin(a - 0.06) * 440);
+          ctx.lineTo(sunX + Math.cos(a + 0.06) * 860, sunY + Math.sin(a + 0.06) * 440);
+          ctx.closePath();
+          ctx.fillStyle = hexToRgba(accent, 0.82);
+          ctx.fill();
+        }
+        ctx.fillStyle = '#0e1118';
+        ctx.fillRect(W * 0.35, halfH * 0.78, W * 0.65, 16);
+      });
+    } else if (liveryId === 'cyber_circuit') {
+      const drawTraces = (boxH) => {
+        ctx.strokeStyle = accent;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        for (let i = 0; i < 14; i += 1) {
+          const y0 = ((i + 0.5) / 14) * boxH;
+          ctx.lineWidth = i % 3 === 0 ? 10 : 5;
+          ctx.beginPath();
+          ctx.moveTo(0, y0);
+          ctx.lineTo(W * (0.22 + (i % 4) * 0.07), y0);
+          ctx.lineTo(W * (0.34 + (i % 4) * 0.07), y0 + (i % 2 === 0 ? 34 : -34));
+          ctx.lineTo(W * 0.72, y0 + (i % 2 === 0 ? 34 : -34));
+          ctx.lineTo(W * 0.84, y0);
+          ctx.lineTo(W, y0);
+          ctx.stroke();
+
+          ctx.fillStyle = '#ffffff';
+          ctx.beginPath();
+          ctx.arc(W * (0.34 + (i % 4) * 0.07), y0 + (i % 2 === 0 ? 34 : -34), 8, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      };
+      drawTop(() => drawTraces(halfH));
+      drawSide(() => drawTraces(halfH));
+    } else if (liveryId === 'apex_roundel') {
+      drawTop(() => {
+        // Nose contrast band + hood roundel "14"
+        ctx.fillStyle = accent;
+        ctx.fillRect(0, 0, W, halfH * 0.14);
+        ctx.fillStyle = '#f8fafc';
+        ctx.beginPath();
+        ctx.arc(W * 0.5, halfH * 0.29, 108, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#14171f';
+        ctx.lineWidth = 10;
+        ctx.stroke();
+        ctx.fillStyle = '#14171f';
+        ctx.font = '900 120px Inter, system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('14', W * 0.5, halfH * 0.295);
+
+        // Thin twin stripes over roof & decklid
+        ctx.fillStyle = accent;
+        ctx.fillRect(W * 0.455, halfH * 0.42, 16, halfH * 0.58);
+        ctx.fillRect(W * 0.529, halfH * 0.42, 16, halfH * 0.58);
+      });
+      drawSide(() => {
+        // Lower accent band + clean door roundel #14
+        ctx.fillStyle = accent;
+        ctx.fillRect(0, halfH * 0.72, W, halfH * 0.09);
+        ctx.fillStyle = '#f8fafc';
+        ctx.beginPath();
+        ctx.ellipse(W * 0.51, halfH * 0.54, 130, 88, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#14171f';
+        ctx.lineWidth = 9;
+        ctx.stroke();
+        ctx.fillStyle = '#14171f';
+        ctx.font = '900 108px Inter, system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('14', W * 0.51, halfH * 0.545);
+      });
+    } else if (liveryId === 'vaporwave') {
+      drawTop(() => {
+        const g = ctx.createLinearGradient(0, 0, 0, halfH);
+        g.addColorStop(0, '#28ecff');
+        g.addColorStop(0.45, 'rgba(40, 236, 255, 0)');
+        g.addColorStop(0.55, 'rgba(255, 58, 178, 0)');
+        g.addColorStop(1, '#ff3ab2');
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, W, halfH);
+
+        // Retro laser grid on hood & trunk
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.52)';
+        ctx.lineWidth = 3;
+        for (let x = 0; x <= W; x += 64) {
+          ctx.beginPath();
+          ctx.moveTo(x, 0);
+          ctx.lineTo(x, halfH);
+          ctx.stroke();
+        }
+        for (let y = 0; y <= halfH; y += 36) {
+          ctx.beginPath();
+          ctx.moveTo(0, y);
+          ctx.lineTo(W, y);
+          ctx.stroke();
+        }
+      });
+      drawSide(() => {
+        const bandColors = ['#28ecff', '#8a4eff', '#ff3ab2', '#ffae38'];
+        bandColors.forEach((col, i) => {
+          ctx.fillStyle = col;
+          ctx.fillRect(0, halfH * (0.48 + i * 0.085), W, halfH * 0.056);
+        });
+      });
+    } else if (liveryId === 'geo_camo') {
+      const shards = (boxH) => {
+        const dark = '#121620';
+        const mid = '#30384a';
+        for (let i = 0; i < 38; i += 1) {
+          const cx = ((i * 193) % 920) + 52;
+          const cy = ((i * 137) % Math.max(80, boxH - 40)) + 20;
+          const r = 70 + (i % 5) * 32;
+          const angle = (i * 0.9) % Math.PI;
+          ctx.fillStyle = i % 3 === 0 ? accent : (i % 2 === 0 ? dark : mid);
+          ctx.beginPath();
+          ctx.moveTo(cx + Math.cos(angle) * r, cy + Math.sin(angle) * r * 0.55);
+          ctx.lineTo(cx + Math.cos(angle + 2.1) * r * 0.85, cy + Math.sin(angle + 2.1) * r * 0.55);
+          ctx.lineTo(cx + Math.cos(angle + 4.0) * r, cy + Math.sin(angle + 4.0) * r * 0.55);
+          ctx.closePath();
+          ctx.fill();
+        }
+      };
+      drawTop(() => shards(halfH));
+      drawSide(() => shards(halfH));
+    }
+  }, { maxAnisotropy, clamp: true });
+}
+
+/**
+ * Injects car-space normalized projection into LIVREA GLTF MeshStandard/Physical materials
+ * without altering original UVs (preserving normal/metallicRoughness textures).
+ */
+export function attachLivreaShaderHook(mat, sharedState) {
+  if (!mat || mat.userData?.livreaHooked) return;
+  mat.userData = mat.userData || {};
+  mat.userData.livreaHooked = true;
+  mat.userData.liveryUniforms = sharedState;
+  mat.customProgramCacheKey = () => 'vespera_livrea_proj_v1';
+
+  const prevCompile = mat.onBeforeCompile;
+  mat.onBeforeCompile = (shader, renderer) => {
+    if (typeof prevCompile === 'function') {
+      prevCompile.call(mat, shader, renderer);
+    }
+    shader.uniforms.uLiveryMap = sharedState.uLiveryMap;
+    shader.uniforms.uUseLivery = sharedState.uUseLivery;
+
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        attribute vec3 aCarCoord;
+        attribute vec3 aCarNormal;
+        varying vec3 vCarCoord;
+        varying vec3 vCarNormal;`
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        vCarCoord = aCarCoord;
+        vCarNormal = aCarNormal;`
+      );
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        uniform sampler2D uLiveryMap;
+        uniform float uUseLivery;
+        varying vec3 vCarCoord;
+        varying vec3 vCarNormal;`
+      )
+      .replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
+        if (uUseLivery > 0.5) {
+          float nx = clamp(vCarCoord.x, 0.01, 0.99);
+          float ny = clamp(vCarCoord.y, 0.01, 0.99);
+          float nz = clamp(vCarCoord.z, 0.01, 0.99);
+          vec4 topSample = texture2D(uLiveryMap, vec2(nx, 0.506 + 0.488 * nz));
+          vec4 sideSample = texture2D(uLiveryMap, vec2(nz, 0.006 + 0.488 * ny));
+          float sideFactor = smoothstep(0.36, 0.72, abs(vCarNormal.x));
+          vec4 liv = mix(topSample, sideSample, sideFactor);
+          diffuseColor.rgb = mix(diffuseColor.rgb, liv.rgb, clamp(liv.a, 0.0, 1.0));
+        }`
+      );
+  };
+  mat.needsUpdate = true;
+}
+
+function drawCustomsSignTex(THREE, title, subtitle, { bg = '#0b101d', border = '#38ecff', titleCol = '#f8f5ec', subCol = '#ffba52', maxAnisotropy = 4 } = {}) {
+  return createCanvasTexture(THREE, 768, 192, (ctx, w, h) => {
+    const g = ctx.createLinearGradient(0, 0, 0, h);
+    g.addColorStop(0, bg);
+    g.addColorStop(1, '#060911');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, w, h);
+
+    ctx.strokeStyle = border;
+    ctx.lineWidth = 8;
+    ctx.strokeRect(8, 8, w - 16, h - 16);
+
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(20, 20, w - 40, h - 40);
+
+    ctx.fillStyle = titleCol;
+    ctx.font = '800 58px Inter, system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(title, w / 2, subtitle ? 74 : h / 2);
+
+    if (subtitle) {
+      ctx.fillStyle = subCol;
+      ctx.font = '700 28px Inter, system-ui, sans-serif';
+      ctx.fillText(subtitle, w / 2, 134);
+    }
+  }, { maxAnisotropy, clamp: true });
+}
+
+function drawShowroomFloorTex(THREE, maxAnisotropy = 4) {
+  return createCanvasTexture(THREE, 512, 512, (ctx, w, h) => {
+    ctx.fillStyle = '#181c26';
+    ctx.fillRect(0, 0, w, h);
+    const step = 64;
+    for (let y = 0; y < h; y += step) {
+      for (let x = 0; x < w; x += step) {
+        const alt = ((x / step) + (y / step)) % 2 === 0;
+        ctx.fillStyle = alt ? '#1c212e' : '#141822';
+        ctx.fillRect(x, y, step, step);
+      }
+    }
+    ctx.strokeStyle = 'rgba(82, 236, 255, 0.12)';
+    ctx.lineWidth = 2;
+    for (let i = 0; i <= w; i += step) {
+      ctx.beginPath();
+      ctx.moveTo(i, 0);
+      ctx.lineTo(i, h);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(0, i);
+      ctx.lineTo(w, i);
+      ctx.stroke();
+    }
+  }, { maxAnisotropy, clamp: false });
+}
+
+function drawApronChevronTex(THREE, maxAnisotropy = 4) {
+  return createCanvasTexture(THREE, 256, 256, (ctx, w, h) => {
+    ctx.clearRect(0, 0, w, h);
+    ctx.strokeStyle = 'rgba(56, 236, 255, 0.85)';
+    ctx.lineWidth = 14;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    // 2 glowing chevrons pointing toward -Z (upward on apron plane)
+    [82, 174].forEach((cy) => {
+      ctx.beginPath();
+      ctx.moveTo(56, cy + 38);
+      ctx.lineTo(w / 2, cy - 26);
+      ctx.lineTo(w - 56, cy + 38);
+      ctx.stroke();
+    });
+    // Outer bay guide rails
+    ctx.fillStyle = 'rgba(255, 192, 82, 0.85)';
+    ctx.fillRect(10, 0, 10, h);
+    ctx.fillRect(w - 20, 0, 10, h);
+  }, { maxAnisotropy, clamp: true });
+}
+
+/**
+ * Builds the "VESPERA CUSTOMS" drive-in tuning shop in block 2:0 (x: 12..48, z: -146..-107)
+ * opening south onto North Cross Street (z = -100).
+ * Returns animation controller + exact showroom bay coordinates.
+ */
+export function buildCustomsGarageLocation(moduleRef, root, mats) {
+  const THREE = moduleRef.THREE;
+  const maxAniso = moduleRef.maxAnisotropy || 4;
+  const isSoft = Boolean(moduleRef.isSoftwareGl);
+
+  const cx = 30.0;
+  const cz = -130.0; // Building footprint: x: 17..43 (W=26), z: -144..-116 (D=28)
+  const bayW = 26.0;
+  const bayD = 28.0;
+  const wallH = 6.8;
+  const wallT = 1.1;
+  const doorFrontZ = -116.0;
+  const doorW = 10.4;
+  const doorH = 4.45;
+  const parkX = 30.0;
+  const parkZ = -129.0;
+
+  const grp = new THREE.Group();
+  grp.name = 'vespera-customs-garage';
+
+  // Materials with strong roughness/metalness contrast
+  const facadeWallMat = new THREE.MeshStandardMaterial({
+    color: 0x222838,
+    roughness: 0.72,
+    metalness: 0.18
+  });
+  const trimSteelMat = new THREE.MeshStandardMaterial({
+    color: 0x161a24,
+    roughness: 0.38,
+    metalness: 0.78
+  });
+  const interiorWallMat = new THREE.MeshStandardMaterial({
+    color: 0x2b3244,
+    roughness: 0.65,
+    metalness: 0.12
+  });
+  const epoxyFloorTex = drawShowroomFloorTex(THREE, maxAniso);
+  epoxyFloorTex.repeat.set(4, 4);
+  const floorMat = new THREE.MeshStandardMaterial({
+    map: epoxyFloorTex,
+    roughness: 0.24,
+    metalness: 0.18,
+    envMapIntensity: 1.35
+  });
+  const turntableMat = new THREE.MeshStandardMaterial({
+    color: 0x1d2330,
+    roughness: 0.2,
+    metalness: 0.82,
+    envMapIntensity: 1.6
+  });
+  const neonCyanMat = new THREE.MeshStandardMaterial({
+    color: 0x62f4ff,
+    emissive: 0x38e8ff,
+    emissiveIntensity: 2.8,
+    roughness: 0.2
+  });
+  const neonAmberMat = new THREE.MeshStandardMaterial({
+    color: 0xffd078,
+    emissive: 0xffa834,
+    emissiveIntensity: 2.4,
+    roughness: 0.25
+  });
+  const ledStripMat = new THREE.MeshStandardMaterial({
+    color: 0xf4f9ff,
+    emissive: 0xdff2ff,
+    emissiveIntensity: 2.6,
+    roughness: 0.2
+  });
+  const doorPanelMat = new THREE.MeshStandardMaterial({
+    color: 0x343d50,
+    roughness: 0.36,
+    metalness: 0.72
+  });
+  const doorStripeMat = new THREE.MeshStandardMaterial({
+    color: 0xf0aa2e,
+    roughness: 0.4,
+    metalness: 0.25
+  });
+  const doorGlassMat = new THREE.MeshPhysicalMaterial({
+    color: 0x6bcce8,
+    emissive: 0x164a62,
+    emissiveIntensity: 0.75,
+    roughness: 0.08,
+    metalness: 0.15,
+    transparent: true,
+    opacity: 0.62
+  });
+  const toolRedMat = new THREE.MeshStandardMaterial({
+    color: 0xb81d2a,
+    roughness: 0.32,
+    metalness: 0.55
+  });
+  const tireRubberMat = new THREE.MeshStandardMaterial({
+    color: 0x12141a,
+    roughness: 0.86,
+    metalness: 0.05
+  });
+
+  // 1. Paved Driveway Apron connecting garage bay (z = -116) to North Cross St (z = -109)
+  const apronPad = new THREE.Mesh(
+    new THREE.BoxGeometry(24.0, 0.06, 9.6),
+    mats?.lotAsphaltMat || trimSteelMat
+  );
+  apronPad.position.set(cx, 0.02, -111.5);
+  apronPad.receiveShadow = !isSoft;
+  grp.add(apronPad);
+
+  const chevronTex = drawApronChevronTex(THREE, maxAniso);
+  const chevronPlane = new THREE.Mesh(
+    new THREE.PlaneGeometry(8.8, 7.6),
+    new THREE.MeshBasicMaterial({
+      map: chevronTex,
+      transparent: true,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2
+    })
+  );
+  chevronPlane.rotation.x = -Math.PI / 2;
+  chevronPlane.position.set(cx, 0.06, -112.0);
+  grp.add(chevronPlane);
+
+  // 2. Interior Showroom Floor & Raised Rotary Turntable
+  const shopFloor = new THREE.Mesh(new THREE.BoxGeometry(bayW - 0.6, 0.08, bayD - 0.6), floorMat);
+  shopFloor.position.set(cx, 0.02, cz);
+  shopFloor.receiveShadow = !isSoft;
+  grp.add(shopFloor);
+
+  const turntablePad = new THREE.Mesh(new THREE.CylinderGeometry(4.45, 4.75, 0.09, 48), turntableMat);
+  turntablePad.position.set(parkX, 0.055, parkZ);
+  turntablePad.receiveShadow = !isSoft;
+  grp.add(turntablePad);
+
+  const turntableGlowRing = new THREE.Mesh(
+    new THREE.TorusGeometry(4.56, 0.065, 10, 64),
+    neonCyanMat
+  );
+  turntableGlowRing.rotation.x = Math.PI / 2;
+  turntableGlowRing.position.set(parkX, 0.095, parkZ);
+  grp.add(turntableGlowRing);
+
+  const turntableInnerRing = new THREE.Mesh(
+    new THREE.TorusGeometry(3.15, 0.03, 8, 48),
+    neonAmberMat
+  );
+  turntableInnerRing.rotation.x = Math.PI / 2;
+  turntableInnerRing.position.set(parkX, 0.102, parkZ);
+  grp.add(turntableInnerRing);
+
+  // 3. Structural Walls & Roof (Left, Right, Back, Front Piers + Header)
+  const leftWall = new THREE.Mesh(new THREE.BoxGeometry(wallT, wallH, bayD), facadeWallMat);
+  leftWall.position.set(cx - bayW * 0.5 + wallT * 0.5, wallH * 0.5, cz);
+  leftWall.castShadow = !isSoft;
+  leftWall.receiveShadow = !isSoft;
+  grp.add(leftWall);
+
+  const rightWall = new THREE.Mesh(new THREE.BoxGeometry(wallT, wallH, bayD), facadeWallMat);
+  rightWall.position.set(cx + bayW * 0.5 - wallT * 0.5, wallH * 0.5, cz);
+  rightWall.castShadow = !isSoft;
+  rightWall.receiveShadow = !isSoft;
+  grp.add(rightWall);
+
+  const backWall = new THREE.Mesh(new THREE.BoxGeometry(bayW, wallH, wallT), facadeWallMat);
+  backWall.position.set(cx, wallH * 0.5, cz - bayD * 0.5 + wallT * 0.5);
+  backWall.castShadow = !isSoft;
+  backWall.receiveShadow = !isSoft;
+  grp.add(backWall);
+
+  const roofSlab = new THREE.Mesh(new THREE.BoxGeometry(bayW + 1.2, 0.55, bayD + 1.8), trimSteelMat);
+  roofSlab.position.set(cx, wallH + 0.27, cz + 0.3);
+  roofSlab.castShadow = !isSoft;
+  grp.add(roofSlab);
+
+  // Front piers flanking the 10.4m bay opening + overhead header
+  const pierW = (bayW - doorW) * 0.5;
+  [-1, 1].forEach((side) => {
+    const px = cx + side * (doorW * 0.5 + pierW * 0.5);
+    const pier = new THREE.Mesh(new THREE.BoxGeometry(pierW, wallH, wallT), facadeWallMat);
+    pier.position.set(px, wallH * 0.5, doorFrontZ);
+    pier.castShadow = !isSoft;
+    pier.receiveShadow = !isSoft;
+    grp.add(pier);
+
+    // Entrance glowing neon safety bollards beside the door jambs
+    const bollard = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, 1.15, 10), trimSteelMat);
+    bollard.position.set(cx + side * (doorW * 0.5 + 0.55), 0.58, doorFrontZ + 1.2);
+    grp.add(bollard);
+    const bollardCap = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.15, 0.22, 10), neonAmberMat);
+    bollardCap.position.set(cx + side * (doorW * 0.5 + 0.55), 1.1, doorFrontZ + 1.2);
+    grp.add(bollardCap);
+
+    // Exterior frosted side showroom window on each front pier
+    const sideGlass = new THREE.Mesh(new THREE.BoxGeometry(pierW * 0.58, 2.3, 0.16), doorGlassMat);
+    sideGlass.position.set(px, 2.2, doorFrontZ + wallT * 0.5 + 0.04);
+    grp.add(sideGlass);
+  });
+
+  const headerH = wallH - doorH;
+  const headerBeam = new THREE.Mesh(new THREE.BoxGeometry(doorW + 0.4, headerH, wallT), trimSteelMat);
+  headerBeam.position.set(cx, doorH + headerH * 0.5, doorFrontZ);
+  grp.add(headerBeam);
+
+  // Exterior Entrance Canopy & Illuminated "VESPERA CUSTOMS" Marquee Sign
+  const canopy = new THREE.Mesh(new THREE.BoxGeometry(doorW + 4.4, 0.32, 2.4), trimSteelMat);
+  canopy.position.set(cx, doorH + 0.26, doorFrontZ + 1.15);
+  grp.add(canopy);
+
+  const canopyTrim = new THREE.Mesh(new THREE.BoxGeometry(doorW + 4.5, 0.1, 2.48), neonCyanMat);
+  canopyTrim.position.set(cx, doorH + 0.12, doorFrontZ + 1.15);
+  grp.add(canopyTrim);
+
+  const mainSignTex = drawCustomsSignTex(THREE, 'VESPERA CUSTOMS', 'PAINT · LIVERIES · RIMS · DRIVE IN', {
+    maxAnisotropy: maxAniso
+  });
+  const signBack = new THREE.Mesh(new THREE.BoxGeometry(13.6, 2.4, 0.4), trimSteelMat);
+  signBack.position.set(cx, wallH + 0.9, doorFrontZ + 0.55);
+  grp.add(signBack);
+  const signFace = new THREE.Mesh(
+    new THREE.PlaneGeometry(13.1, 2.15),
+    new THREE.MeshBasicMaterial({ map: mainSignTex })
+  );
+  signFace.position.set(cx, wallH + 0.9, doorFrontZ + 0.77);
+  grp.add(signFace);
+
+  // Tall roadside corner pylon sign near North Cross St so drivers spot it down the block
+  const pylonX = 16.4;
+  const pylonZ = -109.2;
+  const pylonPole = new THREE.Mesh(new THREE.BoxGeometry(0.45, 8.6, 0.45), trimSteelMat);
+  pylonPole.position.set(pylonX, 4.3, pylonZ);
+  grp.add(pylonPole);
+  const pylonBox = new THREE.Mesh(new THREE.BoxGeometry(4.4, 2.1, 0.46), trimSteelMat);
+  pylonBox.position.set(pylonX, 7.6, pylonZ);
+  grp.add(pylonBox);
+  const pylonTex = drawCustomsSignTex(THREE, 'CUSTOMS', 'AUTO DOOR · TUNING BAY', {
+    border: '#ffba52',
+    subCol: '#62f4ff',
+    maxAnisotropy: maxAniso
+  });
+  const pylonMat = new THREE.MeshBasicMaterial({ map: pylonTex });
+  [0.25, -0.25].forEach((dz, idx) => {
+    const f = new THREE.Mesh(new THREE.PlaneGeometry(4.15, 1.85), pylonMat);
+    f.position.set(pylonX, 7.6, pylonZ + dz);
+    if (idx === 1) f.rotation.y = Math.PI;
+    grp.add(f);
+  });
+
+  // 4. Interior Workshop Props (2-Post Lift Columns, Vertical LED Light Bars, Tool Chests, Tire Racks)
+  [-1, 1].forEach((side) => {
+    const wallInnerX = cx + side * (bayW * 0.5 - wallT - 0.12);
+    // Vertical LED lighting bars along both interior walls
+    [-122, -129, -136].forEach((lz) => {
+      const bar = new THREE.Mesh(new THREE.BoxGeometry(0.16, 4.4, 0.24), ledStripMat);
+      bar.position.set(wallInnerX, 2.8, lz);
+      grp.add(bar);
+    });
+
+    // 2-Post Lift heavy steel columns flanking turntable
+    const liftCol = new THREE.Mesh(new THREE.BoxGeometry(0.48, 4.8, 0.52), trimSteelMat);
+    liftCol.position.set(parkX + side * 4.8, 2.4, parkZ - 0.2);
+    grp.add(liftCol);
+    const liftStripe = new THREE.Mesh(new THREE.BoxGeometry(0.51, 0.16, 0.55), neonCyanMat);
+    liftStripe.position.set(parkX + side * 4.8, 4.4, parkZ - 0.2);
+    grp.add(liftStripe);
+
+    // Mechanic rolling tool cabinets along walls
+    const cabinet = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.35, 3.2), toolRedMat);
+    cabinet.position.set(cx + side * (bayW * 0.5 - 1.45), 0.72, -136.5);
+    grp.add(cabinet);
+    const cabTop = new THREE.Mesh(new THREE.BoxGeometry(1.16, 0.1, 3.26), trimSteelMat);
+    cabTop.position.set(cx + side * (bayW * 0.5 - 1.45), 1.43, -136.5);
+    grp.add(cabTop);
+  });
+
+  // Back wall illuminated "CUSTOMS BAY 01" banner + Tire display rack
+  const backSignTex = drawCustomsSignTex(THREE, 'BAY 01 // STUDIO', 'LIVREA BODY · RT_RIM WHEELS', {
+    border: '#52ecff',
+    subCol: '#ffba52',
+    maxAnisotropy: maxAniso
+  });
+  const backSign = new THREE.Mesh(
+    new THREE.PlaneGeometry(10.5, 2.2),
+    new THREE.MeshBasicMaterial({ map: backSignTex })
+  );
+  backSign.position.set(cx, 4.2, cz - bayD * 0.5 + wallT + 0.06);
+  grp.add(backSign);
+
+  // Back wall tire rack (displaying stacked custom wheels)
+  const rackFrame = new THREE.Mesh(new THREE.BoxGeometry(7.2, 2.2, 0.8), trimSteelMat);
+  rackFrame.position.set(cx - 6.8, 1.15, cz - bayD * 0.5 + 1.2);
+  grp.add(rackFrame);
+  for (let ti = 0; ti < 6; ti += 1) {
+    const tire = new THREE.Mesh(new THREE.TorusGeometry(0.32, 0.13, 10, 20), tireRubberMat);
+    tire.rotation.y = Math.PI / 2;
+    tire.position.set(cx - 9.4 + ti * 1.02, 1.35, cz - bayD * 0.5 + 1.25);
+    grp.add(tire);
+  }
+
+  // Workbench against right-back wall
+  const bench = new THREE.Mesh(new THREE.BoxGeometry(6.5, 1.05, 1.3), interiorWallMat);
+  bench.position.set(cx + 6.8, 0.55, cz - bayD * 0.5 + 1.3);
+  grp.add(bench);
+
+  // Overhead LED light ring / gantry over turntable
+  const rigBeam = new THREE.Mesh(new THREE.BoxGeometry(7.8, 0.16, 8.6), trimSteelMat);
+  rigBeam.position.set(parkX, 5.45, parkZ);
+  grp.add(rigBeam);
+  const rigLed = new THREE.Mesh(new THREE.BoxGeometry(7.2, 0.08, 8.0), ledStripMat);
+  rigLed.position.set(parkX, 5.34, parkZ);
+  grp.add(rigLed);
+
+  // Interior showcase PointLights (brighten when player approaches/enters)
+  const centerLight = new THREE.PointLight(0xeef6ff, 2.8, 34, 1.6);
+  centerLight.position.set(parkX, 4.9, parkZ);
+  grp.add(centerLight);
+
+  const rimAccentLight = new THREE.PointLight(0x52ecff, 1.6, 26, 1.7);
+  rimAccentLight.position.set(parkX + 4.4, 2.4, parkZ + 3.2);
+  grp.add(rimAccentLight);
+
+  // 5. Animated Automatic Sectional Garage Door (5 Horizontal Panels gliding up + overhead)
+  const panelCount = 5;
+  const panelH = doorH / panelCount;
+  const doorPanels = [];
+  for (let i = 0; i < panelCount; i += 1) {
+    const pGrp = new THREE.Group();
+    const slab = new THREE.Mesh(new THREE.BoxGeometry(doorW - 0.1, panelH - 0.04, 0.16), doorPanelMat);
+    pGrp.add(slab);
+
+    // Rib detail on exterior/interior face
+    const rib = new THREE.Mesh(new THREE.BoxGeometry(doorW - 0.25, 0.08, 0.2), trimSteelMat);
+    rib.position.y = -panelH * 0.34;
+    pGrp.add(rib);
+
+    if (i === 0) {
+      // Bottom hazard safety stripe
+      const safety = new THREE.Mesh(new THREE.BoxGeometry(doorW - 0.15, 0.16, 0.19), doorStripeMat);
+      safety.position.y = -panelH * 0.32;
+      pGrp.add(safety);
+    } else if (i === 3) {
+      // Translucent smoked glass inspection windows
+      for (let w = -1; w <= 1; w += 1) {
+        const win = new THREE.Mesh(new THREE.BoxGeometry(2.3, panelH * 0.56, 0.19), doorGlassMat);
+        win.position.x = w * 3.1;
+        pGrp.add(win);
+      }
+    }
+
+    pGrp.position.set(cx, (i + 0.5) * panelH, doorFrontZ);
+    grp.add(pGrp);
+    doorPanels.push({
+      mesh: pGrp,
+      baseY: (i + 0.5) * panelH
+    });
+  }
+
+  root.add(grp);
+
+  // 6. Colliders: Left/Right/Back walls, Front Piers, Pylon Sign, Dynamic Door Blocker
+  moduleRef.addCityCollider(cx - bayW * 0.5 - 0.2, cx - bayW * 0.5 + wallT + 0.2, cz - bayD * 0.5, cz + bayD * 0.5);
+  moduleRef.addCityCollider(cx + bayW * 0.5 - wallT - 0.2, cx + bayW * 0.5 + 0.2, cz - bayD * 0.5, cz + bayD * 0.5);
+  moduleRef.addCityCollider(cx - bayW * 0.5, cx + bayW * 0.5, cz - bayD * 0.5 - 0.2, cz - bayD * 0.5 + wallT + 0.2);
+  // Front left & right piers
+  moduleRef.addCityCollider(cx - bayW * 0.5, cx - doorW * 0.5, doorFrontZ - 0.6, doorFrontZ + 0.6);
+  moduleRef.addCityCollider(cx + doorW * 0.5, cx + bayW * 0.5, doorFrontZ - 0.6, doorFrontZ + 0.6);
+  // Pylon sign collider
+  moduleRef.addCityCollider(pylonX - 0.5, pylonX + 0.5, pylonZ - 0.5, pylonZ + 0.5);
+  // Dynamic automatic bay door collider (disabled automatically when openRatio > 0.55)
+  moduleRef.cityColliders.push({
+    minX: cx - doorW * 0.5,
+    maxX: cx + doorW * 0.5,
+    minZ: doorFrontZ - 0.45,
+    maxZ: doorFrontZ + 0.45,
+    minY: -0.5,
+    maxY: 6.0,
+    isCustomsDoor: true
+  });
+
+  // Register stopZone for apron/bay awareness
+  moduleRef.stopZones.push({
+    kind: 'customs_garage',
+    label: 'Vespera Customs',
+    minX: cx - bayW * 0.5,
+    maxX: cx + bayW * 0.5,
+    minZ: cz - bayD * 0.5,
+    maxZ: doorFrontZ + 8.5,
+    pumps: []
+  });
+
+  const maxLift = doorH + 0.15;
+  const controller = {
+    portalX: cx,
+    portalZ: doorFrontZ,
+    parkX,
+    parkY: 0.1,
+    parkZ,
+    parkYaw: Math.PI - 0.18,
+    exitX: cx,
+    exitY: 0.04,
+    exitZ: -122.5,
+    exitYaw: Math.PI,
+    padMinX: cx - 4.8,
+    padMaxX: cx + 4.8,
+    padMinZ: -136.5,
+    padMaxZ: -121.5,
+    apronMinZ: -115.0,
+    openRatio: 0,
+    updateDoor(openRatio) {
+      const t = Math.max(0, Math.min(1, openRatio));
+      this.openRatio = t;
+      const lift = t * maxLift;
+      for (let i = 0; i < doorPanels.length; i += 1) {
+        const p = doorPanels[i];
+        const yRaw = p.baseY + lift;
+        if (yRaw <= doorH - 0.15) {
+          p.mesh.position.set(cx, yRaw, doorFrontZ);
+          p.mesh.rotation.x = 0;
+        } else {
+          // Curve smoothly onto overhead ceiling tracks inside garage
+          const over = yRaw - (doorH - 0.15);
+          const bend = Math.min(1, over / 0.85);
+          p.mesh.rotation.x = -bend * (Math.PI * 0.5);
+          p.mesh.position.set(
+            cx,
+            doorH + 0.08 + (1 - bend) * 0.12,
+            doorFrontZ - over * 0.96
+          );
+        }
+      }
+    },
+    setShowroomLights(active) {
+      centerLight.intensity = active ? 5.8 : 2.6;
+      rimAccentLight.intensity = active ? 3.2 : 1.4;
+      turntableGlowRing.material.emissiveIntensity = active ? 4.2 : 2.4;
+    }
+  };
+
+  controller.updateDoor(0);
+  return controller;
+}

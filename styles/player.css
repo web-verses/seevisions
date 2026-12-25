@@ -3413,7 +3413,428 @@ body[data-font-size='large'] .choice-btn {
   color: #ffffff;
 }
 
-/* 14. Reduced Motion Accessibility */
+/* 14. Vespera Customs Drive-In Garage HUD */
+.driving-customs-panel {
+  position: relative;
+  z-index: 26;
+  width: min(880px, calc(100% - 1.5rem));
+  max-height: min(48dvh, 410px);
+  margin: 0 auto clamp(0.6rem, 1.8dvh, 1.1rem);
+  padding: 0.72rem 0.9rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.52rem;
+  background: rgba(9, 12, 20, 0.93);
+  border: 1px solid rgba(56, 236, 255, 0.42);
+  border-top: 2px solid #52ecff;
+  border-radius: var(--radius-md);
+  box-shadow: 0 22px 54px rgba(0, 0, 0, 0.86);
+}
+
+.driving-customs-panel.is-hidden {
+  display: none;
+}
+
+.customs-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+}
+
+.customs-brand {
+  display: flex;
+  flex-direction: column;
+  gap: 0.08rem;
+}
+
+.customs-kicker {
+  font-size: 0.64rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: #52ecff;
+}
+
+.customs-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: clamp(1.15rem, 2.2vw, 1.45rem);
+  font-weight: 600;
+  line-height: 1.1;
+  color: #f8f5ec;
+}
+
+.customs-header-right {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+}
+
+.customs-cash-pill {
+  padding: 0.34rem 0.72rem;
+  font-size: 0.82rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: #5effb2;
+  background: rgba(14, 38, 30, 0.92);
+  border: 1px solid rgba(94, 255, 178, 0.46);
+  border-radius: var(--radius-sm);
+}
+
+.customs-cam-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.36rem 0.55rem;
+  background: rgba(15, 20, 34, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: var(--radius-sm);
+}
+
+.customs-cam-label {
+  font-size: 0.66rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+}
+
+.customs-cam-btns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+}
+
+.customs-cam-btn {
+  padding: 0.24rem 0.58rem;
+  font-size: 0.71rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  background: rgba(24, 30, 48, 0.94);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.customs-cam-btn:hover {
+  color: #ffffff;
+  border-color: rgba(82, 236, 255, 0.6);
+}
+
+.customs-cam-btn.is-active {
+  color: #081018;
+  background: #52ecff;
+  border-color: #52ecff;
+}
+
+.customs-cam-hint {
+  margin-left: auto;
+  font-size: 0.68rem;
+  color: rgba(188, 239, 255, 0.72);
+}
+
+.customs-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.38rem;
+}
+
+.customs-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.38rem;
+  padding: 0.38rem 0.78rem;
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  background: rgba(16, 21, 34, 0.95);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.customs-tab:hover {
+  color: var(--text-primary);
+  border-color: rgba(212, 163, 89, 0.55);
+}
+
+.customs-tab.is-active {
+  color: #090a0f;
+  background: var(--accent-primary);
+  border-color: var(--accent-primary);
+}
+
+.customs-part-tag {
+  padding: 0.08rem 0.32rem;
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.12);
+  color: inherit;
+}
+
+.customs-tab.is-active .customs-part-tag {
+  background: rgba(9, 10, 15, 0.18);
+}
+
+.customs-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 0.2rem;
+}
+
+.customs-tab-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 0.52rem;
+}
+
+.customs-tab-pane.is-hidden {
+  display: none;
+}
+
+.customs-subrow {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.customs-subrow.is-hidden {
+  display: none;
+}
+
+.customs-sublabel {
+  font-size: 0.66rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+}
+
+.customs-finish-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.customs-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.42rem;
+  padding: 0.3rem 0.62rem;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  background: rgba(20, 26, 42, 0.94);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.customs-pill-btn:hover {
+  border-color: rgba(82, 236, 255, 0.6);
+}
+
+.customs-pill-btn.is-selected {
+  border-color: #52ecff;
+  background: rgba(22, 54, 72, 0.96);
+  color: #e4fbff;
+}
+
+.customs-price {
+  font-size: 0.68rem;
+  font-weight: 700;
+  color: #5effb2;
+  font-variant-numeric: tabular-nums;
+}
+
+.customs-swatch-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(116px, 1fr));
+  gap: 0.34rem;
+}
+
+.customs-swatch {
+  display: flex;
+  align-items: center;
+  gap: 0.42rem;
+  padding: 0.3rem 0.45rem;
+  text-align: left;
+  color: var(--text-primary);
+  background: rgba(18, 23, 36, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.customs-swatch:hover {
+  border-color: rgba(212, 163, 89, 0.58);
+}
+
+.customs-swatch.is-selected {
+  border-color: #52ecff;
+  background: rgba(22, 46, 66, 0.96);
+  box-shadow: inset 0 0 0 1px rgba(82, 236, 255, 0.35);
+}
+
+.customs-swatch-dot {
+  flex: 0 0 18px;
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+}
+
+.customs-swatch-dot.is-rim {
+  border-radius: 50%;
+}
+
+.customs-swatch-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 0.7rem;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.customs-swatch-price {
+  flex: 0 0 auto;
+  font-size: 0.66rem;
+  font-weight: 700;
+  color: #5effb2;
+  font-variant-numeric: tabular-nums;
+}
+
+.customs-accent-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.38rem;
+}
+
+.customs-accent-chip {
+  width: 24px;
+  height: 24px;
+  border-radius: 4px;
+  border: 2px solid rgba(255, 255, 255, 0.25);
+  cursor: pointer;
+}
+
+.customs-accent-chip.is-selected {
+  border-color: #52ecff;
+  box-shadow: 0 0 0 2px rgba(82, 236, 255, 0.45);
+  transform: scale(1.08);
+}
+
+.customs-livery-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(176px, 1fr));
+  gap: 0.38rem;
+}
+
+.customs-livery-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.16rem;
+  padding: 0.42rem 0.56rem;
+  text-align: left;
+  color: var(--text-primary);
+  background: rgba(18, 23, 36, 0.94);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.customs-livery-card:hover {
+  border-color: rgba(212, 163, 89, 0.6);
+}
+
+.customs-livery-card.is-selected {
+  border-color: #52ecff;
+  background: rgba(22, 46, 66, 0.96);
+}
+
+.customs-livery-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.35rem;
+}
+
+.customs-livery-name {
+  font-size: 0.74rem;
+  font-weight: 600;
+}
+
+.customs-livery-desc {
+  font-size: 0.65rem;
+  color: var(--text-secondary);
+  line-height: 1.25;
+}
+
+.customs-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.55rem;
+  padding-top: 0.45rem;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.customs-checkout-info {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  min-width: 0;
+}
+
+.customs-cost-line {
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: #f4efe6;
+}
+
+.customs-status-note {
+  font-size: 0.68rem;
+  color: #8eeeff;
+}
+
+.customs-status-note.is-error {
+  color: #ff8e72;
+  font-weight: 600;
+}
+
+.customs-footer-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.42rem;
+}
+
+.customs-footer-actions button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+@media (max-width: 640px) {
+  .driving-customs-panel {
+    width: calc(100% - 0.8rem);
+    max-height: 54dvh;
+    padding: 0.6rem 0.65rem;
+  }
+
+  .customs-cam-hint {
+    display: none;
+  }
+}
+
+/* 15. Reduced Motion Accessibility */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
