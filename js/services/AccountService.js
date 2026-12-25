@@ -214,9 +214,11 @@ class AccountServiceClass {
 
   async _boot() {
     try {
-      const cfgResp = await fetch('/firebase-applet-config.json', { cache: 'no-store' });
+      const configUrl = new URL('../../firebase-applet-config.json', import.meta.url).href;
+      const cfgResp = await fetch(configUrl, { cache: 'no-store' });
       if (!cfgResp.ok) {
         this.available = false;
+        this.lastError = `Could not load Firebase config (${cfgResp.status}). Ensure firebase-applet-config.json is deployed.`;
         this.authReady = true;
         this.notify();
         return this.getState();
@@ -225,6 +227,7 @@ class AccountServiceClass {
       const cfg = await cfgResp.json();
       if (!cfg || !cfg.projectId || cfg.projectId === 'remixed-project-id' || !cfg.apiKey) {
         this.available = false;
+        this.lastError = 'Firebase config is missing projectId or apiKey.';
         this.authReady = true;
         this.notify();
         return this.getState();
@@ -336,7 +339,7 @@ class AccountServiceClass {
     this.signInPromise = (async () => {
       await this.init();
       if (!this.available || !this.auth || !this.sdk) {
-        throw new Error('Account sign-in is currently unavailable.');
+        throw new Error(this.lastError || 'Account sign-in is currently unavailable.');
       }
       this.lastError = '';
       try {
@@ -357,10 +360,11 @@ class AccountServiceClass {
           return null;
         }
         const code = error?.code || 'auth/unknown';
+        const projectHint = this.app?.options?.projectId ? ` (project: ${this.app.options.projectId})` : '';
         const friendlyMessage = code === 'auth/popup-blocked'
           ? 'Sign-in popup was blocked by your browser. Please allow popups for this site and try again.'
           : code === 'auth/unauthorized-domain'
-            ? `Domain "${window.location.hostname}" is not authorized in Firebase Auth yet. Add it in Firebase Console -> Authentication -> Settings -> Authorized domains.`
+            ? `Domain "${window.location.hostname}" is not authorized in Firebase Auth${projectHint}. Add it in Firebase Console -> Authentication -> Settings -> Authorized domains.`
             : code === 'auth/operation-not-allowed'
               ? 'Google sign-in is not enabled in Firebase Authentication yet.'
               : `Google sign-in could not complete (${code}). Please allow popups/cookies and try again.`;

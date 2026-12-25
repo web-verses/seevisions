@@ -11,7 +11,10 @@ import {
   GARAGE_SLOTS,
   arrayBufferToBase64,
   base64ToArrayBuffer
-} from './DriveGarageStore.js?v=26';
+} from './DriveGarageStore.js';
+
+const THREE_CDN_BASE = 'https://esm.sh/three@0.188.0';
+const DRACO_CDN_PATH = 'https://cdn.jsdelivr.net/npm/three@0.188.0/examples/jsm/libs/draco/gltf/';
 
 const CAMERA_MODES = ['chase', 'bumper', 'hood'];
 const CAMERA_LABELS = {
@@ -95,6 +98,7 @@ export class Driving3DModule {
     this.RoomEnvironment = null;
     this.postProcessing = null;
     this.gltfTools = null;
+    this.usingCdnThree = false;
 
     this.isActive = false;
     this.launchToken = 0;
@@ -257,12 +261,34 @@ export class Driving3DModule {
     }
   }
 
+  async importAddon(subpath) {
+    if (!this.usingCdnThree) {
+      try {
+        return await import(`three/addons/${subpath}`);
+      } catch (_localErr) {
+        this.usingCdnThree = true;
+      }
+    }
+    return import(`${THREE_CDN_BASE}/examples/jsm/${subpath}`);
+  }
+
   async ensureThreeCore() {
     if (this.THREE && this.RoomEnvironment) return;
-    const [threeMod, roomMod] = await Promise.all([
-      import('three'),
-      import('three/addons/environments/RoomEnvironment.js')
-    ]);
+    let threeMod;
+    let roomMod;
+    try {
+      [threeMod, roomMod] = await Promise.all([
+        import('three'),
+        import('three/addons/environments/RoomEnvironment.js')
+      ]);
+      this.usingCdnThree = false;
+    } catch (_localErr) {
+      this.usingCdnThree = true;
+      [threeMod, roomMod] = await Promise.all([
+        import(THREE_CDN_BASE),
+        import(`${THREE_CDN_BASE}/examples/jsm/environments/RoomEnvironment.js`)
+      ]);
+    }
     this.THREE = threeMod;
     this.RoomEnvironment = roomMod.RoomEnvironment;
     this._vecA = new threeMod.Vector3();
@@ -275,10 +301,10 @@ export class Driving3DModule {
   async ensurePostProcessing() {
     if (this.postProcessing) return this.postProcessing;
     const [composerMod, renderMod, bloomMod, outputMod] = await Promise.all([
-      import('three/addons/postprocessing/EffectComposer.js'),
-      import('three/addons/postprocessing/RenderPass.js'),
-      import('three/addons/postprocessing/UnrealBloomPass.js'),
-      import('three/addons/postprocessing/OutputPass.js')
+      this.importAddon('postprocessing/EffectComposer.js'),
+      this.importAddon('postprocessing/RenderPass.js'),
+      this.importAddon('postprocessing/UnrealBloomPass.js'),
+      this.importAddon('postprocessing/OutputPass.js')
     ]);
     this.postProcessing = {
       EffectComposer: composerMod.EffectComposer,
@@ -292,12 +318,12 @@ export class Driving3DModule {
   async ensureGltfTools() {
     if (this.gltfTools) return this.gltfTools;
     const [gltfMod, dracoMod] = await Promise.all([
-      import('three/addons/loaders/GLTFLoader.js'),
-      import('three/addons/loaders/DRACOLoader.js')
+      this.importAddon('loaders/GLTFLoader.js'),
+      this.importAddon('loaders/DRACOLoader.js')
     ]);
     let MeshoptDecoder = null;
     try {
-      const meshoptMod = await import('three/addons/libs/meshopt_decoder.module.js');
+      const meshoptMod = await this.importAddon('libs/meshopt_decoder.module.js');
       MeshoptDecoder = meshoptMod.MeshoptDecoder || null;
     } catch (_err) {
       MeshoptDecoder = null;
@@ -1952,7 +1978,9 @@ export class Driving3DModule {
     const tools = await this.ensureGltfTools();
     const loader = new tools.GLTFLoader();
     const draco = new tools.DRACOLoader();
-    draco.setDecoderPath('/vendor/three/examples/jsm/libs/draco/gltf/');
+    draco.setDecoderPath(
+      this.usingCdnThree ? DRACO_CDN_PATH : './vendor/three/examples/jsm/libs/draco/gltf/'
+    );
     loader.setDRACOLoader(draco);
     if (tools.MeshoptDecoder) {
       loader.setMeshoptDecoder(tools.MeshoptDecoder);
