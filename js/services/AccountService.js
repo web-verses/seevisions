@@ -117,6 +117,9 @@ class AccountServiceClass {
 
     this.listeners = new Set();
     this.initPromise = null;
+    this.signInPromise = null;
+    this.syncPromise = null;
+    this.syncedUid = null;
     this.pendingSaveTimers = new Map();
     this.pendingSavePayloads = new Map();
     this.lastSyncedSaveHash = new Map();
@@ -211,7 +214,7 @@ class AccountServiceClass {
 
   async _boot() {
     try {
-      const cfgResp = await fetch('firebase-applet-config.json', { cache: 'no-store' });
+      const cfgResp = await fetch('/firebase-applet-config.json', { cache: 'no-store' });
       if (!cfgResp.ok) {
         this.available = false;
         this.authReady = true;
@@ -251,6 +254,8 @@ class AccountServiceClass {
         this.lastError = '';
 
         if (!this.user) {
+          this.syncedUid = null;
+          this.syncPromise = null;
           this.resetCloudCache();
           this.authReady = true;
           this.notify();
@@ -258,7 +263,7 @@ class AccountServiceClass {
         }
 
         try {
-          await this.syncAllForUser(this.user);
+          await this._runUserSync(this.user);
         } catch (err) {
           console.error('Account sync error:', err);
         } finally {
@@ -274,6 +279,23 @@ class AccountServiceClass {
     }
 
     return this.getState();
+  }
+
+  async _runUserSync(user) {
+    if (!user || !user.uid) return;
+    if (this.syncedUid === user.uid && this.knownDocs.profile) return;
+    if (this.syncPromise) return this.syncPromise;
+
+    this.syncPromise = (async () => {
+      await this.syncAllForUser(user);
+      this.syncedUid = user.uid;
+    })();
+
+    try {
+      await this.syncPromise;
+    } finally {
+      this.syncPromise = null;
+    }
   }
 
   async testConnection() {
@@ -309,28 +331,50 @@ class AccountServiceClass {
   }
 
   async signInWithGoogle() {
-    await this.init();
-    if (!this.available || !this.auth || !this.sdk) {
-      throw new Error('Account sign-in is currently unavailable.');
-    }
-    this.lastError = '';
-    try {
-      const result = await this.sdk.authMod.signInWithPopup(this.auth, this.googleProvider);
-      return result.user;
-    } catch (error) {
-      if (error?.code === 'auth/popup-closed-by-user' || error?.code === 'auth/cancelled-popup-request') {
-        return null;
+    if (this.signInPromise) return this.signInPromise;
+
+    this.signInPromise = (async () => {
+      await this.init();
+      if (!this.available || !this.auth || !this.sdk) {
+        throw new Error('Account sign-in is currently unavailable.');
       }
-      const code = error?.code || 'auth/unknown';
-      const friendlyMessage = code === 'auth/popup-blocked'
-        ? 'Sign-in popup was blocked by your browser. Please allow popups for this site and try again.'
-        : code === 'auth/unauthorized-domain'
-          ? `Domain "${window.location.hostname}" is not authorized in Firebase Auth yet. Add it in Firebase Console -> Authentication -> Settings -> Authorized domains.`
-          : `Google sign-in could not complete (${code}). Please allow popups/cookies and try again.`;
-      console.warn('Google sign-in error:', code, error?.message);
-      this.lastError = friendlyMessage;
-      this.notify();
-      throw new Error(friendlyMessage);
+      this.lastError = '';
+      try {
+        const result = await this.sdk.authMod.signInWithPopup(this.auth, this.googleProvider);
+        if (result?.user) {
+          this.user = result.user;
+          try {
+            await this._runUserSync(result.user);
+          } catch (syncErr) {
+            console.error('Account sync error:', syncErr);
+          }
+          this.authReady = true;
+          this.notify();
+        }
+        return result.user;
+      } catch (error) {
+        if (error?.code === 'auth/popup-closed-by-user' || error?.code === 'auth/cancelled-popup-request') {
+          return null;
+        }
+        const code = error?.code || 'auth/unknown';
+        const friendlyMessage = code === 'auth/popup-blocked'
+          ? 'Sign-in popup was blocked by your browser. Please allow popups for this site and try again.'
+          : code === 'auth/unauthorized-domain'
+            ? `Domain "${window.location.hostname}" is not authorized in Firebase Auth yet. Add it in Firebase Console -> Authentication -> Settings -> Authorized domains.`
+            : code === 'auth/operation-not-allowed'
+              ? 'Google sign-in is not enabled in Firebase Authentication yet.'
+              : `Google sign-in could not complete (${code}). Please allow popups/cookies and try again.`;
+        console.warn('Google sign-in error:', code, error?.message);
+        this.lastError = friendlyMessage;
+        this.notify();
+        throw new Error(friendlyMessage);
+      }
+    })();
+
+    try {
+      return await this.signInPromise;
+    } finally {
+      this.signInPromise = null;
     }
   }
 

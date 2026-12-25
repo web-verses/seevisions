@@ -12,7 +12,7 @@ import {
   getSavedProgress,
   getUnlockedEndings
 } from './catalog.js';
-import { AccountService } from '../services/AccountService.js?v=26';
+import { AccountService } from '../services/AccountService.js';
 
 let allStories = [];
 let activeGenre = 'All Stories';
@@ -418,6 +418,9 @@ function bindEvents() {
         hint.textContent = '';
         hint.classList.add('is-hidden');
       }
+      const originalText = googleSignInBtn.textContent;
+      googleSignInBtn.disabled = true;
+      googleSignInBtn.textContent = 'Signing in...';
       try {
         const user = await AccountService.signInWithGoogle();
         if (user) {
@@ -431,6 +434,9 @@ function bindEvents() {
           hint.classList.remove('is-hidden');
         }
         showToast(message);
+      } finally {
+        googleSignInBtn.disabled = false;
+        googleSignInBtn.textContent = originalText;
       }
     });
   }

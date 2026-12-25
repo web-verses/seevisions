@@ -17,7 +17,7 @@ import { ExplorationModule } from '../modules/ExplorationModule.js';
 import { EconomyModule } from '../modules/EconomyModule.js';
 import { AudioModule } from '../modules/AudioModule.js';
 import { Driving3DModule } from '../modules/Driving3DModule.js?v=26';
-import { AccountService } from '../services/AccountService.js?v=26';
+import { AccountService } from '../services/AccountService.js';
 
 export class StoryEngine {
   constructor() {
@@ -84,6 +84,9 @@ export class StoryEngine {
       if (signedIn && acc.preferences && this.settingsManager) {
         this.settingsManager.reload();
         this.applyUserSettings();
+      }
+      if (signedIn && this.stateManager) {
+        this.discoveredEndings = new Set(this.stateManager.loadUnlockedEndings());
       }
     });
   }
@@ -705,8 +708,8 @@ export class StoryEngine {
         const acc = AccountService.getState();
         if (!acc.user && acc.available) {
           try {
-            await AccountService.signInWithGoogle();
-            if (this.story && this.stateManager) {
+            const user = await AccountService.signInWithGoogle();
+            if (user && this.story && this.stateManager) {
               this.persistProgressIfStarted({ immediate: true });
             }
           } catch (_err) {
@@ -720,9 +723,12 @@ export class StoryEngine {
 
     if (settingsSignInBtn) {
       settingsSignInBtn.addEventListener('click', async () => {
+        const originalText = settingsSignInBtn.textContent;
+        settingsSignInBtn.disabled = true;
+        settingsSignInBtn.textContent = 'Signing in...';
         try {
-          await AccountService.signInWithGoogle();
-          if (this.story && this.stateManager) {
+          const user = await AccountService.signInWithGoogle();
+          if (user && this.story && this.stateManager) {
             this.persistProgressIfStarted({ immediate: true });
           }
         } catch (err) {
@@ -730,6 +736,9 @@ export class StoryEngine {
           if (desc && err?.message) {
             desc.textContent = err.message;
           }
+        } finally {
+          settingsSignInBtn.disabled = false;
+          settingsSignInBtn.textContent = originalText;
         }
       });
     }
