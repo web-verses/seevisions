@@ -94,6 +94,9 @@ export class Driving3DModule {
     this.atmoBtnEl = null;
     this.swapToggleBtnEl = null;
     this.hudToggleBtnEl = null;
+    this.fullscreenBtnEl = null;
+    this.collapsedControlsEl = null;
+    this.collapsedFullscreenBtnEl = null;
     this.statusBadgeEl = null;
     this.fileInputEl = null;
     this.dropHintEl = null;
@@ -101,6 +104,8 @@ export class Driving3DModule {
     this.scaleReadoutEl = null;
     this.slotResetBtnEl = null;
     this.hudCollapsed = false;
+    this.isFullscreen = false;
+    this.usingNativeFullscreen = false;
     this.swapDrawerOpen = false;
     this.activeTab = 'car';
     this.activeSlot = 'car';
@@ -244,6 +249,7 @@ export class Driving3DModule {
     this.boundKeyDown = (e) => this.handleKeyDown(e);
     this.boundKeyUp = (e) => this.handleKeyUp(e);
     this.boundResize = () => this.handleResize();
+    this.boundFullscreenChange = () => this.handleFullscreenChange();
     this.boundTick = (ts) => this.tick(ts);
   }
 
@@ -420,6 +426,8 @@ export class Driving3DModule {
     this.activeConfig = config;
     this.isActive = true;
     this.hudCollapsed = false;
+    this.isFullscreen = false;
+    this.usingNativeFullscreen = false;
     this.swapDrawerOpen = false;
     this.activeTab = 'car';
     this.activeSlot = 'car';
@@ -633,6 +641,7 @@ export class Driving3DModule {
     }
 
     this.disposeThreeScene();
+    this.exitFullscreen();
 
     if (this.stageEl) {
       this.stageEl.classList.add('is-hidden');
@@ -642,7 +651,7 @@ export class Driving3DModule {
 
     const playerStage = document.getElementById('player-stage');
     if (playerStage) {
-      playerStage.classList.remove('is-driving-3d');
+      playerStage.classList.remove('is-driving-3d', 'is-drive-fullscreen');
     }
 
     if (nextSceneId && this.context?.engine) {
@@ -671,6 +680,15 @@ export class Driving3DModule {
       <input type="file" id="input-drive-texture" accept="image/*" hidden>
       <input type="file" id="input-drive-sky" accept="image/*,.hdr" hidden>
       <input type="file" id="input-drive-preset" accept=".json,application/json" hidden>
+
+      <div class="driving-collapsed-bar is-hidden" id="driving-collapsed-bar">
+        <button type="button" class="driving-hud-restore" id="btn-drive-show-hud">
+          Show Bar (H)
+        </button>
+        <button type="button" class="driving-hud-restore" id="btn-drive-collapsed-fullscreen" aria-pressed="false">
+          Fullscreen
+        </button>
+      </div>
 
       <div class="driving-bottom-dock" id="driving-bottom-dock">
         <div class="driving-swap-drawer is-hidden" id="driving-swap-drawer">
@@ -883,6 +901,9 @@ export class Driving3DModule {
             <button type="button" class="driving-btn" id="btn-drive-paint" title="Cycle BMW Paint">
               Paint: ${PAINT_FINISHES[this.paintIndex].name}
             </button>
+            <button type="button" class="driving-btn" id="btn-drive-fullscreen" title="Toggle Fullscreen" aria-pressed="false">
+              Fullscreen
+            </button>
             <button type="button" class="driving-btn" id="btn-drive-hide-hud" title="Toggle Dock (H)">
               Hide Bar
             </button>
@@ -905,10 +926,6 @@ export class Driving3DModule {
           </div>
         </div>
       </div>
-
-      <button type="button" class="driving-hud-restore is-hidden" id="btn-drive-show-hud">
-        Show Controls (H)
-      </button>
     `;
 
     this.canvasWrapEl = document.getElementById('driving-canvas-wrap');
@@ -925,6 +942,9 @@ export class Driving3DModule {
     this.atmoBtnEl = document.getElementById('btn-drive-atmosphere');
     this.swapToggleBtnEl = document.getElementById('btn-drive-swap-toggle');
     this.hudToggleBtnEl = document.getElementById('btn-drive-hide-hud');
+    this.fullscreenBtnEl = document.getElementById('btn-drive-fullscreen');
+    this.collapsedControlsEl = document.getElementById('driving-collapsed-bar');
+    this.collapsedFullscreenBtnEl = document.getElementById('btn-drive-collapsed-fullscreen');
     this.statusBadgeEl = document.getElementById('driving-status-badge');
     this.fileInputEl = document.getElementById('input-drive-glb');
     this.dropHintEl = document.getElementById('driving-drop-hint');
@@ -1195,6 +1215,18 @@ export class Driving3DModule {
       this.slotResetBtnEl.addEventListener('click', () => {
         this.resetSlotToBuiltIn(this.activeSlot);
         this.slotResetBtnEl.blur();
+      });
+    }
+    if (this.fullscreenBtnEl) {
+      this.fullscreenBtnEl.addEventListener('click', () => {
+        this.toggleFullscreen();
+        this.fullscreenBtnEl.blur();
+      });
+    }
+    if (this.collapsedFullscreenBtnEl) {
+      this.collapsedFullscreenBtnEl.addEventListener('click', () => {
+        this.toggleFullscreen();
+        this.collapsedFullscreenBtnEl.blur();
       });
     }
     if (this.hudToggleBtnEl) {
@@ -4850,12 +4882,16 @@ export class Driving3DModule {
     window.addEventListener('keydown', this.boundKeyDown);
     window.addEventListener('keyup', this.boundKeyUp);
     window.addEventListener('resize', this.boundResize);
+    document.addEventListener('fullscreenchange', this.boundFullscreenChange);
+    document.addEventListener('webkitfullscreenchange', this.boundFullscreenChange);
   }
 
   unbindInputs() {
     window.removeEventListener('keydown', this.boundKeyDown);
     window.removeEventListener('keyup', this.boundKeyUp);
     window.removeEventListener('resize', this.boundResize);
+    document.removeEventListener('fullscreenchange', this.boundFullscreenChange);
+    document.removeEventListener('webkitfullscreenchange', this.boundFullscreenChange);
   }
 
   handleResize() {
@@ -4882,13 +4918,96 @@ export class Driving3DModule {
 
   toggleHudDock() {
     this.hudCollapsed = !this.hudCollapsed;
-    const restoreBtn = document.getElementById('btn-drive-show-hud');
     if (this.hudDockEl) {
-      this.hudDockEl.classList.toggle('is-hidden', this.hudCollapsed);
+      this.hudDockEl.classList.toggle('is-bar-hidden', this.hudCollapsed);
     }
-    if (restoreBtn) {
-      restoreBtn.classList.toggle('is-hidden', !this.hudCollapsed);
+    if (this.collapsedControlsEl) {
+      this.collapsedControlsEl.classList.toggle('is-hidden', !this.hudCollapsed);
     }
+    this.handleResize();
+  }
+
+  getFullscreenElement() {
+    return document.fullscreenElement || document.webkitFullscreenElement || null;
+  }
+
+  async toggleFullscreen() {
+    const nextState = !this.isFullscreen;
+    const targetEl = document.getElementById('player-stage') || this.stageEl || document.documentElement;
+
+    if (nextState) {
+      this.isFullscreen = true;
+      this.applyFullscreenVisualState();
+      const req = targetEl?.requestFullscreen || targetEl?.webkitRequestFullscreen;
+      if (typeof req === 'function') {
+        try {
+          const res = req.call(targetEl);
+          if (res && typeof res.then === 'function') {
+            await res;
+          }
+          if (this.getFullscreenElement()) {
+            this.usingNativeFullscreen = true;
+          }
+        } catch (_err) {
+          this.usingNativeFullscreen = false;
+        }
+      }
+    } else {
+      await this.exitFullscreen();
+    }
+    this.handleResize();
+    requestAnimationFrame(() => this.handleResize());
+  }
+
+  async exitFullscreen() {
+    this.isFullscreen = false;
+    this.usingNativeFullscreen = false;
+    this.applyFullscreenVisualState();
+    const activeFs = this.getFullscreenElement();
+    if (activeFs) {
+      const exit = document.exitFullscreen || document.webkitExitFullscreen;
+      if (typeof exit === 'function') {
+        try {
+          const res = exit.call(document);
+          if (res && typeof res.then === 'function') {
+            await res;
+          }
+        } catch (_err) {
+          // Ignore if browser blocks programmatic exit
+        }
+      }
+    }
+  }
+
+  handleFullscreenChange() {
+    const activeFs = this.getFullscreenElement();
+    if (activeFs) {
+      this.usingNativeFullscreen = true;
+      this.isFullscreen = true;
+      this.applyFullscreenVisualState();
+    } else if (this.usingNativeFullscreen) {
+      this.usingNativeFullscreen = false;
+      this.isFullscreen = false;
+      this.applyFullscreenVisualState();
+    }
+    this.handleResize();
+    requestAnimationFrame(() => this.handleResize());
+  }
+
+  applyFullscreenVisualState() {
+    const playerStage = document.getElementById('player-stage');
+    if (playerStage) {
+      playerStage.classList.toggle('is-drive-fullscreen', this.isFullscreen);
+    }
+    document.body?.classList.toggle('is-drive-fullscreen', this.isFullscreen);
+
+    const label = this.isFullscreen ? 'Exit Full' : 'Fullscreen';
+    [this.fullscreenBtnEl, this.collapsedFullscreenBtnEl].forEach((btn) => {
+      if (!btn) return;
+      btn.textContent = label;
+      btn.classList.toggle('is-active', this.isFullscreen);
+      btn.setAttribute('aria-pressed', String(this.isFullscreen));
+    });
   }
 
   renderFrame() {
