@@ -1007,7 +1007,7 @@ export class Driving3DModule {
     this.interiorCockpitGroup = null;
     this.interiorSteerWheel = null;
     this.customSteerWheelObj = null;
-    this._interiorEyeOffset = { x: -0.34, y: 1.07, z: 0.14 };
+    this._interiorEyeOffset = { x: -0.28, y: 1.07, z: 0.02 };
     this._interiorGlassCache = [];
     this.cityColliders = [];
     this.curbAreas = [];
@@ -3233,7 +3233,7 @@ export class Driving3DModule {
     scene.fog = new THREE.FogExp2(preset.fogColor, preset.fogDensity);
     this.scene = scene;
 
-    const camera = new THREE.PerspectiveCamera(60, width / height, 0.1, 980);
+    const camera = new THREE.PerspectiveCamera(60, width / height, 0.1, 1600);
     camera.position.set(this.carX, 2.25, this.carZ + 6.4);
     this.camera = camera;
 
@@ -4404,11 +4404,13 @@ export class Driving3DModule {
 
   registerStreamChunk(obj, cx, cz, radius = 175, meta = {}) {
     if (!obj) return;
+    obj.visible = true;
     this.streamChunks.push({ obj, cx, cz, rSq: radius * radius, meta });
   }
 
   registerStreamLight(light, cx, cz, radius = 64, meta = {}) {
     if (!light) return;
+    light.visible = !this.isSoftwareGl;
     this.streamLights.push({ light, cx, cz, rSq: radius * radius, meta });
   }
 
@@ -4419,39 +4421,12 @@ export class Driving3DModule {
   }
 
   updateWorldStreaming(force = false) {
-    const rx = this.carX || 0;
-    const rz = this.carZ || 0;
-    if (!force) {
-      const mdx = rx - this._lastStreamX;
-      const mdz = rz - this._lastStreamZ;
-      if (mdx * mdx + mdz * mdz < 36) return;
-    }
-    this._lastStreamX = rx;
-    this._lastStreamZ = rz;
-
+    if (!force) return;
     for (let i = 0; i < this.streamChunks.length; i += 1) {
-      const c = this.streamChunks[i];
-      if (c.meta?.isCustomsBay && this.isInCustomsGarage) {
-        c.obj.visible = true;
-        continue;
-      }
-      const dx = c.cx - rx;
-      const dz = c.cz - rz;
-      c.obj.visible = (dx * dx + dz * dz) <= c.rSq;
+      this.streamChunks[i].obj.visible = true;
     }
     for (let i = 0; i < this.streamLights.length; i += 1) {
-      const l = this.streamLights[i];
-      if (this.isSoftwareGl) {
-        l.light.visible = false;
-        continue;
-      }
-      if (l.meta?.isCustomsBay && this.isInCustomsGarage) {
-        l.light.visible = true;
-        continue;
-      }
-      const dx = l.cx - rx;
-      const dz = l.cz - rz;
-      l.light.visible = (dx * dx + dz * dz) <= l.rSq;
+      this.streamLights[i].light.visible = !this.isSoftwareGl;
     }
   }
 
@@ -8960,7 +8935,7 @@ export class Driving3DModule {
           this._customCarHasInterior = true;
         }
       });
-      this._interiorEyeOffset = { x: -0.34, y: 1.07, z: 0.14 };
+      this._interiorEyeOffset = { x: -0.28, y: 1.07, z: 0.02 };
       if (this.customSteerWheelObj && this._box3 && this._center3) {
         this.carBodyGroup.updateMatrixWorld(true);
         this._box3.setFromObject(this.customSteerWheelObj);
@@ -8972,9 +8947,9 @@ export class Driving3DModule {
           Number.isFinite(this._center3.z)
         ) {
           this._interiorEyeOffset = {
-            x: Math.max(-0.58, Math.min(0.58, this._center3.x)),
+            x: Math.max(-0.54, Math.min(0.58, this._center3.x + 0.06)),
             y: Math.max(0.95, Math.min(1.24, this._center3.y + 0.18)),
-            z: Math.max(-0.15, Math.min(0.55, this._center3.z + 0.44))
+            z: Math.max(-0.22, Math.min(0.32, this._center3.z + 0.24))
           };
         }
       }
@@ -9203,7 +9178,7 @@ export class Driving3DModule {
       }
       this.customSteerWheelObj = null;
       this._customCarHasInterior = false;
-      this._interiorEyeOffset = { x: -0.34, y: 1.07, z: 0.14 };
+      this._interiorEyeOffset = { x: -0.28, y: 1.07, z: 0.02 };
       if (this.bmwPaintMat) {
         const finish = PAINT_FINISHES[this.paintIndex];
         this.registerSurfaceTarget('car', 'body', 'Hero Car Body', this.bmwPaintMat, {
@@ -10335,43 +10310,9 @@ export class Driving3DModule {
     }
   }
 
-  resolveCircleCollider(cx, cz, radius, cy = this.carY) {
-    let pushX = 0;
-    let pushZ = 0;
-    for (let i = 0; i < this.cityColliders.length; i += 1) {
-      const box = this.cityColliders[i];
-      if (box.isCustomsDoor && this.customsDoorOpenRatio > 0.55) {
-        continue;
-      }
-      if ((cy + 1.8) < (box.minY ?? -8.0) || cy > (box.maxY ?? 12.0)) {
-        continue;
-      }
-      const qx = Math.max(box.minX, Math.min(cx + pushX, box.maxX));
-      const qz = Math.max(box.minZ, Math.min(cz + pushZ, box.maxZ));
-      const dx = (cx + pushX) - qx;
-      const dz = (cz + pushZ) - qz;
-      const distSq = dx * dx + dz * dz;
-      if (distSq < radius * radius) {
-        if (distSq > 0.00001) {
-          const dist = Math.sqrt(distSq);
-          const overlap = radius - dist;
-          pushX += (dx / dist) * overlap;
-          pushZ += (dz / dist) * overlap;
-        } else {
-          const dLeft = (cx + pushX) - box.minX;
-          const dRight = box.maxX - (cx + pushX);
-          const dTop = (cz + pushZ) - box.minZ;
-          const dBot = box.maxZ - (cz + pushZ);
-          const m = Math.min(dLeft, dRight, dTop, dBot);
-          if (m === dLeft) pushX -= (dLeft + radius);
-          else if (m === dRight) pushX += (dRight + radius);
-          else if (m === dTop) pushZ -= (dTop + radius);
-          else pushZ += (dBot + radius);
-        }
-      }
-    }
-    this._colliderOut.pushX = pushX;
-    this._colliderOut.pushZ = pushZ;
+  resolveCircleCollider() {
+    this._colliderOut.pushX = 0;
+    this._colliderOut.pushZ = 0;
     return this._colliderOut;
   }
 
@@ -10705,33 +10646,6 @@ export class Driving3DModule {
       this.forwardSpeed *= 0.7;
     }
 
-    // Two-circle sliding collision against buildings, fuel islands, light poles, underpass walls & trunks
-    const cFront = this.resolveCircleCollider(this.carX + fwdX * 1.15, this.carZ + fwdZ * 1.15, 0.96, this.carY);
-    const frontPushX = cFront.pushX;
-    const frontPushZ = cFront.pushZ;
-    const cRear = this.resolveCircleCollider(this.carX - fwdX * 1.15, this.carZ - fwdZ * 1.15, 0.96, this.carY);
-    const totalPushX = frontPushX + cRear.pushX;
-    const totalPushZ = frontPushZ + cRear.pushZ;
-    if (totalPushX !== 0 || totalPushZ !== 0) {
-      this.carX += totalPushX;
-      this.carZ += totalPushZ;
-      const pushLen = Math.hypot(totalPushX, totalPushZ);
-      const nx = totalPushX / pushLen;
-      const nz = totalPushZ / pushLen;
-      const velDot = (fwdX * this.forwardSpeed + rightX * this.lateralSpeed) * nx +
-        (fwdZ * this.forwardSpeed + rightZ * this.lateralSpeed) * nz;
-      if (velDot < 0) {
-        const impact = Math.abs(velDot);
-        this.forwardSpeed *= Math.max(0.2, 1 - Math.min(0.85, impact / 18));
-        this.lateralSpeed *= 0.35;
-        if (impact > 4.2 && this.flashCooldown <= 0) {
-          this.shakeTimer = Math.min(0.32, 0.12 + impact * 0.01);
-          this.flashCooldown = 0.45;
-          this.driveAudio?.playBump(Math.min(1, impact / 22));
-        }
-      }
-    }
-
     this.carY += (targetCarY - this.carY) * Math.min(1, 18 * dt);
 
     const roundedFuelNow = Math.round(this.fuel);
@@ -10929,34 +10843,7 @@ export class Driving3DModule {
       const preDz = tc.z - this.carZ;
       const preDistSq = preDx * preDx + preDz * preDz;
 
-      if (preDistSq > 28900) {
-        if (tc.mesh.visible) tc.mesh.visible = false;
-        if (tc._shadowsOn && tc.shadowMeshes) {
-          for (let sm = 0; sm < tc.shadowMeshes.length; sm += 1) {
-            tc.shadowMeshes[sm].castShadow = false;
-          }
-          tc._shadowsOn = false;
-        }
-        tc._hiddenDt += dt;
-        if (((this._worldFrame + i) & 3) === 0) {
-          const stepDt = tc._hiddenDt;
-          tc._hiddenDt = 0;
-          if (tc.routeType === 'curve' && tc.curveRef) {
-            const len = tc.curveLength || 1;
-            tc.s = ((tc.s + tc.dir * tc.cruiseSpeed * stepDt) % len + len) % len;
-          } else {
-            tc.pos += tc.dir * tc.cruiseSpeed * stepDt;
-            if (tc.pos > 195) tc.pos = -195;
-            else if (tc.pos < -195) tc.pos = 195;
-          }
-          tc.currentSpeed = tc.cruiseSpeed;
-          tc.speed = tc.cruiseSpeed;
-          this.computeTrafficPose(tc);
-        }
-        continue;
-      }
-
-      const stepDt = tc._hiddenDt > 0 ? dt + tc._hiddenDt : dt;
+      const stepDt = dt;
       tc._hiddenDt = 0;
       if (!tc.mesh.visible) tc.mesh.visible = true;
 
@@ -11093,99 +10980,6 @@ export class Driving3DModule {
           const intensity = Math.max(0.22, Math.min(1.0, (relSpeed / 40) * (0.45 + proximity * 0.75)));
           this.driveAudio?.playTrafficWhoosh(pan, intensity);
           tc.whooshCooldown = 1.6;
-        }
-      }
-
-      // Solid oriented three-circle capsule collision (runs EVERY frame when on matching elevation)
-      if (sameElevation && distSq < 64.0) {
-        const tcVx = tc.fwdX * tc.currentSpeed;
-        const tcVz = tc.fwdZ * tc.currentSpeed;
-        const circleOffs = [-1.42, 0, 1.42];
-        const minSep = 1.92; // 0.96 + 0.96 capsule radius
-        const minSepSq = minSep * minSep;
-        let bestPen = 0;
-        let bestNx = 0;
-        let bestNz = 1;
-
-        for (let pi = 0; pi < 3; pi += 1) {
-          const pOff = circleOffs[pi];
-          const pcx = this.carX + carFwdX * pOff;
-          const pcz = this.carZ + carFwdZ * pOff;
-          for (let ti = 0; ti < 3; ti += 1) {
-            const tOff = circleOffs[ti];
-            const tcx = tc.x + tc.fwdX * tOff;
-            const tcz = tc.z + tc.fwdZ * tOff;
-            const sx = pcx - tcx;
-            const sz = pcz - tcz;
-            const dSq = sx * sx + sz * sz;
-            if (dSq < minSepSq) {
-              const d = Math.sqrt(dSq);
-              const pen = minSep - d;
-              if (pen > bestPen) {
-                bestPen = pen;
-                if (d > 0.001) {
-                  bestNx = sx / d;
-                  bestNz = sz / d;
-                } else {
-                  bestNx = carRightX;
-                  bestNz = carRightZ;
-                }
-              }
-            }
-          }
-        }
-
-        if (bestPen > 0) {
-          const playerPush = bestPen * 0.72;
-          const trafficPush = bestPen * 0.28;
-          this.carX += bestNx * playerPush;
-          this.carZ += bestNz * playerPush;
-
-          // Keep player outside buildings & world bounds after collision push
-          const inCountryside = this.carX < -218.0;
-          const maxWorldX = Math.abs(this.carZ) > CITY_HALF_EXTENT ? -220.0 : CITY_HALF_EXTENT;
-          const maxAbsZ = inCountryside ? COUNTRYSIDE_MAX_Z : CITY_HALF_EXTENT;
-          this.carX = Math.max(COUNTRYSIDE_MIN_X, Math.min(maxWorldX, this.carX));
-          this.carZ = Math.max(-maxAbsZ, Math.min(maxAbsZ, this.carZ));
-          const cF = this.resolveCircleCollider(this.carX + carFwdX * 1.15, this.carZ + carFwdZ * 1.15, 0.96, this.carY);
-          const fpx = cF.pushX;
-          const fpz = cF.pushZ;
-          const cR = this.resolveCircleCollider(this.carX - carFwdX * 1.15, this.carZ - carFwdZ * 1.15, 0.96, this.carY);
-          this.carX += fpx + cR.pushX;
-          this.carZ += fpz + cR.pushZ;
-
-          if (this.playerCar) {
-            this.playerCar.position.set(this.carX, this.carY, this.carZ);
-          }
-
-          // Nudge hit traffic car slightly back along its lane and sync mesh immediately
-          const alongRoutePush = (-bestNx * tc.fwdX - bestNz * tc.fwdZ) * trafficPush;
-          if (alongRoutePush !== 0) {
-            if (tc.routeType === 'curve' && tc.curveRef) {
-              const len = tc.curveLength || 1;
-              tc.s = ((tc.s + tc.dir * alongRoutePush) % len + len) % len;
-            } else {
-              tc.pos += tc.dir * alongRoutePush;
-            }
-            this.computeTrafficPose(tc);
-            tc.mesh.position.set(tc.x, tc.y || 0, tc.z);
-          }
-
-          const relVn = (carVelX - tcVx) * bestNx + (carVelZ - tcVz) * bestNz;
-          if (relVn < 0) {
-            const impulse = -relVn * 1.24;
-            const newVx = carVelX + bestNx * impulse;
-            const newVz = carVelZ + bestNz * impulse;
-            this.forwardSpeed = (newVx * carFwdX + newVz * carFwdZ) * 0.72;
-            this.lateralSpeed = (newVx * carRightX + newVz * carRightZ) * 0.78;
-            tc.currentSpeed = 0;
-            tc.hitTimer = 1.65;
-          }
-          if (this.flashCooldown <= 0) {
-            this.shakeTimer = Math.max(this.shakeTimer, 0.28);
-            this.flashCooldown = 0.35;
-            this.driveAudio?.playBump(Math.min(1.0, Math.max(0.35, Math.abs(relVn) / 18)));
-          }
         }
       }
     }
@@ -11372,7 +11166,26 @@ export class Driving3DModule {
 
     const mode = CAMERA_MODES[this.cameraModeIndex];
     const speedRatio = Math.max(0, Math.min(1, (this.speed - 6) / 38));
-    const targetFov = mode === 'interior' ? (64 + speedRatio * 8) : (58 + speedRatio * 10);
+    const revRatio = this.forwardSpeed < -0.2
+      ? Math.max(0, Math.min(1, (-this.forwardSpeed - 0.2) / 13.3))
+      : 0;
+    const isMovingBackward = this.forwardSpeed < -0.2;
+    const brakingInward = (this.keys.brake || this.touch.brake || this.keys.handbrake || this.touch.handbrake) && this.forwardSpeed > 1.5
+      ? Math.min(1, this.forwardSpeed / 22)
+      : 0;
+    const revBrakingInward = (this.keys.gas || this.touch.gas || this.keys.handbrake || this.touch.handbrake) && this.forwardSpeed < -1.0
+      ? Math.min(1, -this.forwardSpeed / 12)
+      : 0;
+    const inwardAmt = Math.max(brakingInward, revBrakingInward);
+    let targetFov;
+    if (mode === 'interior') {
+      const fwdFov = !isMovingBackward ? (speedRatio * 3.2) : 0;
+      const revFov = isMovingBackward ? (revRatio * 2.4) : 0;
+      targetFov = 65 + fwdFov + revFov - inwardAmt * 1.4;
+    } else {
+      const activeRatio = Math.max(speedRatio, revRatio * 0.5);
+      targetFov = 58 + activeRatio * 10 - inwardAmt * 1.6;
+    }
     const fovBlend = 1 - Math.exp(-4.2 * dt);
     if (Math.abs(targetFov - this.camera.fov) > 0.02) {
       this.camera.fov += (targetFov - this.camera.fov) * fovBlend;
@@ -11383,11 +11196,13 @@ export class Driving3DModule {
       this.interiorSteerWheel.rotation.z = this.steerAngle * 2.45;
     }
     if (this.customSteerWheelObj) {
+      const customSteerSign = Math.cos(this.slots?.car?.rotY || 0) < 0 ? -1 : 1;
+      const wheelRot = customSteerSign * this.steerAngle * 2.35;
       if (this.customSteerWheelObj.userData?._baseSteerQuat) {
         this.customSteerWheelObj.quaternion.copy(this.customSteerWheelObj.userData._baseSteerQuat);
-        this.customSteerWheelObj.rotateZ(this.steerAngle * 2.35);
+        this.customSteerWheelObj.rotateZ(wheelRot);
       } else {
-        this.customSteerWheelObj.rotation.z = this.steerAngle * 2.35;
+        this.customSteerWheelObj.rotation.z = wheelRot;
       }
     }
 
@@ -11408,13 +11223,13 @@ export class Driving3DModule {
 
     if (mode === 'interior' && this.carBodyGroup && this._camLocalA && this._camLocalB) {
       this.carBodyGroup.updateMatrixWorld();
-      const eye = this._interiorEyeOffset || { x: -0.34, y: 1.07, z: 0.14 };
+      const eye = this._interiorEyeOffset || { x: -0.28, y: 1.07, z: 0.02 };
       this._camLocalA.set(eye.x, eye.y, eye.z);
       this._camLocalB.set(eye.x - Math.sin(this.steerAngle) * 2.2, eye.y - 0.11, -24.0);
       this._vecA.copy(this._camLocalA).applyMatrix4(this.carBodyGroup.matrixWorld);
       this._vecB.copy(this._camLocalB).applyMatrix4(this.carBodyGroup.matrixWorld);
     } else if (mode === 'chase') {
-      const chaseDist = 6.3 + speedRatio * 0.75;
+      const chaseDist = 6.3 + Math.max(speedRatio, revRatio * 0.5) * 0.75 - inwardAmt * 0.35;
       this._vecA.set(
         this.carX - fwdX * chaseDist,
         2.2 + cy,
@@ -12264,24 +12079,6 @@ export class Driving3DModule {
 
       if (rp.brakeMat) {
         rp.brakeMat.emissiveIntensity = rp.braking ? 2.5 : 1.25;
-      }
-
-      // Live car-to-car collision against local driver (when on same vertical deck/level)
-      const dx = rp.x - this.carX;
-      const dz = rp.z - this.carZ;
-      const dist = Math.hypot(dx, dz);
-      if (Math.abs((rp.y || 0) - (this.carY || 0)) < 2.4 && dist < 2.85) {
-        const nx = dist > 0.01 ? -dx / dist : 0;
-        const nz = dist > 0.01 ? -dz / dist : 1;
-        this.carX += nx * (2.85 - dist);
-        this.carZ += nz * (2.85 - dist);
-        if (this.flashCooldown <= 0) {
-          this.forwardSpeed *= 0.52;
-          this.lateralSpeed += (nx * carRightX + nz * carRightZ) * 4.0;
-          this.shakeTimer = 0.24;
-          this.flashCooldown = 0.55;
-          this.driveAudio?.playBump(0.72);
-        }
       }
     });
 

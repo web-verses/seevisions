@@ -2806,18 +2806,49 @@ body[data-font-size='large'] .choice-btn {
   color: #ffffff;
 }
 
-.driving-btn-enter {
-  background: rgba(66, 18, 60, 0.94);
-  border-color: rgba(255, 107, 224, 0.62);
-  color: #ffd6f6;
-  box-shadow: 0 0 14px rgba(255, 107, 224, 0.26);
+@keyframes gtaPinkFluoresce {
+  0%, 100% {
+    box-shadow:
+      0 0 12px rgba(255, 72, 214, 0.72),
+      0 0 26px rgba(255, 46, 196, 0.44),
+      inset 0 0 10px rgba(255, 148, 236, 0.32);
+    border-color: rgba(255, 118, 228, 0.92);
+  }
+  50% {
+    box-shadow:
+      0 0 18px rgba(255, 92, 224, 0.95),
+      0 0 38px rgba(255, 46, 196, 0.68),
+      inset 0 0 14px rgba(255, 178, 242, 0.48);
+    border-color: #ffb8f2;
+  }
 }
 
-.driving-btn-enter:hover {
-  background: rgba(94, 24, 84, 0.98);
-  border-color: rgba(255, 148, 234, 0.9);
+.driving-btn-enter {
+  background: linear-gradient(135deg, rgba(168, 22, 128, 0.94), rgba(240, 44, 178, 0.88));
+  border-color: rgba(255, 118, 228, 0.92);
+  color: #fff2fd;
+  text-shadow: 0 0 10px rgba(255, 130, 232, 0.82);
+  box-shadow:
+    0 0 14px rgba(255, 72, 214, 0.78),
+    0 0 28px rgba(255, 46, 196, 0.48),
+    inset 0 0 10px rgba(255, 148, 236, 0.34);
+  animation: gtaPinkFluoresce 1.85s ease-in-out infinite;
+}
+
+.driving-btn-enter:hover:not(:disabled) {
+  background: linear-gradient(135deg, rgba(196, 28, 150, 0.98), rgba(255, 64, 196, 0.94));
+  border-color: #ffd0f7;
   color: #ffffff;
-  filter: brightness(1.08);
+  filter: brightness(1.1);
+}
+
+.driving-btn-enter:disabled {
+  background: rgba(52, 24, 48, 0.82);
+  border-color: rgba(255, 107, 224, 0.28);
+  color: rgba(255, 214, 246, 0.65);
+  text-shadow: none;
+  box-shadow: none;
+  animation: none;
 }
 
 .driving-btn-refuel {
@@ -3140,10 +3171,15 @@ body[data-font-size='large'] .choice-btn {
 }
 
 .driving-btn-exit.is-ready {
-  color: #ffd4f6;
-  background: rgba(74, 20, 66, 0.94);
-  border-color: rgba(255, 107, 224, 0.65);
-  box-shadow: 0 0 14px rgba(255, 107, 224, 0.32);
+  color: #fff2fd;
+  background: linear-gradient(135deg, rgba(168, 22, 128, 0.94), rgba(240, 44, 178, 0.88));
+  border-color: rgba(255, 118, 228, 0.92);
+  text-shadow: 0 0 10px rgba(255, 130, 232, 0.82);
+  box-shadow:
+    0 0 14px rgba(255, 72, 214, 0.78),
+    0 0 28px rgba(255, 46, 196, 0.48),
+    inset 0 0 10px rgba(255, 148, 236, 0.34);
+  animation: gtaPinkFluoresce 1.85s ease-in-out infinite;
 }
 
 .driving-btn-exit:hover {
@@ -3154,7 +3190,8 @@ body[data-font-size='large'] .choice-btn {
 
 .driving-btn-exit.is-ready:hover {
   color: #ffffff;
-  background: rgba(98, 26, 86, 0.98);
+  background: linear-gradient(135deg, rgba(196, 28, 150, 0.98), rgba(255, 64, 196, 0.94));
+  border-color: #ffd0f7;
 }
 
 .driving-interior-overlay {
@@ -3599,15 +3636,15 @@ body[data-font-size='large'] .choice-btn {
   width: min(880px, calc(100% - 1.5rem));
   max-height: min(48dvh, 410px);
   margin: 0 auto clamp(0.6rem, 1.8dvh, 1.1rem);
-  padding: 0.72rem 0.9rem;
+  padding: 0.35rem 0.25rem;
   display: flex;
   flex-direction: column;
   gap: 0.52rem;
-  background: rgba(9, 12, 20, 0.93);
-  border: 1px solid rgba(56, 236, 255, 0.42);
-  border-top: 2px solid #52ecff;
-  border-radius: var(--radius-md);
-  box-shadow: 0 22px 54px rgba(0, 0, 0, 0.86);
+  background: transparent;
+  border: none;
+  border-top: none;
+  border-radius: 0;
+  box-shadow: none;
 }
 
 .driving-customs-panel.is-hidden {
@@ -3626,6 +3663,7 @@ body[data-font-size='large'] .choice-btn {
   display: flex;
   flex-direction: column;
   gap: 0.08rem;
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.94);
 }
 
 .customs-kicker {
@@ -3667,10 +3705,10 @@ body[data-font-size='large'] .choice-btn {
   flex-wrap: wrap;
   align-items: center;
   gap: 0.45rem;
-  padding: 0.36rem 0.55rem;
-  background: rgba(15, 20, 34, 0.88);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: var(--radius-sm);
+  padding: 0.15rem 0;
+  background: transparent;
+  border: none;
+  border-radius: 0;
 }
 
 .customs-cam-label {
@@ -3679,6 +3717,7 @@ body[data-font-size='large'] .choice-btn {
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--text-secondary);
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.92);
 }
 
 .customs-cam-btns {
@@ -3713,7 +3752,8 @@ body[data-font-size='large'] .choice-btn {
 .customs-cam-hint {
   margin-left: auto;
   font-size: 0.68rem;
-  color: rgba(188, 239, 255, 0.72);
+  color: rgba(188, 239, 255, 0.84);
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.92);
 }
 
 .customs-tabs {
@@ -3794,6 +3834,7 @@ body[data-font-size='large'] .choice-btn {
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--text-secondary);
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.92);
 }
 
 .customs-finish-row {
@@ -3971,8 +4012,8 @@ body[data-font-size='large'] .choice-btn {
   align-items: center;
   justify-content: space-between;
   gap: 0.55rem;
-  padding-top: 0.45rem;
-  border-top: 1px solid rgba(255, 255, 255, 0.1);
+  padding-top: 0.25rem;
+  border-top: none;
 }
 
 .customs-checkout-info {
@@ -3980,6 +4021,7 @@ body[data-font-size='large'] .choice-btn {
   flex-direction: column;
   gap: 0.1rem;
   min-width: 0;
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.92);
 }
 
 .customs-cost-line {
