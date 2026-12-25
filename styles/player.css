@@ -2645,6 +2645,41 @@ body[data-font-size='large'] .choice-btn {
   background: #5effb2;
 }
 
+.driving-cash-readout {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 0.14rem;
+  padding: 0.34rem 0.65rem;
+  background: rgba(14, 34, 28, 0.9);
+  border: 1px solid rgba(94, 255, 178, 0.38);
+  border-radius: var(--radius-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.driving-cash-readout.is-low {
+  border-color: rgba(255, 118, 72, 0.72);
+  background: rgba(46, 18, 16, 0.92);
+}
+
+.driving-cash-label {
+  font-size: 0.58rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: rgba(183, 255, 221, 0.75);
+}
+
+.driving-cash-value {
+  font-size: 0.86rem;
+  font-weight: 700;
+  line-height: 1;
+  color: #5effb2;
+}
+
+.driving-cash-readout.is-low .driving-cash-value {
+  color: #ff8e62;
+}
+
 .driving-meta-block {
   display: flex;
   flex-direction: column;
@@ -2702,6 +2737,18 @@ body[data-font-size='large'] .choice-btn {
 .driving-btn-upload:hover {
   border-color: rgba(74, 224, 255, 0.85);
   background: rgba(26, 42, 58, 0.98);
+}
+
+.driving-btn-enter {
+  border-color: rgba(255, 118, 224, 0.85);
+  background: linear-gradient(135deg, rgba(118, 26, 108, 0.95), rgba(32, 82, 118, 0.95));
+  color: #ffffff;
+  box-shadow: 0 0 18px rgba(255, 107, 224, 0.35);
+}
+
+.driving-btn-enter:hover {
+  border-color: #ff94eb;
+  filter: brightness(1.1);
 }
 
 .driving-btn-refuel {
@@ -3016,9 +3063,130 @@ body[data-font-size='large'] .choice-btn {
   border-color: var(--accent-primary);
 }
 
+.driving-btn-exit.is-ready {
+  color: #ffffff;
+  background: linear-gradient(135deg, #c932a6, #32a5c9);
+  border-color: #ff8ee6;
+  box-shadow: 0 0 18px rgba(255, 107, 224, 0.45);
+}
+
 .driving-btn-exit:hover {
   background: var(--accent-primary-hover);
   border-color: var(--accent-primary-hover);
+}
+
+.driving-btn-exit.is-ready:hover {
+  background: linear-gradient(135deg, #de42bb, #44b8dc);
+  border-color: #ffb8f0;
+}
+
+.driving-interior-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 32;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: clamp(0.75rem, 2.5vw, 1.75rem);
+  background: rgba(4, 6, 12, 0.88);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+
+.driving-interior-overlay.is-hidden {
+  display: none;
+}
+
+.driving-interior-frame {
+  position: relative;
+  width: min(1080px, 100%);
+  height: min(640px, 86dvh);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  border: 1px solid rgba(82, 236, 255, 0.42);
+  box-shadow: 0 26px 64px rgba(0, 0, 0, 0.85);
+  background: #080a12;
+}
+
+.driving-interior-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.driving-interior-scrim {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    to bottom,
+    rgba(6, 8, 16, 0.72) 0%,
+    rgba(6, 8, 16, 0.08) 28%,
+    rgba(6, 8, 16, 0.08) 70%,
+    rgba(6, 8, 16, 0.86) 100%
+  );
+  pointer-events: none;
+}
+
+.driving-interior-header {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 1rem 1.25rem;
+}
+
+.driving-interior-kicker {
+  display: block;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: #52ecff;
+}
+
+.driving-interior-title {
+  margin: 0.15rem 0 0;
+  font-family: var(--font-display);
+  font-size: clamp(1.35rem, 2.6vw, 1.85rem);
+  font-weight: 600;
+  color: #f8f4ec;
+}
+
+.driving-interior-stats {
+  padding: 0.4rem 0.85rem;
+  font-size: 0.82rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: #b7ffdd;
+  background: rgba(12, 26, 28, 0.86);
+  border: 1px solid rgba(94, 255, 178, 0.48);
+  border-radius: var(--radius-sm);
+}
+
+.driving-interior-footer {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 1rem 1.25rem;
+}
+
+.driving-interior-note {
+  font-size: 0.84rem;
+  color: rgba(240, 244, 255, 0.88);
 }
 
 .driving-touch-row {

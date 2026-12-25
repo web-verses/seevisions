@@ -13,6 +13,7 @@ const HOST = '0.0.0.0';
 
 // Expose only the static site asset directories and HTML entry points.
 app.use('/assets', express.static(path.join(__dirname, 'assets')));
+app.use('/public', express.static(path.join(__dirname, 'public')));
 for (const dir of ['js', 'stories', 'styles']) {
   app.use(`/${dir}`, express.static(path.join(__dirname, dir), {
     setHeaders: (res) => {

@@ -72,6 +72,13 @@ const DEFAULT_PROP_SPACING = 24;
 const RAIN_COUNT = 520;
 const SMOKE_COUNT = 96;
 
+const DEFAULT_STARTING_CASH = 1000;
+const FUEL_TANK_GALLONS = 15.0;
+const FUEL_PRICE_PER_GALLON = 4.20;
+const RESERVE_CAN_COST = 15.0;
+const WALLET_STORAGE_KEY = 'vespera_drive_wallet_v1';
+const STORE_INTERIOR_IMG_PATH = 'public/assets/aistudio/Neon_24_7_Convenience_Store_at_Night_1be86015.png';
+
 export class Driving3DModule {
   constructor() {
     this.context = null;
@@ -146,6 +153,7 @@ export class Driving3DModule {
     this.parkingBayTex = null;
     this.parkingLotTex = null;
     this.forecourtTex = null;
+    this.storeParkingTex = null;
     this.crosswalkTex = null;
     this.smokeTex = null;
 
@@ -159,6 +167,7 @@ export class Driving3DModule {
     // Reusable math helpers (created once Three.js loads; zero per-frame allocations)
     this._vecA = null;
     this._vecB = null;
+    this._camLookPos = null;
     this._box3 = null;
     this._size3 = null;
     this._center3 = null;
@@ -202,7 +211,7 @@ export class Driving3DModule {
 
     this.slots = this.createEmptySlotsState();
 
-    // Open-world vehicle physics, parking & fuel
+    // Open-world vehicle physics, parking, fuel & cash wallet
     this.carX = 3.5;
     this.carZ = 34;
     this.carY = 0;
@@ -219,6 +228,9 @@ export class Driving3DModule {
     this.shakeTimer = 0;
     this.flashCooldown = 0;
     this.fuel = 100;
+    this.cash = DEFAULT_STARTING_CASH;
+    this.cashUiText = '';
+    this.sessionRefuelSpent = 0;
     this.isParked = true;
     this.isRefueling = false;
     this.autoRefuelLatch = false;
@@ -226,12 +238,22 @@ export class Driving3DModule {
     this.nearbyPump = false;
     this.lowFuelWarned = false;
     this.fuelUiRounded = 100;
+    this.isInsideBuilding = false;
+    this.insideZone = null;
+    this.motelLocation = { x: 22, z: 32, label: 'Neon Moonlight Motel' };
     this.gearEl = null;
     this.fuelEl = null;
     this.fuelFillEl = null;
     this.fuelReadoutEl = null;
+    this.cashEl = null;
+    this.cashReadoutEl = null;
     this.refuelBtnEl = null;
-    this.baseControlsHint = 'W/S or Arrows drive & reverse · Space handbrake · F refuel beside pumps';
+    this.enterPlaceBtnEl = null;
+    this.exitBtnEl = null;
+    this.interiorOverlayEl = null;
+    this.interiorTitleEl = null;
+    this.interiorStatsEl = null;
+    this.baseControlsHint = 'W/S drive & reverse · Space drift · F refuel · Park in Motel Lot to enter';
 
     // Open-world scenery, colliders, tire smoke, traffic & sound
     this.roadSegments = [];
@@ -311,9 +333,56 @@ export class Driving3DModule {
   }
 
   onReset() {
+    this.saveWalletCash(DEFAULT_STARTING_CASH);
     if (this.isActive) {
       this.stopDrive({ navigateNext: false });
     }
+  }
+
+  loadWalletCash() {
+    const sm = this.context?.stateManager;
+    if (sm && typeof sm.getModuleState === 'function') {
+      const wallet = sm.getModuleState('wallet', { cash: DEFAULT_STARTING_CASH });
+      if (Number.isFinite(Number(wallet.cash))) {
+        return Math.max(0, Math.round(Number(wallet.cash) * 100) / 100);
+      }
+    }
+    try {
+      const raw = localStorage.getItem(WALLET_STORAGE_KEY);
+      if (raw !== null) {
+        const parsed = Number(raw);
+        if (Number.isFinite(parsed)) {
+          return Math.max(0, Math.round(parsed * 100) / 100);
+        }
+      }
+    } catch (_err) {
+      // Ignore storage access errors
+    }
+    return DEFAULT_STARTING_CASH;
+  }
+
+  saveWalletCash(nextCash, persistStory = false) {
+    const clean = Math.max(0, Math.round((Number(nextCash) || 0) * 100) / 100);
+    this.cash = clean;
+    const sm = this.context?.stateManager;
+    if (sm && typeof sm.getModuleState === 'function') {
+      const wallet = sm.getModuleState('wallet', { cash: clean });
+      wallet.cash = clean;
+      if (persistStory && typeof sm.saveProgress === 'function') {
+        sm.saveProgress();
+      }
+    }
+    try {
+      localStorage.setItem(WALLET_STORAGE_KEY, String(clean));
+    } catch (_err) {
+      // Ignore storage access errors
+    }
+    return clean;
+  }
+
+  formatCurrency(amount) {
+    const n = Math.max(0, Number(amount) || 0);
+    return `$${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   }
 
   isOverlayOpen() {
@@ -376,6 +445,7 @@ export class Driving3DModule {
     this.RoomEnvironment = roomMod.RoomEnvironment;
     this._vecA = new threeMod.Vector3();
     this._vecB = new threeMod.Vector3();
+    this._camLookPos = new threeMod.Vector3();
     this._box3 = new threeMod.Box3();
     this._size3 = new threeMod.Vector3();
     this._center3 = new threeMod.Vector3();
@@ -464,14 +534,19 @@ export class Driving3DModule {
     this.speed = 0;
     this.shakeTimer = 0;
     this.flashCooldown = 0;
-    this.fuel = 100;
+    this.fuel = Number.isFinite(Number(config.startingFuel)) ? Math.max(5, Math.min(100, Number(config.startingFuel))) : 78;
+    this.cash = this.loadWalletCash();
+    this.cashUiText = '';
+    this.sessionRefuelSpent = 0;
     this.isParked = true;
     this.isRefueling = false;
     this.autoRefuelLatch = false;
     this.nearbyZone = null;
     this.nearbyPump = false;
     this.lowFuelWarned = false;
-    this.fuelUiRounded = 100;
+    this.fuelUiRounded = Math.round(this.fuel);
+    this.isInsideBuilding = false;
+    this.insideZone = null;
     this.cityColliders = [];
     this.curbAreas = [];
     this.smokeEmitAcc = 0;
@@ -644,18 +719,21 @@ export class Driving3DModule {
     if (this.isActive && this.launchToken === token && this.statusBadgeEl) {
       const totalModels = restoredCount + bundledCount;
       if (totalModels > 0 || restoredTextures > 0) {
-        this.baseControlsHint = `Loaded ${totalModels} .GLB & ${restoredTextures} textures · W/S drive/reverse · Space drift · F refuel`;
+        this.baseControlsHint = `Loaded ${totalModels} .GLB · W/S drive · Space drift · F refuel · Park in Motel Lot to enter`;
       } else {
-        this.baseControlsHint = 'W/S or Arrows drive & reverse · Space handbrake · F refuel beside pumps';
+        this.baseControlsHint = 'W/S drive & reverse · Space drift · F refuel · Park in Motel Lot to enter';
       }
       this.statusBadgeEl.textContent = this.baseControlsHint;
     }
   }
 
   stopDrive({ navigateNext = false } = {}) {
+    this.saveWalletCash(this.cash, true);
     const nextSceneId = navigateNext ? this.activeConfig?.nextScene : null;
     this.launchToken += 1;
     this.isActive = false;
+    this.isInsideBuilding = false;
+    this.insideZone = null;
     this.activeConfig = null;
     this.cleanupDriveMultiplayerListeners();
     MultiplayerService.leaveDrive();
@@ -910,14 +988,18 @@ export class Driving3DModule {
               <span class="driving-speed-value" id="driving-speed-value">0</span>
               <span class="driving-speed-unit">MPH</span>
             </div>
-            <div class="driving-fuel-readout" id="driving-fuel-readout" title="Fuel Level">
+            <div class="driving-fuel-readout" id="driving-fuel-readout" title="Fuel Tank (15 Gal · $4.20/Gal)">
               <div class="driving-fuel-top">
                 <span class="driving-fuel-label">FUEL</span>
-                <span class="driving-fuel-value" id="driving-fuel-value">100%</span>
+                <span class="driving-fuel-value" id="driving-fuel-value">78%</span>
               </div>
               <div class="driving-fuel-bar">
                 <div class="driving-fuel-fill" id="driving-fuel-fill"></div>
               </div>
+            </div>
+            <div class="driving-cash-readout" id="driving-cash-readout" title="Available Cash">
+              <span class="driving-cash-label">CASH</span>
+              <span class="driving-cash-value" id="driving-cash-value">${this.formatCurrency(this.cash)}</span>
             </div>
             <div class="driving-online-badge is-offline" id="driving-online-badge" title="Shared 3D Night Drive Server">
               <span class="driving-online-dot" aria-hidden="true"></span>
@@ -929,12 +1011,15 @@ export class Driving3DModule {
             <div class="driving-meta-block">
               <span class="driving-test-title">${title}</span>
               <span class="driving-controls-hint" id="driving-status-badge">
-                W/S or Arrows drive &amp; reverse &middot; Space handbrake &middot; F refuel beside pumps
+                W/S drive &amp; reverse &middot; Space drift &middot; F refuel &middot; Park in Motel Lot to enter
               </span>
             </div>
           </div>
 
           <div class="driving-dock-actions">
+            <button type="button" class="driving-btn driving-btn-enter is-hidden" id="btn-drive-enter-place" title="Park &amp; step inside (E)">
+              Go Inside (E)
+            </button>
             <button type="button" class="driving-btn driving-btn-refuel is-hidden" id="btn-drive-refuel" title="Hold or tap to refuel beside a gas pump (F)">
               Refuel (F)
             </button>
@@ -956,8 +1041,8 @@ export class Driving3DModule {
             <button type="button" class="driving-btn" id="btn-drive-hide-hud" title="Toggle Dock (H)">
               Hide Bar
             </button>
-            <button type="button" class="driving-btn driving-btn-exit" id="btn-drive-exit">
-              Park &amp; Return
+            <button type="button" class="driving-btn driving-btn-exit" id="btn-drive-exit" title="Park inside the Neon Moonlight Motel parking lot to go back inside">
+              Park at Motel
             </button>
           </div>
         </div>
@@ -975,6 +1060,26 @@ export class Driving3DModule {
           </div>
         </div>
       </div>
+
+      <section class="driving-interior-overlay is-hidden" id="driving-interior-overlay" role="dialog" aria-modal="true" aria-labelledby="driving-interior-title">
+        <div class="driving-interior-frame">
+          <img src="${STORE_INTERIOR_IMG_PATH}" alt="24/7 Gas Station Convenience Store Interior" class="driving-interior-img">
+          <div class="driving-interior-scrim" aria-hidden="true"></div>
+          <header class="driving-interior-header">
+            <div>
+              <span class="driving-interior-kicker">24/7 Convenience Store</span>
+              <h2 class="driving-interior-title" id="driving-interior-title">Vespera 24H Fuels</h2>
+            </div>
+            <div class="driving-interior-stats" id="driving-interior-stats">$1,000.00 &middot; Tank 100%</div>
+          </header>
+          <footer class="driving-interior-footer">
+            <span class="driving-interior-note">Your car is safely parked in the store customer bay outside.</span>
+            <button type="button" class="driving-btn driving-btn-exit" id="btn-drive-leave-interior">
+              Return to Car (E)
+            </button>
+          </footer>
+        </div>
+      </section>
     `;
 
     this.canvasWrapEl = document.getElementById('driving-canvas-wrap');
@@ -985,7 +1090,14 @@ export class Driving3DModule {
     this.fuelEl = document.getElementById('driving-fuel-value');
     this.fuelFillEl = document.getElementById('driving-fuel-fill');
     this.fuelReadoutEl = document.getElementById('driving-fuel-readout');
+    this.cashEl = document.getElementById('driving-cash-value');
+    this.cashReadoutEl = document.getElementById('driving-cash-readout');
     this.refuelBtnEl = document.getElementById('btn-drive-refuel');
+    this.enterPlaceBtnEl = document.getElementById('btn-drive-enter-place');
+    this.exitBtnEl = document.getElementById('btn-drive-exit');
+    this.interiorOverlayEl = document.getElementById('driving-interior-overlay');
+    this.interiorTitleEl = document.getElementById('driving-interior-title');
+    this.interiorStatsEl = document.getElementById('driving-interior-stats');
     this.camBtnEl = document.getElementById('btn-drive-camera');
     this.paintBtnEl = document.getElementById('btn-drive-paint');
     this.atmoBtnEl = document.getElementById('btn-drive-atmosphere');
@@ -1017,7 +1129,8 @@ export class Driving3DModule {
     const exportPresetBtn = document.getElementById('btn-preset-export');
     const importPresetBtn = document.getElementById('btn-preset-import');
     const resetAllBtn = document.getElementById('btn-preset-reset-all');
-    const exitBtn = document.getElementById('btn-drive-exit');
+    const exitBtn = this.exitBtnEl;
+    const leaveInteriorBtn = document.getElementById('btn-drive-leave-interior');
     const showHudBtn = document.getElementById('btn-drive-show-hud');
 
     // Surface editor controls
@@ -1045,6 +1158,19 @@ export class Driving3DModule {
         tab.blur();
       });
     });
+
+    if (this.enterPlaceBtnEl) {
+      this.enterPlaceBtnEl.addEventListener('click', () => {
+        this.triggerEnterBuildingAction();
+        this.enterPlaceBtnEl.blur();
+      });
+    }
+    if (leaveInteriorBtn) {
+      leaveInteriorBtn.addEventListener('click', () => {
+        this.closeStoreInterior();
+        leaveInteriorBtn.blur();
+      });
+    }
 
     if (this.refuelBtnEl) {
       this.refuelBtnEl.addEventListener('pointerdown', (e) => {
@@ -1302,7 +1428,10 @@ export class Driving3DModule {
       });
     }
     if (exitBtn) {
-      exitBtn.addEventListener('click', () => this.stopDrive({ navigateNext: true }));
+      exitBtn.addEventListener('click', () => {
+        this.handleMotelReturnClick();
+        exitBtn.blur();
+      });
     }
 
     if (this.canvasWrapEl) {
@@ -1825,7 +1954,36 @@ export class Driving3DModule {
     forecourtTex.colorSpace = THREE.SRGBColorSpace;
     forecourtTex.anisotropy = maxAnisotropy;
 
-    return { parkingBayTex, parkingLotTex, forecourtTex };
+    // 4. Separate Store Customer Parking Texture
+    const storeCanvas = document.createElement('canvas');
+    storeCanvas.width = 256;
+    storeCanvas.height = 256;
+    const sCtx = storeCanvas.getContext('2d');
+    sCtx.clearRect(0, 0, 256, 256);
+    sCtx.strokeStyle = 'rgba(82, 236, 255, 0.9)';
+    sCtx.lineWidth = 8;
+    sCtx.strokeRect(12, 12, 232, 232);
+    sCtx.strokeStyle = 'rgba(240, 245, 255, 0.9)';
+    sCtx.lineWidth = 7;
+    sCtx.beginPath();
+    sCtx.moveTo(128, 16);
+    sCtx.lineTo(128, 240);
+    sCtx.stroke();
+    sCtx.fillStyle = 'rgba(82, 236, 255, 0.92)';
+    sCtx.font = 'bold 40px sans-serif';
+    sCtx.textAlign = 'center';
+    sCtx.textBaseline = 'middle';
+    sCtx.fillText('P', 70, 96);
+    sCtx.fillText('P', 186, 96);
+    sCtx.fillStyle = 'rgba(255, 118, 224, 0.92)';
+    sCtx.font = 'bold 24px sans-serif';
+    sCtx.fillText('STORE', 70, 165);
+    sCtx.fillText('STORE', 186, 165);
+    const storeParkingTex = new THREE.CanvasTexture(storeCanvas);
+    storeParkingTex.colorSpace = THREE.SRGBColorSpace;
+    storeParkingTex.anisotropy = maxAnisotropy;
+
+    return { parkingBayTex, parkingLotTex, forecourtTex, storeParkingTex };
   }
 
   createCrosswalkTexture(maxAnisotropy) {
@@ -2198,6 +2356,7 @@ export class Driving3DModule {
     this.parkingBayTex = stopTextures.parkingBayTex;
     this.parkingLotTex = stopTextures.parkingLotTex;
     this.forecourtTex = stopTextures.forecourtTex;
+    this.storeParkingTex = stopTextures.storeParkingTex;
     this.crosswalkTex = this.createCrosswalkTexture(maxAnisotropy);
     this.smokeTex = this.createTireSmokeTexture();
 
@@ -2736,6 +2895,210 @@ export class Driving3DModule {
     return palm;
   }
 
+  createWorldTagSprite(title, subtitle = '', accentColor = '#52ecff', scale = 1.0) {
+    const THREE = this.THREE;
+    const canvas = document.createElement('canvas');
+    canvas.width = 512;
+    canvas.height = 144;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      ctx.clearRect(0, 0, 512, 144);
+      ctx.fillStyle = 'rgba(9, 12, 22, 0.9)';
+      ctx.strokeStyle = accentColor;
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      if (typeof ctx.roundRect === 'function') {
+        ctx.roundRect(12, 12, 488, 108, 22);
+      } else {
+        ctx.rect(12, 12, 488, 108);
+      }
+      ctx.fill();
+      ctx.stroke();
+
+      // Pointer triangle at bottom
+      ctx.fillStyle = accentColor;
+      ctx.beginPath();
+      ctx.moveTo(240, 120);
+      ctx.lineTo(272, 120);
+      ctx.lineTo(256, 140);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = '#f8f4ec';
+      ctx.font = '800 32px Inter, system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(String(title || '').slice(0, 24), 256, subtitle ? 50 : 66);
+
+      if (subtitle) {
+        ctx.fillStyle = accentColor;
+        ctx.font = '600 22px Inter, system-ui, sans-serif';
+        ctx.fillText(String(subtitle).slice(0, 32), 256, 88);
+      }
+    }
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const mat = new THREE.SpriteMaterial({
+      map: tex,
+      transparent: true,
+      depthWrite: false
+    });
+    const sprite = new THREE.Sprite(mat);
+    sprite.scale.set(9.6 * scale, 2.7 * scale, 1);
+    return sprite;
+  }
+
+  buildMotelWithParkingLot(root, opts, mats) {
+    const THREE = this.THREE;
+    const { minX, maxX, minZ, maxZ, label = 'Neon Moonlight Motel' } = opts;
+    const padY = 0.02;
+
+    // 1. Open Drive-In Motel Parking Lot (west half facing Grand Neon Blvd at x = 9..34)
+    const lotMinX = minX;
+    const lotMaxX = minX + 25;
+    const lotMinZ = minZ + 2;
+    const lotMaxZ = maxZ - 2;
+    const lotCx = (lotMinX + lotMaxX) * 0.5;
+    const lotCz = (lotMinZ + lotMaxZ) * 0.5;
+    const lotW = lotMaxX - lotMinX;
+    const lotD = lotMaxZ - lotMinZ;
+
+    const grp = new THREE.Group();
+
+    const lotPad = new THREE.Mesh(new THREE.BoxGeometry(lotW, 0.04, lotD), mats.lotAsphaltMat);
+    lotPad.position.set(lotCx, padY, lotCz);
+    lotPad.receiveShadow = !this.isSoftwareGl;
+    lotPad.userData = { editSlot: 'road', editTarget: 'asphalt' };
+    grp.add(lotPad);
+
+    const stripeMat = new THREE.MeshBasicMaterial({
+      map: this.parkingLotTex,
+      transparent: true,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2
+    });
+    const stripePlane = new THREE.Mesh(new THREE.PlaneGeometry(lotW - 2.0, lotD - 2.0), stripeMat);
+    stripePlane.rotation.x = -Math.PI / 2;
+    stripePlane.position.set(lotCx, padY + 0.03, lotCz);
+    grp.add(stripePlane);
+
+    const lotPool = new THREE.Mesh(new THREE.PlaneGeometry(lotW * 0.85, lotD * 0.85), mats.pinkPoolMat);
+    lotPool.rotation.x = -Math.PI / 2;
+    lotPool.position.set(lotCx, padY + 0.036, lotCz);
+    grp.add(lotPool);
+
+    // Wheel stops along east stalls in front of the motel entrance (center stalls stay wide open!)
+    const stallStopX = lotMaxX - 1.9;
+    [-16, -9.5, -3.2, 3.2, 9.5, 16].forEach((dz, idx) => {
+      const bumper = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.16, 2.5), mats.curbConcreteMat);
+      bumper.position.set(stallStopX, padY + 0.08, lotCz + dz);
+      grp.add(bumper);
+
+      if (idx === 0 || idx === 5) {
+        const carX = lotMaxX - 4.7;
+        const carZ = lotCz + dz;
+        const decoy = this.buildParkedDecoyCar(THREE, idx === 0 ? 0x3b4866 : 0x732339, padY);
+        decoy.position.set(carX, 0, carZ);
+        decoy.rotation.y = Math.PI / 2;
+        grp.add(decoy);
+        this.addCityCollider(carX - 2.1, carX + 2.1, carZ - 1.05, carZ + 1.05);
+      }
+    });
+
+    // 2. Two-Story Neon Moonlight Motel Building (east half x = 35.5..51.5)
+    const bMinX = lotMaxX + 1.5;
+    const bMaxX = maxX - 1.0;
+    const bCx = (bMinX + bMaxX) * 0.5;
+    const bW = bMaxX - bMinX;
+    const bD = lotD - 2.5;
+
+    const walkwayPad = new THREE.Mesh(new THREE.BoxGeometry(bW + 3.2, 0.24, bD + 2.2), mats.sidewalkMat);
+    walkwayPad.position.set(bCx - 0.8, 0.06, lotCz);
+    walkwayPad.userData = { editSlot: 'road', editTarget: 'sidewalk' };
+    grp.add(walkwayPad);
+
+    const motelBody = new THREE.Mesh(new THREE.BoxGeometry(bW, 7.6, bD), mats.motelMat);
+    motelBody.position.set(bCx, 3.92, lotCz);
+    motelBody.castShadow = !this.isSoftwareGl;
+    motelBody.userData = { editSlot: 'buildings', editTarget: 'motel' };
+    grp.add(motelBody);
+    this.addCityCollider(bMinX - 0.3, bMaxX + 0.3, lotCz - bD * 0.5, lotCz + bD * 0.5);
+
+    // Second-floor exterior balcony & safety rail facing parking lot
+    const balcony = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.24, bD), mats.trimMat);
+    balcony.position.set(bMinX - 1.15, 3.7, lotCz);
+    balcony.userData = { editSlot: 'buildings', editTarget: 'trim' };
+    grp.add(balcony);
+
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.95, bD - 0.4), mats.poleMat);
+    rail.position.set(bMinX - 2.25, 4.28, lotCz);
+    grp.add(rail);
+
+    const roofEave = new THREE.Mesh(new THREE.BoxGeometry(bW + 3.0, 0.38, bD + 0.8), mats.trimMat);
+    roofEave.position.set(bCx - 1.1, 7.85, lotCz);
+    grp.add(roofEave);
+
+    const roofPinkNeon = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.28, bD + 0.9), mats.neonPinkMat);
+    roofPinkNeon.position.set(bMinX - 2.55, 7.88, lotCz);
+    grp.add(roofPinkNeon);
+
+    const roofCyanNeon = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.16, bD + 0.9), mats.neonCyanMat);
+    roofCyanNeon.position.set(bMinX - 2.55, 3.68, lotCz);
+    grp.add(roofCyanNeon);
+
+    // Lit motel room windows & doors (with Room 114 highlighted in cyan/amber center bay)
+    [-14, -7, 0, 7, 14].forEach((rz, idx) => {
+      const win1 = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.45, 2.2), mats.windowWarmMat);
+      win1.position.set(bMinX - 0.04, 1.9, lotCz + rz);
+      grp.add(win1);
+
+      const win2 = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.45, 2.2), idx === 2 ? mats.neonCyanMat : mats.windowWarmMat);
+      win2.position.set(bMinX - 0.04, 5.65, lotCz + rz);
+      grp.add(win2);
+    });
+
+    // Illuminated Roadside "MOTEL" Marquee Sign at boulevard entrance corner
+    const signX = lotMinX + 2.2;
+    const signZ = lotMinZ + 2.4;
+    const signPost = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.2, 8.6, 10), mats.poleMat);
+    signPost.position.set(signX, 4.3, signZ);
+    grp.add(signPost);
+    const signBoard = new THREE.Mesh(new THREE.BoxGeometry(0.42, 2.4, 4.2), mats.trimMat);
+    signBoard.position.set(signX, 7.5, signZ);
+    grp.add(signBoard);
+    const signNeon = new THREE.Mesh(new THREE.BoxGeometry(0.48, 1.75, 3.7), mats.neonPinkMat);
+    signNeon.position.set(signX, 7.5, signZ);
+    grp.add(signNeon);
+    this.addCityCollider(signX - 0.5, signX + 0.5, signZ - 0.5, signZ + 0.5);
+
+    if (!this.isSoftwareGl) {
+      const motelLight = new THREE.PointLight(0xff78dc, 14, 34, 1.4);
+      motelLight.position.set(lotCx + 4, 6.2, lotCz);
+      grp.add(motelLight);
+    }
+
+    // Floating 3D World Tag directly above the Motel & Lot
+    const tag = this.createWorldTagSprite('NEON MOONLIGHT MOTEL', 'Park in Lot to Go Back In', '#ff6be0', 1.15);
+    tag.position.set(lotCx + 4.5, 11.4, lotCz);
+    grp.add(tag);
+
+    root.add(grp);
+    this.motelLocation = { x: lotCx, z: lotCz, label };
+    this.stopZones.push({
+      kind: 'motel_lot',
+      label,
+      minX: lotMinX,
+      maxX: lotMaxX + 0.5,
+      minZ: lotMinZ,
+      maxZ: lotMaxZ,
+      centerX: lotCx,
+      centerZ: lotCz,
+      pumps: []
+    });
+  }
+
   buildOpenGasStation(root, opts, mats) {
     const THREE = this.THREE;
     const { minX, maxX, minZ, maxZ, label, kioskDir = 1 } = opts;
@@ -2761,29 +3124,30 @@ export class Driving3DModule {
       polygonOffset: true,
       polygonOffsetFactor: -2
     });
-    const forecourtPlane = new THREE.Mesh(new THREE.PlaneGeometry(width * 0.72, depth * 0.78), forecourtMat);
+    const forecourtPlane = new THREE.Mesh(new THREE.PlaneGeometry(width * 0.62, depth * 0.72), forecourtMat);
     forecourtPlane.rotation.x = -Math.PI / 2;
-    forecourtPlane.position.set(-kioskDir * 3.5, padY + 0.03, 0);
+    forecourtPlane.position.set(-kioskDir * 4.5, padY + 0.03, -1.5);
     grp.add(forecourtPlane);
 
     const canopyX = -kioskDir * 4.5;
+    const canopyZ = -1.5;
     const canopyGroup = new THREE.Group();
-    canopyGroup.position.set(canopyX, 0, 0);
+    canopyGroup.position.set(canopyX, 0, canopyZ);
 
-    const roofDeck = new THREE.Mesh(new THREE.BoxGeometry(11.4, 0.64, 18.8), mats.trimMat);
+    const roofDeck = new THREE.Mesh(new THREE.BoxGeometry(11.4, 0.64, 18.2), mats.trimMat);
     roofDeck.position.y = padY + 5.2;
     roofDeck.userData = { editSlot: 'buildings', editTarget: 'trim' };
     canopyGroup.add(roofDeck);
 
-    const fasciaBand = new THREE.Mesh(new THREE.BoxGeometry(11.58, 0.24, 19.0), mats.neonCyanMat);
+    const fasciaBand = new THREE.Mesh(new THREE.BoxGeometry(11.58, 0.24, 18.4), mats.neonCyanMat);
     fasciaBand.position.y = padY + 5.2;
     canopyGroup.add(fasciaBand);
 
-    const fasciaTop = new THREE.Mesh(new THREE.BoxGeometry(11.5, 0.14, 18.9), mats.neonPinkMat);
+    const fasciaTop = new THREE.Mesh(new THREE.BoxGeometry(11.5, 0.14, 18.3), mats.neonPinkMat);
     fasciaTop.position.y = padY + 5.52;
     canopyGroup.add(fasciaTop);
 
-    [-4.8, 4.8].forEach((lz) => {
+    [-4.6, 4.6].forEach((lz) => {
       const ledPanel = new THREE.Mesh(new THREE.BoxGeometry(7.2, 0.08, 4.0), mats.lampGlowMat);
       ledPanel.position.set(0, padY + 4.85, lz);
       canopyGroup.add(ledPanel);
@@ -2796,27 +3160,27 @@ export class Driving3DModule {
     }
 
     [-3.4, 3.4].forEach((laneDx) => {
-      const laneGlow = new THREE.Mesh(new THREE.PlaneGeometry(5.8, 17.0), mats.amberPoolMat);
+      const laneGlow = new THREE.Mesh(new THREE.PlaneGeometry(5.8, 16.4), mats.amberPoolMat);
       laneGlow.rotation.x = -Math.PI / 2;
       laneGlow.position.set(laneDx, padY + 0.036, 0);
       canopyGroup.add(laneGlow);
     });
 
     const pumps = [];
-    [-4.6, 4.6].forEach((pz) => {
+    [-4.5, 4.5].forEach((pz) => {
       const island = new THREE.Group();
       island.position.set(0, 0, pz);
 
-      const plinth = new THREE.Mesh(new THREE.BoxGeometry(1.25, 0.22, 3.6), mats.curbConcreteMat);
+      const plinth = new THREE.Mesh(new THREE.BoxGeometry(1.25, 0.22, 3.4), mats.curbConcreteMat);
       plinth.position.y = padY + 0.11;
       island.add(plinth);
 
       const col = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.2, 4.95, 10), mats.poleMat);
-      col.position.set(0, padY + 2.48, pz < 0 ? -1.2 : 1.2);
+      col.position.set(0, padY + 2.48, pz < 0 ? -1.15 : 1.15);
       col.userData = { editSlot: 'buildings', editTarget: 'poles' };
       island.add(col);
 
-      [-1.55, 1.55].forEach((bz) => {
+      [-1.45, 1.45].forEach((bz) => {
         const bollard = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.92, 8), mats.safetyYellowMat);
         bollard.position.set(0, padY + 0.65, bz);
         island.add(bollard);
@@ -2838,33 +3202,83 @@ export class Driving3DModule {
 
       canopyGroup.add(island);
       const wx = cx + canopyX;
-      const wz = cz + pz;
-      this.addCityCollider(wx - 0.75, wx + 0.75, wz - 1.95, wz + 1.95);
+      const wz = cz + canopyZ + pz;
+      this.addCityCollider(wx - 0.75, wx + 0.75, wz - 1.85, wz + 1.85);
       pumps.push({ x: wx, z: wz });
     });
 
+    const pumpTag = this.createWorldTagSprite(label.toUpperCase(), `Fuel Pumps · $${FUEL_PRICE_PER_GALLON.toFixed(2)}/Gal`, '#5effb2', 0.96);
+    pumpTag.position.set(0, 8.6, 0);
+    canopyGroup.add(pumpTag);
+
     grp.add(canopyGroup);
 
-    // Station convenience store positioned safely clear of fuel lanes
+    // Station convenience store shifted slightly north so south/east forecourt holds dedicated Store Customer Parking
     const kioskX = kioskDir * (width * 0.5 - 5.2);
+    const kioskZ = -7.0;
     const kiosk = new THREE.Group();
-    kiosk.position.set(kioskX, padY, 0);
-    const kioskBody = new THREE.Mesh(new THREE.BoxGeometry(6.4, 4.6, 17.6), mats.shopMat);
+    kiosk.position.set(kioskX, padY, kioskZ);
+    const kioskBody = new THREE.Mesh(new THREE.BoxGeometry(6.4, 4.6, 16.4), mats.shopMat);
     kioskBody.position.y = 2.3;
     kioskBody.userData = { editSlot: 'buildings', editTarget: 'shop' };
     kiosk.add(kioskBody);
 
-    const kioskNeon = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.36, 17.2), mats.neonPinkMat);
+    const kioskNeon = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.36, 16.0), mats.neonPinkMat);
     kioskNeon.position.set(-kioskDir * 3.35, 4.1, 0);
     kiosk.add(kioskNeon);
 
-    const kioskGlass = new THREE.Mesh(new THREE.BoxGeometry(0.16, 2.2, 12.2), mats.windowWarmMat);
+    const kioskGlass = new THREE.Mesh(new THREE.BoxGeometry(0.16, 2.2, 11.4), mats.windowWarmMat);
     kioskGlass.position.set(-kioskDir * 3.22, 1.35, 0);
     kiosk.add(kioskGlass);
+
+    // Store door & cyan awning facing the separate Store Parking pad (+Z side)
+    const storeDoor = new THREE.Mesh(new THREE.BoxGeometry(2.6, 2.4, 0.16), mats.neonCyanMat);
+    storeDoor.position.set(0, 1.3, 8.22);
+    kiosk.add(storeDoor);
+
     grp.add(kiosk);
 
     const kWx = cx + kioskX;
-    this.addCityCollider(kWx - 3.3, kWx + 3.3, cz - 8.9, cz + 8.9);
+    const kWz = cz + kioskZ;
+    this.addCityCollider(kWx - 3.3, kWx + 3.3, kWz - 8.3, kWz + 8.3);
+
+    // Dedicated Separate Customer Store Parking Area beside the Convenience Store Entrance (clear of fuel pumps!)
+    const storeParkW = 11.4;
+    const storeParkD = 10.6;
+    const storeParkX = kioskDir * (width * 0.5 - 7.8);
+    const storeParkZ = depth * 0.5 - 6.6;
+
+    const storePad = new THREE.Mesh(new THREE.BoxGeometry(storeParkW, 0.045, storeParkD), mats.lotAsphaltMat);
+    storePad.position.set(storeParkX, padY + 0.01, storeParkZ);
+    grp.add(storePad);
+
+    const storeStripeMat = new THREE.MeshBasicMaterial({
+      map: this.storeParkingTex,
+      transparent: true,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -3
+    });
+    const storeStripePlane = new THREE.Mesh(new THREE.PlaneGeometry(storeParkW - 0.8, storeParkD - 0.8), storeStripeMat);
+    storeStripePlane.rotation.x = -Math.PI / 2;
+    storeStripePlane.position.set(storeParkX, padY + 0.042, storeParkZ);
+    grp.add(storeStripePlane);
+
+    const storeGlow = new THREE.Mesh(new THREE.PlaneGeometry(storeParkW * 0.9, storeParkD * 0.9), mats.cyanPoolMat);
+    storeGlow.rotation.x = -Math.PI / 2;
+    storeGlow.position.set(storeParkX, padY + 0.038, storeParkZ);
+    grp.add(storeGlow);
+
+    // Two concrete wheel stops inside the Store Parking bay (facing kiosk door)
+    [-2.7, 2.7].forEach((sx) => {
+      const stop = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.16, 0.28), mats.curbConcreteMat);
+      stop.position.set(storeParkX + sx, padY + 0.09, storeParkZ - storeParkD * 0.5 + 1.15);
+      grp.add(stop);
+    });
+
+    const storeTag = this.createWorldTagSprite('24/7 STORE PARKING', 'Park Here to Go Inside', '#52ecff', 0.88);
+    storeTag.position.set(storeParkX, 6.2, storeParkZ);
+    grp.add(storeTag);
 
     // Tall corner price pylon totem
     const pylonX = -kioskDir * (width * 0.5 - 2.2);
@@ -2884,6 +3298,22 @@ export class Driving3DModule {
     this.addCityCollider(cx + pylonX - 0.5, cx + pylonX + 0.5, cz + pylonZ - 0.5, cz + pylonZ + 0.5);
 
     root.add(grp);
+
+    // Push dedicated Store Customer Parking Zone BEFORE pump forecourt zone so it resolves cleanly
+    const spMinX = cx + storeParkX - storeParkW * 0.5;
+    const spMaxX = cx + storeParkX + storeParkW * 0.5;
+    const spMinZ = cz + storeParkZ - storeParkD * 0.5;
+    const spMaxZ = cz + storeParkZ + storeParkD * 0.5;
+    this.stopZones.push({
+      kind: 'gas_store',
+      label: `${label} — Store Parking`,
+      stationName: label,
+      minX: spMinX,
+      maxX: spMaxX,
+      minZ: spMinZ,
+      maxZ: spMaxZ,
+      pumps: []
+    });
     this.stopZones.push({ kind: 'gas', label, minX, maxX, minZ, maxZ, pumps });
   }
 
@@ -3363,11 +3793,11 @@ export class Driving3DModule {
           this.buildOpenRoadsideBay(root, { minX: -17, maxX: -9, minZ: 14, maxZ: 46, label: 'South Blvd Rest Bay', horizontal: false }, mats);
           this.buildCitySlabAndBuildings(root, { minX: -93, maxX: -19, minZ: 8, maxZ: 93 }, mats, 'park');
         } else if (key === '2:2') {
-          // Bayfront Promenade Parking Lot right beside spawn block + Eastside Harbor Bay + Shops
-          this.buildOpenParkingLot(root, { minX: 9, maxX: 51, minZ: 8, maxZ: 50, label: 'Bayfront Promenade Lot', stallSide: 1 }, mats);
+          // Signature Neon Moonlight Motel + Open Pull-In Parking Lot right beside spawn on Grand Neon Blvd!
+          this.buildMotelWithParkingLot(root, { minX: 9, maxX: 52, minZ: 8, maxZ: 56, label: 'Neon Moonlight Motel' }, mats);
           this.buildOpenRoadsideBay(root, { minX: 85, maxX: 93, minZ: 22, maxZ: 54, label: 'Eastside Harbor Bay', horizontal: false }, mats);
-          this.buildCitySlabAndBuildings(root, { minX: 53, maxX: 84, minZ: 8, maxZ: 93 }, mats, 5);
-          this.buildCitySlabAndBuildings(root, { minX: 9, maxX: 51, minZ: 52, maxZ: 93 }, mats, 1);
+          this.buildCitySlabAndBuildings(root, { minX: 54, maxX: 84, minZ: 8, maxZ: 93 }, mats, 5);
+          this.buildCitySlabAndBuildings(root, { minX: 9, maxX: 52, minZ: 58, maxZ: 93 }, mats, 2);
         } else if (key === '1:0') {
           // Starlight Petrol 24H Gas Station in north midtown
           this.buildOpenGasStation(root, { minX: -49, maxX: -9, minZ: -148, maxZ: -107, label: 'Starlight Petrol', kioskDir: -1 }, mats);
@@ -4900,13 +5330,90 @@ export class Driving3DModule {
     this.syncDriveMultiplayer(performance.now(), true);
   }
 
+  openStoreInterior(zone) {
+    if (!this.isActive || !this.interiorOverlayEl) return;
+    this.isInsideBuilding = true;
+    this.insideZone = zone || this.nearbyZone;
+    this.resetInputs();
+    this.forwardSpeed = 0;
+    this.lateralSpeed = 0;
+    this.isParked = true;
+    if (this.interiorTitleEl) {
+      this.interiorTitleEl.textContent = this.insideZone?.stationName || this.insideZone?.label || '24/7 Gas Station Store';
+    }
+    this.syncInteriorStats();
+    this.interiorOverlayEl.classList.remove('is-hidden');
+  }
+
+  closeStoreInterior() {
+    this.isInsideBuilding = false;
+    this.insideZone = null;
+    this.interiorOverlayEl?.classList.add('is-hidden');
+    this.stageEl?.focus({ preventScroll: true });
+    this.updateFuelAndStatusUI();
+  }
+
+  syncInteriorStats() {
+    if (!this.interiorStatsEl) return;
+    const roundedFuel = Math.max(0, Math.min(100, Math.round(this.fuel)));
+    const gallons = ((this.fuel / 100) * FUEL_TANK_GALLONS).toFixed(1);
+    this.interiorStatsEl.textContent = `${this.formatCurrency(this.cash)} · Tank ${roundedFuel}% (${gallons}/${FUEL_TANK_GALLONS} Gal)`;
+  }
+
+  triggerEnterBuildingAction() {
+    if (!this.isActive) return;
+    if (this.isInsideBuilding) {
+      this.closeStoreInterior();
+      return;
+    }
+    if (this.nearbyZone?.kind === 'motel_lot' && this.speed <= 2.2) {
+      this.stopDrive({ navigateNext: true });
+      return;
+    }
+    if (this.nearbyZone?.kind === 'gas_store' && this.speed <= 2.2) {
+      this.openStoreInterior(this.nearbyZone);
+    }
+  }
+
+  handleMotelReturnClick() {
+    if (!this.isActive) return;
+    if (this.nearbyZone?.kind === 'motel_lot' && this.speed <= 2.2) {
+      this.stopDrive({ navigateNext: true });
+      return;
+    }
+    if (this.nearbyZone?.kind === 'motel_lot') {
+      if (this.statusBadgeEl) {
+        this.statusBadgeEl.textContent = 'Come to a full stop inside the Neon Moonlight Motel parking lot to go back inside.';
+      }
+      return;
+    }
+    const dist = this.motelLocation
+      ? Math.max(1, Math.round(Math.hypot(this.motelLocation.x - this.carX, this.motelLocation.z - this.carZ)))
+      : 0;
+    if (this.statusBadgeEl) {
+      this.statusBadgeEl.textContent = `Drive into the Neon Moonlight Motel parking lot (${dist}m) and stop your car to go back inside!`;
+    }
+  }
+
   triggerRefuelAction() {
     if (this.nearbyPump && this.speed <= 6.5 && this.fuel < 99.9) {
+      if (this.cash <= 0.005) {
+        if (this.statusBadgeEl) {
+          this.statusBadgeEl.textContent = `Out of cash (${this.formatCurrency(0)}) — cannot pay for fuel.`;
+        }
+        this.autoRefuelLatch = false;
+        return;
+      }
       this.autoRefuelLatch = !this.autoRefuelLatch;
       this.isParked = true;
       return;
     }
     if (this.fuel <= 0.1 && this.speed <= 0.5 && !this.nearbyPump) {
+      if (this.cash >= RESERVE_CAN_COST) {
+        this.saveWalletCash(this.cash - RESERVE_CAN_COST, true);
+      } else if (this.cash > 0) {
+        this.saveWalletCash(0, true);
+      }
       this.fuel = 25;
       this.lowFuelWarned = false;
       this.isParked = false;
@@ -4921,6 +5428,14 @@ export class Driving3DModule {
   handleKeyDown(e) {
     if (!this.isActive) return;
     this.driveAudio?.unlock();
+
+    if (this.isInsideBuilding) {
+      if (e.code === 'KeyE' || e.code === 'Escape') {
+        e.preventDefault();
+        this.closeStoreInterior();
+      }
+      return;
+    }
 
     if (e.code === 'ArrowLeft' || e.code === 'KeyA') {
       e.preventDefault();
@@ -4939,6 +5454,11 @@ export class Driving3DModule {
       this.keys.handbrake = true;
     } else if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
       this.keys.boost = true;
+    } else if (e.code === 'KeyE') {
+      if ((this.nearbyZone?.kind === 'motel_lot' || this.nearbyZone?.kind === 'gas_store') && this.speed <= 2.2) {
+        e.preventDefault();
+        this.triggerEnterBuildingAction();
+      }
     } else if (e.code === 'KeyF') {
       e.preventDefault();
       if (!this.keys.refuel && this.fuel <= 0.1 && !this.nearbyPump && this.speed <= 0.5) {
@@ -5204,37 +5724,83 @@ export class Driving3DModule {
       this.fuelReadoutEl.classList.toggle('is-refueling', this.isRefueling);
     }
 
+    const cashFormatted = this.formatCurrency(this.cash);
+    if (this.cashEl && this.cashUiText !== cashFormatted) {
+      this.cashUiText = cashFormatted;
+      this.cashEl.textContent = cashFormatted;
+    }
+    if (this.cashReadoutEl) {
+      this.cashReadoutEl.classList.toggle('is-low', this.cash < 20);
+    }
+
+    const missingGallons = Math.max(0, ((100 - this.fuel) / 100) * FUEL_TANK_GALLONS);
+    const fullFillCost = missingGallons * FUEL_PRICE_PER_GALLON;
+
     if (this.refuelBtnEl) {
       const canRefuelPump = this.nearbyPump && this.speed <= 6.5 && this.fuel < 99.8;
       const canRescue = this.fuel <= 0.1 && this.speed <= 0.5 && !this.nearbyPump;
       this.refuelBtnEl.classList.toggle('is-hidden', !canRefuelPump && !canRescue);
       this.refuelBtnEl.classList.toggle('is-active', this.isRefueling);
       if (canRescue) {
-        this.refuelBtnEl.textContent = 'Reserve Can (+25%)';
+        this.refuelBtnEl.textContent = this.cash >= RESERVE_CAN_COST
+          ? `Reserve Can (-$${RESERVE_CAN_COST.toFixed(0)})`
+          : 'Emergency Fuel (+25%)';
       } else if (this.isRefueling) {
-        this.refuelBtnEl.textContent = `Refueling ${rounded}%`;
+        this.refuelBtnEl.textContent = `Pumping ${rounded}% (-${this.formatCurrency(this.sessionRefuelSpent)})`;
+      } else if (this.cash <= 0.005) {
+        this.refuelBtnEl.textContent = 'No Cash ($0)';
       } else {
-        this.refuelBtnEl.textContent = 'Refuel (F)';
+        const capCost = Math.min(this.cash, fullFillCost);
+        this.refuelBtnEl.textContent = `Refuel (F) · ${this.formatCurrency(capCost)}`;
       }
+    }
+
+    const parkedInMotel = Boolean(this.nearbyZone?.kind === 'motel_lot' && this.speed <= 2.2);
+    const parkedInGasStore = Boolean(this.nearbyZone?.kind === 'gas_store' && this.speed <= 2.2);
+
+    if (this.enterPlaceBtnEl) {
+      this.enterPlaceBtnEl.classList.toggle('is-hidden', !parkedInMotel && !parkedInGasStore);
+      if (parkedInMotel) {
+        this.enterPlaceBtnEl.textContent = 'Enter Motel (E)';
+      } else if (parkedInGasStore) {
+        this.enterPlaceBtnEl.textContent = 'Enter 24/7 Store (E)';
+      }
+    }
+
+    if (this.exitBtnEl) {
+      this.exitBtnEl.textContent = parkedInMotel ? 'Enter Motel' : 'Park at Motel';
+      this.exitBtnEl.classList.toggle('is-ready', parkedInMotel);
     }
 
     if (this.statusBadgeEl && !this.swapDrawerOpen) {
       if (this.isRefueling) {
-        this.statusBadgeEl.textContent = `Refueling at ${this.nearbyZone?.label || 'Gas Pump'} (${rounded}%)...`;
+        this.statusBadgeEl.textContent = `Pumping gas (${rounded}%) · Spent ${this.formatCurrency(this.sessionRefuelSpent)} at $${FUEL_PRICE_PER_GALLON.toFixed(2)}/gal`;
+      } else if (parkedInMotel) {
+        this.statusBadgeEl.textContent = 'Parked at Neon Moonlight Motel · Press [E] or Enter Motel to go back inside';
+      } else if (parkedInGasStore) {
+        this.statusBadgeEl.textContent = `Parked at ${this.nearbyZone.stationName || 'Store'} · Press [E] or Enter 24/7 Store to go inside`;
       } else if (this.nearbyPump && this.speed <= 6.5) {
-        this.statusBadgeEl.textContent = this.fuel >= 99.8
-          ? `Tank Full (100%) at ${this.nearbyZone?.label || 'Pump'} · Pull out anytime`
-          : `Beside Gas Pump — Hold [F] or click Refuel (${rounded}%)`;
+        if (this.fuel >= 99.8) {
+          this.statusBadgeEl.textContent = `Tank Full (100%) at ${this.nearbyZone?.label || 'Pump'} · Pull into Store Parking to go inside`;
+        } else if (this.cash <= 0.005) {
+          this.statusBadgeEl.textContent = `Out of cash ($0.00) · Tank at ${rounded}%`;
+        } else {
+          this.statusBadgeEl.textContent = `Beside Pump ($${FUEL_PRICE_PER_GALLON.toFixed(2)}/gal · Fill ~${this.formatCurrency(fullFillCost)}) — Hold [F] to pay & refuel`;
+        }
       } else if (this.fuel <= 0.1) {
-        this.statusBadgeEl.textContent = 'Out of fuel! Click Reserve Can (+25%) or pull beside a Gas Pump.';
+        this.statusBadgeEl.textContent = 'Out of fuel! Click Reserve Can or pull beside a Gas Pump.';
       } else if (this.isParked && this.nearbyZone) {
-        this.statusBadgeEl.textContent = `Parked in ${this.nearbyZone.label} · Hold S to reverse or W to pull out`;
+        this.statusBadgeEl.textContent = `Parked in ${this.nearbyZone.label} · Hold W to pull out or S to reverse`;
       } else if (this.isParked) {
         this.statusBadgeEl.textContent = 'Parked · Hold W / Gas to drive or S to reverse';
+      } else if (this.nearbyZone?.kind === 'gas_store') {
+        this.statusBadgeEl.textContent = `${this.nearbyZone.label} · Stop car to enter 24/7 Store`;
+      } else if (this.nearbyZone?.kind === 'motel_lot') {
+        this.statusBadgeEl.textContent = 'Neon Moonlight Motel Lot · Pull into a stall and stop to go back inside';
       } else if (this.nearbyZone) {
-        this.statusBadgeEl.textContent = `${this.nearbyZone.label} · Turn into a stall${this.nearbyZone.kind === 'gas' ? ' or pull beside a pump' : ''}`;
+        this.statusBadgeEl.textContent = `${this.nearbyZone.label} · Pull beside pumps to fuel or into Store Parking to go inside`;
       } else if (this.fuel <= 20) {
-        this.statusBadgeEl.textContent = `Low Fuel (${rounded}%) — Pull up beside a Gas Pump ahead to refuel`;
+        this.statusBadgeEl.textContent = `Low Fuel (${rounded}%) — Pull beside any Gas Pump ahead ($${FUEL_PRICE_PER_GALLON.toFixed(2)}/gal)`;
       } else {
         this.statusBadgeEl.textContent = this.baseControlsHint;
       }
@@ -5323,14 +5889,17 @@ export class Driving3DModule {
     this.nearbyZone = activeZone;
     this.nearbyPump = nearbyPump;
 
-    if (!nearbyPump || gas || boost || this.speed > 6.8 || this.fuel >= 99.9) {
+    if (!nearbyPump || gas || boost || this.speed > 6.8 || this.fuel >= 99.9 || this.cash <= 0.005) {
       this.autoRefuelLatch = false;
     }
 
-    const canRefuelNow = Boolean(nearbyPump && this.speed <= 6.5 && this.fuel < 99.9 && wantRefuel);
+    const canRefuelNow = Boolean(nearbyPump && this.speed <= 6.5 && this.fuel < 99.9 && this.cash > 0.005 && wantRefuel);
+    if (canRefuelNow && !this.isRefueling) {
+      this.sessionRefuelSpent = 0;
+    }
     this.isRefueling = canRefuelNow;
 
-    // 2. Longitudinal acceleration, braking, reversing & refueling
+    // 2. Longitudinal acceleration, braking, reversing & paid tank-dependent refueling
     let isBrakingLights = handbrake;
     if (canRefuelNow) {
       this.forwardSpeed = 0;
@@ -5338,17 +5907,36 @@ export class Driving3DModule {
       this.reverseHoldTimer = 0;
       this.isParked = true;
       const prevFuel = this.fuel;
-      this.fuel = Math.min(100, this.fuel + 28 * dt);
-      this.lowFuelWarned = false;
-      if (prevFuel < 99.9 && this.fuel >= 99.9) {
+      const maxFuelRoom = Math.max(0, 100 - this.fuel);
+      const maxAffordablePct = (this.cash / (FUEL_TANK_GALLONS * FUEL_PRICE_PER_GALLON)) * 100;
+      const desiredDeltaPct = 24 * dt;
+      const actualDeltaPct = Math.min(desiredDeltaPct, maxFuelRoom, maxAffordablePct);
+
+      if (actualDeltaPct > 0.0001) {
+        const gallonsAdded = (actualDeltaPct / 100) * FUEL_TANK_GALLONS;
+        const cost = gallonsAdded * FUEL_PRICE_PER_GALLON;
+        this.fuel = Math.min(100, this.fuel + actualDeltaPct);
+        this.cash = Math.max(0, this.cash - cost);
+        this.sessionRefuelSpent += cost;
+        this.lowFuelWarned = false;
+      }
+
+      if (this.cash <= 0.005) {
+        this.saveWalletCash(0, true);
+        this.autoRefuelLatch = false;
+      } else if (prevFuel < 99.9 && this.fuel >= 99.9) {
         this.fuel = 100;
         this.autoRefuelLatch = false;
+        this.saveWalletCash(this.cash, true);
         const audio = this.context?.engine?.moduleManager?.getModule?.('audio');
         if (audio && typeof audio.playSfx === 'function') {
           audio.playSfx('choice');
         }
       }
     } else {
+      if (this.sessionRefuelSpent > 0 && !wantRefuel) {
+        this.saveWalletCash(this.cash, true);
+      }
       const maxFwd = boost ? 46 : 36;
       const maxRev = -13.5;
 
@@ -5413,14 +6001,15 @@ export class Driving3DModule {
     else if (this.isParked && this.speed <= 0.35) this.gearMode = 'P';
     else this.gearMode = 'D';
 
-    // 3. True Ackermann steering + drift physics
+    // 3. True Ackermann steering + drift physics (smooth steering response)
     // Positive steerLeft -> positive yaw rotation (turning -Z nose toward -X left)
     const rawSteer = (steerLeft ? 1 : 0) - (steerRight ? 1 : 0);
-    this.steerInput += (rawSteer - this.steerInput) * Math.min(1, 9.5 * dt);
+    const steerBlend = 1 - Math.exp(-7.2 * dt);
+    this.steerInput += (rawSteer - this.steerInput) * steerBlend;
     const speedFactor = Math.max(0.42, 1 - Math.min(1, this.speed / 44) * 0.52);
-    const maxSteerAngle = 0.56 * speedFactor;
+    const maxSteerAngle = 0.52 * speedFactor;
     const targetSteerAngle = this.steerInput * maxSteerAngle;
-    this.steerAngle += (targetSteerAngle - this.steerAngle) * Math.min(1, 11 * dt);
+    this.steerAngle += (targetSteerAngle - this.steerAngle) * (1 - Math.exp(-8.5 * dt));
 
     const wheelbase = 2.68;
     const prevLat = this.lateralSpeed;
@@ -5525,12 +6114,12 @@ export class Driving3DModule {
     if (this.playerCar && this.carBodyGroup) {
       this.playerCar.position.set(this.carX, this.carY, this.carZ);
       this.playerCar.rotation.y = this.carYaw;
-      const targetRoll = Math.max(-0.085, Math.min(0.085, -yawRate * this.speed * 0.0055 - this.lateralSpeed * 0.007));
+      const targetRoll = Math.max(-0.06, Math.min(0.06, -yawRate * this.speed * 0.0038 - this.lateralSpeed * 0.005));
       const targetPitch = (isBrakingLights && this.forwardSpeed > 0.5)
-        ? 0.032
-        : ((boost || gas) ? -0.022 : (Math.abs(latDelta) > 0.4 ? 0.01 : 0));
-      this.carBodyGroup.rotation.z += (targetRoll - this.carBodyGroup.rotation.z) * Math.min(1, 10 * dt);
-      this.carBodyGroup.rotation.x += (targetPitch - this.carBodyGroup.rotation.x) * Math.min(1, 8 * dt);
+        ? 0.026
+        : ((boost || gas) ? -0.018 : (Math.abs(latDelta) > 0.4 ? 0.008 : 0));
+      this.carBodyGroup.rotation.z += (targetRoll - this.carBodyGroup.rotation.z) * (1 - Math.exp(-7.5 * dt));
+      this.carBodyGroup.rotation.x += (targetPitch - this.carBodyGroup.rotation.x) * (1 - Math.exp(-7 * dt));
     }
 
     const wheelSpinDelta = (this.forwardSpeed / 0.35) * dt;
@@ -5731,20 +6320,23 @@ export class Driving3DModule {
   }
 
   updateCamera(dt) {
-    if (!this.camera || !this._vecA || !this._vecB) return;
+    if (!this.camera || !this._vecA || !this._vecB || !this._camLookPos) return;
     const mode = CAMERA_MODES[this.cameraModeIndex];
     const speedRatio = Math.max(0, Math.min(1, (this.speed - 6) / 38));
-    const targetFov = 58 + speedRatio * 12;
-    this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, 6 * dt);
-    this.camera.updateProjectionMatrix();
+    const targetFov = 58 + speedRatio * 10;
+    const fovBlend = 1 - Math.exp(-4.2 * dt);
+    if (Math.abs(targetFov - this.camera.fov) > 0.02) {
+      this.camera.fov += (targetFov - this.camera.fov) * fovBlend;
+      this.camera.updateProjectionMatrix();
+    }
 
-    // Camera smoothly rotates to follow the car's heading around turns & parking maneuvers
+    // Gentle, non-bouncy exponential camera heading follow around turns & parking maneuvers
     let yawDiff = this.carYaw - this.camYaw;
     yawDiff = Math.atan2(Math.sin(yawDiff), Math.cos(yawDiff));
     const followTurnRate = mode === 'chase'
-      ? (this.gearMode === 'R' ? 3.2 : 6.4)
-      : 18;
-    this.camYaw += yawDiff * Math.min(1, followTurnRate * dt);
+      ? (this.gearMode === 'R' ? 2.2 : 3.2)
+      : 16;
+    this.camYaw += yawDiff * (1 - Math.exp(-followTurnRate * dt));
 
     const activeYaw = mode === 'chase' ? this.camYaw : this.carYaw;
     const fwdX = -Math.sin(activeYaw);
@@ -5754,16 +6346,16 @@ export class Driving3DModule {
     const cy = this.carY || 0;
 
     if (mode === 'chase') {
-      const chaseDist = 6.2 + speedRatio * 0.8;
+      const chaseDist = 6.3 + speedRatio * 0.75;
       this._vecA.set(
         this.carX - fwdX * chaseDist,
-        2.15 + cy,
+        2.2 + cy,
         this.carZ - fwdZ * chaseDist
       );
       this._vecB.set(
-        this.carX + fwdX * 11,
+        this.carX + fwdX * 11.5,
         0.95 + cy,
-        this.carZ + fwdZ * 11
+        this.carZ + fwdZ * 11.5
       );
     } else if (mode === 'bumper') {
       this._vecA.set(
@@ -5790,12 +6382,25 @@ export class Driving3DModule {
     }
 
     if (this.shakeTimer > 0) {
-      this._vecA.x += (Math.random() - 0.5) * 0.24;
-      this._vecA.y += (Math.random() - 0.5) * 0.16;
+      this._vecA.x += (Math.random() - 0.5) * 0.16;
+      this._vecA.y += (Math.random() - 0.5) * 0.11;
     }
 
-    this.camera.position.lerp(this._vecA, mode === 'chase' ? Math.min(1, 14 * dt) : 1);
-    this.camera.lookAt(this._vecB);
+    if (mode === 'chase') {
+      const posBlend = 1 - Math.exp(-7.2 * dt);
+      const lookBlend = 1 - Math.exp(-10.5 * dt);
+      if (this._camLookPos.lengthSq() < 0.0001) {
+        this._camLookPos.copy(this._vecB);
+      } else {
+        this._camLookPos.lerp(this._vecB, lookBlend);
+      }
+      this.camera.position.lerp(this._vecA, posBlend);
+      this.camera.lookAt(this._camLookPos);
+    } else {
+      this.camera.position.copy(this._vecA);
+      this._camLookPos.copy(this._vecB);
+      this.camera.lookAt(this._camLookPos);
+    }
 
     if (this.skyDomeMesh) {
       this.skyDomeMesh.position.set(this.camera.position.x, 0, this.camera.position.z);
@@ -5900,6 +6505,7 @@ export class Driving3DModule {
       'parkingBayTex',
       'parkingLotTex',
       'forecourtTex',
+      'storeParkingTex',
       'crosswalkTex',
       'smokeTex'
     ].forEach((prop) => {
@@ -5952,6 +6558,13 @@ export class Driving3DModule {
     this.smokeSizes = null;
     this.smokeAlphas = null;
     this.gearEl = null;
+    this.cashEl = null;
+    this.cashReadoutEl = null;
+    this.enterPlaceBtnEl = null;
+    this.exitBtnEl = null;
+    this.interiorOverlayEl = null;
+    this.interiorTitleEl = null;
+    this.interiorStatsEl = null;
     this.clearAllRemotePlayers();
     this.slots = this.createEmptySlotsState();
   }
@@ -6022,6 +6635,7 @@ export class Driving3DModule {
     }
     if (this.camera) {
       this.camera.position.set(this.carX - fwdX * 6.4, 2.2 + (this.carY || 0), this.carZ - fwdZ * 6.4);
+      this._camLookPos?.set(this.carX + fwdX * 11, 0.95 + (this.carY || 0), this.carZ + fwdZ * 11);
       this.camera.lookAt(this.carX + fwdX * 11, 0.95 + (this.carY || 0), this.carZ + fwdZ * 11);
     }
     this.updateOnlineBadge();
@@ -6084,6 +6698,7 @@ export class Driving3DModule {
             const fwdX = -Math.sin(spawnYaw);
             const fwdZ = -Math.cos(spawnYaw);
             this.camera.position.set(this.carX - fwdX * 6.4, 2.2 + (this.carY || 0), this.carZ - fwdZ * 6.4);
+            this._camLookPos?.set(this.carX + fwdX * 11, 0.95 + (this.carY || 0), this.carZ + fwdZ * 11);
             this.camera.lookAt(this.carX + fwdX * 11, 0.95 + (this.carY || 0), this.carZ + fwdZ * 11);
           }
         }
