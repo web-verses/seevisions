@@ -2680,10 +2680,10 @@ body[data-font-size='large'] .choice-btn {
   font-size: 0.8rem;
   font-weight: 600;
   color: var(--text-primary);
-  background: rgba(24, 29, 46, 0.94);
+  background: transparent;
   border: none;
   border-radius: var(--radius-sm);
-  transition: background-color var(--transition-fast), color var(--transition-fast), filter var(--transition-fast), box-shadow var(--transition-fast);
+  transition: color var(--transition-fast), filter var(--transition-fast), text-shadow var(--transition-fast);
 }
 
 .driving-btn.is-hidden {
@@ -2691,41 +2691,48 @@ body[data-font-size='large'] .choice-btn {
 }
 
 .driving-btn.is-active {
-  background: rgba(28, 56, 82, 0.98);
-  color: #d7f5ff;
+  background: transparent;
+  color: #52ecff;
+  text-shadow: 0 0 10px rgba(82, 236, 255, 0.35);
 }
 
 .driving-btn-upload {
-  background: rgba(22, 34, 52, 0.95);
+  background: transparent;
   color: #bcefff;
 }
 
 .driving-btn-upload:hover {
-  background: rgba(30, 50, 74, 0.98);
+  background: transparent;
+  color: #ffffff;
 }
 
 .driving-btn-enter {
-  background: linear-gradient(135deg, rgba(118, 26, 108, 0.95), rgba(32, 82, 118, 0.95));
-  color: #ffffff;
-  box-shadow: 0 0 18px rgba(255, 107, 224, 0.35);
+  background: transparent;
+  color: #ff8ae8;
+  box-shadow: none;
+  text-shadow: 0 0 12px rgba(255, 107, 224, 0.4);
 }
 
 .driving-btn-enter:hover {
+  background: transparent;
+  color: #ffffff;
   filter: brightness(1.1);
 }
 
 .driving-btn-refuel {
-  background: rgba(16, 46, 36, 0.96);
-  color: #b7ffdd;
+  background: transparent;
+  color: #7effbf;
 }
 
 .driving-btn-refuel:hover {
-  background: rgba(22, 62, 48, 0.98);
+  background: transparent;
+  color: #d6ffec;
 }
 
 .driving-btn-refuel.is-active {
-  background: #1b5c44;
+  background: transparent;
   color: #ffffff;
+  text-shadow: 0 0 10px rgba(94, 255, 178, 0.45);
 }
 
 .driving-btn-sm {
@@ -2760,20 +2767,21 @@ body[data-font-size='large'] .choice-btn {
   font-size: 0.75rem;
   font-weight: 600;
   color: var(--text-secondary);
-  background: rgba(18, 23, 38, 0.95);
+  background: transparent;
   border: none;
   border-radius: var(--radius-sm);
-  transition: background-color var(--transition-fast), color var(--transition-fast);
+  transition: color var(--transition-fast), text-shadow var(--transition-fast);
 }
 
 .driving-slot-tab:hover {
   color: var(--text-primary);
-  background: rgba(28, 35, 56, 0.98);
+  background: transparent;
 }
 
 .driving-slot-tab.is-selected {
-  color: #090a0f;
-  background: var(--accent-primary);
+  color: var(--accent-primary);
+  background: transparent;
+  text-shadow: 0 0 10px rgba(212, 163, 89, 0.35);
 }
 
 .driving-slot-dot {
@@ -2788,7 +2796,7 @@ body[data-font-size='large'] .choice-btn {
 }
 
 .driving-slot-tab.is-selected.has-custom .driving-slot-dot {
-  background: #090a0f;
+  background: var(--accent-primary);
 }
 
 .driving-swap-controls {
@@ -3012,26 +3020,30 @@ body[data-font-size='large'] .choice-btn {
 }
 
 .driving-btn:hover {
-  background: rgba(34, 41, 62, 0.98);
+  background: transparent;
+  color: #ffffff;
 }
 
 .driving-btn-exit {
-  color: #090a0f;
-  background: var(--accent-primary);
+  color: var(--accent-primary);
+  background: transparent;
 }
 
 .driving-btn-exit.is-ready {
-  color: #ffffff;
-  background: linear-gradient(135deg, #c932a6, #32a5c9);
-  box-shadow: 0 0 18px rgba(255, 107, 224, 0.45);
+  color: #ff8ae8;
+  background: transparent;
+  box-shadow: none;
+  text-shadow: 0 0 12px rgba(255, 107, 224, 0.45);
 }
 
 .driving-btn-exit:hover {
-  background: var(--accent-primary-hover);
+  color: var(--accent-primary-hover);
+  background: transparent;
 }
 
 .driving-btn-exit.is-ready:hover {
-  background: linear-gradient(135deg, #de42bb, #44b8dc);
+  color: #ffffff;
+  background: transparent;
 }
 
 .driving-interior-overlay {
@@ -3166,7 +3178,7 @@ body[data-font-size='large'] .choice-btn {
   font-size: 0.82rem;
   font-weight: 600;
   color: var(--text-primary);
-  background: rgba(20, 25, 40, 0.96);
+  background: transparent;
   border: none;
   border-radius: var(--radius-sm);
   user-select: none;
@@ -3177,18 +3189,19 @@ body[data-font-size='large'] .choice-btn {
 
 .driving-pad-btn.is-pressed,
 .driving-pad-btn:active {
-  background: rgba(212, 163, 89, 0.28);
+  background: transparent;
   color: var(--accent-primary-hover);
+  text-shadow: 0 0 10px rgba(212, 163, 89, 0.45);
 }
 
 .driving-pad-gas {
-  background: rgba(18, 44, 36, 0.95);
-  color: #b7ffdd;
+  background: transparent;
+  color: #9effce;
 }
 
 .driving-pad-boost {
-  background: rgba(54, 20, 52, 0.95);
-  color: #ffbff0;
+  background: transparent;
+  color: #ff9ee6;
 }
 
 .driving-collapsed-bar {
@@ -3211,17 +3224,16 @@ body[data-font-size='large'] .choice-btn {
   font-size: 0.78rem;
   font-weight: 600;
   color: var(--text-primary);
-  background: rgba(12, 15, 25, 0.86);
+  background: transparent;
   border: none;
   border-radius: var(--radius-pill);
-  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
+  box-shadow: none;
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.85);
 }
 
 .driving-hud-restore.is-active {
-  background: rgba(24, 46, 68, 0.95);
-  color: #d7f5ff;
+  background: transparent;
+  color: #52ecff;
 }
 
 .driving-hud-restore.is-hidden {
@@ -3282,12 +3294,13 @@ body[data-font-size='large'] .choice-btn {
 }
 
 .driving-btn-meet {
-  background: rgba(16, 38, 54, 0.94);
+  background: transparent;
   color: #bdf4ff;
 }
 
 .driving-btn-meet:hover {
-  background: rgba(22, 54, 76, 0.98);
+  background: transparent;
+  color: #ffffff;
 }
 
 .driving-traffic-fleet {
@@ -3332,15 +3345,15 @@ body[data-font-size='large'] .choice-btn {
   padding: 0.24rem 0.5rem;
   font-size: 0.72rem;
   color: var(--text-primary);
-  background: rgba(24, 30, 48, 0.92);
+  background: transparent;
   border: none;
   border-radius: var(--radius-sm);
   cursor: pointer;
 }
 
 .driving-fleet-chip.is-selected {
-  background: rgba(34, 58, 86, 0.98);
-  color: #e8fbff;
+  background: transparent;
+  color: #52ecff;
 }
 
 .driving-fleet-del {
@@ -3353,7 +3366,7 @@ body[data-font-size='large'] .choice-btn {
   margin-left: 0.1rem;
   border: none;
   border-radius: 50%;
-  background: rgba(255, 92, 128, 0.22);
+  background: transparent;
   color: #ffb8c8;
   font-size: 0.75rem;
   line-height: 1;
@@ -3361,7 +3374,7 @@ body[data-font-size='large'] .choice-btn {
 }
 
 .driving-fleet-del:hover {
-  background: rgba(255, 92, 128, 0.45);
+  background: transparent;
   color: #ffffff;
 }
 
@@ -3465,7 +3478,7 @@ body[data-font-size='large'] .choice-btn {
   font-size: 0.71rem;
   font-weight: 600;
   color: var(--text-secondary);
-  background: rgba(24, 30, 48, 0.94);
+  background: transparent;
   border: none;
   border-radius: var(--radius-sm);
   cursor: pointer;
@@ -3473,12 +3486,13 @@ body[data-font-size='large'] .choice-btn {
 
 .customs-cam-btn:hover {
   color: #ffffff;
-  background: rgba(34, 44, 68, 0.98);
+  background: transparent;
 }
 
 .customs-cam-btn.is-active {
-  color: #081018;
-  background: #52ecff;
+  color: #52ecff;
+  background: transparent;
+  text-shadow: 0 0 10px rgba(82, 236, 255, 0.35);
 }
 
 .customs-cam-hint {
@@ -3501,7 +3515,7 @@ body[data-font-size='large'] .choice-btn {
   font-size: 0.76rem;
   font-weight: 600;
   color: var(--text-secondary);
-  background: rgba(18, 24, 40, 0.95);
+  background: transparent;
   border: none;
   border-radius: var(--radius-sm);
   cursor: pointer;
@@ -3509,12 +3523,13 @@ body[data-font-size='large'] .choice-btn {
 
 .customs-tab:hover {
   color: var(--text-primary);
-  background: rgba(28, 36, 58, 0.98);
+  background: transparent;
 }
 
 .customs-tab.is-active {
-  color: #090a0f;
-  background: var(--accent-primary);
+  color: var(--accent-primary);
+  background: transparent;
+  text-shadow: 0 0 10px rgba(212, 163, 89, 0.35);
 }
 
 .customs-part-tag {
@@ -3523,12 +3538,12 @@ body[data-font-size='large'] .choice-btn {
   font-weight: 700;
   letter-spacing: 0.04em;
   border-radius: 3px;
-  background: rgba(255, 255, 255, 0.12);
+  background: transparent;
   color: inherit;
 }
 
 .customs-tab.is-active .customs-part-tag {
-  background: rgba(9, 10, 15, 0.18);
+  background: transparent;
 }
 
 .customs-body {
@@ -3580,20 +3595,22 @@ body[data-font-size='large'] .choice-btn {
   font-size: 0.72rem;
   font-weight: 600;
   color: var(--text-primary);
-  background: rgba(22, 28, 46, 0.94);
+  background: transparent;
   border: none;
   border-radius: var(--radius-sm);
   cursor: pointer;
 }
 
 .customs-pill-btn:hover {
-  background: rgba(32, 42, 66, 0.98);
+  background: transparent;
+  color: #ffffff;
 }
 
 .customs-pill-btn.is-selected {
-  background: rgba(24, 62, 84, 0.98);
-  color: #e4fbff;
-  box-shadow: 0 3px 12px rgba(82, 236, 255, 0.22);
+  background: transparent;
+  color: #52ecff;
+  box-shadow: none;
+  text-shadow: 0 0 10px rgba(82, 236, 255, 0.3);
 }
 
 .customs-price {
@@ -3616,19 +3633,21 @@ body[data-font-size='large'] .choice-btn {
   padding: 0.34rem 0.5rem;
   text-align: left;
   color: var(--text-primary);
-  background: rgba(20, 26, 42, 0.92);
+  background: transparent;
   border: none;
   border-radius: var(--radius-sm);
   cursor: pointer;
 }
 
 .customs-swatch:hover {
-  background: rgba(30, 38, 60, 0.96);
+  background: transparent;
+  color: #ffffff;
 }
 
 .customs-swatch.is-selected {
-  background: rgba(24, 58, 82, 0.98);
-  box-shadow: 0 4px 14px rgba(82, 236, 255, 0.24);
+  background: transparent;
+  color: #52ecff;
+  box-shadow: none;
 }
 
 .customs-swatch-dot {
@@ -3694,19 +3713,21 @@ body[data-font-size='large'] .choice-btn {
   padding: 0.44rem 0.58rem;
   text-align: left;
   color: var(--text-primary);
-  background: rgba(20, 26, 42, 0.94);
+  background: transparent;
   border: none;
   border-radius: var(--radius-sm);
   cursor: pointer;
 }
 
 .customs-livery-card:hover {
-  background: rgba(30, 38, 60, 0.98);
+  background: transparent;
+  color: #ffffff;
 }
 
 .customs-livery-card.is-selected {
-  background: rgba(24, 58, 82, 0.98);
-  box-shadow: 0 4px 14px rgba(82, 236, 255, 0.22);
+  background: transparent;
+  color: #52ecff;
+  box-shadow: none;
 }
 
 .customs-livery-top {
@@ -3829,12 +3850,12 @@ body[data-font-size='large'] .choice-btn {
 
 .customs-test-pop-btn {
   color: #ffbe76;
-  background: rgba(68, 28, 12, 0.9);
+  background: transparent;
 }
 
 .customs-test-pop-btn:hover:not(:disabled) {
   color: #ffffff;
-  background: rgba(116, 44, 14, 0.96);
+  background: transparent;
 }
 
 .customs-test-pop-btn:disabled {
@@ -3875,7 +3896,8 @@ body[data-font-size='large'] .choice-btn {
 }
 
 .customs-perf-card.is-installed {
-  background: rgba(16, 46, 38, 0.95);
+  background: transparent;
+  color: #8eeeff;
 }
 
 .customs-perf-card.is-installed .customs-price {

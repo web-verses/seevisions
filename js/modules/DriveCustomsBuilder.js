@@ -931,17 +931,21 @@ export function buildCustomsGarageLocation(moduleRef, root, mats) {
   });
   const epoxyFloorTex = drawShowroomFloorTex(THREE, maxAniso);
   epoxyFloorTex.repeat.set(4, 4);
-  const floorMat = new THREE.MeshStandardMaterial({
+  const floorMat = new THREE.MeshPhysicalMaterial({
     map: epoxyFloorTex,
-    roughness: 0.24,
-    metalness: 0.18,
-    envMapIntensity: 1.35
+    roughness: 0.16,
+    metalness: 0.24,
+    clearcoat: 0.85,
+    clearcoatRoughness: 0.08,
+    envMapIntensity: 1.95
   });
-  const turntableMat = new THREE.MeshStandardMaterial({
+  const turntableMat = new THREE.MeshPhysicalMaterial({
     color: 0x1d2330,
-    roughness: 0.2,
-    metalness: 0.82,
-    envMapIntensity: 1.6
+    roughness: 0.18,
+    metalness: 0.86,
+    clearcoat: 0.65,
+    clearcoatRoughness: 0.06,
+    envMapIntensity: 2.05
   });
   const neonCyanMat = new THREE.MeshStandardMaterial({
     color: 0x62f4ff,
@@ -1152,6 +1156,8 @@ export function buildCustomsGarageLocation(moduleRef, root, mats) {
     // 2-Post Lift heavy steel columns flanking turntable
     const liftCol = new THREE.Mesh(new THREE.BoxGeometry(0.48, 4.8, 0.52), trimSteelMat);
     liftCol.position.set(parkX + side * 4.8, 2.4, parkZ - 0.2);
+    liftCol.castShadow = !isSoft;
+    liftCol.receiveShadow = !isSoft;
     grp.add(liftCol);
     const liftStripe = new THREE.Mesh(new THREE.BoxGeometry(0.51, 0.16, 0.55), neonCyanMat);
     liftStripe.position.set(parkX + side * 4.8, 4.4, parkZ - 0.2);
@@ -1160,9 +1166,12 @@ export function buildCustomsGarageLocation(moduleRef, root, mats) {
     // Mechanic rolling tool cabinets along walls
     const cabinet = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.35, 3.2), toolRedMat);
     cabinet.position.set(cx + side * (bayW * 0.5 - 1.45), 0.72, -136.5);
+    cabinet.castShadow = !isSoft;
+    cabinet.receiveShadow = !isSoft;
     grp.add(cabinet);
     const cabTop = new THREE.Mesh(new THREE.BoxGeometry(1.16, 0.1, 3.26), trimSteelMat);
     cabTop.position.set(cx + side * (bayW * 0.5 - 1.45), 1.43, -136.5);
+    cabTop.castShadow = !isSoft;
     grp.add(cabTop);
   });
 
@@ -1203,12 +1212,30 @@ export function buildCustomsGarageLocation(moduleRef, root, mats) {
   rigLed.position.set(parkX, 5.34, parkZ);
   grp.add(rigLed);
 
-  // Interior showcase PointLights (brighten when player approaches/enters)
-  const centerLight = new THREE.PointLight(0xeef6ff, 2.8, 34, 1.6);
+  // Interior showcase lighting rig (brighten when player approaches/enters)
+  const centerLight = new THREE.PointLight(0xeef6ff, 3.4, 36, 1.5);
   centerLight.position.set(parkX, 4.9, parkZ);
   grp.add(centerLight);
 
-  const rimAccentLight = new THREE.PointLight(0x52ecff, 1.6, 26, 1.7);
+  const showcaseSpot = new THREE.SpotLight(0xf6faff, 0, 22, Math.PI * 0.36, 0.72, 1.2);
+  showcaseSpot.position.set(parkX, 5.2, parkZ + 0.6);
+  showcaseSpot.target.position.set(parkX, 0.1, parkZ);
+  if (!isSoft) {
+    showcaseSpot.castShadow = false;
+    showcaseSpot.shadow.mapSize.set(1024, 1024);
+    showcaseSpot.shadow.camera.near = 0.8;
+    showcaseSpot.shadow.camera.far = 16;
+    showcaseSpot.shadow.bias = -0.0004;
+    showcaseSpot.shadow.normalBias = 0.02;
+  }
+  grp.add(showcaseSpot);
+  grp.add(showcaseSpot.target);
+
+  const showcaseKeyLight = new THREE.PointLight(0xfff4e2, 2.2, 28, 1.55);
+  showcaseKeyLight.position.set(parkX - 4.4, 3.2, parkZ + 4.4);
+  grp.add(showcaseKeyLight);
+
+  const rimAccentLight = new THREE.PointLight(0x52ecff, 1.8, 28, 1.6);
   rimAccentLight.position.set(parkX + 4.4, 2.4, parkZ + 3.2);
   grp.add(rimAccentLight);
 
@@ -1323,9 +1350,14 @@ export function buildCustomsGarageLocation(moduleRef, root, mats) {
       }
     },
     setShowroomLights(active) {
-      centerLight.intensity = active ? 5.8 : 2.6;
-      rimAccentLight.intensity = active ? 3.2 : 1.4;
-      turntableGlowRing.material.emissiveIntensity = active ? 4.2 : 2.4;
+      centerLight.intensity = active ? 6.8 : 3.4;
+      showcaseKeyLight.intensity = active ? 4.4 : 1.8;
+      rimAccentLight.intensity = active ? 3.8 : 1.8;
+      showcaseSpot.intensity = active ? 26.0 : 0;
+      if (!isSoft) {
+        showcaseSpot.castShadow = Boolean(active);
+      }
+      turntableGlowRing.material.emissiveIntensity = active ? 4.6 : 2.4;
     }
   };
 
