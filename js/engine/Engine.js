@@ -17,7 +17,7 @@ import { ExplorationModule } from '../modules/ExplorationModule.js';
 import { EconomyModule } from '../modules/EconomyModule.js';
 import { AudioModule } from '../modules/AudioModule.js';
 import { Driving3DModule } from '../modules/Driving3DModule.js?v=40';
-import { AccountService } from '../services/AccountService.js?v=30';
+import { AccountService } from '../services/AccountService.js?v=31';
 
 export class StoryEngine {
   constructor() {

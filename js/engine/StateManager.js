@@ -3,7 +3,7 @@
    Holds current scene position, flags, and isolated buckets for modules.
    ========================================================================== */
 
-import { AccountService } from '../services/AccountService.js?v=30';
+import { AccountService } from '../services/AccountService.js?v=31';
 
 const SAVE_KEY_PREFIX = 'vespera_save_';
 const ENDINGS_KEY_PREFIX = 'vespera_endings_';

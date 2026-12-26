@@ -1,12 +1,12 @@
 /* ==========================================================================
    CORELITE 3D CITY LANDMARKS & INFRASTRUCTURE BUILDER
-   Procedural Three.js builders for realistic skyscrapers, construction zones,
-   shipment container port dock, car & passenger ferry terminal dock, elevated
-   pedestrian skybridges & terraces with individual stepped staircases, and
-   an animated Bayfront Rainbow Ferris Wheel pier.
+   Procedural Three.js builders for construction zones, shipment container
+   port dock, car & passenger ferry terminal dock, sunken stone pedestrian
+   plazas with downward staircases, elevated skybridges & terraces, high-
+   voltage electric lattice transmission towers, and Rainbow Ferris Wheel pier.
    ========================================================================== */
 
-import { createCanvasTex, drawSignTexture } from './DriveArchitectureBuilder.js?v=2';
+import { createCanvasTex, drawSignTexture } from './DriveArchitectureBuilder.js?v=4';
 
 export function createCityLandmarkAssets(THREE, maxAnisotropy = 4) {
   const makeContainerTex = (hexBg, labelText) => createCanvasTex(THREE, 256, 128, (ctx, w, h) => {
@@ -94,6 +94,28 @@ export function createCityLandmarkAssets(THREE, maxAnisotropy = 4) {
     }
   }, { maxAnisotropy, repeatX: 6, repeatY: 6 });
 
+  const plazaStoneTex = createCanvasTex(THREE, 256, 256, (ctx, w, h) => {
+    ctx.fillStyle = '#5a606c';
+    ctx.fillRect(0, 0, w, h);
+    const rows = 8;
+    const cols = 8;
+    const rh = h / rows;
+    const cw = w / cols;
+    for (let r = 0; r < rows; r += 1) {
+      const offset = (r % 2) * (cw * 0.5);
+      for (let c = -1; c <= cols; c += 1) {
+        const idx = Math.abs(r * 13 + c * 7);
+        const warm = idx % 3 === 0 ? 12 : (idx % 3 === 1 ? -6 : 4);
+        const base = 114 + ((idx * 11) & 15);
+        ctx.fillStyle = `rgb(${base + warm}, ${base + 2}, ${base - warm + 4})`;
+        ctx.fillRect(c * cw + offset + 1.5, r * rh + 1.5, cw - 3, rh - 3);
+      }
+    }
+    ctx.strokeStyle = 'rgba(22, 26, 36, 0.42)';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(2, 2, w - 4, h - 4);
+  }, { maxAnisotropy, repeatX: 4, repeatY: 4 });
+
   const makeMarqueeMat = (title, sub, border, subColor) => {
     const tex = drawSignTexture(THREE, title, sub, {
       bg: '#0a1220',
@@ -125,11 +147,46 @@ export function createCityLandmarkAssets(THREE, maxAnisotropy = 4) {
     roughness: 0.36,
     metalness: 0.78
   });
+  const galvanizedSteelMat = new THREE.MeshStandardMaterial({
+    color: 0x8995a8,
+    emissive: 0x18202c,
+    emissiveIntensity: 0.18,
+    roughness: 0.38,
+    metalness: 0.76
+  });
+  const cableDarkMat = new THREE.MeshStandardMaterial({
+    color: 0x1b202b,
+    roughness: 0.52,
+    metalness: 0.6
+  });
+  const insulatorMat = new THREE.MeshStandardMaterial({
+    color: 0x9fc6d8,
+    emissive: 0x122630,
+    emissiveIntensity: 0.24,
+    roughness: 0.2,
+    metalness: 0.35
+  });
   const concreteWeatheredMat = new THREE.MeshStandardMaterial({
     color: 0x5c6478,
     emissive: 0x181f2e,
     emissiveIntensity: 0.28,
     roughness: 0.84,
+    metalness: 0.06
+  });
+  const plazaStoneMat = new THREE.MeshStandardMaterial({
+    map: plazaStoneTex,
+    color: 0xbec5d4,
+    emissive: 0x1c2232,
+    emissiveIntensity: 0.28,
+    roughness: 0.78,
+    metalness: 0.05
+  });
+  const plazaWallMat = new THREE.MeshStandardMaterial({
+    map: plazaStoneTex,
+    color: 0x8891a4,
+    emissive: 0x161b28,
+    emissiveIntensity: 0.24,
+    roughness: 0.82,
     metalness: 0.06
   });
   const asphaltPierMat = new THREE.MeshStandardMaterial({
@@ -274,7 +331,12 @@ export function createCityLandmarkAssets(THREE, maxAnisotropy = 4) {
     signs,
     mats: {
       steelDarkMat,
+      galvanizedSteelMat,
+      cableDarkMat,
+      insulatorMat,
       concreteWeatheredMat,
+      plazaStoneMat,
+      plazaWallMat,
       asphaltPierMat,
       boardwalkMat,
       craneYellowMat,
@@ -370,184 +432,6 @@ function buildSteppedStairFlight(THREE, parent, {
   });
 
   parent.add(grp);
-  return grp;
-}
-
-/**
- * Builds a realistic multi-tier urban skyscraper (36m–78m tall) with stone/glass
- * double-height lobby podium, vertical mullion fins, floor cornice bands,
- * mechanical louver floor, stepped setback crown, rooftop HVAC/helipad/masts,
- * and red FAA aviation warning beacons.
- */
-export function buildRealisticSkyscraper(THREE, moduleRef, root, opts, arch, mats, landmarkAssets) {
-  const {
-    cx,
-    cz,
-    width = 20,
-    depth = 18,
-    height = 52,
-    baseY = 0.12,
-    rotY = 0,
-    accent = 'aqua',
-    hasHelipad = false
-  } = opts;
-
-  const grp = new THREE.Group();
-  grp.position.set(cx, baseY, cz);
-  grp.rotation.y = rotY;
-
-  const lm = landmarkAssets.mats;
-  const neonMat = accent === 'pink'
-    ? (mats.neonPinkMat || arch.mats.warmWinMat)
-    : accent === 'sunset'
-      ? (mats.neonSunsetMat || arch.mats.warmWinMat)
-      : (mats.neonAquaMat || arch.mats.coolWinMat);
-
-  // 1. Double-Height Stone & Glass Retail Lobby Podium
-  const podiumH = 5.2;
-  const podium = new THREE.Mesh(new THREE.BoxGeometry(width + 0.8, podiumH, depth + 0.8), arch.mats.stonePlinthMat);
-  podium.position.set(0, podiumH * 0.5, 0);
-  podium.userData = { editSlot: 'buildings', editTarget: 'trim' };
-  grp.add(podium);
-
-  const lobbyGlassX = new THREE.Mesh(new THREE.BoxGeometry(width + 0.88, 3.4, depth * 0.78), arch.mats.warmWinMat);
-  lobbyGlassX.position.set(0, 2.0, 0);
-  grp.add(lobbyGlassX);
-  const lobbyGlassZ = new THREE.Mesh(new THREE.BoxGeometry(width * 0.78, 3.4, depth + 0.88), arch.mats.warmWinMat);
-  lobbyGlassZ.position.set(0, 2.0, 0);
-  grp.add(lobbyGlassZ);
-
-  const canopy = new THREE.Mesh(new THREE.BoxGeometry(width + 2.2, 0.32, depth + 2.2), lm.steelDarkMat);
-  canopy.position.set(0, podiumH + 0.08, 0);
-  grp.add(canopy);
-  const canopyTrim = new THREE.Mesh(new THREE.BoxGeometry(width + 2.28, 0.14, depth + 2.28), neonMat);
-  canopyTrim.position.set(0, podiumH + 0.24, 0);
-  grp.add(canopyTrim);
-
-  // 2. Main Curtain-Wall Tower Shaft with Tiled Floors, Cornices & Mullions
-  const mainH = Math.max(18, (height - podiumH) * 0.68);
-  const shaftMat = arch.mats.towerCurtainMat.clone();
-  if (shaftMat.map) {
-    shaftMat.map = shaftMat.map.clone();
-    shaftMat.map.needsUpdate = true;
-    shaftMat.map.repeat.set(Math.max(1, Math.round(width / 16)), Math.max(1, Math.round(mainH / 26)));
-    shaftMat.emissiveMap = shaftMat.map;
-  }
-  const mainShaft = new THREE.Mesh(new THREE.BoxGeometry(width, mainH, depth), shaftMat);
-  mainShaft.position.set(0, podiumH + mainH * 0.5, 0);
-  mainShaft.castShadow = !moduleRef.isSoftwareGl;
-  mainShaft.receiveShadow = !moduleRef.isSoftwareGl;
-  mainShaft.userData = { editSlot: 'buildings', editTarget: 'block' };
-  grp.add(mainShaft);
-
-  // Vertical architectural aluminum/steel mullion fins on all 4 facades
-  const finCountX = Math.max(2, Math.floor(width / 4.2));
-  for (let i = 0; i <= finCountX; i += 1) {
-    const fx = -width * 0.5 + (i / finCountX) * width;
-    [-depth * 0.5 - 0.08, depth * 0.5 + 0.08].forEach((fz) => {
-      const fin = new THREE.Mesh(new THREE.BoxGeometry(0.28, mainH + 0.4, 0.36), lm.steelDarkMat);
-      fin.position.set(fx, podiumH + mainH * 0.5, fz);
-      grp.add(fin);
-    });
-  }
-  const finCountZ = Math.max(2, Math.floor(depth / 4.2));
-  for (let i = 1; i < finCountZ; i += 1) {
-    const fz = -depth * 0.5 + (i / finCountZ) * depth;
-    [-width * 0.5 - 0.08, width * 0.5 + 0.08].forEach((fx) => {
-      const fin = new THREE.Mesh(new THREE.BoxGeometry(0.36, mainH + 0.4, 0.28), lm.steelDarkMat);
-      fin.position.set(fx, podiumH + mainH * 0.5, fz);
-      grp.add(fin);
-    });
-  }
-
-  // Horizontal cornice spandrel ledges + recessed mechanical louver floor
-  const mechBandY = podiumH + mainH * 0.58;
-  const mechLouver = new THREE.Mesh(new THREE.BoxGeometry(width - 0.45, 2.2, depth - 0.45), lm.steelDarkMat);
-  mechLouver.position.set(0, mechBandY, 0);
-  grp.add(mechLouver);
-
-  [0.32, 0.64, 1.0].forEach((frac) => {
-    const ledge = new THREE.Mesh(new THREE.BoxGeometry(width + 0.55, 0.36, depth + 0.55), mats.trimMat || arch.mats.stonePlinthMat);
-    ledge.position.set(0, podiumH + mainH * frac, 0);
-    grp.add(ledge);
-  });
-
-  // 3. Upper Stepped Setback Tower Tier + Crown Parapet
-  const setbackBaseY = podiumH + mainH;
-  const upperW = width * 0.72;
-  const upperD = depth * 0.72;
-  const upperH = Math.max(8, (height - podiumH) * 0.32);
-
-  const upperMat = arch.mats.towerCurtainMat.clone();
-  if (upperMat.map) {
-    upperMat.map = upperMat.map.clone();
-    upperMat.map.needsUpdate = true;
-    upperMat.map.repeat.set(1, Math.max(1, Math.round(upperH / 24)));
-    upperMat.emissiveMap = upperMat.map;
-  }
-  const upperShaft = new THREE.Mesh(new THREE.BoxGeometry(upperW, upperH, upperD), upperMat);
-  upperShaft.position.set(0, setbackBaseY + upperH * 0.5, 0);
-  upperShaft.castShadow = !moduleRef.isSoftwareGl;
-  upperShaft.userData = { editSlot: 'buildings', editTarget: 'block' };
-  grp.add(upperShaft);
-
-  const topY = setbackBaseY + upperH;
-  const crownParapet = new THREE.Mesh(new THREE.BoxGeometry(upperW + 0.65, 1.1, upperD + 0.65), arch.mats.fasciaWhiteMat);
-  crownParapet.position.set(0, topY + 0.45, 0);
-  grp.add(crownParapet);
-
-  const crownNeon = new THREE.Mesh(new THREE.BoxGeometry(upperW + 0.72, 0.28, upperD + 0.72), neonMat);
-  crownNeon.position.set(0, topY + 0.96, 0);
-  grp.add(crownNeon);
-
-  // 4. Rooftop Penthouse, HVAC Units, Helipad / Communication Mast & Red Aviation Beacons
-  const roofDeckY = topY + 0.9;
-  if (hasHelipad && upperW >= 11 && upperD >= 11) {
-    const pad = new THREE.Mesh(new THREE.CylinderGeometry(4.2, 4.4, 0.28, 20), lm.helipadMat);
-    pad.position.set(0, roofDeckY + 0.14, 0);
-    grp.add(pad);
-    for (let a = 0; a < 8; a += 1) {
-      const ang = (a / 8) * Math.PI * 2;
-      const pLight = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.16, 0.24), lm.amberBeaconMat);
-      pLight.position.set(Math.cos(ang) * 4.2, roofDeckY + 0.3, Math.sin(ang) * 4.2);
-      grp.add(pLight);
-    }
-  } else {
-    const mechHouse = new THREE.Mesh(new THREE.BoxGeometry(upperW * 0.46, 3.2, upperD * 0.46), mats.blockMat || lm.concreteWeatheredMat);
-    mechHouse.position.set(0, roofDeckY + 1.6, 0);
-    grp.add(mechHouse);
-
-    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.36, 9.5, 8), arch.mats.chromeMat);
-    mast.position.set(0, roofDeckY + 6.8, 0);
-    grp.add(mast);
-
-    const mastBeacon = new THREE.Mesh(new THREE.SphereGeometry(0.28, 8, 8), lm.redBeaconMat);
-    mastBeacon.position.set(0, roofDeckY + 11.7, 0);
-    grp.add(mastBeacon);
-  }
-
-  // Rooftop HVAC chiller boxes
-  [-upperW * 0.26, upperW * 0.26].forEach((hx, idx) => {
-    const hvac = new THREE.Mesh(new THREE.BoxGeometry(2.1, 1.25, 1.8), arch.mats.chromeMat);
-    hvac.position.set(hx, roofDeckY + 0.62, idx === 0 ? -upperD * 0.3 : upperD * 0.3);
-    grp.add(hvac);
-  });
-
-  // Corner red FAA obstruction lights
-  [[-upperW * 0.48, -upperD * 0.48], [upperW * 0.48, upperD * 0.48]].forEach(([bx, bz]) => {
-    const beacon = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.32, 0.32), lm.redBeaconMat);
-    beacon.position.set(bx, roofDeckY + 0.24, bz);
-    grp.add(beacon);
-  });
-
-  root.add(grp);
-
-  const cos = Math.abs(Math.cos(rotY));
-  const sin = Math.abs(Math.sin(rotY));
-  const effW = (width + 0.9) * cos + (depth + 0.9) * sin;
-  const effD = (width + 0.9) * sin + (depth + 0.9) * cos;
-  moduleRef.addCityCollider(cx - effW * 0.5, cx + effW * 0.5, cz - effD * 0.5, cz + effD * 0.5);
-
   return grp;
 }
 
@@ -1745,3 +1629,420 @@ export function buildElevatedCivicTerrace(THREE, moduleRef, root, mats, landmark
   moduleRef.registerStreamChunk(grp, cx, cz, 195);
   return grp;
 }
+
+/**
+ * Builds a realistic Sunken Stone-Paved Pedestrian Plaza with an upper stone
+ * perimeter apron (y = 0.14), ashlar retaining walls, tempered glass/steel
+ * guardrails, sunken courtyard stone floor (y = -1.65), wide descending
+ * pedestrian staircases with individual stone treads & LED step strips,
+ * sunken stone fountain sculpture, benches, planters & warm light bollards.
+ */
+export function buildSunkenStonePlazaWithStairs(THREE, moduleRef, root, opts, mats, landmarkAssets) {
+  const {
+    cx,
+    cz,
+    outerW = 34,
+    outerD = 38,
+    pitW = 19,
+    pitD = 22,
+    stairSides = ['north', 'south', 'west', 'east'],
+    label = 'SUNKEN STONE PLAZA',
+    showUpperDeck = true
+  } = opts;
+
+  const lm = landmarkAssets.mats;
+  const grp = new THREE.Group();
+  grp.position.set(cx, 0, cz);
+
+  const upperY = 0.14;
+  const pitY = -1.65;
+  const wallH = upperY - pitY + 0.08;
+  const halfOuterW = outerW * 0.5;
+  const halfOuterD = outerD * 0.5;
+  const halfPitW = pitW * 0.5;
+  const halfPitD = pitD * 0.5;
+  const stairWidth = 4.4;
+  const stairRun = 4.2;
+
+  // 1. Upper Stone Promenade Apron Slabs framing the sunken courtyard opening
+  if (showUpperDeck) {
+    const northApronD = halfOuterD - halfPitD;
+    if (northApronD > 0.2) {
+      const nSlab = new THREE.Mesh(new THREE.BoxGeometry(outerW, 0.24, northApronD), lm.plazaStoneMat);
+      nSlab.position.set(0, 0.02, -halfPitD - northApronD * 0.5);
+      nSlab.receiveShadow = !moduleRef.isSoftwareGl;
+      grp.add(nSlab);
+
+      const sSlab = new THREE.Mesh(new THREE.BoxGeometry(outerW, 0.24, northApronD), lm.plazaStoneMat);
+      sSlab.position.set(0, 0.02, halfPitD + northApronD * 0.5);
+      sSlab.receiveShadow = !moduleRef.isSoftwareGl;
+      grp.add(sSlab);
+    }
+    const westApronW = halfOuterW - halfPitW;
+    if (westApronW > 0.2) {
+      const wSlab = new THREE.Mesh(new THREE.BoxGeometry(westApronW, 0.24, pitD), lm.plazaStoneMat);
+      wSlab.position.set(-halfPitW - westApronW * 0.5, 0.02, 0);
+      wSlab.receiveShadow = !moduleRef.isSoftwareGl;
+      grp.add(wSlab);
+
+      const eSlab = new THREE.Mesh(new THREE.BoxGeometry(westApronW, 0.24, pitD), lm.plazaStoneMat);
+      eSlab.position.set(halfPitW + westApronW * 0.5, 0.02, 0);
+      eSlab.receiveShadow = !moduleRef.isSoftwareGl;
+      grp.add(eSlab);
+    }
+  }
+
+  // 2. Sunken Stone Courtyard Floor + Ashlar Retaining Walls
+  const pitFloor = new THREE.Mesh(new THREE.BoxGeometry(pitW + 0.6, 0.26, pitD + 0.6), lm.plazaStoneMat);
+  pitFloor.position.set(0, pitY - 0.13, 0);
+  pitFloor.receiveShadow = !moduleRef.isSoftwareGl;
+  grp.add(pitFloor);
+
+  // Decorative recessed inner stone inlay border in courtyard
+  const pitInlay = new THREE.Mesh(new THREE.BoxGeometry(pitW * 0.66, 0.04, pitD * 0.66), lm.plazaWallMat);
+  pitInlay.position.set(0, pitY + 0.02, 0);
+  grp.add(pitInlay);
+
+  const addRetainingWallWithCopingAndRail = (wx, wz, rw, rd, hasGap, gapSide) => {
+    const wallY = pitY + wallH * 0.5 - 0.04;
+    if (!hasGap) {
+      const wall = new THREE.Mesh(new THREE.BoxGeometry(rw, wallH, rd), lm.plazaWallMat);
+      wall.position.set(wx, wallY, wz);
+      grp.add(wall);
+      const coping = new THREE.Mesh(new THREE.BoxGeometry(rw + 0.12, 0.14, rd + 0.12), lm.concreteWeatheredMat);
+      coping.position.set(wx, upperY + 0.06, wz);
+      grp.add(coping);
+      const glass = new THREE.Mesh(new THREE.BoxGeometry(rw, 0.96, rd > rw ? rd : 0.08), lm.glassBalustradeMat);
+      if (rw < rd) glass.geometry = new THREE.BoxGeometry(0.08, 0.96, rd);
+      glass.position.set(wx, upperY + 0.62, wz);
+      grp.add(glass);
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(rw > rd ? rw : 0.12, 0.08, rw > rd ? 0.12 : rd), lm.ferryHullWhiteMat);
+      rail.position.set(wx, upperY + 1.12, wz);
+      grp.add(rail);
+      return;
+    }
+
+    // Split wall on either side of the staircase opening
+    if (gapSide === 'x') {
+      const segW = (rw - stairWidth) * 0.5;
+      if (segW > 0.25) {
+        [-1, 1].forEach((dir) => {
+          const sx = wx + dir * (stairWidth * 0.5 + segW * 0.5);
+          const wall = new THREE.Mesh(new THREE.BoxGeometry(segW, wallH, rd), lm.plazaWallMat);
+          wall.position.set(sx, wallY, wz);
+          grp.add(wall);
+          const coping = new THREE.Mesh(new THREE.BoxGeometry(segW + 0.08, 0.14, rd + 0.12), lm.concreteWeatheredMat);
+          coping.position.set(sx, upperY + 0.06, wz);
+          grp.add(coping);
+          const glass = new THREE.Mesh(new THREE.BoxGeometry(segW, 0.96, 0.08), lm.glassBalustradeMat);
+          glass.position.set(sx, upperY + 0.62, wz);
+          grp.add(glass);
+          const rail = new THREE.Mesh(new THREE.BoxGeometry(segW, 0.08, 0.12), lm.ferryHullWhiteMat);
+          rail.position.set(sx, upperY + 1.12, wz);
+          grp.add(rail);
+        });
+      }
+    } else {
+      const segD = (rd - stairWidth) * 0.5;
+      if (segD > 0.25) {
+        [-1, 1].forEach((dir) => {
+          const sz = wz + dir * (stairWidth * 0.5 + segD * 0.5);
+          const wall = new THREE.Mesh(new THREE.BoxGeometry(rw, wallH, segD), lm.plazaWallMat);
+          wall.position.set(wx, wallY, sz);
+          grp.add(wall);
+          const coping = new THREE.Mesh(new THREE.BoxGeometry(rw + 0.12, 0.14, segD + 0.08), lm.concreteWeatheredMat);
+          coping.position.set(wx, upperY + 0.06, sz);
+          grp.add(coping);
+          const glass = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.96, segD), lm.glassBalustradeMat);
+          glass.position.set(wx, upperY + 0.62, sz);
+          grp.add(glass);
+          const rail = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.08, segD), lm.ferryHullWhiteMat);
+          rail.position.set(wx, upperY + 1.12, sz);
+          grp.add(rail);
+        });
+      }
+    }
+  };
+
+  addRetainingWallWithCopingAndRail(0, -halfPitD, pitW + 0.4, 0.44, stairSides.includes('north'), 'x');
+  addRetainingWallWithCopingAndRail(0, halfPitD, pitW + 0.4, 0.44, stairSides.includes('south'), 'x');
+  addRetainingWallWithCopingAndRail(-halfPitW, 0, 0.44, pitD + 0.4, stairSides.includes('west'), 'z');
+  addRetainingWallWithCopingAndRail(halfPitW, 0, 0.44, pitD + 0.4, stairSides.includes('east'), 'z');
+
+  // 3. Wide Descending Pedestrian Stone Staircases (Upper Promenade -> Sunken Courtyard Floor)
+  stairSides.forEach((side) => {
+    let x0 = 0; let z0 = 0; let x1 = 0; let z1 = 0;
+    let cwPos = [0, 0];
+    let cheekHorizontal = false;
+    if (side === 'north') {
+      z0 = -halfPitD + 0.1;
+      z1 = -halfPitD + stairRun;
+      cwPos = [-stairWidth * 0.5 - 0.18, stairWidth * 0.5 + 0.18];
+      cheekHorizontal = false;
+    } else if (side === 'south') {
+      z0 = halfPitD - 0.1;
+      z1 = halfPitD - stairRun;
+      cwPos = [-stairWidth * 0.5 - 0.18, stairWidth * 0.5 + 0.18];
+      cheekHorizontal = false;
+    } else if (side === 'west') {
+      x0 = -halfPitW + 0.1;
+      x1 = -halfPitW + stairRun;
+      cwPos = [-stairWidth * 0.5 - 0.18, stairWidth * 0.5 + 0.18];
+      cheekHorizontal = true;
+    } else {
+      x0 = halfPitW - 0.1;
+      x1 = halfPitW - stairRun;
+      cwPos = [-stairWidth * 0.5 - 0.18, stairWidth * 0.5 + 0.18];
+      cheekHorizontal = true;
+    }
+
+    buildSteppedStairFlight(THREE, grp, {
+      x0, y0: upperY, z0,
+      x1, y1: pitY + 0.04, z1,
+      width: stairWidth,
+      steps: 10,
+      stringerMat: lm.plazaWallMat,
+      treadMat: lm.plazaStoneMat,
+      railMat: lm.ferryHullWhiteMat,
+      ledMat: lm.stepLedMat
+    });
+
+    // Flanked stone cheek walls along stair flight
+    cwPos.forEach((off) => {
+      const cheek = new THREE.Mesh(
+        new THREE.BoxGeometry(cheekHorizontal ? stairRun : 0.36, wallH * 0.85, cheekHorizontal ? 0.36 : stairRun),
+        lm.plazaWallMat
+      );
+      cheek.position.set(
+        cheekHorizontal ? (x0 + x1) * 0.5 : off,
+        pitY + wallH * 0.4,
+        cheekHorizontal ? off : (z0 + z1) * 0.5
+      );
+      grp.add(cheek);
+    });
+  });
+
+  // 4. Sunken Courtyard Central Granite Fountain, Stone Benches, Planters & Warm Bollards
+  const fRim = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 3.6, 0.58, 16), lm.plazaWallMat);
+  fRim.position.set(0, pitY + 0.29, 0);
+  grp.add(fRim);
+  const fWater = new THREE.Mesh(new THREE.CylinderGeometry(2.65, 2.65, 0.14, 16), mats.neonCyanMat);
+  fWater.position.set(0, pitY + 0.56, 0);
+  grp.add(fWater);
+  const fTier = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.45, 1.35, 12), lm.concreteWeatheredMat);
+  fTier.position.set(0, pitY + 1.0, 0);
+  grp.add(fTier);
+  const fCap = new THREE.Mesh(new THREE.CylinderGeometry(1.6, 0.8, 0.32, 12), lm.plazaStoneMat);
+  fCap.position.set(0, pitY + 1.78, 0);
+  grp.add(fCap);
+
+  const cornerOffsetX = halfPitW - 3.0;
+  const cornerOffsetZ = halfPitD - 3.0;
+  [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(([sx, sz]) => {
+    const px = sx * cornerOffsetX;
+    const pz = sz * cornerOffsetZ;
+
+    // Sunken stone planter + foliage crown
+    const planter = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.65, 2.4), lm.plazaWallMat);
+    planter.position.set(px, pitY + 0.32, pz);
+    grp.add(planter);
+    const shrub = new THREE.Mesh(new THREE.DodecahedronGeometry(0.95, 1), mats.palmLeafMat);
+    shrub.position.set(px, pitY + 1.12, pz);
+    grp.add(shrub);
+
+    // Pedestrian stone bench facing central fountain
+    const bench = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.46, 0.72), lm.concreteWeatheredMat);
+    bench.position.set(sx * (halfPitW - 4.4), pitY + 0.24, sz * 2.8);
+    bench.rotation.y = Math.PI / 2;
+    grp.add(bench);
+
+    // Warm pedestrian plaza bollard lamp
+    const bollard = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.17, 1.05, 8), lm.steelDarkMat);
+    bollard.position.set(sx * (halfPitW - 1.8), pitY + 0.52, sz * (halfPitD - 5.2));
+    grp.add(bollard);
+    const bTop = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.15, 0.22, 8), lm.stepLedMat);
+    bTop.position.set(sx * (halfPitW - 1.8), pitY + 1.12, sz * (halfPitD - 5.2));
+    grp.add(bTop);
+  });
+
+  // Register outer pit collider so vehicles stay safely on adjacent streets / upper plaza rim
+  moduleRef.addCityCollider(cx - halfPitW - 0.35, cx + halfPitW + 0.35, cz - halfPitD - 0.35, cz + halfPitD + 0.35, -3.0, 2.4);
+
+  if (label) {
+    const tag = moduleRef.createWorldTagSprite(label, 'Pedestrian Plaza · Stairs Down', '#ffe19c', 0.92);
+    tag.position.set(0, 3.2, 0);
+    grp.add(tag);
+  }
+
+  root.add(grp);
+  moduleRef.registerStreamChunk(grp, cx, cz, 195);
+  return grp;
+}
+
+/**
+ * Builds a high-voltage Electric Transmission Tower Corridor of tall tapered
+ * steel lattice pylons with cross-arms, porcelain insulator strings, red FAA
+ * beacons, and sagging catenary overhead power lines spanning hills & highways.
+ */
+export function buildElectricTransmissionCorridor(THREE, moduleRef, root, highwayIndex, mats, landmarkAssets, getTerrainY) {
+  const lm = landmarkAssets.mats;
+  const grp = new THREE.Group();
+
+  const towerCoords = [
+    [-228, 252, 0.15],
+    [-230, 168, 0.18],
+    [-256, 52, 0.12],
+    [-268, -52, -0.14],
+    [-248, -158, 0.16],
+    [-256, -264, 0.08]
+  ];
+
+  const towerTopPoints = [];
+  const totalH = 28.0;
+  const lowerArmY = 18.2;
+  const upperArmY = 23.0;
+  const legSpreadBot = 3.2;
+  const legSpreadTop = 0.72;
+
+  const makeStrut = (pA, pB, radius, mat) => {
+    const dir = new THREE.Vector3().subVectors(pB, pA);
+    const len = dir.length();
+    if (len < 0.01) return null;
+    const mesh = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, len, 6), mat);
+    mesh.position.addVectors(pA, pB).multiplyScalar(0.5);
+    mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
+    return mesh;
+  };
+
+  towerCoords.forEach(([tx, tz, yaw], idx) => {
+    const baseY = typeof getTerrainY === 'function' ? getTerrainY(tx, tz, highwayIndex) : 0;
+    const tGrp = new THREE.Group();
+    tGrp.position.set(tx, baseY, tz);
+    tGrp.rotation.y = yaw;
+
+    // 4 Concrete Pier Footings + Tapered Steel Lattice Legs
+    const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
+    const bays = [0, 5.8, 11.6, 17.4, 22.8];
+
+    corners.forEach(([sx, sz]) => {
+      const foot = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.9, 1.15), lm.concreteWeatheredMat);
+      foot.position.set(sx * legSpreadBot, 0.35, sz * legSpreadBot);
+      tGrp.add(foot);
+
+      const pBot = new THREE.Vector3(sx * legSpreadBot, 0.4, sz * legSpreadBot);
+      const pTop = new THREE.Vector3(sx * legSpreadTop, 23.0, sz * legSpreadTop);
+      const legMesh = makeStrut(pBot, pTop, 0.14, lm.galvanizedSteelMat);
+      if (legMesh) {
+        legMesh.castShadow = !moduleRef.isSoftwareGl;
+        tGrp.add(legMesh);
+      }
+
+      // Peak Earthwire Spire Struts converging at apex (0, totalH, 0)
+      const apex = new THREE.Vector3(0, totalH, 0);
+      const spireLeg = makeStrut(pTop, apex, 0.09, lm.galvanizedSteelMat);
+      if (spireLeg) tGrp.add(spireLeg);
+    });
+
+    // Horizontal girts & X-bracing diagonals up each bay
+    for (let b = 0; b < bays.length - 1; b += 1) {
+      const y0 = bays[b];
+      const y1 = bays[b + 1];
+      const s0 = legSpreadBot + (legSpreadTop - legSpreadBot) * (y0 / 23.0);
+      const s1 = legSpreadBot + (legSpreadTop - legSpreadBot) * (y1 / 23.0);
+
+      for (let c = 0; c < 4; c += 1) {
+        const [ax, az] = corners[c];
+        const [bx, bz] = corners[(c + 1) % 4];
+        const a0 = new THREE.Vector3(ax * s0, y0 + 0.4, az * s0);
+        const b0 = new THREE.Vector3(bx * s0, y0 + 0.4, bz * s0);
+        const a1 = new THREE.Vector3(ax * s1, y1 + 0.4, az * s1);
+        const b1 = new THREE.Vector3(bx * s1, y1 + 0.4, bz * s1);
+
+        const girt = makeStrut(a1, b1, 0.07, lm.galvanizedSteelMat);
+        if (girt) tGrp.add(girt);
+        const d1 = makeStrut(a0, b1, 0.055, lm.galvanizedSteelMat);
+        if (d1) tGrp.add(d1);
+        const d2 = makeStrut(b0, a1, 0.055, lm.galvanizedSteelMat);
+        if (d2) tGrp.add(d2);
+      }
+    }
+
+    // Two Double-Circuit Steel Cross-Arms + Ceramic Insulator Strings
+    const armConfigs = [
+      { y: lowerArmY, span: 9.2 },
+      { y: upperArmY, span: 7.4 }
+    ];
+    const conductorHooks = [];
+
+    armConfigs.forEach(({ y, span }) => {
+      const crossBeam = new THREE.Mesh(new THREE.BoxGeometry(span * 2, 0.34, 0.55), lm.galvanizedSteelMat);
+      crossBeam.position.set(0, y, 0);
+      tGrp.add(crossBeam);
+
+      // Angled hanger tie rods from tower body out to cross-arm tips
+      [-1, 1].forEach((side) => {
+        const tipPt = new THREE.Vector3(side * (span - 0.3), y, 0);
+        const tiePt = new THREE.Vector3(side * legSpreadTop, y + 2.2, 0);
+        const tie = makeStrut(tipPt, tiePt, 0.06, lm.galvanizedSteelMat);
+        if (tie) tGrp.add(tie);
+
+        // Suspension ceramic insulator discs hanging down from cross-arm tip
+        const insX = side * (span - 0.4);
+        const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 1.35, 6), lm.galvanizedSteelMat);
+        rod.position.set(insX, y - 0.72, 0);
+        tGrp.add(rod);
+        for (let d = 0; d < 4; d += 1) {
+          const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.08, 10), lm.insulatorMat);
+          disc.position.set(insX, y - 0.35 - d * 0.26, 0);
+          tGrp.add(disc);
+        }
+
+        // Transform hook world pos for catenary cable attachment
+        const cosY = Math.cos(yaw);
+        const sinY = Math.sin(yaw);
+        conductorHooks.push(new THREE.Vector3(
+          tx + insX * cosY,
+          baseY + y - 1.4,
+          tz - insX * sinY
+        ));
+      });
+    });
+
+    // Red FAA Aviation Beacon at Tower Peak
+    const peakBeacon = new THREE.Mesh(new THREE.SphereGeometry(0.26, 8, 8), lm.redBeaconMat);
+    peakBeacon.position.set(0, totalH + 0.2, 0);
+    tGrp.add(peakBeacon);
+
+    conductorHooks.push(new THREE.Vector3(tx, baseY + totalH, tz));
+    towerTopPoints.push(conductorHooks);
+
+    grp.add(tGrp);
+    moduleRef.addCityCollider(tx - legSpreadBot - 0.4, tx + legSpreadBot + 0.4, tz - legSpreadBot - 0.4, tz + legSpreadBot + 0.4, baseY - 1, baseY + 12);
+  });
+
+  // 2. Sagging Catenary High-Voltage Conductors + Shield Wires spanning between towers
+  const wireGrp = new THREE.Group();
+  for (let i = 0; i < towerTopPoints.length - 1; i += 1) {
+    const pSetA = towerTopPoints[i];
+    const pSetB = towerTopPoints[i + 1];
+    for (let w = 0; w < pSetA.length; w += 1) {
+      const a = pSetA[w];
+      const b = pSetB[w];
+      const mid = new THREE.Vector3().addVectors(a, b).multiplyScalar(0.5);
+      const dist = a.distanceTo(b);
+      const sag = w === pSetA.length - 1 ? dist * 0.036 : dist * 0.052;
+      mid.y -= sag;
+
+      const curve = new THREE.QuadraticBezierCurve3(a, mid, b);
+      const wireGeo = new THREE.TubeGeometry(curve, 14, w === pSetA.length - 1 ? 0.045 : 0.065, 5, false);
+      const wireMesh = new THREE.Mesh(wireGeo, lm.cableDarkMat);
+      wireGrp.add(wireMesh);
+    }
+  }
+  grp.add(wireGrp);
+
+  root.add(grp);
+  moduleRef.registerStreamChunk(grp, -252, 0, 560);
+  return grp;
+}
+

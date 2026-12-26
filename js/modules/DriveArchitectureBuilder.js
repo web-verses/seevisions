@@ -238,6 +238,62 @@ export function createArchitectureAssetPack(THREE, maxAnisotropy = 4) {
   const awningAmberTex = makeAwningTex('#c77a24', '#f6efe2');
   const awningNavyTex = makeAwningTex('#1f355e', '#edf1f7');
 
+  // Procedural Lawn, Driveway Paver & Flagstone Walkway Textures
+  const lawnTex = createCanvasTex(THREE, 256, 256, (ctx, w, h) => {
+    ctx.fillStyle = '#204a30';
+    ctx.fillRect(0, 0, w, h);
+    const stripes = 8;
+    const sw = w / stripes;
+    for (let i = 0; i < stripes; i += 1) {
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(54, 114, 72, 0.34)' : 'rgba(18, 42, 26, 0.34)';
+      ctx.fillRect(i * sw, 0, sw, h);
+    }
+    for (let i = 0; i < 650; i += 1) {
+      const gx = (i * 73 + (i % 7) * 19) % w;
+      const gy = (i * 151 + (i % 13) * 11) % h;
+      ctx.fillStyle = i % 3 === 0 ? 'rgba(96, 152, 88, 0.25)' : 'rgba(14, 34, 20, 0.28)';
+      ctx.fillRect(gx, gy, 2, 3);
+    }
+  }, { maxAnisotropy, repeatX: 3, repeatY: 3 });
+
+  const drivewayTex = createCanvasTex(THREE, 256, 256, (ctx, w, h) => {
+    ctx.fillStyle = '#484f60';
+    ctx.fillRect(0, 0, w, h);
+    const rows = 12;
+    const cols = 6;
+    const rh = h / rows;
+    const cw = w / cols;
+    for (let r = 0; r < rows; r += 1) {
+      const off = (r % 2) * (cw * 0.5);
+      for (let c = -1; c <= cols; c += 1) {
+        const tone = 72 + ((r * 13 + c * 7) & 15);
+        ctx.fillStyle = `rgb(${tone}, ${tone + 5}, ${tone + 14})`;
+        ctx.fillRect(c * cw + off + 1.5, r * rh + 1.5, cw - 3, rh - 3);
+      }
+    }
+    // Soldier-course paver borders + subtle tire tracks
+    ctx.fillStyle = 'rgba(26, 30, 42, 0.26)';
+    ctx.fillRect(w * 0.22, 0, w * 0.16, h);
+    ctx.fillRect(w * 0.62, 0, w * 0.16, h);
+    ctx.fillStyle = 'rgba(210, 218, 232, 0.12)';
+    ctx.fillRect(0, 0, 12, h);
+    ctx.fillRect(w - 12, 0, 12, h);
+  }, { maxAnisotropy, repeatX: 1, repeatY: 3 });
+
+  const flagstoneTex = createCanvasTex(THREE, 128, 128, (ctx, w, h) => {
+    ctx.fillStyle = '#363b47';
+    ctx.fillRect(0, 0, w, h);
+    const cells = 4;
+    const step = w / cells;
+    for (let r = 0; r < cells; r += 1) {
+      for (let c = 0; c < cells; c += 1) {
+        const shade = 112 + ((r * 11 + c * 17) & 31);
+        ctx.fillStyle = `rgb(${shade}, ${shade - 4}, ${shade - 10})`;
+        ctx.fillRect(c * step + 2, r * step + 2, step - 4, step - 4);
+      }
+    }
+  }, { maxAnisotropy, repeatX: 1, repeatY: 4 });
+
   // 2. Shared Architectural Materials (contrasting roughness/metalness + nocturnal city bounce)
   const roofShingleMat = new THREE.MeshStandardMaterial({
     map: shingleTex,
@@ -297,39 +353,94 @@ export function createArchitectureAssetPack(THREE, maxAnisotropy = 4) {
     metalness: 0.05
   });
   const lawnMat = new THREE.MeshStandardMaterial({
-    color: 0x193627,
-    emissive: 0x09150f,
-    emissiveIntensity: 0.25,
+    map: lawnTex,
+    color: 0xa2d69f,
+    emissive: 0x0b1a10,
+    emissiveIntensity: 0.24,
     roughness: 0.94,
     metalness: 0.02
   });
   const drivewayMat = new THREE.MeshStandardMaterial({
-    color: 0x303647,
-    emissive: 0x111520,
+    map: drivewayTex,
+    color: 0x9aa4ba,
+    emissive: 0x101420,
+    emissiveIntensity: 0.22,
+    roughness: 0.8,
+    metalness: 0.05
+  });
+  const flagstoneMat = new THREE.MeshStandardMaterial({
+    map: flagstoneTex,
+    color: 0xbec5d2,
+    emissive: 0x141822,
+    emissiveIntensity: 0.2,
+    roughness: 0.84,
+    metalness: 0.04
+  });
+  const mulchMat = new THREE.MeshStandardMaterial({
+    color: 0x3b261b,
+    emissive: 0x120a06,
+    emissiveIntensity: 0.16,
+    roughness: 0.95,
+    metalness: 0.01
+  });
+  const woodDeckMat = new THREE.MeshStandardMaterial({
+    color: 0x734a31,
+    emissive: 0x1e110a,
+    emissiveIntensity: 0.22,
+    roughness: 0.84,
+    metalness: 0.04
+  });
+  const privacyFenceMat = new THREE.MeshStandardMaterial({
+    color: 0x8a6144,
+    emissive: 0x22160e,
     emissiveIntensity: 0.24,
-    roughness: 0.78,
+    roughness: 0.8,
+    metalness: 0.03
+  });
+  const mailboxRedMat = new THREE.MeshStandardMaterial({
+    color: 0xc2352c,
+    roughness: 0.45,
+    metalness: 0.25
+  });
+  const shutterMat = new THREE.MeshStandardMaterial({
+    color: 0x25324a,
+    emissive: 0x0b101a,
+    emissiveIntensity: 0.2,
+    roughness: 0.62,
     metalness: 0.08
   });
+  const flowerPinkMat = new THREE.MeshStandardMaterial({
+    color: 0xf46aa8,
+    emissive: 0x5c1836,
+    emissiveIntensity: 0.45,
+    roughness: 0.72
+  });
+  const flowerYellowMat = new THREE.MeshStandardMaterial({
+    color: 0xf5cf54,
+    emissive: 0x5a440c,
+    emissiveIntensity: 0.42,
+    roughness: 0.72
+  });
   const hedgeMat = new THREE.MeshStandardMaterial({
-    color: 0x1e4c36,
-    emissive: 0x091a12,
-    emissiveIntensity: 0.22,
+    color: 0x245e3e,
+    emissive: 0x0a1c12,
+    emissiveIntensity: 0.24,
     roughness: 0.88,
     metalness: 0.02
   });
   const fenceMat = new THREE.MeshStandardMaterial({
-    color: 0xd6dde8,
-    emissive: 0x242c3c,
+    color: 0xe6ecf5,
+    emissive: 0x283244,
     emissiveIntensity: 0.28,
-    roughness: 0.68,
+    roughness: 0.64,
     metalness: 0.05
   });
   const garageDoorMat = new THREE.MeshStandardMaterial({
-    color: 0xd8dfeb,
-    emissive: 0x222a3a,
+    color: 0xe2e8f2,
+    emissive: 0x242c3e,
     emissiveIntensity: 0.3,
-    roughness: 0.48,
-    metalness: 0.25
+    roughness: 0.46,
+    metalness: 0.24
   });
   const glassDarkMat = new THREE.MeshPhysicalMaterial({
     color: 0x1c2b46,
@@ -443,7 +554,10 @@ export function createArchitectureAssetPack(THREE, maxAnisotropy = 4) {
       awningTealTex,
       awningCoralTex,
       awningAmberTex,
-      awningNavyTex
+      awningNavyTex,
+      lawnTex,
+      drivewayTex,
+      flagstoneTex
     },
     mats: {
       roofShingleMat,
@@ -456,6 +570,14 @@ export function createArchitectureAssetPack(THREE, maxAnisotropy = 4) {
       porchFloorMat,
       lawnMat,
       drivewayMat,
+      flagstoneMat,
+      mulchMat,
+      woodDeckMat,
+      privacyFenceMat,
+      mailboxRedMat,
+      shutterMat,
+      flowerPinkMat,
+      flowerYellowMat,
       hedgeMat,
       fenceMat,
       garageDoorMat,
@@ -575,13 +697,13 @@ export function buildNeighborhoodHouse(THREE, moduleRef, root, opts, pack, mats)
     rotY = 0,
     variant = 0,
     baseY = 0.12,
-    width = 11.4,
-    depth = 9.2,
+    width = 10.6,
+    depth = 8.4,
     twoStory = false
   } = opts;
 
-  const lotW = width + 6.4;
-  const lotD = depth + 7.2;
+  const lotW = width + 5.6;
+  const lotD = depth + 6.8;
   const grp = new THREE.Group();
   grp.position.set(cx, baseY, cz);
   grp.rotation.y = rotY;
@@ -589,28 +711,71 @@ export function buildNeighborhoodHouse(THREE, moduleRef, root, opts, pack, mats)
   const wallMat = pack.mats.houseWallPalettes[variant % pack.mats.houseWallPalettes.length];
   const isMediterranean = variant % 3 === 1;
   const roofMat = isMediterranean ? pack.mats.roofTerracottaMat : pack.mats.roofShingleMat;
+  const flowerMat = variant % 2 === 0 ? pack.mats.flowerPinkMat : pack.mats.flowerYellowMat;
 
-  // 1. Yard Lawn Pad & Paved Driveway Apron (front faces +Z local)
+  // 1. Mowed Striped Suburban Lawn Pad, Concrete Street Curb Apron, Flared Paver Driveway & Flagstone Walkway
   const lawn = new THREE.Mesh(new THREE.BoxGeometry(lotW, 0.04, lotD), pack.mats.lawnMat);
   lawn.position.set(0, 0.02, 0.4);
   lawn.receiveShadow = !moduleRef.isSoftwareGl;
   grp.add(lawn);
 
-  const driveW = 3.8;
-  const driveLen = lotD * 0.52;
-  const drive = new THREE.Mesh(new THREE.BoxGeometry(driveW, 0.05, driveLen), pack.mats.drivewayMat);
-  drive.position.set(width * 0.3, 0.035, lotD * 0.28);
+  // Subtle front curb edging + side lawn borders
+  const frontCurb = new THREE.Mesh(new THREE.BoxGeometry(lotW, 0.08, 0.28), pack.mats.stonePlinthMat);
+  frontCurb.position.set(0, 0.04, lotD * 0.5 + 0.26);
+  grp.add(frontCurb);
+
+  const driveW = 4.0;
+  const driveLen = lotD * 0.54;
+  const driveX = width * 0.29;
+  const driveZ = lotD * 0.25;
+  const drive = new THREE.Mesh(new THREE.BoxGeometry(driveW, 0.055, driveLen), pack.mats.drivewayMat);
+  drive.position.set(driveX, 0.038, driveZ);
+  drive.receiveShadow = !moduleRef.isSoftwareGl;
   grp.add(drive);
 
-  // Front walkway
-  const walkway = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.05, lotD * 0.38), pack.mats.stonePlinthMat);
-  walkway.position.set(-width * 0.18, 0.035, lotD * 0.33);
+  // Driveway stone border curbs & flared apron
+  [-1, 1].forEach((side) => {
+    const border = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.08, driveLen), pack.mats.stonePlinthMat);
+    border.position.set(driveX + side * (driveW * 0.5 + 0.08), 0.045, driveZ);
+    grp.add(border);
+  });
+  const apron = new THREE.Mesh(new THREE.BoxGeometry(driveW + 1.2, 0.05, 1.0), pack.mats.drivewayMat);
+  apron.position.set(driveX, 0.036, lotD * 0.5 + 0.05);
+  grp.add(apron);
+
+  // Flagstone walkway connecting street edge to front porch + solar garden path bollards
+  const walkX = -width * 0.17;
+  const walkway = new THREE.Mesh(new THREE.BoxGeometry(1.55, 0.055, lotD * 0.36), pack.mats.flagstoneMat);
+  walkway.position.set(walkX, 0.038, lotD * 0.34);
   grp.add(walkway);
 
-  // 2. Foundation Plinth + Main Residence Body
-  const mainW = width * 0.66;
-  const mainD = depth * 0.86;
-  const mainH = twoStory ? 6.2 : 3.7;
+  [lotD * 0.22, lotD * 0.33, lotD * 0.44].forEach((lz, li) => {
+    const side = li % 2 === 0 ? -0.92 : 0.92;
+    const bollardPost = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.05, 0.36, 6), pack.mats.darkMetalMat);
+    bollardPost.position.set(walkX + side, 0.2, lz);
+    grp.add(bollardPost);
+    const bollardCap = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.08, 0.12), pack.mats.porchBulbMat);
+    bollardCap.position.set(walkX + side, 0.41, lz);
+    grp.add(bollardCap);
+  });
+
+  // Roadside mailbox on wooden post by driveway edge
+  const mbX = driveX - driveW * 0.5 - 0.55;
+  const mbZ = lotD * 0.48;
+  const mbPost = new THREE.Mesh(new THREE.BoxGeometry(0.11, 1.05, 0.11), pack.mats.privacyFenceMat);
+  mbPost.position.set(mbX, 0.52, mbZ);
+  grp.add(mbPost);
+  const mbBox = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.24, 0.48), pack.mats.darkMetalMat);
+  mbBox.position.set(mbX, 1.08, mbZ + 0.06);
+  grp.add(mbBox);
+  const mbFlag = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.14, 0.05), pack.mats.mailboxRedMat);
+  mbFlag.position.set(mbX + 0.14, 1.14, mbZ);
+  grp.add(mbFlag);
+
+  // 2. Foundation Plinth + Main Residence Body + Brick Wainscoting
+  const mainW = width * 0.65;
+  const mainD = depth * 0.84;
+  const mainH = twoStory ? 6.1 : 3.65;
   const mainX = -width * 0.17;
   const mainZ = -0.6;
 
@@ -625,11 +790,16 @@ export function buildNeighborhoodHouse(THREE, moduleRef, root, opts, pack, mats)
   body.userData = { editSlot: 'buildings', editTarget: 'block' };
   grp.add(body);
 
+  // Brick wainscoting along lower perimeter
+  const wainscot = new THREE.Mesh(new THREE.BoxGeometry(mainW + 0.08, 0.96, mainD + 0.08), pack.mats.brickMat);
+  wainscot.position.set(mainX, 0.82, mainZ);
+  grp.add(wainscot);
+
   // 3. Pitched Gable or Hipped Roof + Fascia + Chimney
   const roofY = 0.34 + mainH;
   const roofGeo = isMediterranean
-    ? createHippedRoofGeo(THREE, mainW + 0.9, mainD + 0.9, twoStory ? 2.2 : 2.0)
-    : createGableRoofGeo(THREE, mainW + 0.9, mainD + 0.9, twoStory ? 2.4 : 2.1);
+    ? createHippedRoofGeo(THREE, mainW + 0.9, mainD + 0.9, twoStory ? 2.2 : 1.95)
+    : createGableRoofGeo(THREE, mainW + 0.9, mainD + 0.9, twoStory ? 2.35 : 2.05);
   const roof = new THREE.Mesh(roofGeo, roofMat);
   roof.position.set(mainX, roofY, mainZ);
   roof.castShadow = !moduleRef.isSoftwareGl;
@@ -640,15 +810,15 @@ export function buildNeighborhoodHouse(THREE, moduleRef, root, opts, pack, mats)
   eaveTrim.position.set(mainX, roofY - 0.04, mainZ);
   grp.add(eaveTrim);
 
-  const chimney = new THREE.Mesh(new THREE.BoxGeometry(0.85, 2.5, 0.85), pack.mats.brickMat);
-  chimney.position.set(mainX - mainW * 0.3, roofY + 1.15, mainZ - mainD * 0.25);
+  const chimney = new THREE.Mesh(new THREE.BoxGeometry(0.85, 2.4, 0.85), pack.mats.brickMat);
+  chimney.position.set(mainX - mainW * 0.3, roofY + 1.1, mainZ - mainD * 0.25);
   grp.add(chimney);
   const chimneyCap = new THREE.Mesh(new THREE.BoxGeometry(1.02, 0.14, 1.02), pack.mats.stonePlinthMat);
-  chimneyCap.position.set(mainX - mainW * 0.3, roofY + 2.42, mainZ - mainD * 0.25);
+  chimneyCap.position.set(mainX - mainW * 0.3, roofY + 2.32, mainZ - mainD * 0.25);
   grp.add(chimneyCap);
 
-  // 4. Attached Garage Wing (right side, +X)
-  const garW = width * 0.38;
+  // 4. Attached Garage Wing (right side, +X) with Paneled Carriage Door, Transom Windows & Coach Sconces
+  const garW = width * 0.39;
   const garD = depth * 0.72;
   const garH = 3.1;
   const garX = mainX + mainW * 0.5 + garW * 0.5 - 0.15;
@@ -671,20 +841,46 @@ export function buildNeighborhoodHouse(THREE, moduleRef, root, opts, pack, mats)
   garRoof.position.set(garX, 0.3 + garH, garZ);
   grp.add(garRoof);
 
-  const garDoor = new THREE.Mesh(new THREE.BoxGeometry(garW * 0.74, 2.15, 0.14), pack.mats.garageDoorMat);
-  garDoor.position.set(garX, 1.38, garZ + garD * 0.5 + 0.04);
+  const garDoorW = garW * 0.76;
+  const garDoorFrontZ = garZ + garD * 0.5 + 0.04;
+  const garDoor = new THREE.Mesh(new THREE.BoxGeometry(garDoorW, 2.2, 0.14), pack.mats.garageDoorMat);
+  garDoor.position.set(garX, 1.4, garDoorFrontZ);
   grp.add(garDoor);
 
-  // 5. Covered Front Porch with Columns, Steps & Warm Porch Light
-  const porchW = mainW * 0.78;
-  const porchD = 2.0;
+  // Carriage door cross-trim slats + glowing upper glass transom panes + dual coach lamps
+  [0.72, 1.25, 1.78].forEach((gy) => {
+    const slat = new THREE.Mesh(new THREE.BoxGeometry(garDoorW + 0.06, 0.06, 0.17), pack.mats.fasciaWhiteMat);
+    slat.position.set(garX, gy, garDoorFrontZ + 0.01);
+    grp.add(slat);
+  });
+  [-0.28, 0, 0.28].forEach((gxFrac) => {
+    const pane = new THREE.Mesh(new THREE.BoxGeometry(garDoorW * 0.2, 0.26, 0.18), pack.mats.warmWinMat);
+    pane.position.set(garX + garDoorW * gxFrac, 2.15, garDoorFrontZ + 0.01);
+    grp.add(pane);
+  });
+  [-1, 1].forEach((side) => {
+    const coach = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.24, 0.16), pack.mats.porchBulbMat);
+    coach.position.set(garX + side * (garDoorW * 0.5 + 0.24), 2.15, garDoorFrontZ + 0.03);
+    grp.add(coach);
+  });
+
+  // Wheeled trash & recycling bins tucked cleanly next to garage side
+  [pack.mats.darkMetalMat, pack.mats.hedgeMat].forEach((binMat, bi) => {
+    const bin = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.85, 0.52), binMat);
+    bin.position.set(garX + garW * 0.5 + 0.34, 0.44, garZ - garD * 0.2 + bi * 0.68);
+    grp.add(bin);
+  });
+
+  // 5. Covered Front Porch with Columns, Steps, Balustrades, Bench & Warm Porch Light
+  const porchW = mainW * 0.8;
+  const porchD = 2.05;
   const porchZ = mainZ + mainD * 0.5 + porchD * 0.5;
 
   const porchDeck = new THREE.Mesh(new THREE.BoxGeometry(porchW, 0.32, porchD), pack.mats.porchFloorMat);
   porchDeck.position.set(mainX, 0.16, porchZ);
   grp.add(porchDeck);
 
-  const step1 = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.16, 0.55), pack.mats.stonePlinthMat);
+  const step1 = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.16, 0.55), pack.mats.flagstoneMat);
   step1.position.set(mainX, 0.08, porchZ + porchD * 0.5 + 0.25);
   grp.add(step1);
 
@@ -699,54 +895,133 @@ export function buildNeighborhoodHouse(THREE, moduleRef, root, opts, pack, mats)
     grp.add(col);
   });
 
+  // Porch railing sections flanking the entry stairs + cozy porch bench
+  [-1, 1].forEach((side) => {
+    const sideRail = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.68, porchD - 0.24), pack.mats.fasciaWhiteMat);
+    sideRail.position.set(mainX + side * (porchW * 0.44), 0.66, porchZ);
+    grp.add(sideRail);
+    const frontRail = new THREE.Mesh(new THREE.BoxGeometry(porchW * 0.24, 0.68, 0.08), pack.mats.fasciaWhiteMat);
+    frontRail.position.set(mainX + side * (porchW * 0.31), 0.66, porchZ + porchD * 0.5 - 0.18);
+    grp.add(frontRail);
+  });
+  const porchBench = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.42, 0.46), pack.mats.woodDeckMat);
+  porchBench.position.set(mainX + mainW * 0.22, 0.5, porchZ - 0.32);
+  grp.add(porchBench);
+
   // Entry door + porch sconce + warm light pool
   const frontDoor = new THREE.Mesh(new THREE.BoxGeometry(1.05, 2.15, 0.14), pack.mats.darkMetalMat);
-  frontDoor.position.set(mainX - 0.5, 1.42, mainZ + mainD * 0.5 + 0.02);
+  frontDoor.position.set(mainX - 0.45, 1.42, mainZ + mainD * 0.5 + 0.02);
   grp.add(frontDoor);
 
   const sconce = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.28, 0.18), pack.mats.porchBulbMat);
-  sconce.position.set(mainX + 0.4, 2.18, mainZ + mainD * 0.5 + 0.06);
+  sconce.position.set(mainX + 0.38, 2.18, mainZ + mainD * 0.5 + 0.06);
   grp.add(sconce);
 
   if (mats?.amberPoolMat) {
-    const porchPool = new THREE.Mesh(new THREE.PlaneGeometry(5.5, 5.5), mats.amberPoolMat);
+    const porchPool = new THREE.Mesh(new THREE.PlaneGeometry(5.2, 5.2), mats.amberPoolMat);
     porchPool.rotation.x = -Math.PI / 2;
-    porchPool.position.set(mainX, 0.055, porchZ + 1.2);
+    porchPool.position.set(mainX, 0.055, porchZ + 1.15);
     grp.add(porchPool);
   }
 
-  // 6. Framed Recessed Windows (Ground + Optional 2nd Story + Sides)
+  // 6. Framed Recessed Windows + Decorative Shutters & Flower Window Boxes
   const frontWinZ = mainZ + mainD * 0.5 + 0.03;
-  addFramedWindow(THREE, grp, mainX + mainW * 0.26, 1.85, frontWinZ, 1.45, 1.25, 0, pack, true);
+  const frontWinX = mainX + mainW * 0.26;
+  addFramedWindow(THREE, grp, frontWinX, 1.85, frontWinZ, 1.4, 1.25, 0, pack, true);
+  [-0.92, 0.92].forEach((sx) => {
+    const shutter = new THREE.Mesh(new THREE.BoxGeometry(0.32, 1.28, 0.08), pack.mats.shutterMat);
+    shutter.position.set(frontWinX + sx, 1.85, frontWinZ + 0.04);
+    grp.add(shutter);
+  });
+  const winBox = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.22, 0.26), pack.mats.fasciaWhiteMat);
+  winBox.position.set(frontWinX, 1.1, frontWinZ + 0.12);
+  grp.add(winBox);
+  [-0.45, 0, 0.45].forEach((fx) => {
+    const bloom = new THREE.Mesh(new THREE.DodecahedronGeometry(0.16, 0), flowerMat);
+    bloom.position.set(frontWinX + fx, 1.28, frontWinZ + 0.14);
+    grp.add(bloom);
+  });
+
   if (twoStory) {
-    addFramedWindow(THREE, grp, mainX - mainW * 0.24, 4.75, frontWinZ, 1.3, 1.25, 0, pack, variant % 2 === 0);
-    addFramedWindow(THREE, grp, mainX + mainW * 0.24, 4.75, frontWinZ, 1.3, 1.25, 0, pack, true);
+    addFramedWindow(THREE, grp, mainX - mainW * 0.24, 4.72, frontWinZ, 1.25, 1.22, 0, pack, variant % 2 === 0);
+    addFramedWindow(THREE, grp, mainX + mainW * 0.24, 4.72, frontWinZ, 1.25, 1.22, 0, pack, true);
   }
   addFramedWindow(THREE, grp, mainX - mainW * 0.5 - 0.03, 1.85, mainZ - 0.6, 1.3, 1.15, -Math.PI / 2, pack, true);
-  addFramedWindow(THREE, grp, mainX - mainW * 0.5 - 0.03, 1.85, mainZ + 1.6, 1.3, 1.15, -Math.PI / 2, pack, false);
+  addFramedWindow(THREE, grp, mainX - mainW * 0.5 - 0.03, 1.85, mainZ + 1.5, 1.3, 1.15, -Math.PI / 2, pack, false);
   addFramedWindow(THREE, grp, mainX, 1.85, mainZ - mainD * 0.5 - 0.03, 1.6, 1.2, Math.PI, pack, true);
 
-  // 7. Low Perimeter Hedges & Front Picket Fence
-  const fenceLeft = new THREE.Mesh(new THREE.BoxGeometry(lotW * 0.36, 0.72, 0.14), pack.mats.fenceMat);
-  fenceLeft.position.set(-lotW * 0.3, 0.38, lotD * 0.48);
+  // 7. Mulch Flowerbeds, Layered Shrubs/Blossoms, Rear Cedar Deck & Privacy Fence
+  const bedZ = porchZ + porchD * 0.5 + 0.48;
+  const mulchBed = new THREE.Mesh(new THREE.BoxGeometry(mainW * 0.55, 0.1, 1.05), pack.mats.mulchMat);
+  mulchBed.position.set(mainX + mainW * 0.18, 0.07, bedZ);
+  grp.add(mulchBed);
+  const bedStone = new THREE.Mesh(new THREE.BoxGeometry(mainW * 0.58, 0.14, 0.12), pack.mats.stonePlinthMat);
+  bedStone.position.set(mainX + mainW * 0.18, 0.09, bedZ + 0.54);
+  grp.add(bedStone);
+  [-1.2, -0.35, 0.55, 1.35].forEach((bx, bi) => {
+    const bush = new THREE.Mesh(new THREE.DodecahedronGeometry(bi % 2 === 0 ? 0.42 : 0.34, 1), pack.mats.hedgeMat);
+    bush.position.set(mainX + mainW * 0.18 + bx, 0.32, bedZ);
+    grp.add(bush);
+    if (bi % 2 === 1) {
+      const fl = new THREE.Mesh(new THREE.DodecahedronGeometry(0.18, 0), flowerMat);
+      fl.position.set(mainX + mainW * 0.18 + bx, 0.56, bedZ + 0.12);
+      grp.add(fl);
+    }
+  });
+
+  // Low decorative front picket fence along lawn + cedar wood privacy fence around backyard + rear wood deck
+  const fenceLeft = new THREE.Mesh(new THREE.BoxGeometry(lotW * 0.34, 0.68, 0.14), pack.mats.fenceMat);
+  fenceLeft.position.set(-lotW * 0.28, 0.36, lotD * 0.47);
   grp.add(fenceLeft);
 
-  const hedgeFront = new THREE.Mesh(new THREE.BoxGeometry(mainW * 0.65, 0.62, 0.55), pack.mats.hedgeMat);
-  hedgeFront.position.set(mainX + 0.6, 0.32, porchZ + porchD * 0.5 + 0.38);
-  grp.add(hedgeFront);
+  const rearDeck = new THREE.Mesh(new THREE.BoxGeometry(mainW * 0.72, 0.24, 2.2), pack.mats.woodDeckMat);
+  rearDeck.position.set(mainX, 0.14, mainZ - mainD * 0.5 - 1.15);
+  grp.add(rearDeck);
 
-  const sideHedge = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.68, depth * 0.9), pack.mats.hedgeMat);
-  sideHedge.position.set(-lotW * 0.45, 0.34, 0);
+  const backFenceZ = -lotD * 0.46 + 0.4;
+  const backFence = new THREE.Mesh(new THREE.BoxGeometry(lotW * 0.94, 1.35, 0.14), pack.mats.privacyFenceMat);
+  backFence.position.set(0, 0.68, backFenceZ);
+  grp.add(backFence);
+
+  [-lotW * 0.47, lotW * 0.47].forEach((fx) => {
+    const sidePrivacy = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.25, lotD * 0.44), pack.mats.privacyFenceMat);
+    sidePrivacy.position.set(fx, 0.64, -lotD * 0.22);
+    grp.add(sidePrivacy);
+  });
+
+  // Front-side ornamental shrub clump
+  const sideHedge = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.65, depth * 0.76), pack.mats.hedgeMat);
+  sideHedge.position.set(-lotW * 0.45, 0.34, 0.6);
   grp.add(sideHedge);
 
   root.add(grp);
 
-  // Register tight AABB collider aligned to world rotation
+  // Register tight AABB collider around house structure
   const cos = Math.abs(Math.cos(rotY));
   const sin = Math.abs(Math.sin(rotY));
-  const effW = (width + 1.0) * cos + (depth + 1.8) * sin;
-  const effD = (width + 1.0) * sin + (depth + 1.8) * cos;
+  const effW = (width + 0.8) * cos + (depth + 1.6) * sin;
+  const effD = (width + 0.8) * sin + (depth + 1.6) * cos;
   moduleRef.addCityCollider(cx - effW * 0.5, cx + effW * 0.5, cz - effD * 0.5, cz + effD * 0.5);
+
+  // Register parked residential car cleanly in alternate driveways!
+  if (variant % 2 === 0 && typeof moduleRef.registerParkedCarSpot === 'function') {
+    const localCarZ = garZ + garD * 0.5 + 3.1;
+    const sinR = Math.sin(rotY);
+    const cosR = Math.cos(rotY);
+    const wx = cx + driveX * cosR + localCarZ * sinR;
+    const wz = cz - driveX * sinR + localCarZ * cosR;
+    const palette = [0x3b638a, 0x7d2948, 0x355c4f, 0x787f94, 0x5c3e78];
+    moduleRef.registerParkedCarSpot({
+      x: wx,
+      y: baseY + 0.04,
+      z: wz,
+      yaw: rotY + Math.PI,
+      fallbackColor: palette[variant % palette.length]
+    });
+    const cRadX = Math.abs(1.0 * cosR) + Math.abs(2.05 * sinR);
+    const cRadZ = Math.abs(1.0 * sinR) + Math.abs(2.05 * cosR);
+    moduleRef.addCityCollider(wx - cRadX, wx + cRadX, wz - cRadZ, wz + cRadZ);
+  }
 
   return grp;
 }

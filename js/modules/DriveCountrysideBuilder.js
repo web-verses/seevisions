@@ -1289,6 +1289,7 @@ export function buildCountrysideLandscapeAndVegetation(moduleRef, root, highwayI
     if (creekDist < 8.5) continue;
     const hit = getClosestHighwaySample(highwayIndex, gx, gz);
     if (hit && hit.dist < HIGHWAY_WIDTH * 0.5 + 1.4) continue;
+    if (typeof moduleRef.isNearCurvedRoad === 'function' && moduleRef.isNearCurvedRoad(gx, gz, 2.2)) continue;
     if (Math.hypot(gx - (-356), gz - 206) < 12.5) continue;
     if (Math.hypot(gx - (-452), gz - 174) < 14.0) continue;
 
@@ -1423,6 +1424,7 @@ export function buildCountrysideLandscapeAndVegetation(moduleRef, root, highwayI
     if (creekDist < 10.5) return false;
     const hit = getClosestHighwaySample(highwayIndex, tx, tz);
     if (hit && hit.dist < HIGHWAY_WIDTH * 0.5 + 4.8) return false;
+    if (typeof moduleRef.isNearCurvedRoad === 'function' && moduleRef.isNearCurvedRoad(tx, tz, 4.8)) return false;
     if (Math.hypot(tx - (-356), tz - 206) < 16.5) return false;
     if (Math.hypot(tx - (-452), tz - 174) < 28.0) return false;
     for (let k = 0; k < usedTrees.length; k += 1) {
@@ -1477,6 +1479,7 @@ export function buildCountrysideLandscapeAndVegetation(moduleRef, root, highwayI
     if (creekDist < 8.5) continue;
     const hit = getClosestHighwaySample(highwayIndex, sx, sz);
     if (hit && hit.dist < HIGHWAY_WIDTH * 0.5 + 2.6) continue;
+    if (typeof moduleRef.isNearCurvedRoad === 'function' && moduleRef.isNearCurvedRoad(sx, sz, 2.8)) continue;
     if (Math.hypot(sx - (-356), sz - 206) < 13.5) continue;
     if (Math.hypot(sx - (-452), sz - 174) < 16.0) continue;
 
@@ -1501,6 +1504,7 @@ export function buildCountrysideLandscapeAndVegetation(moduleRef, root, highwayI
       : (-235 - deterministicRand(i * 7.7) * 430);
     const hit = getClosestHighwaySample(highwayIndex, rx, rz);
     if (hit && hit.dist < HIGHWAY_WIDTH * 0.5 + 3.4) continue;
+    if (typeof moduleRef.isNearCurvedRoad === 'function' && moduleRef.isNearCurvedRoad(rx, rz, 3.2)) continue;
     if (Math.hypot(rx - (-356), rz - 206) < 14) continue;
     if (Math.hypot(rx - (-452), rz - 174) < 18) continue;
 

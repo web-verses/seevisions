@@ -244,9 +244,19 @@ class AccountServiceClass {
       this.auth = authMod.getAuth(this.app);
       this.googleProvider = new authMod.GoogleAuthProvider();
       this.googleProvider.setCustomParameters({ prompt: 'select_account' });
-      this.db = cfg.firestoreDatabaseId
-        ? fsMod.getFirestore(this.app, cfg.firestoreDatabaseId)
-        : fsMod.getFirestore(this.app);
+      try {
+        this.db = cfg.firestoreDatabaseId
+          ? fsMod.initializeFirestore(
+              this.app,
+              { experimentalForceLongPolling: true },
+              cfg.firestoreDatabaseId
+            )
+          : fsMod.initializeFirestore(this.app, { experimentalForceLongPolling: true });
+      } catch (_initErr) {
+        this.db = cfg.firestoreDatabaseId
+          ? fsMod.getFirestore(this.app, cfg.firestoreDatabaseId)
+          : fsMod.getFirestore(this.app);
+      }
       this.available = true;
 
       this.testConnection();
@@ -303,12 +313,21 @@ class AccountServiceClass {
 
   async testConnection() {
     if (!this.db || !this.sdk) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
     const { doc, getDocFromServer } = this.sdk.fsMod;
+    const checkOnce = () => getDocFromServer(doc(this.db, 'test', 'connection'));
     try {
-      await getDocFromServer(doc(this.db, 'test', 'connection'));
+      await checkOnce();
     } catch (error) {
       if (error instanceof Error && error.message.includes('the client is offline')) {
-        console.error('Please check your Firebase configuration.');
+        await new Promise((resolve) => setTimeout(resolve, 750));
+        try {
+          await checkOnce();
+        } catch (retryError) {
+          if (retryError instanceof Error && retryError.message.includes('the client is offline')) {
+            console.error('Please check your Firebase configuration.');
+          }
+        }
       }
     }
   }
