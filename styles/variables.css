@@ -1,32 +1,32 @@
 /* ==========================================================================
-   VESPERA PLATFORM — DESIGN TOKENS (VARIABLES)
+   CORELITE PLATFORM — DESIGN TOKENS (VARIABLES)
    Centralized colors, typography, spacing, and animation timings.
    ========================================================================== */
 
 :root {
-  /* Core Background Palette (Deep Obsidian & Midnight Slate) */
-  --bg-primary: #08090e;
-  --bg-secondary: #0f111a;
-  --bg-surface: rgba(18, 21, 32, 0.72);
-  --bg-elevated: rgba(27, 31, 46, 0.88);
-  --bg-glass: rgba(12, 14, 22, 0.78);
+  /* Core Background Palette (Deep Obsidian & Pure Midnight Black) */
+  --bg-primary: #020205;
+  --bg-secondary: #06070c;
+  --bg-surface: rgba(7, 8, 14, 0.9);
+  --bg-elevated: rgba(11, 12, 20, 0.95);
+  --bg-glass: rgba(3, 4, 8, 0.9);
 
   /* Typography Colors */
-  --text-primary: #f2f0f7;
-  --text-secondary: #a2a8ba;
-  --text-muted: #697084;
+  --text-primary: #f6f4fc;
+  --text-secondary: #a8b0c7;
+  --text-muted: #6c748c;
 
-  /* Atmospheric Accents (Burnished Gold & Moonlit Slate) */
-  --accent-primary: #d4a359;
-  --accent-primary-hover: #e5b973;
-  --accent-glow: rgba(212, 163, 89, 0.16);
-  --accent-cool: #4d6b8a;
-  --accent-cool-glow: rgba(77, 107, 138, 0.18);
+  /* Vice Night Accents (Fluorescing Pink & Electric Light Blue) */
+  --accent-primary: #ff2ea6;
+  --accent-primary-hover: #ff69c1;
+  --accent-glow: rgba(255, 46, 166, 0.24);
+  --accent-cool: #3ef0ff;
+  --accent-cool-glow: rgba(62, 240, 255, 0.22);
 
   /* Hairline Borders */
   --border-subtle: rgba(255, 255, 255, 0.08);
-  --border-strong: rgba(255, 255, 255, 0.16);
-  --border-accent: rgba(212, 163, 89, 0.38);
+  --border-strong: rgba(62, 240, 255, 0.24);
+  --border-accent: rgba(255, 46, 166, 0.5);
 
   /* Font Families */
   --font-display: 'Cormorant Garamond', Georgia, 'Times New Roman', serif;

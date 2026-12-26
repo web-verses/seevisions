@@ -1,6 +1,6 @@
-# VESPERA — Interactive Story Platform
+# CORELITE — Interactive Story Platform
 
-**VESPERA** is a dark, cinematic interactive story platform built with vanilla HTML, CSS, and ES Modules—designed for static hosting on GitHub Pages (`web-verses/seevisions`) with `localStorage` persistence.
+**CORELITE** is a dark, cinematic interactive story platform built with vanilla HTML, CSS, and ES Modules—designed for static hosting on GitHub Pages (`web-verses/seevisions`) with `localStorage` persistence.
 
 ## Playable Stories
 1. **The Sunken Observatory** (`stories/sunken-observatory/`) — Cosmic noir mystery featuring 18 interconnected scenes, conditional dialogue, `conditionalNext` traps/outcomes, and **4 endings**.

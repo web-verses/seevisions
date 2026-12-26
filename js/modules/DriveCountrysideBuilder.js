@@ -1,5 +1,5 @@
 /* ==========================================================================
-   VESPERA 3D COUNTRYSIDE, INTERSTATE HIGHWAY & NATURAL VEGETATION BUILDER
+   CORELITE 3D COUNTRYSIDE, INTERSTATE HIGHWAY & NATURAL VEGETATION BUILDER
    Provides:
    - Continuous analytical countryside terrain heightfield (rolling meadow
      hills, Silver Creek valley, graded highway cut/fill embankments, perimeter
@@ -621,16 +621,14 @@ export function buildCountrysideHighways(moduleRef, root, curbMat, texPack) {
   const THREE = moduleRef.THREE;
   const highwayIndex = createCountrysideHighwayIndex(THREE);
 
-  const highwayRoadMat = new THREE.MeshPhysicalMaterial({
+  const highwayRoadMat = new THREE.MeshStandardMaterial({
     map: texPack.highwayAsphaltTex,
     roughnessMap: moduleRef.roadRoughnessTex || null,
     bumpMap: moduleRef.roadBumpTex || null,
     bumpScale: 0.026,
-    roughness: 0.34,
-    metalness: 0.12,
-    clearcoat: 0.38,
-    clearcoatRoughness: 0.22,
-    envMapIntensity: 1.4
+    roughness: 0.94,
+    metalness: 0.02,
+    envMapIntensity: 0.1
   });
 
   const barrierConcreteMat = new THREE.MeshStandardMaterial({
@@ -639,11 +637,11 @@ export function buildCountrysideHighways(moduleRef, root, curbMat, texPack) {
     metalness: 0.06
   });
 
-  const junctionMat = new THREE.MeshPhysicalMaterial({
-    color: 0x181c26,
-    roughness: 0.34,
-    metalness: 0.12,
-    clearcoat: 0.38,
+  const junctionMat = new THREE.MeshStandardMaterial({
+    color: 0x161922,
+    roughness: 0.94,
+    metalness: 0.02,
+    envMapIntensity: 0.1,
     polygonOffset: true,
     polygonOffsetFactor: -1,
     polygonOffsetUnits: -1

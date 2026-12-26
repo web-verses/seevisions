@@ -1,5 +1,5 @@
 /* ==========================================================================
-   VESPERA CORE ENGINE — MAIN STORY CONTROLLER
+   CORELITE CORE ENGINE — MAIN STORY CONTROLLER
    Loads story JSON, evaluates conditions/choices, and drives scene flow.
    ========================================================================== */
 
@@ -16,7 +16,7 @@ import { RelationshipModule } from '../modules/RelationshipModule.js';
 import { ExplorationModule } from '../modules/ExplorationModule.js';
 import { EconomyModule } from '../modules/EconomyModule.js';
 import { AudioModule } from '../modules/AudioModule.js';
-import { Driving3DModule } from '../modules/Driving3DModule.js?v=39';
+import { Driving3DModule } from '../modules/Driving3DModule.js?v=40';
 import { AccountService } from '../services/AccountService.js?v=30';
 
 export class StoryEngine {

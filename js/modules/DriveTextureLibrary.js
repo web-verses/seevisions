@@ -1,5 +1,5 @@
 /* ==========================================================================
-   VESPERA 3D TEXTURE & AAA SKYBOX LIBRARY
+   CORELITE 3D TEXTURE & AAA SKYBOX LIBRARY
    Provides procedural PBR texture sets (albedo + roughness + bump),
    custom image texture loading, per-target defaults, and a AAA atmospheric
    sky dome shader with Rayleigh/Mie scattering, animated FBM volumetric
@@ -13,7 +13,7 @@ export const SURFACE_TARGETS_BY_SLOT = {
     { id: 'wheels', label: 'Rims & Chrome', defaultColor: '#c2cce2', defaultRoughness: 0.2, defaultMetalness: 0.88 }
   ],
   road: [
-    { id: 'asphalt', label: 'Road Asphalt', defaultColor: '#ffffff', defaultRoughness: 0.24, defaultMetalness: 0.12 },
+    { id: 'asphalt', label: 'Road Asphalt', defaultColor: '#ffffff', defaultRoughness: 0.94, defaultMetalness: 0.02 },
     { id: 'sidewalk', label: 'Sidewalks', defaultColor: '#181c2b', defaultRoughness: 0.72, defaultMetalness: 0.08 },
     { id: 'curb', label: 'Curbs', defaultColor: '#2c334a', defaultRoughness: 0.62, defaultMetalness: 0.15 },
     { id: 'shoulder', label: 'Outer Ground', defaultColor: '#090b14', defaultRoughness: 0.92, defaultMetalness: 0.05 }
@@ -49,20 +49,20 @@ export const AAA_SKY_PRESETS = [
   {
     id: 'miamiNight',
     name: 'Miami Biscayne',
-    top: 0x050a1e,
-    mid: 0x102248,
-    horizon: 0x521d4b,
-    cityBounce: 0xff5ec4,
-    lightColor: 0xffe4f6,
-    bg: 0x0d1024,
-    fogColor: 0x171430,
-    fogDensity: 0.0046,
+    top: 0x000103,
+    mid: 0x02040d,
+    horizon: 0x12061c,
+    cityBounce: 0xb8247e,
+    lightColor: 0x9eb8e6,
+    bg: 0x010205,
+    fogColor: 0x03040a,
+    fogDensity: 0.0058,
     lightDir: [0.18, 0.24, -0.95],
-    sunSize: 0.22,
-    cloudDensity: 0.44,
+    sunSize: 0.18,
+    cloudDensity: 0.36,
     cloudSpeed: 0.34,
-    starIntensity: 0.78,
-    horizonGlow: 1.12,
+    starIntensity: 1.05,
+    horizonGlow: 0.36,
     auroraIntensity: 0.0,
     lightning: false,
     rain: false
@@ -70,20 +70,20 @@ export const AAA_SKY_PRESETS = [
   {
     id: 'neonRain',
     name: 'Neon Rain',
-    top: 0x040714,
-    mid: 0x0d1736,
-    horizon: 0x26173e,
-    cityBounce: 0xd846b8,
-    lightColor: 0xdce9ff,
-    bg: 0x0c0e1e,
-    fogColor: 0x13132b,
-    fogDensity: 0.0074,
+    top: 0x000102,
+    mid: 0x01030a,
+    horizon: 0x0d0618,
+    cityBounce: 0x992074,
+    lightColor: 0x8ea6cc,
+    bg: 0x010104,
+    fogColor: 0x020308,
+    fogDensity: 0.0082,
     lightDir: [0.16, 0.28, -0.94],
     sunSize: 0.0,
-    cloudDensity: 0.58,
+    cloudDensity: 0.56,
     cloudSpeed: 0.45,
-    starIntensity: 0.65,
-    horizonGlow: 0.85,
+    starIntensity: 0.72,
+    horizonGlow: 0.26,
     auroraIntensity: 0.0,
     lightning: false,
     rain: true
@@ -112,20 +112,20 @@ export const AAA_SKY_PRESETS = [
   {
     id: 'midnightClear',
     name: 'Alpine Midnight',
-    top: 0x02040c,
-    mid: 0x08132b,
-    horizon: 0x162b4f,
-    cityBounce: 0x4ba8ff,
-    lightColor: 0xebf2ff,
-    bg: 0x070a14,
-    fogColor: 0x0b1224,
-    fogDensity: 0.0056,
+    top: 0x000103,
+    mid: 0x01040c,
+    horizon: 0x071022,
+    cityBounce: 0x265c99,
+    lightColor: 0xaec4eb,
+    bg: 0x010105,
+    fogColor: 0x02050d,
+    fogDensity: 0.0062,
     lightDir: [0.22, 0.34, -0.91],
     sunSize: 0.0,
-    cloudDensity: 0.26,
+    cloudDensity: 0.24,
     cloudSpeed: 0.24,
-    starIntensity: 1.35,
-    horizonGlow: 0.6,
+    starIntensity: 1.45,
+    horizonGlow: 0.24,
     auroraIntensity: 0.0,
     lightning: false,
     rain: false
@@ -133,20 +133,20 @@ export const AAA_SKY_PRESETS = [
   {
     id: 'crimsonHaze',
     name: 'Crimson Dusk',
-    top: 0x0b0512,
-    mid: 0x260c24,
-    horizon: 0x621830,
-    cityBounce: 0xff4c7b,
-    lightColor: 0xffb7c8,
-    bg: 0x140812,
-    fogColor: 0x230d1b,
+    top: 0x020104,
+    mid: 0x0b030c,
+    horizon: 0x260814,
+    cityBounce: 0x9e1f48,
+    lightColor: 0xc88a9a,
+    bg: 0x040105,
+    fogColor: 0x0a0309,
     fogDensity: 0.0082,
     lightDir: [-0.14, 0.2, -0.96],
     sunSize: 0.45,
-    cloudDensity: 0.64,
+    cloudDensity: 0.62,
     cloudSpeed: 0.52,
-    starIntensity: 0.38,
-    horizonGlow: 1.05,
+    starIntensity: 0.48,
+    horizonGlow: 0.42,
     auroraIntensity: 0.0,
     lightning: false,
     rain: true
@@ -154,20 +154,20 @@ export const AAA_SKY_PRESETS = [
   {
     id: 'stormFront',
     name: 'Thunderhead',
-    top: 0x050811,
-    mid: 0x101828,
-    horizon: 0x1f2b42,
-    cityBounce: 0x54b8ff,
-    lightColor: 0xc2d8ff,
-    bg: 0x0a0e18,
-    fogColor: 0x101827,
-    fogDensity: 0.0086,
+    top: 0x010103,
+    mid: 0x03060d,
+    horizon: 0x09101c,
+    cityBounce: 0x24588c,
+    lightColor: 0x7b92b8,
+    bg: 0x010205,
+    fogColor: 0x04070e,
+    fogDensity: 0.009,
     lightDir: [0.18, 0.32, -0.93],
     sunSize: 0.0,
     cloudDensity: 0.82,
     cloudSpeed: 0.78,
-    starIntensity: 0.15,
-    horizonGlow: 0.72,
+    starIntensity: 0.18,
+    horizonGlow: 0.22,
     auroraIntensity: 0.0,
     lightning: true,
     rain: true
@@ -175,21 +175,21 @@ export const AAA_SKY_PRESETS = [
   {
     id: 'auroraNight',
     name: 'Aurora Borealis',
-    top: 0x020610,
-    mid: 0x081a2c,
-    horizon: 0x103344,
-    cityBounce: 0x38f2b8,
-    lightColor: 0xd9fff2,
-    bg: 0x06101c,
-    fogColor: 0x0b1c28,
-    fogDensity: 0.0058,
+    top: 0x000205,
+    mid: 0x020810,
+    horizon: 0x05161e,
+    cityBounce: 0x1a8c6b,
+    lightColor: 0x94c9bc,
+    bg: 0x010408,
+    fogColor: 0x030910,
+    fogDensity: 0.006,
     lightDir: [0.24, 0.3, -0.92],
     sunSize: 0.0,
-    cloudDensity: 0.3,
+    cloudDensity: 0.28,
     cloudSpeed: 0.28,
-    starIntensity: 1.2,
-    horizonGlow: 0.65,
-    auroraIntensity: 0.95,
+    starIntensity: 1.35,
+    horizonGlow: 0.28,
+    auroraIntensity: 0.9,
     lightning: false,
     rain: false
   }
@@ -621,8 +621,8 @@ export function createAaaSkyShaderMaterial(THREE, preset, overrides = {}) {
         sky += mix(uHorizonColor, uLightColor, 0.65) * (mieWide + mieTight);
 
         // City bounce & horizon atmospheric haze
-        float horizonBand = exp(-max(h, 0.0) * 9.5) * uHorizonGlow;
-        sky += uCityBounceColor * horizonBand * 0.32;
+        float horizonBand = exp(-max(h, 0.0) * 10.5) * uHorizonGlow;
+        sky += uCityBounceColor * horizonBand * 0.14;
 
         // Moon or solar disc
         float discThreshold = mix(0.99935, 0.9985, clamp(uSunSize, 0.0, 1.0));
@@ -676,13 +676,13 @@ export function createAaaSkyShaderMaterial(THREE, preset, overrides = {}) {
           float nLit = fbm(cUv + warp * 0.55 + lightStep);
           float rimLight = clamp((n - nLit) * 3.2 + 0.45, 0.0, 1.0);
 
-          vec3 cloudDark = mix(uTopColor, uHorizonColor, 0.42) * 0.75 + uCityBounceColor * 0.16;
-          vec3 cloudBright = mix(uHorizonColor, uLightColor, 0.75) * (0.85 + 0.45 * pow(sunDot, 4.0));
+          vec3 cloudDark = mix(uTopColor, uHorizonColor, 0.38) * 0.45 + uCityBounceColor * 0.07;
+          vec3 cloudBright = mix(uHorizonColor, uLightColor, 0.62) * (0.48 + 0.32 * pow(sunDot, 4.0));
           cloudBright += uLightColor * uLightningFlash * 1.4;
 
           vec3 cloudColor = mix(cloudDark, cloudBright, rimLight);
           float horizonCloudFade = smoothstep(0.01, 0.15, h);
-          sky = mix(sky, cloudColor, cloudAlpha * horizonCloudFade * 0.92);
+          sky = mix(sky, cloudColor, cloudAlpha * horizonCloudFade * 0.88);
         }
 
         // Subtle below-horizon blend into fog color

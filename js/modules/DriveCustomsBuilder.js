@@ -1,6 +1,6 @@
 /* ==========================================================================
-   VESPERA 3D CUSTOMS GARAGE BUILDER & LIVERY STUDIO
-   Builds the physical "VESPERA CUSTOMS" drive-in tuning shop with an animated
+   CORELITE 3D CUSTOMS GARAGE BUILDER & LIVERY STUDIO
+   Builds the physical "CORELITE CUSTOMS" drive-in tuning shop with an animated
    automatic sectional bay door, interior showroom turntable & lighting, rich
    automotive paint/rim catalogs, and procedural car-space Livery textures.
    ========================================================================== */
@@ -756,7 +756,7 @@ export function attachLivreaShaderHook(mat, sharedState) {
   mat.userData = mat.userData || {};
   mat.userData.livreaHooked = true;
   mat.userData.liveryUniforms = sharedState;
-  mat.customProgramCacheKey = () => 'vespera_livrea_proj_v1';
+  mat.customProgramCacheKey = () => 'corelite_livrea_proj_v1';
 
   const prevCompile = mat.onBeforeCompile;
   mat.onBeforeCompile = (shader, renderer) => {
@@ -889,7 +889,7 @@ function drawApronChevronTex(THREE, maxAnisotropy = 4) {
 }
 
 /**
- * Builds the "VESPERA CUSTOMS" drive-in tuning shop in block 2:0 (x: 12..48, z: -146..-107)
+ * Builds the "CORELITE CUSTOMS" drive-in tuning shop in block 2:0 (x: 12..48, z: -146..-107)
  * opening south onto North Cross Street (z = -100).
  * Returns animation controller + exact showroom bay coordinates.
  */
@@ -911,7 +911,7 @@ export function buildCustomsGarageLocation(moduleRef, root, mats) {
   const parkZ = -129.0;
 
   const grp = new THREE.Group();
-  grp.name = 'vespera-customs-garage';
+  grp.name = 'corelite-customs-garage';
 
   // Materials with strong roughness/metalness contrast
   const facadeWallMat = new THREE.MeshStandardMaterial({
@@ -1100,7 +1100,7 @@ export function buildCustomsGarageLocation(moduleRef, root, mats) {
   headerBeam.position.set(cx, doorH + headerH * 0.5, doorFrontZ);
   grp.add(headerBeam);
 
-  // Exterior Entrance Canopy & Illuminated "VESPERA CUSTOMS" Marquee Sign
+  // Exterior Entrance Canopy & Illuminated "CORELITE CUSTOMS" Marquee Sign
   const canopy = new THREE.Mesh(new THREE.BoxGeometry(doorW + 4.4, 0.32, 2.4), trimSteelMat);
   canopy.position.set(cx, doorH + 0.26, doorFrontZ + 1.15);
   grp.add(canopy);
@@ -1109,7 +1109,7 @@ export function buildCustomsGarageLocation(moduleRef, root, mats) {
   canopyTrim.position.set(cx, doorH + 0.12, doorFrontZ + 1.15);
   grp.add(canopyTrim);
 
-  const mainSignTex = drawCustomsSignTex(THREE, 'VESPERA CUSTOMS', 'PAINT · LIVERIES · RIMS · DRIVE IN', {
+  const mainSignTex = drawCustomsSignTex(THREE, 'CORELITE CUSTOMS', 'PAINT · LIVERIES · RIMS · DRIVE IN', {
     maxAnisotropy: maxAniso
   });
   const signBack = new THREE.Mesh(new THREE.BoxGeometry(13.6, 2.4, 0.4), trimSteelMat);
@@ -1306,7 +1306,7 @@ export function buildCustomsGarageLocation(moduleRef, root, mats) {
   // Register stopZone for apron/bay awareness
   moduleRef.stopZones.push({
     kind: 'customs_garage',
-    label: 'Vespera Customs',
+    label: 'CoreLite Customs',
     minX: cx - bayW * 0.5,
     maxX: cx + bayW * 0.5,
     minZ: cz - bayD * 0.5,

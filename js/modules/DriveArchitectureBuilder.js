@@ -1,5 +1,5 @@
 /* ==========================================================================
-   VESPERA 3D ARCHITECTURE & NEIGHBORHOOD BUILDER
+   CORELITE 3D ARCHITECTURE & NEIGHBORHOOD BUILDER
    Generates procedural architectural CanvasTextures (shingles, terracotta
    tiles, siding, brickwork, illuminated curtain walls, striped awnings,
    shop/restaurant signs) and composite multi-part Three.js builders for
@@ -348,7 +348,7 @@ export function createArchitectureAssetPack(THREE, maxAnisotropy = 4) {
     'PALM CAFE': { sub: 'GELATO · BAKERY', bg: '#0d221e', border: '#66f2b2', subColor: '#fff1cc' },
     'SOL Y MAR': { sub: 'TACOS · COCKTAILS', bg: '#1f1210', border: '#ffad42', subColor: '#7ef7ec' },
     'MOONLIGHT MOTEL': { sub: 'VACANCY · ROOM 114', bg: '#180c24', border: '#ff54c8', subColor: '#66f6ff' },
-    'VESPERA 24H': { sub: 'FUELS · $4.20/GAL', bg: '#0b1824', border: '#5effb2', subColor: '#ffe099' }
+    'CORELITE 24H': { sub: 'FUELS · $4.20/GAL', bg: '#070810', border: '#ff2ea6', subColor: '#72f4ff' }
   };
 
   const signMaterials = {};

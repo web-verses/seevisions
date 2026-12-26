@@ -1,5 +1,5 @@
 /* ==========================================================================
-   VESPERA OPTIONAL MODULE — 3D NIGHT-DRIVE ENGINE & .GLB WORLD STUDIO
+   CORELITE OPTIONAL MODULE — 3D NIGHT-DRIVE ENGINE & .GLB WORLD STUDIO
    Lazy-loads Three.js & GLTF loaders only when 3D driving starts so the core
    story player always loads immediately. Supports permanent browser-saved
    .GLB/.GLTF swaps for Hero Car, Road Chunk, Roadside Buildings, and Traffic,
@@ -11,7 +11,7 @@ import {
   GARAGE_SLOTS,
   arrayBufferToBase64,
   base64ToArrayBuffer
-} from './DriveGarageStore.js?v=35';
+} from './DriveGarageStore.js?v=36';
 import {
   SURFACE_TARGETS_BY_SLOT,
   TEXTURE_PATTERNS,
@@ -20,7 +20,7 @@ import {
   loadTextureFromDataUrl,
   readFileAsDataUrl,
   createAaaSkyShaderMaterial
-} from './DriveTextureLibrary.js?v=35';
+} from './DriveTextureLibrary.js?v=36';
 import { DriveAudioSynth } from './DriveAudioSynth.js?v=31';
 import {
   createArchitectureAssetPack,
@@ -28,7 +28,7 @@ import {
   buildShopBuilding,
   buildRestaurantBuilding,
   buildDetailedMidriseTower
-} from './DriveArchitectureBuilder.js?v=1';
+} from './DriveArchitectureBuilder.js?v=2';
 import {
   COUNTRYSIDE_MIN_X,
   COUNTRYSIDE_MAX_Z,
@@ -36,7 +36,7 @@ import {
   createCountrysideTextures,
   buildCountrysideHighways,
   buildCountrysideLandscapeAndVegetation
-} from './DriveCountrysideBuilder.js?v=2';
+} from './DriveCountrysideBuilder.js?v=3';
 import {
   CUSTOMS_BODY_COLORS,
   CUSTOMS_FINISHES,
@@ -53,7 +53,7 @@ import {
   generateLiveryCanvasTexture,
   attachLivreaShaderHook,
   buildCustomsGarageLocation
-} from './DriveCustomsBuilder.js?v=4';
+} from './DriveCustomsBuilder.js?v=5';
 import { MultiplayerService } from '../services/MultiplayerService.js?v=32';
 import { AccountService } from '../services/AccountService.js?v=30';
 
@@ -364,8 +364,9 @@ export class Driving3DModule {
     this.interiorCockpitGroup = null;
     this.interiorSteerWheel = null;
     this.customSteerWheelObj = null;
-    this._interiorEyeOffset = { x: -0.34, y: 1.07, z: 0.14 };
+    this._interiorEyeOffset = { x: -0.26, y: 1.07, z: -0.08 };
     this._interiorGlassCache = [];
+    this.carSlopePitch = 0;
     this.paintIndex = 0;
     this.atmosphereIndex = 0;
     this.bmwPaintMat = null;
@@ -417,7 +418,7 @@ export class Driving3DModule {
     this.insideZone = null;
     this.motelLocation = { x: 22, z: 30, label: 'Neon Moonlight Motel' };
 
-    // Vespera Customs Garage state & inspection orbit camera
+    // CoreLite Customs Garage state & inspection orbit camera
     this.customsBay = null;
     this.customsDoorOpenRatio = 0;
     this.isInCustomsGarage = false;
@@ -1042,8 +1043,9 @@ export class Driving3DModule {
     this.interiorCockpitGroup = null;
     this.interiorSteerWheel = null;
     this.customSteerWheelObj = null;
-    this._interiorEyeOffset = { x: -0.28, y: 1.07, z: 0.02 };
+    this._interiorEyeOffset = { x: -0.26, y: 1.07, z: -0.08 };
     this._interiorGlassCache = [];
+    this.carSlopePitch = 0;
     this.cityColliders = [];
     this.curbAreas = [];
     this.roadCurves = [];
@@ -1352,9 +1354,9 @@ export class Driving3DModule {
     if (this.isActive && this.launchToken === token && this.statusBadgeEl) {
       const totalModels = restoredCount + bundledCount;
       if (totalModels > 0 || restoredTextures > 0) {
-        this.baseControlsHint = `Loaded ${totalModels} .GLB · W/S drive · Space drift · Vespera Customs 1 block N on Cross St`;
+        this.baseControlsHint = `Loaded ${totalModels} .GLB · W/S drive · Space drift · CoreLite Customs 1 block N on Cross St`;
       } else {
-        this.baseControlsHint = 'W/S drive · Space drift · F refuel · Vespera Customs 1 block N on Cross St';
+        this.baseControlsHint = 'W/S drive · Space drift · F refuel · CoreLite Customs 1 block N on Cross St';
       }
       this.statusBadgeEl.textContent = this.baseControlsHint;
     }
@@ -1749,7 +1751,7 @@ export class Driving3DModule {
           <header class="driving-interior-header">
             <div>
               <span class="driving-interior-kicker" id="driving-interior-kicker">24/7 Convenience Store</span>
-              <h2 class="driving-interior-title" id="driving-interior-title">Vespera 24H Fuels</h2>
+              <h2 class="driving-interior-title" id="driving-interior-title">CoreLite 24H Fuels</h2>
             </div>
             <div class="driving-interior-stats" id="driving-interior-stats">${this.formatCurrency(this.cash)} &middot; Tank 100%</div>
           </header>
@@ -1763,11 +1765,11 @@ export class Driving3DModule {
         </div>
       </section>
 
-      <section class="driving-customs-panel is-hidden" id="driving-customs-panel" role="dialog" aria-label="Vespera Customs Garage">
+      <section class="driving-customs-panel is-hidden" id="driving-customs-panel" role="dialog" aria-label="CoreLite Customs Garage">
         <div class="customs-header">
           <div class="customs-brand">
             <span class="customs-kicker">Drive-In Tuning Bay &middot; Car Parked</span>
-            <h2 class="customs-title">Vespera Customs</h2>
+            <h2 class="customs-title">CoreLite Customs</h2>
           </div>
           <div class="customs-header-right">
             <span class="customs-cash-pill" id="customs-cash-badge">${this.formatCurrency(this.cash)}</span>
@@ -2740,18 +2742,18 @@ export class Driving3DModule {
     roughCanvas.height = 256;
     const rCtx = roughCanvas.getContext('2d');
 
-    rCtx.fillStyle = '#686868';
+    rCtx.fillStyle = '#e6e6e6';
     rCtx.fillRect(0, 0, 256, 256);
 
-    for (let i = 0; i < 36; i += 1) {
+    for (let i = 0; i < 64; i += 1) {
       const px = ((i * 61) % 216) + 20;
       const py = (i * 89) % 256;
-      const rw = 16 + (i % 4) * 9;
-      const rh = 38 + (i % 3) * 24;
+      const rw = 14 + (i % 4) * 8;
+      const rh = 30 + (i % 3) * 18;
       const grad = rCtx.createRadialGradient(px, py, 2, px, py, Math.max(rw, rh));
-      grad.addColorStop(0, '#040404');
-      grad.addColorStop(0.55, '#181818');
-      grad.addColorStop(1, 'rgba(104, 104, 104, 0)');
+      grad.addColorStop(0, '#d2d2d2');
+      grad.addColorStop(0.6, '#dedede');
+      grad.addColorStop(1, 'rgba(230, 230, 230, 0)');
       rCtx.fillStyle = grad;
       rCtx.beginPath();
       rCtx.ellipse(px, py, rw, rh, 0, 0, Math.PI * 2);
@@ -3296,7 +3298,7 @@ export class Driving3DModule {
     renderer.setSize(width, height);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.02;
+    renderer.toneMappingExposure = 0.72;
     renderer.shadowMap.enabled = !this.isSoftwareGl;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
@@ -3313,6 +3315,7 @@ export class Driving3DModule {
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(preset.bg);
     scene.fog = new THREE.FogExp2(preset.fogColor, preset.fogDensity);
+    scene.environmentIntensity = 0.42;
     this.scene = scene;
 
     const camera = new THREE.PerspectiveCamera(60, width / height, 0.1, 1600);
@@ -3462,10 +3465,10 @@ export class Driving3DModule {
 
   buildLighting() {
     const THREE = this.THREE;
-    const hemi = new THREE.HemisphereLight(0x7c97eb, 0x161224, 1.15);
+    const hemi = new THREE.HemisphereLight(0x364a82, 0x030308, 0.32);
     this.scene.add(hemi);
 
-    const moonKey = new THREE.DirectionalLight(0xc8daff, 2.15);
+    const moonKey = new THREE.DirectionalLight(0x9bb4e8, 0.62);
     moonKey.position.set(this.carX - 24, 38, this.carZ - 24);
     moonKey.target.position.set(this.carX, 0, this.carZ);
     this.scene.add(moonKey.target);
@@ -3485,11 +3488,11 @@ export class Driving3DModule {
     }
     this.scene.add(moonKey);
 
-    const pinkRim = new THREE.DirectionalLight(0xf456cc, 0.95);
+    const pinkRim = new THREE.DirectionalLight(0xf456cc, 0.34);
     pinkRim.position.set(18, 10, 12);
     this.scene.add(pinkRim);
 
-    const cyanRim = new THREE.DirectionalLight(0x46e6ff, 0.72);
+    const cyanRim = new THREE.DirectionalLight(0x46e6ff, 0.24);
     cyanRim.position.set(-16, 8, 14);
     this.scene.add(cyanRim);
 
@@ -3513,7 +3516,7 @@ export class Driving3DModule {
 
         const keyBounce = new THREE.Mesh(
           new THREE.PlaneGeometry(22, 5),
-          new THREE.MeshBasicMaterial({ color: preset.lightColor || 0xdce9ff, side: THREE.DoubleSide })
+          new THREE.MeshBasicMaterial({ color: 0x3e4c6b, side: THREE.DoubleSide })
         );
         keyBounce.position.set(0, 12, -10);
         keyBounce.rotation.x = Math.PI * 0.4;
@@ -3521,14 +3524,14 @@ export class Driving3DModule {
 
         const cityBounce = new THREE.Mesh(
           new THREE.PlaneGeometry(26, 3.2),
-          new THREE.MeshBasicMaterial({ color: preset.cityBounce || 0xa82888, side: THREE.DoubleSide })
+          new THREE.MeshBasicMaterial({ color: 0x3a0c2a, side: THREE.DoubleSide })
         );
         cityBounce.position.set(0, 2.4, 11);
         envScene.add(cityBounce);
 
         const cyanBounce = new THREE.Mesh(
           new THREE.PlaneGeometry(26, 2.6),
-          new THREE.MeshBasicMaterial({ color: 0x1e8aa0, side: THREE.DoubleSide })
+          new THREE.MeshBasicMaterial({ color: 0x0a2e38, side: THREE.DoubleSide })
         );
         cyanBounce.position.set(11, 2.1, -2);
         cyanBounce.rotation.y = Math.PI * 0.5;
@@ -3536,7 +3539,7 @@ export class Driving3DModule {
 
         const amberBounce = new THREE.Mesh(
           new THREE.PlaneGeometry(24, 2.2),
-          new THREE.MeshBasicMaterial({ color: 0xb87228, side: THREE.DoubleSide })
+          new THREE.MeshBasicMaterial({ color: 0x3b240d, side: THREE.DoubleSide })
         );
         amberBounce.position.set(-11, 2.2, 2);
         amberBounce.rotation.y = Math.PI * 0.5;
@@ -3544,7 +3547,7 @@ export class Driving3DModule {
 
         const overheadStrip = new THREE.Mesh(
           new THREE.PlaneGeometry(3.5, 18),
-          new THREE.MeshBasicMaterial({ color: 0x9fb4cf, side: THREE.DoubleSide })
+          new THREE.MeshBasicMaterial({ color: 0x283244, side: THREE.DoubleSide })
         );
         overheadStrip.position.set(0, 14, 0);
         overheadStrip.rotation.x = Math.PI * 0.5;
@@ -3552,7 +3555,7 @@ export class Driving3DModule {
 
         const moonDisc = new THREE.Mesh(
           new THREE.CircleGeometry(2.4, 24),
-          new THREE.MeshBasicMaterial({ color: 0xdce8fa, side: THREE.DoubleSide })
+          new THREE.MeshBasicMaterial({ color: 0x7689a8, side: THREE.DoubleSide })
         );
         moonDisc.position.set(-8, 13.5, -8);
         moonDisc.lookAt(0, 0, 0);
@@ -4051,28 +4054,24 @@ export class Driving3DModule {
     this.roadChunkLength = DEFAULT_SEGMENT_LENGTH;
     this.clearSlotSurfaceEntries('road', true);
 
-    const roadMat = new THREE.MeshPhysicalMaterial({
+    const roadMat = new THREE.MeshStandardMaterial({
       map: this.roadTexture,
       roughnessMap: this.roadRoughnessTex,
       bumpMap: this.roadBumpTex,
       bumpScale: 0.036,
-      roughness: 0.18,
-      metalness: 0.18,
-      clearcoat: 0.78,
-      clearcoatRoughness: 0.08,
-      envMapIntensity: 2.35
+      roughness: 0.94,
+      metalness: 0.02,
+      envMapIntensity: 0.1
     });
 
-    const intersectionMat = new THREE.MeshPhysicalMaterial({
-      color: 0x111522,
+    const intersectionMat = new THREE.MeshStandardMaterial({
+      color: 0x11141c,
       roughnessMap: this.roadRoughnessTex,
       bumpMap: this.roadBumpTex,
       bumpScale: 0.028,
-      roughness: 0.22,
-      metalness: 0.18,
-      clearcoat: 0.68,
-      clearcoatRoughness: 0.1,
-      envMapIntensity: 2.1,
+      roughness: 0.94,
+      metalness: 0.02,
+      envMapIntensity: 0.1,
       polygonOffset: true,
       polygonOffsetFactor: -1,
       polygonOffsetUnits: -1
@@ -4098,8 +4097,8 @@ export class Driving3DModule {
 
     this.registerSurfaceTarget('road', 'asphalt', 'Road Asphalt', [roadMat, intersectionMat], {
       colorHex: '#ffffff',
-      roughness: 0.18,
-      metalness: 0.18
+      roughness: 0.94,
+      metalness: 0.02
     });
     this.registerSurfaceTarget('road', 'sidewalk', 'Sidewalks', sidewalkMat, {
       colorHex: '#1d2134',
@@ -4441,6 +4440,7 @@ export class Driving3DModule {
       this.countryTexPack = createCountrysideTextures(THREE, this.maxAnisotropy || 4);
     }
     this.countryHighwayIndex = buildCountrysideHighways(this, root, curbMat, this.countryTexPack);
+    this.buildMiamiRoadReflectorStuds(root, avenues, streets);
 
     this.batchStaticGroup(root);
     this.scene.add(root);
@@ -4574,6 +4574,128 @@ export class Driving3DModule {
         oldMesh.geometry?.dispose?.();
       }
     });
+  }
+
+  buildMiamiRoadReflectorStuds(root, avenues = [], streets = []) {
+    const THREE = this.THREE;
+    if (!THREE || !root) return;
+
+    const amberXforms = [];
+    const coolXforms = [];
+    const dummy = this._dummyObj || new THREE.Object3D();
+    const isInGridIntersection = (x, z) => {
+      const grid = [-100, 0, 100];
+      for (let i = 0; i < 3; i += 1) {
+        if (Math.abs(x - grid[i]) < 11.2) {
+          for (let j = 0; j < 3; j += 1) {
+            if (Math.abs(z - grid[j]) < 11.2) return true;
+          }
+        }
+      }
+      if (Math.abs(x - (-52)) < 8.5 && Math.abs(z - 42) < 7.5) return true;
+      return false;
+    };
+
+    const pushStud = (arr, x, y, z, yaw = 0, pitch = 0) => {
+      dummy.position.set(x, y, z);
+      dummy.rotation.order = 'YXZ';
+      dummy.rotation.set(pitch, yaw, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      arr.push(dummy.matrix.clone());
+    };
+
+    // 1. Straight Avenues (North-South)
+    avenues.forEach((av) => {
+      const laneOff = av.w >= 17 ? 3.9 : 3.2;
+      for (let z = -186; z <= 186; z += 8) {
+        if (isInGridIntersection(av.x, z)) continue;
+        pushStud(amberXforms, av.x, 0.025, z, 0, 0);
+        if (Math.abs(z) % 16 === 0) {
+          pushStud(coolXforms, av.x - laneOff, 0.024, z, 0, 0);
+          pushStud(coolXforms, av.x + laneOff, 0.024, z, 0, 0);
+        }
+      }
+    });
+
+    // 2. Crosstown Streets (East-West)
+    streets.forEach((st) => {
+      const laneOff = st.w >= 15.5 ? 3.6 : 3.0;
+      for (let x = st.minX + 8; x <= st.maxX - 8; x += 8) {
+        if (isInGridIntersection(x, st.z)) continue;
+        pushStud(amberXforms, x, 0.027, st.z, Math.PI * 0.5, 0);
+        if (Math.abs(Math.round(x)) % 16 === 0) {
+          pushStud(coolXforms, x, 0.026, st.z - laneOff, Math.PI * 0.5, 0);
+          pushStud(coolXforms, x, 0.026, st.z + laneOff, Math.PI * 0.5, 0);
+        }
+      }
+    });
+
+    // 3. Miami Skyway Overpass (z = -66)
+    for (let x = -90; x <= 90; x += 8) {
+      const y = this.calcSkywayY(x);
+      const yNext = this.calcSkywayY(x + 1);
+      const pitch = -Math.atan2(yNext - y, 1);
+      pushStud(amberXforms, x, y + 0.036, -66, Math.PI * 0.5, pitch);
+    }
+
+    // 4. Underpass Ramp (x = -52, z = 50..90)
+    for (let z = 51; z <= 89; z += 7) {
+      const y = this.calcUnderpassRampY(z);
+      const yNext = this.calcUnderpassRampY(z + 1);
+      const pitch = -Math.atan2(yNext - y, 1);
+      pushStud(amberXforms, -52, y + 0.032, z, 0, pitch);
+    }
+
+    // 5. Curved City Boulevards & Countryside Interstate Highways
+    for (let ci = 0; ci < this.roadCurves.length; ci += 1) {
+      const rc = this.roadCurves[ci];
+      if (!rc?.curve) continue;
+      const isCountry = rc.id.startsWith('country_');
+      const spacing = isCountry ? 11.0 : 8.5;
+      const steps = Math.max(12, Math.floor((rc.totalLength || 80) / spacing));
+      const laneOff = rc.width >= 16 ? 3.8 : 3.2;
+      for (let i = 1; i < steps; i += 1) {
+        const t = i / steps;
+        const pt = rc.curve.getPointAt(t);
+        if (!isCountry && isInGridIntersection(pt.x, pt.z)) continue;
+        const tan = rc.curve.getTangentAt(t);
+        const yaw = Math.atan2(tan.x, tan.z);
+        const pitch = -Math.asin(Math.max(-0.5, Math.min(0.5, tan.y)));
+        pushStud(amberXforms, pt.x, pt.y + 0.034, pt.z, yaw, pitch);
+        if (i % 2 === 0 && (rc.id === 'ocean_drive' || isCountry)) {
+          const rx = tan.z;
+          const rz = -tan.x;
+          const rLen = Math.hypot(rx, rz) || 1;
+          const nx = rx / rLen;
+          const nz = rz / rLen;
+          pushStud(coolXforms, pt.x - nx * laneOff, pt.y + 0.032, pt.z - nz * laneOff, yaw, pitch);
+          pushStud(coolXforms, pt.x + nx * laneOff, pt.y + 0.032, pt.z + nz * laneOff, yaw, pitch);
+        }
+      }
+    }
+
+    const studGeo = new THREE.BoxGeometry(0.16, 0.036, 0.22);
+    if (amberXforms.length > 0) {
+      const amberMat = new THREE.MeshBasicMaterial({ color: 0xffb838, toneMapped: false });
+      const amberMesh = new THREE.InstancedMesh(studGeo, amberMat, amberXforms.length);
+      for (let i = 0; i < amberXforms.length; i += 1) {
+        amberMesh.setMatrixAt(i, amberXforms[i]);
+      }
+      amberMesh.instanceMatrix.needsUpdate = true;
+      amberMesh.userData = { noBatch: true };
+      root.add(amberMesh);
+    }
+    if (coolXforms.length > 0) {
+      const coolMat = new THREE.MeshBasicMaterial({ color: 0xbef6ff, toneMapped: false });
+      const coolMesh = new THREE.InstancedMesh(studGeo, coolMat, coolXforms.length);
+      for (let i = 0; i < coolXforms.length; i += 1) {
+        coolMesh.setMatrixAt(i, coolXforms[i]);
+      }
+      coolMesh.instanceMatrix.needsUpdate = true;
+      coolMesh.userData = { noBatch: true };
+      root.add(coolMesh);
+    }
   }
 
   clearSideScenery() {
@@ -5229,7 +5351,7 @@ export class Driving3DModule {
     pylonSign.position.y = 6.4;
     pylonSign.castShadow = !this.isSoftwareGl;
     pylon.add(pylonSign);
-    const pylonGlow = new THREE.Mesh(new THREE.BoxGeometry(3.0, 1.55, 0.42), arch.mats.signMaterials['VESPERA 24H']);
+    const pylonGlow = new THREE.Mesh(new THREE.BoxGeometry(3.0, 1.55, 0.42), arch.mats.signMaterials['CORELITE 24H']);
     pylonGlow.position.y = 6.4;
     pylon.add(pylonGlow);
     grp.add(pylon);
@@ -5957,15 +6079,14 @@ export class Driving3DModule {
     const steps = 112;
 
     const grp = new THREE.Group();
-    const deckAsphaltMat = new THREE.MeshPhysicalMaterial({
-      color: 0x161b2c,
+    const deckAsphaltMat = new THREE.MeshStandardMaterial({
+      color: 0x151924,
       roughnessMap: this.roadRoughnessTex || null,
       bumpMap: this.roadBumpTex || null,
       bumpScale: 0.024,
-      roughness: 0.28,
-      metalness: 0.16,
-      clearcoat: 0.5,
-      envMapIntensity: 1.5
+      roughness: 0.92,
+      metalness: 0.02,
+      envMapIntensity: 0.1
     });
 
     const positions = new Float32Array((steps + 1) * 2 * 3);
@@ -6169,12 +6290,12 @@ export class Driving3DModule {
         rampIdx.push(v0, v0 + 2, v0 + 3, v0, v0 + 3, v0 + 1);
       }
     }
-    const rampAsphaltMat = new THREE.MeshPhysicalMaterial({
-      color: 0x131724,
+    const rampAsphaltMat = new THREE.MeshStandardMaterial({
+      color: 0x131722,
       roughnessMap: this.roadRoughnessTex || null,
-      roughness: 0.34,
-      metalness: 0.14,
-      clearcoat: 0.35
+      roughness: 0.92,
+      metalness: 0.02,
+      envMapIntensity: 0.1
     });
     const rampGeo = new THREE.BufferGeometry();
     rampGeo.setAttribute('position', new THREE.BufferAttribute(rampPos, 3));
@@ -6377,7 +6498,7 @@ export class Driving3DModule {
     const blockMat = new THREE.MeshStandardMaterial({ color: 0x171c30, roughness: 0.66, metalness: 0.18 });
     const trimMat = new THREE.MeshStandardMaterial({ color: 0x2e3754, roughness: 0.44, metalness: 0.34 });
     const sidewalkMat = new THREE.MeshStandardMaterial({ color: 0x1d2134, roughness: 0.72, metalness: 0.08 });
-    const lotAsphaltMat = new THREE.MeshStandardMaterial({ color: 0x151926, roughness: 0.52, metalness: 0.14 });
+    const lotAsphaltMat = new THREE.MeshStandardMaterial({ color: 0x141720, roughness: 0.92, metalness: 0.02, envMapIntensity: 0.1 });
     const curbConcreteMat = new THREE.MeshStandardMaterial({ color: 0x56607a, roughness: 0.76, metalness: 0.08 });
     const safetyYellowMat = new THREE.MeshStandardMaterial({ color: 0xe6a62c, roughness: 0.45, metalness: 0.22 });
     const pumpBodyMat = new THREE.MeshStandardMaterial({ color: 0xbec9dd, roughness: 0.28, metalness: 0.68 });
@@ -6425,7 +6546,7 @@ export class Driving3DModule {
     const amberPoolMat = new THREE.MeshBasicMaterial({
       map: this.amberPoolTex,
       transparent: true,
-      opacity: 0.56,
+      opacity: 0.06,
       depthWrite: false,
       polygonOffset: true,
       polygonOffsetFactor: -1
@@ -6433,7 +6554,7 @@ export class Driving3DModule {
     const pinkPoolMat = new THREE.MeshBasicMaterial({
       map: this.pinkPoolTex,
       transparent: true,
-      opacity: 0.56,
+      opacity: 0.06,
       depthWrite: false,
       polygonOffset: true,
       polygonOffsetFactor: -1
@@ -6441,7 +6562,7 @@ export class Driving3DModule {
     const cyanPoolMat = new THREE.MeshBasicMaterial({
       map: this.cyanPoolTex,
       transparent: true,
-      opacity: 0.56,
+      opacity: 0.06,
       depthWrite: false,
       polygonOffset: true,
       polygonOffsetFactor: -1
@@ -6530,7 +6651,7 @@ export class Driving3DModule {
           // Bayview Estates Residential Houses + Corner Waterfront Cafe
           this.buildCitySlabAndBuildings(root, { minX: cMinX, maxX: cMaxX, minZ: rMinZ, maxZ: rMaxZ }, mats, 'neighborhood_full');
         } else if (key === '2:1') {
-          this.buildOpenGasStation(root, { minX: 9, maxX: 49, minZ: -48, maxZ: -8, label: 'Vespera 24H Fuels', kioskDir: 1 }, mats);
+          this.buildOpenGasStation(root, { minX: 9, maxX: 49, minZ: -48, maxZ: -8, label: 'CoreLite 24H Fuels', kioskDir: 1 }, mats);
           this.buildOpenRoadsideBay(root, { minX: 60, maxX: 78, minZ: -12, maxZ: -8, label: 'Crosstown Pull-Off Bay', horizontal: true }, mats);
           this.buildCitySlabAndBuildings(root, { minX: 54, maxX: 93, minZ: -55, maxZ: -18 }, mats, 2);
           this.buildCitySlabAndBuildings(root, { minX: 10, maxX: 93, minZ: -93, maxZ: -76 }, mats, 'shops_plaza');
@@ -9089,7 +9210,7 @@ export class Driving3DModule {
           this._customCarHasInterior = true;
         }
       });
-      this._interiorEyeOffset = { x: -0.28, y: 1.07, z: 0.02 };
+      this._interiorEyeOffset = { x: -0.26, y: 1.07, z: -0.08 };
       if (this.customSteerWheelObj && this._box3 && this._center3) {
         this.carBodyGroup.updateMatrixWorld(true);
         this._box3.setFromObject(this.customSteerWheelObj);
@@ -9101,9 +9222,9 @@ export class Driving3DModule {
           Number.isFinite(this._center3.z)
         ) {
           this._interiorEyeOffset = {
-            x: Math.max(-0.54, Math.min(0.58, this._center3.x + 0.06)),
-            y: Math.max(0.95, Math.min(1.24, this._center3.y + 0.18)),
-            z: Math.max(-0.22, Math.min(0.32, this._center3.z + 0.24))
+            x: Math.max(-0.48, Math.min(0.52, this._center3.x + 0.05)),
+            y: Math.max(0.96, Math.min(1.22, this._center3.y + 0.16)),
+            z: Math.max(-0.30, Math.min(-0.08, this._center3.z + 0.12))
           };
         }
       }
@@ -9332,7 +9453,7 @@ export class Driving3DModule {
       }
       this.customSteerWheelObj = null;
       this._customCarHasInterior = false;
-      this._interiorEyeOffset = { x: -0.28, y: 1.07, z: 0.02 };
+      this._interiorEyeOffset = { x: -0.26, y: 1.07, z: -0.08 };
       if (this.bmwPaintMat) {
         const finish = PAINT_FINISHES[this.paintIndex];
         this.registerSurfaceTarget('car', 'body', 'Hero Car Body', this.bmwPaintMat, {
@@ -9428,7 +9549,7 @@ export class Driving3DModule {
       }
 
       const payload = {
-        format: 'vespera-drive-preset',
+        format: 'corelite-drive-preset',
         version: 3,
         createdAt: new Date().toISOString(),
         atmosphere: AAA_SKY_PRESETS[this.atmosphereIndex]?.id || 'neonRain',
@@ -9443,7 +9564,7 @@ export class Driving3DModule {
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = 'vespera-drive-preset.json';
+      a.download = 'corelite-drive-preset.json';
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -9451,7 +9572,7 @@ export class Driving3DModule {
 
       if (this.statusBadgeEl) {
         const texCount = Object.keys(this.textureEdits).length;
-        this.statusBadgeEl.textContent = `Downloaded vespera-drive-preset.json (${packedCount} .GLB, ${texCount} surface edits).`;
+        this.statusBadgeEl.textContent = `Downloaded corelite-drive-preset.json (${packedCount} .GLB, ${texCount} surface edits).`;
       }
     } catch (err) {
       console.error('Export preset failed:', err);
@@ -9469,9 +9590,10 @@ export class Driving3DModule {
     try {
       const text = await file.text();
       const data = JSON.parse(text);
-      if (!data || data.format !== 'vespera-drive-preset' || typeof data.slots !== 'object') {
+      const validFormat = data?.format === 'corelite-drive-preset' || data?.format === 'vespera-drive-preset';
+      if (!data || !validFormat || typeof data.slots !== 'object') {
         if (this.statusBadgeEl) {
-          this.statusBadgeEl.textContent = 'Invalid preset file. Choose a vespera-drive-preset.json file.';
+          this.statusBadgeEl.textContent = 'Invalid preset file. Choose a corelite-drive-preset.json file.';
         }
         return;
       }
@@ -10473,7 +10595,7 @@ export class Driving3DModule {
       } else if (this.nearbyZone?.kind === 'motel_lot') {
         this.statusBadgeEl.textContent = 'Neon Moonlight Motel Lot · Pull into a stall and stop to go back inside';
       } else if (this.nearbyZone?.kind === 'customs_garage') {
-        this.statusBadgeEl.textContent = 'Vespera Customs — Drive inside the automatic bay door to customize';
+        this.statusBadgeEl.textContent = 'CoreLite Customs — Drive inside the automatic bay door to customize';
       } else if (this.nearbyZone) {
         this.statusBadgeEl.textContent = `${this.nearbyZone.label} · Pull beside pumps to fuel or into Store Parking for snacks`;
       } else if (this.hunger <= 20 || this.thirst <= 20) {
@@ -10822,6 +10944,160 @@ export class Driving3DModule {
       this.forwardSpeed *= 0.7;
     }
 
+    // 4b. Solid vehicle collisions against buildings, props, barriers & AI traffic cars
+    let worldVx = fwdX * this.forwardSpeed + rightX * this.lateralSpeed;
+    let worldVz = fwdZ * this.forwardSpeed + rightZ * this.lateralSpeed;
+    let collidedHitSpeed = 0;
+
+    if (!this.isInCustomsGarage && this.cityColliders.length > 0) {
+      const carRadius = 0.96;
+      const carRadiusSq = carRadius * carRadius;
+      const spineOffsets = [1.22, 0, -1.22];
+      const customsDoorOpen = (this.customsDoorOpenRatio ?? 0) > 0.55;
+
+      for (let pass = 0; pass < 2; pass += 1) {
+        for (let i = 0; i < this.cityColliders.length; i += 1) {
+          const box = this.cityColliders[i];
+          if (box.isCustomsDoor && customsDoorOpen) continue;
+          if ((this.carY + 1.55) < box.minY || (this.carY - 0.25) > box.maxY) continue;
+          if (
+            this.carX + 2.4 < box.minX || this.carX - 2.4 > box.maxX ||
+            this.carZ + 2.4 < box.minZ || this.carZ - 2.4 > box.maxZ
+          ) {
+            continue;
+          }
+
+          for (let c = 0; c < spineOffsets.length; c += 1) {
+            const sx = this.carX + fwdX * spineOffsets[c];
+            const sz = this.carZ + fwdZ * spineOffsets[c];
+            const closestX = Math.max(box.minX, Math.min(box.maxX, sx));
+            const closestZ = Math.max(box.minZ, Math.min(box.maxZ, sz));
+            const dx = sx - closestX;
+            const dz = sz - closestZ;
+            const distSq = dx * dx + dz * dz;
+            if (distSq >= carRadiusSq) continue;
+
+            let nx = 0;
+            let nz = 0;
+            let overlap = 0;
+            if (distSq > 0.00001) {
+              const dist = Math.sqrt(distSq);
+              nx = dx / dist;
+              nz = dz / dist;
+              overlap = carRadius - dist;
+            } else {
+              const dL = sx - box.minX;
+              const dR = box.maxX - sx;
+              const dT = sz - box.minZ;
+              const dB = box.maxZ - sz;
+              const minEdge = Math.min(dL, dR, dT, dB);
+              if (minEdge === dL) { nx = -1; nz = 0; overlap = carRadius + dL; }
+              else if (minEdge === dR) { nx = 1; nz = 0; overlap = carRadius + dR; }
+              else if (minEdge === dT) { nx = 0; nz = -1; overlap = carRadius + dT; }
+              else { nx = 0; nz = 1; overlap = carRadius + dB; }
+            }
+
+            this.carX += nx * overlap;
+            this.carZ += nz * overlap;
+
+            const vDotN = worldVx * nx + worldVz * nz;
+            if (vDotN < 0) {
+              const impact = -vDotN;
+              if (impact > collidedHitSpeed) collidedHitSpeed = impact;
+              const bounce = impact > 10 ? 0.14 : 0.02;
+              worldVx -= (1 + bounce) * vDotN * nx;
+              worldVz -= (1 + bounce) * vDotN * nz;
+              const scrape = Math.max(0.84, 1 - impact * 0.014);
+              worldVx *= scrape;
+              worldVz *= scrape;
+              this.forwardSpeed = worldVx * fwdX + worldVz * fwdZ;
+              this.lateralSpeed = worldVx * rightX + worldVz * rightZ;
+            }
+          }
+        }
+      }
+    }
+
+    if (!this.isInCustomsGarage && this.trafficCars.length > 0) {
+      const pairMinDist = 1.96;
+      const pairMinDistSq = pairMinDist * pairMinDist;
+      const pSpine = [1.15, 0, -1.15];
+      const tSpine = [1.15, 0, -1.15];
+
+      for (let i = 0; i < this.trafficCars.length; i += 1) {
+        const tc = this.trafficCars[i];
+        if (Math.abs((tc.y || 0) - this.carY) > 2.2) continue;
+        const bdx = this.carX - tc.x;
+        const bdz = this.carZ - tc.z;
+        if (bdx * bdx + bdz * bdz > 36) continue;
+
+        let bestOverlap = 0;
+        let bestNx = 0;
+        let bestNz = 0;
+        for (let pi = 0; pi < pSpine.length; pi += 1) {
+          const px = this.carX + fwdX * pSpine[pi];
+          const pz = this.carZ + fwdZ * pSpine[pi];
+          for (let ti = 0; ti < tSpine.length; ti += 1) {
+            const tx = tc.x + tc.fwdX * tSpine[ti];
+            const tz = tc.z + tc.fwdZ * tSpine[ti];
+            const dx = px - tx;
+            const dz = pz - tz;
+            const dSq = dx * dx + dz * dz;
+            if (dSq < pairMinDistSq) {
+              const d = Math.sqrt(dSq);
+              const overlap = pairMinDist - d;
+              if (overlap > bestOverlap) {
+                bestOverlap = overlap;
+                if (d > 0.001) {
+                  bestNx = dx / d;
+                  bestNz = dz / d;
+                } else {
+                  bestNx = bdx >= 0 ? 1 : -1;
+                  bestNz = bdz >= 0 ? 1 : -1;
+                }
+              }
+            }
+          }
+        }
+
+        if (bestOverlap > 0) {
+          this.carX += bestNx * bestOverlap * 0.85;
+          this.carZ += bestNz * bestOverlap * 0.85;
+          const tcPushAlong = (-bestNx * tc.fwdX - bestNz * tc.fwdZ) * bestOverlap * 0.3;
+          if (Math.abs(tcPushAlong) > 0.001) {
+            if (tc.routeType === 'curve' && tc.curveRef) {
+              const len = tc.curveLength || 1;
+              tc.s = ((tc.s + tc.dir * tcPushAlong) % len + len) % len;
+            } else {
+              tc.pos += tc.dir * tcPushAlong;
+            }
+            tc.x += tc.fwdX * tcPushAlong;
+            tc.z += tc.fwdZ * tcPushAlong;
+            tc.mesh?.position.set(tc.x, tc.y || 0, tc.z);
+          }
+
+          const tcVx = tc.fwdX * (tc.currentSpeed || 0);
+          const tcVz = tc.fwdZ * (tc.currentSpeed || 0);
+          const relVn = (worldVx - tcVx) * bestNx + (worldVz - tcVz) * bestNz;
+          if (relVn < 0) {
+            const impact = -relVn;
+            if (impact > collidedHitSpeed) collidedHitSpeed = impact;
+            const restitution = 0.24;
+            worldVx -= (1 + restitution) * relVn * bestNx * 0.72;
+            worldVz -= (1 + restitution) * relVn * bestNz * 0.72;
+            this.forwardSpeed = worldVx * fwdX + worldVz * fwdZ;
+            this.lateralSpeed = worldVx * rightX + worldVz * rightZ;
+            tc.hitTimer = Math.max(tc.hitTimer || 0, 1.55);
+            tc.currentSpeed = (tc.currentSpeed || 0) * 0.25;
+          }
+        }
+      }
+    }
+
+    if (collidedHitSpeed > 3.5) {
+      this.shakeTimer = Math.max(this.shakeTimer, Math.min(0.28, collidedHitSpeed * 0.015));
+    }
+
     this.carY += (targetCarY - this.carY) * Math.min(1, 18 * dt);
 
     const roundedFuelNow = Math.round(this.fuel);
@@ -10883,6 +11159,7 @@ export class Driving3DModule {
       const frontY = this.sampleElevationAt(this.carX + fwdX * 1.45, this.carZ + fwdZ * 1.45, this.carY);
       const rearY = this.sampleElevationAt(this.carX - fwdX * 1.45, this.carZ - fwdZ * 1.45, this.carY);
       const slopePitch = Math.max(-0.34, Math.min(0.34, Math.atan2(frontY - rearY, 2.9)));
+      this.carSlopePitch = slopePitch;
       const targetRoll = Math.max(-0.06, Math.min(0.06, (-yawRate * this.speed * 0.0038 - this.lateralSpeed * 0.005) * perf.rollScale));
       const dynamicPitch = (isBrakingLights && this.forwardSpeed > 0.5)
         ? 0.026 * perf.rollScale
@@ -10938,7 +11215,7 @@ export class Driving3DModule {
       this.speedEl.textContent = String(Math.round(this.speed * 2.237));
     }
 
-    // Enter Vespera Customs showroom automatically when driving onto the interior bay turntable pad
+    // Enter CoreLite Customs showroom automatically when driving onto the interior bay turntable pad
     if (
       this.customsBay &&
       !this.isInCustomsGarage &&
@@ -10995,7 +11272,7 @@ export class Driving3DModule {
       this.lightingRefs.moonKey.target.position.set(snapX, focusY, snapZ);
     }
 
-    // Animate Vespera Customs automatic sectional bay door
+    // Animate CoreLite Customs automatic sectional bay door
     if (this.customsBay) {
       const distToBay = Math.hypot(this.carX - this.customsBay.portalX, this.carZ - this.customsBay.portalZ);
       const wantOpen =
@@ -11346,7 +11623,6 @@ export class Driving3DModule {
     const revRatio = this.forwardSpeed < -0.2
       ? Math.max(0, Math.min(1, (-this.forwardSpeed - 0.2) / 13.3))
       : 0;
-    const isMovingBackward = this.forwardSpeed < -0.2;
     const brakingInward = (this.keys.brake || this.touch.brake || this.keys.handbrake || this.touch.handbrake) && this.forwardSpeed > 1.5
       ? Math.min(1, this.forwardSpeed / 22)
       : 0;
@@ -11356,14 +11632,12 @@ export class Driving3DModule {
     const inwardAmt = Math.max(brakingInward, revBrakingInward);
     let targetFov;
     if (mode === 'interior') {
-      const fwdFov = !isMovingBackward ? (speedRatio * 3.2) : 0;
-      const revFov = isMovingBackward ? (revRatio * 2.4) : 0;
-      targetFov = 65 + fwdFov + revFov - inwardAmt * 1.4;
+      targetFov = 60;
     } else {
       const activeRatio = Math.max(speedRatio, revRatio * 0.5);
       targetFov = 58 + activeRatio * 10 - inwardAmt * 1.6;
     }
-    const fovBlend = 1 - Math.exp(-4.2 * dt);
+    const fovBlend = mode === 'interior' ? 1 : (1 - Math.exp(-4.2 * dt));
     if (Math.abs(targetFov - this.camera.fov) > 0.06) {
       this.camera.fov += (targetFov - this.camera.fov) * fovBlend;
       this.camera.updateProjectionMatrix();
@@ -11398,13 +11672,26 @@ export class Driving3DModule {
     const carFwdZ = -Math.cos(this.carYaw);
     const cy = this.carY || 0;
 
-    if (mode === 'interior' && this.carBodyGroup && this._camLocalA && this._camLocalB) {
-      this.carBodyGroup.updateMatrixWorld();
-      const eye = this._interiorEyeOffset || { x: -0.28, y: 1.07, z: 0.02 };
-      this._camLocalA.set(eye.x, eye.y, eye.z);
-      this._camLocalB.set(eye.x - Math.sin(this.steerAngle) * 2.2, eye.y - 0.11, -24.0);
-      this._vecA.copy(this._camLocalA).applyMatrix4(this.carBodyGroup.matrixWorld);
-      this._vecB.copy(this._camLocalB).applyMatrix4(this.carBodyGroup.matrixWorld);
+    if (mode === 'interior' && this.playerCar && this._camLocalA && this._camLocalB) {
+      this.playerCar.updateMatrixWorld();
+      const eye = this._interiorEyeOffset || { x: -0.26, y: 1.07, z: -0.08 };
+      const sp = this.carSlopePitch || 0;
+      const cosSp = Math.cos(sp);
+      const sinSp = Math.sin(sp);
+      this._camLocalA.set(
+        eye.x,
+        eye.y * cosSp - eye.z * sinSp,
+        eye.y * sinSp + eye.z * cosSp
+      );
+      const lookY = eye.y - 0.08;
+      const lookZ = -24.0;
+      this._camLocalB.set(
+        eye.x,
+        lookY * cosSp - lookZ * sinSp,
+        lookY * sinSp + lookZ * cosSp
+      );
+      this._vecA.copy(this._camLocalA).applyMatrix4(this.playerCar.matrixWorld);
+      this._vecB.copy(this._camLocalB).applyMatrix4(this.playerCar.matrixWorld);
     } else if (mode === 'chase') {
       const chaseDist = 6.3 + Math.max(speedRatio, revRatio * 0.5) * 0.75 - inwardAmt * 0.35;
       this._vecA.set(
@@ -11441,10 +11728,9 @@ export class Driving3DModule {
       );
     }
 
-    if (this.shakeTimer > 0) {
-      const shakeScale = mode === 'interior' ? 0.55 : 1.0;
-      this._vecA.x += (Math.random() - 0.5) * 0.16 * shakeScale;
-      this._vecA.y += (Math.random() - 0.5) * 0.11 * shakeScale;
+    if (this.shakeTimer > 0 && mode !== 'interior') {
+      this._vecA.x += (Math.random() - 0.5) * 0.16;
+      this._vecA.y += (Math.random() - 0.5) * 0.11;
     }
 
     if (mode === 'chase') {
@@ -12290,7 +12576,7 @@ export class Driving3DModule {
   }
 
   // ==========================================================================
-  // VESPERA CUSTOMS GARAGE — LIVREA, RT_RIM & PERFORMANCE TUNING SHOP
+  // CORELITE CUSTOMS GARAGE — LIVREA, RT_RIM & PERFORMANCE TUNING SHOP
   // ==========================================================================
   cloneCustomsState(src = {}) {
     const perfSrc = src.perfUpgrades || {};
@@ -13266,7 +13552,7 @@ export class Driving3DModule {
         rawSegs.push([x1, z1, x2, z2]);
       }
     }
-    // Key connectors: Motel lot, Neon Plaza / Kitsune Noodles, Midnight Diner, Vespera Gas, Underpass feeder
+    // Key connectors: Motel lot, Neon Plaza / Kitsune Noodles, Midnight Diner, CoreLite Gas, Underpass feeder
     rawSegs.push([0, 34, 22, 30]);
     rawSegs.push([0, 0, 0, -18]);
     rawSegs.push([0, -18, 0, -100]);

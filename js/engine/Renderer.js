@@ -1,5 +1,5 @@
 /* ==========================================================================
-   VESPERA CORE ENGINE — VISUAL & DIALOGUE RENDERER
+   CORELITE CORE ENGINE — VISUAL & DIALOGUE RENDERER
    Handles scene transitions, dialogue/narration/thoughts, and choice UI.
    ========================================================================== */
 
@@ -120,7 +120,7 @@ export class Renderer {
   }
 
   setStoryHeader(title) {
-    document.title = `${title} — VESPERA`;
+    document.title = `${title} — CORELITE`;
     if (this.hudStoryTitle) {
       this.hudStoryTitle.textContent = title;
     }
