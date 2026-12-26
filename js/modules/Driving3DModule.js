@@ -362,12 +362,23 @@ export class Driving3DModule {
     this._surfacePersistTimer = null;
     this._skyPersistTimer = null;
     this.taillightGlowLight = null;
+    this.pooledWorldLights = [];
     this.streamChunks = [];
     this.streamLights = [];
     this._lastStreamX = Infinity;
     this._lastStreamZ = Infinity;
+    this._streamTickCount = 0;
     this._worldFrame = 0;
     this._colliderOut = { pushX: 0, pushZ: 0 };
+    this._colliderGrid = null;
+    this._colliderGridDirty = true;
+    this._colliderQueryList = [];
+    this._colliderQueryStamp = 0;
+    this._uiCache = {};
+    this._lastTrafficLightSig = '';
+    this._perfSampleTimer = 0;
+    this._perfSampleFrames = 0;
+    this._perfTier = 0;
     this._cachedPerfStats = null;
     this._cachedPerfSrc = null;
     this.scene = null;
@@ -1233,9 +1244,20 @@ export class Driving3DModule {
     this.parkedCarGroup = null;
     this.streamChunks = [];
     this.streamLights = [];
+    this.pooledWorldLights = [];
     this._lastStreamX = Infinity;
     this._lastStreamZ = Infinity;
+    this._streamTickCount = 0;
     this._worldFrame = 0;
+    this._colliderGrid = null;
+    this._colliderGridDirty = true;
+    this._colliderQueryList = [];
+    this._colliderQueryStamp = 0;
+    this._uiCache = {};
+    this._lastTrafficLightSig = '';
+    this._perfSampleTimer = 0;
+    this._perfSampleFrames = 0;
+    this._perfTier = 0;
     this._cachedPerfStats = null;
     this._cachedPerfSrc = null;
     this.trafficFleet = [];
@@ -1592,7 +1614,25 @@ export class Driving3DModule {
     if (!this.isActive || this.launchToken !== token) return;
     if (!this.isSoftwareGl && this.renderer && this.scene && this.camera) {
       try {
+        const prewarmTargets = [
+          this.firstPersonArms?.rigRoot,
+          this.rainLines,
+          this.underglowPoolMesh,
+          this.underglowTubeMesh,
+          this.backfireFlameInstanced,
+          this.backfireRearGlowMesh,
+          this.backfireSparks
+        ];
+        const prevVis = prewarmTargets.map((obj) => (obj ? obj.visible : null));
+        for (let i = 0; i < prewarmTargets.length; i += 1) {
+          if (prewarmTargets[i]) prewarmTargets[i].visible = true;
+        }
         this.renderer.compile(this.scene, this.camera);
+        for (let i = 0; i < prewarmTargets.length; i += 1) {
+          if (prewarmTargets[i] && prevVis[i] !== null) {
+            prewarmTargets[i].visible = prevVis[i];
+          }
+        }
       } catch (_cErr) {}
     }
     if (this.isActive && this.launchToken === token && this.statusBadgeEl) {
@@ -3771,10 +3811,11 @@ export class Driving3DModule {
     }
     this.isSoftwareGl = detectedSoftware;
 
+    const mobileGpu = isMobileDevice();
     let renderer;
     try {
       renderer = new THREE.WebGLRenderer({
-        antialias: !this.isSoftwareGl,
+        antialias: !this.isSoftwareGl && !mobileGpu,
         powerPreference: 'high-performance',
         alpha: false
       });
@@ -3786,13 +3827,18 @@ export class Driving3DModule {
         failIfMajorPerformanceCaveat: false
       });
     }
-    renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 1.5));
+    const maxDpr = this.isSoftwareGl ? 1 : (mobileGpu ? 1.15 : 1.35);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
     renderer.setSize(width, height);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 0.84;
     renderer.shadowMap.enabled = !this.isSoftwareGl;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    if (renderer.shadowMap.enabled && mobileGpu) {
+      renderer.shadowMap.autoUpdate = false;
+      renderer.shadowMap.needsUpdate = true;
+    }
 
     this.canvasWrapEl.appendChild(renderer.domElement);
     this.renderer = renderer;
@@ -3946,22 +3992,16 @@ export class Driving3DModule {
               vec3 accum = centerCol.rgb;
               float totalW = 1.0;
 
-              // 12-tap Vogel disk bokeh kernel with depth-aware foreground protection
-              vec2 offsets[12];
-              offsets[0]  = vec2( 0.289,  0.000);
-              offsets[1]  = vec2(-0.299,  0.275);
-              offsets[2]  = vec2( 0.044, -0.525);
-              offsets[3]  = vec2( 0.371,  0.491);
-              offsets[4]  = vec2(-0.674, -0.068);
-              offsets[5]  = vec2( 0.524, -0.528);
-              offsets[6]  = vec2(-0.042,  0.795);
-              offsets[7]  = vec2(-0.584, -0.606);
-              offsets[8]  = vec2( 0.875,  0.119);
-              offsets[9]  = vec2(-0.625,  0.665);
-              offsets[10] = vec2(-0.044, -0.949);
-              offsets[11] = vec2( 0.727, -0.678);
+              // 6-tap Vogel disk bokeh kernel with depth-aware foreground protection
+              vec2 offsets[6];
+              offsets[0] = vec2( 0.354,  0.000);
+              offsets[1] = vec2(-0.371,  0.341);
+              offsets[2] = vec2( 0.068, -0.682);
+              offsets[3] = vec2( 0.562,  0.618);
+              offsets[4] = vec2(-0.858, -0.132);
+              offsets[5] = vec2( 0.244, -0.922);
 
-              for (int i = 0; i < 12; i++) {
+              for (int i = 0; i < 6; i++) {
                 vec2 tapUv = clamp(vUv + offsets[i] * radius, vec2(0.001), vec2(0.999));
                 float tapDist = getViewDist(tapUv);
                 float tapCoc = calcCoc(tapDist);
@@ -3981,6 +4021,7 @@ export class Driving3DModule {
         };
 
         const dofPass = new pp.ShaderPass(DofFarBlurShader);
+        dofPass.enabled = !isMobileDevice();
         const origDofRender = dofPass.render.bind(dofPass);
         dofPass.render = (rend, writeBuf, readBuf, delta, mask) => {
           dofPass.uniforms.tDepth.value = readBuf?.depthTexture || null;
@@ -3988,8 +4029,10 @@ export class Driving3DModule {
         };
         composer.addPass(dofPass);
 
+        const bloomW = Math.max(256, Math.floor(width * 0.5));
+        const bloomH = Math.max(144, Math.floor(height * 0.5));
         const bloomPass = new pp.UnrealBloomPass(
-          new THREE.Vector2(width, height),
+          new THREE.Vector2(bloomW, bloomH),
           0.26,
           0.42,
           0.86
@@ -4089,7 +4132,7 @@ export class Driving3DModule {
     moonKey.target.position.set(this.carX, 0, this.carZ);
     this.scene.add(moonKey.target);
     if (!this.isSoftwareGl) {
-      const shadowRes = 1024;
+      const shadowRes = isMobileDevice() ? 512 : 1024;
       moonKey.castShadow = true;
       moonKey.shadow.mapSize.set(shadowRes, shadowRes);
       moonKey.shadow.camera.near = 2;
@@ -4111,6 +4154,18 @@ export class Driving3DModule {
     const cyanRim = new THREE.DirectionalLight(0x46e6ff, 0.24);
     cyanRim.position.set(-16, 8, 14);
     this.scene.add(cyanRim);
+
+    // Fixed 4-slot pooled PointLight rig for all world street/landmark/garage lights
+    // Eliminates ~20 redundant per-pixel PointLight evaluations & avoids shader recompiles.
+    this.pooledWorldLights = [];
+    if (!this.isSoftwareGl) {
+      for (let i = 0; i < 4; i += 1) {
+        const pl = new THREE.PointLight(0xffffff, 0, 75, 1.35);
+        pl.position.set(0, -120, 0);
+        this.scene.add(pl);
+        this.pooledWorldLights.push(pl);
+      }
+    }
 
     this.lightingRefs = { hemi, moonKey, pinkRim, cyanRim };
   }
@@ -4551,6 +4606,10 @@ export class Driving3DModule {
               x1: p1.x,
               y1: p1.y,
               z1: p1.z,
+              minX: Math.min(pt.x, p1.x) - hw,
+              maxX: Math.max(pt.x, p1.x) + hw,
+              minZ: Math.min(pt.z, p1.z) - hw,
+              maxZ: Math.max(pt.z, p1.z) + hw,
               dx,
               dz,
               invLenSq: 1 / lenSq,
@@ -4580,6 +4639,7 @@ export class Driving3DModule {
     let bestScore = Infinity;
     for (let i = 0; i < this.elevatedCurveSegments.length; i += 1) {
       const seg = this.elevatedCurveSegments[i];
+      if (x < seg.minX || x > seg.maxX || z < seg.minZ || z > seg.maxZ) continue;
       const px = x - seg.x0;
       const pz = z - seg.z0;
       let t = (px * seg.dx + pz * seg.dz) * seg.invLenSq;
@@ -5141,13 +5201,26 @@ export class Driving3DModule {
   registerStreamChunk(obj, cx, cz, radius = 175, meta = {}) {
     if (!obj) return;
     obj.visible = true;
-    this.streamChunks.push({ obj, cx, cz, rSq: radius * radius, meta });
+    const effR = Math.max(radius, 185);
+    this.streamChunks.push({ obj, cx, cz, rSq: effR * effR, meta });
   }
 
   registerStreamLight(light, cx, cz, radius = 64, meta = {}) {
     if (!light) return;
-    light.visible = !this.isSoftwareGl;
-    this.streamLights.push({ light, cx, cz, rSq: radius * radius, meta });
+    // Read world position cleanly, then detach individual PointLight so it doesn't bloat PBR shaders.
+    // The 4-slot pooledWorldLights rig drives the nearest active lights with zero shader recompiles.
+    light.updateWorldMatrix(true, false);
+    const pos = this._vecA || new this.THREE.Vector3();
+    pos.setFromMatrixPosition(light.matrixWorld);
+    const wx = pos.x;
+    const wy = pos.y;
+    const wz = pos.z;
+    if (!this.isSoftwareGl && this.pooledWorldLights && this.pooledWorldLights.length > 0 && light.parent) {
+      light.parent.remove(light);
+    }
+    light.visible = false;
+    const effR = Math.max(radius, 72);
+    this.streamLights.push({ light, wx, wy, wz, cx, cz, rSq: effR * effR, meta });
   }
 
   unregisterStreamChunksBy(predicate) {
@@ -5157,12 +5230,79 @@ export class Driving3DModule {
   }
 
   updateWorldStreaming(force = false) {
-    if (!force) return;
-    for (let i = 0; i < this.streamChunks.length; i += 1) {
-      this.streamChunks[i].obj.visible = true;
+    const fx = this.isOnFoot ? this.playerX : this.carX;
+    const fz = this.isOnFoot ? this.playerZ : this.carZ;
+    this._streamTickCount = (this._streamTickCount + 1) & 0x7fffffff;
+    const moveSq = (fx - this._lastStreamX) * (fx - this._lastStreamX) + (fz - this._lastStreamZ) * (fz - this._lastStreamZ);
+
+    if (!force && moveSq < 6.25 && (this._streamTickCount % 6) !== 0) {
+      return;
     }
+    this._lastStreamX = fx;
+    this._lastStreamZ = fz;
+
+    for (let i = 0; i < this.streamChunks.length; i += 1) {
+      const ch = this.streamChunks[i];
+      if (!ch?.obj) continue;
+      if (ch.meta?.isHorizon) {
+        ch.obj.visible = true;
+        continue;
+      }
+      const dx = fx - ch.cx;
+      const dz = fz - ch.cz;
+      const dSq = dx * dx + dz * dz;
+      // Slight hysteresis band prevents edge pop
+      const showLimit = ch.obj.visible ? ch.rSq * 1.48 : ch.rSq * 1.28;
+      ch.obj.visible = dSq <= showLimit;
+    }
+
+    const pool = this.pooledWorldLights;
+    if (!pool || pool.length === 0 || this.isSoftwareGl) return;
+
+    // Pick top 4 nearest active world lights into pooled PointLights (zero shader recompiles)
+    const topIdx = [-1, -1, -1, -1];
+    const topDist = [Infinity, Infinity, Infinity, Infinity];
     for (let i = 0; i < this.streamLights.length; i += 1) {
-      this.streamLights[i].light.visible = !this.isSoftwareGl;
+      const entry = this.streamLights[i];
+      const src = entry?.light;
+      if (!src || src.intensity <= 0.01) continue;
+      const dx = fx - entry.cx;
+      const dz = fz - entry.cz;
+      const dSq = dx * dx + dz * dz;
+      if (dSq > entry.rSq) continue;
+      // Prioritize customs bay lights while inside/right outside customs showroom
+      const prioritySq = (this.isInCustomsGarage && entry.meta?.isCustomsBay) ? (dSq * 0.1) : dSq;
+      if (prioritySq < topDist[3]) {
+        let slot = 3;
+        while (slot > 0 && prioritySq < topDist[slot - 1]) {
+          topDist[slot] = topDist[slot - 1];
+          topIdx[slot] = topIdx[slot - 1];
+          slot -= 1;
+        }
+        topDist[slot] = prioritySq;
+        topIdx[slot] = i;
+      }
+    }
+
+    for (let p = 0; p < pool.length; p += 1) {
+      const pl = pool[p];
+      const idx = topIdx[p];
+      if (idx < 0) {
+        pl.intensity = 0;
+        continue;
+      }
+      const entry = this.streamLights[idx];
+      const src = entry.light;
+      const dx = fx - entry.cx;
+      const dz = fz - entry.cz;
+      const dSq = dx * dx + dz * dz;
+      const ratio = dSq / entry.rSq;
+      const fade = ratio > 0.64 ? Math.max(0, 1 - (ratio - 0.64) / 0.36) : 1;
+      pl.position.set(entry.wx, entry.wy, entry.wz);
+      pl.color.copy(src.color);
+      pl.distance = src.distance;
+      pl.decay = src.decay;
+      pl.intensity = src.intensity * fade;
     }
   }
 
@@ -5413,13 +5553,66 @@ export class Driving3DModule {
       maxZ: Math.max(minZ, maxZ),
       minY,
       maxY,
-      tag
+      tag,
+      _qStamp: 0
     });
+    this._colliderGridDirty = true;
   }
 
   clearCityCollidersByTag(tag) {
     if (!Array.isArray(this.cityColliders)) return;
     this.cityColliders = this.cityColliders.filter((c) => c.tag !== tag);
+    this._colliderGridDirty = true;
+  }
+
+  getNearbyCityColliders(x, z, pad = 2.6) {
+    if (this._colliderGridDirty || !this._colliderGrid) {
+      const grid = new Map();
+      const cellSize = 48;
+      for (let i = 0; i < this.cityColliders.length; i += 1) {
+        const box = this.cityColliders[i];
+        const gx0 = Math.floor(box.minX / cellSize);
+        const gx1 = Math.floor(box.maxX / cellSize);
+        const gz0 = Math.floor(box.minZ / cellSize);
+        const gz1 = Math.floor(box.maxZ / cellSize);
+        for (let gx = gx0; gx <= gx1; gx += 1) {
+          for (let gz = gz0; gz <= gz1; gz += 1) {
+            const key = `${gx},${gz}`;
+            let bucket = grid.get(key);
+            if (!bucket) {
+              bucket = [];
+              grid.set(key, bucket);
+            }
+            bucket.push(box);
+          }
+        }
+      }
+      this._colliderGrid = grid;
+      this._colliderGridDirty = false;
+    }
+
+    const out = this._colliderQueryList;
+    out.length = 0;
+    const cellSize = 48;
+    const stamp = ++this._colliderQueryStamp;
+    const gx0 = Math.floor((x - pad) / cellSize);
+    const gx1 = Math.floor((x + pad) / cellSize);
+    const gz0 = Math.floor((z - pad) / cellSize);
+    const gz1 = Math.floor((z + pad) / cellSize);
+    for (let gx = gx0; gx <= gx1; gx += 1) {
+      for (let gz = gz0; gz <= gz1; gz += 1) {
+        const bucket = this._colliderGrid.get(`${gx},${gz}`);
+        if (!bucket) continue;
+        for (let i = 0; i < bucket.length; i += 1) {
+          const box = bucket[i];
+          if (box._qStamp !== stamp) {
+            box._qStamp = stamp;
+            out.push(box);
+          }
+        }
+      }
+    }
+    return out;
   }
 
   addCurbArea(minX, maxX, minZ, maxZ, y = 0.12, tag = 'procedural') {
@@ -6848,6 +7041,14 @@ export class Driving3DModule {
     this.trafficLightClock = (this.trafficLightClock + dt) % 24.0;
     if (!this.trafficSignalMats) return;
 
+    const p0z = this.getTrafficLightPhaseState(0, 0, 'z');
+    const p0x = this.getTrafficLightPhaseState(0, 0, 'x');
+    const p1z = this.getTrafficLightPhaseState(100, 0, 'z');
+    const p1x = this.getTrafficLightPhaseState(100, 0, 'x');
+    const sig = `${p0z}|${p0x}|${p1z}|${p1x}`;
+    if (this._lastTrafficLightSig === sig) return;
+    this._lastTrafficLightSig = sig;
+
     const offRed = 0x2a080c;
     const onRed = 0xff2842;
     const offYel = 0x332406;
@@ -6855,21 +7056,18 @@ export class Driving3DModule {
     const offGrn = 0x062614;
     const onGrn = 0x2eff8a;
 
-    [0, 1].forEach((parity) => {
-      const ix = parity === 0 ? 0 : 100;
-      const set = this.trafficSignalMats[parity];
+    const applySet = (set, zState, xState) => {
       if (!set) return;
-
-      const zState = this.getTrafficLightPhaseState(ix, 0, 'z');
       set.z.red.color.setHex(zState === 'red' ? onRed : offRed);
       set.z.yellow.color.setHex(zState === 'yellow' ? onYel : offYel);
       set.z.green.color.setHex(zState === 'green' ? onGrn : offGrn);
 
-      const xState = this.getTrafficLightPhaseState(ix, 0, 'x');
       set.x.red.color.setHex(xState === 'red' ? onRed : offRed);
       set.x.yellow.color.setHex(xState === 'yellow' ? onYel : offYel);
       set.x.green.color.setHex(xState === 'green' ? onGrn : offGrn);
-    });
+    };
+    applySet(this.trafficSignalMats[0], p0z, p0x);
+    applySet(this.trafficSignalMats[1], p1z, p1x);
   }
 
   registerParkedCarSpot(spot) {
@@ -7227,6 +7425,7 @@ export class Driving3DModule {
         this.cityStreetPointLights[i].intensity = isNight ? 32 : 0;
       }
     }
+    this.updateWorldStreaming(true);
   }
 
   buildProceduralSideScenery() {
@@ -12269,7 +12468,7 @@ export class Driving3DModule {
       this._syncComposerDepthTextureSizes(width, height);
     }
     if (this.bloomPass) {
-      this.bloomPass.setSize(width, height);
+      this.bloomPass.setSize(Math.max(256, Math.floor(width * 0.5)), Math.max(144, Math.floor(height * 0.5)));
     }
     if (this.cinematicPass?.setSize) {
       this.cinematicPass.setSize(width, height);
@@ -12377,6 +12576,11 @@ export class Driving3DModule {
 
   renderFrame() {
     if (!this.renderer || !this.scene || !this.camera) return;
+    if (this.renderer.shadowMap.enabled && !this.renderer.shadowMap.autoUpdate) {
+      if ((this._worldFrame & 1) === 0 || this.isInCustomsGarage) {
+        this.renderer.shadowMap.needsUpdate = true;
+      }
+    }
     if (this.composer && !this.isSoftwareGl) {
       try {
         this.composer.render();
@@ -12406,6 +12610,28 @@ export class Driving3DModule {
 
     const dt = Math.min(0.1, Math.max(0.001, (timestamp - this.lastTime) / 1000));
     this.lastTime = timestamp;
+
+    // Adaptive FPS guard: quietly shed heavy screen-space DoF / excess DPR on strained GPUs
+    if (!this.isSoftwareGl) {
+      this._perfSampleTimer += dt;
+      this._perfSampleFrames += 1;
+      if (this._perfSampleTimer >= 2.2) {
+        const avgFps = this._perfSampleFrames / this._perfSampleTimer;
+        if (avgFps < 32 && this._perfTier < 1) {
+          this._perfTier = 1;
+          if (this.dofPass) this.dofPass.enabled = false;
+        }
+        if (avgFps < 23 && this._perfTier < 2) {
+          this._perfTier = 2;
+          if (this.renderer.getPixelRatio() > 1.0) {
+            this.renderer.setPixelRatio(1.0);
+            this.handleResize();
+          }
+        }
+        this._perfSampleTimer = 0;
+        this._perfSampleFrames = 0;
+      }
+    }
 
     this.pollGamepad(dt);
     this.updatePhysics(dt);
@@ -12571,12 +12797,20 @@ export class Driving3DModule {
       const capCost = Math.min(this.cash, fullFillCost);
       refuelText = `Refuel (F) · ${this.formatCurrency(capCost)}`;
     }
-    [this.refuelBtnEl, this.collapsedRefuelBtnEl].forEach((btn) => {
-      if (!btn) return;
-      btn.classList.toggle('is-hidden', refuelHidden);
-      btn.classList.toggle('is-active', this.isRefueling);
-      btn.textContent = refuelText;
-    });
+    const cache = this._uiCache;
+    if (cache.refuelHidden !== refuelHidden || cache.refuelActive !== this.isRefueling || cache.refuelText !== refuelText) {
+      cache.refuelHidden = refuelHidden;
+      cache.refuelActive = this.isRefueling;
+      cache.refuelText = refuelText;
+      const btns = [this.refuelBtnEl, this.collapsedRefuelBtnEl];
+      for (let i = 0; i < btns.length; i += 1) {
+        const btn = btns[i];
+        if (!btn) continue;
+        btn.classList.toggle('is-hidden', refuelHidden);
+        btn.classList.toggle('is-active', this.isRefueling);
+        if (btn.textContent !== refuelText) btn.textContent = refuelText;
+      }
+    }
 
     const parkedInMotel = Boolean(this.nearbyZone?.kind === 'motel_lot' && (this.isOnFoot || this.speed <= 2.2));
     const parkedInGasStore = Boolean(this.nearbyZone?.kind === 'gas_store' && stopOk);
@@ -12594,13 +12828,20 @@ export class Driving3DModule {
     } else if (parkedInFoodShop) {
       enterText = 'Order Food (E)';
     }
-    [this.enterPlaceBtnEl, this.collapsedEnterBtnEl].forEach((btn) => {
-      if (!btn) return;
-      btn.classList.toggle('is-hidden', enterHidden);
-      btn.textContent = enterText;
-    });
+    if (cache.enterHidden !== enterHidden || cache.enterText !== enterText) {
+      cache.enterHidden = enterHidden;
+      cache.enterText = enterText;
+      const eBtns = [this.enterPlaceBtnEl, this.collapsedEnterBtnEl];
+      for (let i = 0; i < eBtns.length; i += 1) {
+        const btn = eBtns[i];
+        if (!btn) continue;
+        btn.classList.toggle('is-hidden', enterHidden);
+        if (btn.textContent !== enterText) btn.textContent = enterText;
+      }
+    }
 
-    if (this.exitBtnEl) {
+    if (this.exitBtnEl && cache.parkedMotel !== parkedInMotel) {
+      cache.parkedMotel = parkedInMotel;
       this.exitBtnEl.textContent = parkedInMotel ? 'Enter Motel' : 'Park at Motel';
       this.exitBtnEl.classList.toggle('is-ready', parkedInMotel);
     }
@@ -12608,50 +12849,53 @@ export class Driving3DModule {
     const distToCar = this.isOnFoot ? Math.round(Math.hypot(this.playerX - this.carX, this.playerZ - this.carZ)) : 0;
 
     if (this.statusBadgeEl && !this.swapDrawerOpen) {
+      let badgeText = this.baseControlsHint;
       if (this.isRefueling) {
-        this.statusBadgeEl.textContent = `Pumping gas (${rounded}%) · Spent ${this.formatCurrency(this.sessionRefuelSpent)} at $${FUEL_PRICE_PER_GALLON.toFixed(2)}/gal`;
+        badgeText = `Pumping gas (${rounded}%) · Spent ${this.formatCurrency(this.sessionRefuelSpent)} at $${FUEL_PRICE_PER_GALLON.toFixed(2)}/gal`;
       } else if (parkedAtMissionTarget) {
-        this.statusBadgeEl.textContent = `Arrived at ${this.nearbyZone.shopName || 'Restaurant'} · Press [E] or click Go Inside Restaurant`;
+        badgeText = `Arrived at ${this.nearbyZone.shopName || 'Restaurant'} · Press [E] or click Go Inside Restaurant`;
       } else if (parkedInMotel) {
-        this.statusBadgeEl.textContent = `${this.isOnFoot ? 'At' : 'Parked at'} Neon Moonlight Motel · Press [E] or Enter Motel to go back inside`;
+        badgeText = `${this.isOnFoot ? 'At' : 'Parked at'} Neon Moonlight Motel · Press [E] or Enter Motel to go back inside`;
       } else if (parkedInGasStore) {
-        this.statusBadgeEl.textContent = `${this.isOnFoot ? 'At' : 'Parked at'} ${this.nearbyZone.stationName || 'Store'} · Press [E] to buy snacks & drinks inside`;
+        badgeText = `${this.isOnFoot ? 'At' : 'Parked at'} ${this.nearbyZone.stationName || 'Store'} · Press [E] to buy snacks & drinks inside`;
       } else if (parkedInFoodShop) {
-        this.statusBadgeEl.textContent = `${this.isOnFoot ? 'At' : 'Parked at'} ${this.nearbyZone.shopName || this.nearbyZone.label} · Press [E] or Order Food to eat inside`;
+        badgeText = `${this.isOnFoot ? 'At' : 'Parked at'} ${this.nearbyZone.shopName || this.nearbyZone.label} · Press [E] or Order Food to eat inside`;
       } else if (this.nearbyPump && (this.isOnFoot || this.speed <= 6.5)) {
         if (this.fuel >= 99.8) {
-          this.statusBadgeEl.textContent = `Tank Full (100%) at ${this.nearbyZone?.label || 'Pump'} · Visit Store Parking for snacks & drinks`;
+          badgeText = `Tank Full (100%) at ${this.nearbyZone?.label || 'Pump'} · Visit Store Parking for snacks & drinks`;
         } else if (this.cash <= 0.005) {
-          this.statusBadgeEl.textContent = `Out of cash ($0.00) · Tank at ${rounded}%`;
+          badgeText = `Out of cash ($0.00) · Tank at ${rounded}%`;
         } else {
-          this.statusBadgeEl.textContent = `Beside Pump ($${FUEL_PRICE_PER_GALLON.toFixed(2)}/gal · Fill ~${this.formatCurrency(fullFillCost)}) — Hold or Tap [F] / Refuel`;
+          badgeText = `Beside Pump ($${FUEL_PRICE_PER_GALLON.toFixed(2)}/gal · Fill ~${this.formatCurrency(fullFillCost)}) — Hold or Tap [F] / Refuel`;
         }
       } else if (this.isOnFoot) {
-        this.statusBadgeEl.textContent = distToCar <= 5
+        badgeText = distToCar <= 5
           ? 'On Foot · WASD Walk · Shift Run · Drag/Click Look · Press [G] to Get in Car'
           : `On Foot · Car parked ${distToCar}m away · Walk back & press [G] to drive`;
       } else if (this.fuel <= 0.1) {
-        this.statusBadgeEl.textContent = 'Out of fuel! Click Reserve Can or pull beside a Gas Pump.';
+        badgeText = 'Out of fuel! Click Reserve Can or pull beside a Gas Pump.';
       } else if (this.isParked && this.nearbyZone) {
-        this.statusBadgeEl.textContent = `Parked in ${this.nearbyZone.label} · W drive · [G] exit car on foot`;
+        badgeText = `Parked in ${this.nearbyZone.label} · W drive · [G] exit car on foot`;
       } else if (this.isParked) {
-        this.statusBadgeEl.textContent = 'Parked · W drive · S reverse · [G] exit car on foot';
+        badgeText = 'Parked · W drive · S reverse · [G] exit car on foot';
       } else if (this.nearbyZone?.kind === 'gas_store') {
-        this.statusBadgeEl.textContent = `${this.nearbyZone.label} · Stop car or step out to buy snacks & drinks`;
+        badgeText = `${this.nearbyZone.label} · Stop car or step out to buy snacks & drinks`;
       } else if (this.nearbyZone?.kind === 'food_shop') {
-        this.statusBadgeEl.textContent = `${this.nearbyZone.label} · Stop car or step out to order takeout`;
+        badgeText = `${this.nearbyZone.label} · Stop car or step out to order takeout`;
       } else if (this.nearbyZone?.kind === 'motel_lot') {
-        this.statusBadgeEl.textContent = 'Neon Moonlight Motel Lot · Stop inside to go back in';
+        badgeText = 'Neon Moonlight Motel Lot · Stop inside to go back in';
       } else if (this.nearbyZone?.kind === 'customs_garage') {
-        this.statusBadgeEl.textContent = 'CoreLite Customs — Drive inside the automatic bay door to customize';
+        badgeText = 'CoreLite Customs — Drive inside the automatic bay door to customize';
       } else if (this.nearbyZone) {
-        this.statusBadgeEl.textContent = `${this.nearbyZone.label} · Pull beside pumps to fuel or into Store Parking for snacks`;
+        badgeText = `${this.nearbyZone.label} · Pull beside pumps to fuel or into Store Parking for snacks`;
       } else if (this.hunger <= 20 || this.thirst <= 20) {
-        this.statusBadgeEl.textContent = `Low Vitals (Hunger ${hRound}% · Thirst ${tRound}%) — Visit any Food Shop or 24/7 Gas Store`;
+        badgeText = `Low Vitals (Hunger ${hRound}% · Thirst ${tRound}%) — Visit any Food Shop or 24/7 Gas Store`;
       } else if (this.fuel <= 20) {
-        this.statusBadgeEl.textContent = `Low Fuel (${rounded}%) — Pull beside any Gas Pump ahead ($${FUEL_PRICE_PER_GALLON.toFixed(2)}/gal)`;
-      } else {
-        this.statusBadgeEl.textContent = this.baseControlsHint;
+        badgeText = `Low Fuel (${rounded}%) — Pull beside any Gas Pump ahead ($${FUEL_PRICE_PER_GALLON.toFixed(2)}/gal)`;
+      }
+      if (cache.badgeText !== badgeText) {
+        cache.badgeText = badgeText;
+        this.statusBadgeEl.textContent = badgeText;
       }
     }
   }
@@ -12804,12 +13048,13 @@ export class Driving3DModule {
       this.playerX = Math.max(minWX, Math.min(maxWX, this.playerX));
       this.playerZ = Math.max(-maxWZ, Math.min(maxWZ, this.playerZ));
 
-      // Collisions against buildings/props
+      // Collisions against buildings/props (spatial hash fast-path)
       const footRadius = 0.42;
       const footRadiusSq = footRadius * footRadius;
       const customsDoorOpen = (this.customsDoorOpenRatio ?? 0) > 0.55;
-      for (let i = 0; i < this.cityColliders.length; i += 1) {
-        const box = this.cityColliders[i];
+      const nearFootBoxes = this.getNearbyCityColliders(this.playerX, this.playerZ, 1.4);
+      for (let i = 0; i < nearFootBoxes.length; i += 1) {
+        const box = nearFootBoxes[i];
         if (box.isCustomsDoor && customsDoorOpen) continue;
         if ((this.playerY + 1.65) < box.minY || (this.playerY - 0.15) > box.maxY) continue;
         if (
@@ -13418,10 +13663,11 @@ export class Driving3DModule {
       const carRadiusSq = carRadius * carRadius;
       const spineOffsets = [1.22, 0, -1.22];
       const customsDoorOpen = (this.customsDoorOpenRatio ?? 0) > 0.55;
+      const nearCarBoxes = this.getNearbyCityColliders(this.carX, this.carZ, 5.0);
 
       for (let pass = 0; pass < 2; pass += 1) {
-        for (let i = 0; i < this.cityColliders.length; i += 1) {
-          const box = this.cityColliders[i];
+        for (let i = 0; i < nearCarBoxes.length; i += 1) {
+          const box = nearCarBoxes[i];
           if (box.isCustomsDoor && customsDoorOpen) continue;
           if ((this.carY + 1.55) < box.minY || (this.carY - 0.25) > box.maxY) continue;
           if (
@@ -13732,10 +13978,12 @@ export class Driving3DModule {
       }
     }
     this.updateMissionAndGpsUI(false);
-    const nowMinimapMs = performance.now();
-    if (nowMinimapMs - (this._lastMinimapDrawMs || 0) >= 52) {
-      this._lastMinimapDrawMs = nowMinimapMs;
-      this.renderMinimap();
+    if (!this.minimapCollapsed && !this.isInCustomsGarage) {
+      const nowMinimapMs = performance.now();
+      if (nowMinimapMs - (this._lastMinimapDrawMs || 0) >= 85) {
+        this._lastMinimapDrawMs = nowMinimapMs;
+        this.renderMinimap();
+      }
     }
 
     // Keep texel-snapped directional shadow frustum centered around active player position
@@ -14772,12 +15020,18 @@ export class Driving3DModule {
     this.sideProps = [];
     this.streamChunks = [];
     this.streamLights = [];
+    this.pooledWorldLights = [];
     this._lastStreamX = Infinity;
     this._lastStreamZ = Infinity;
+    this._streamTickCount = 0;
     this.parkedCarGroup = null;
     this.parkedCarSpots = [];
     this.stopZones = [];
     this.cityColliders = [];
+    this._colliderGrid = null;
+    this._colliderGridDirty = true;
+    this._uiCache = {};
+    this._lastTrafficLightSig = '';
     this.curbAreas = [];
     this.trafficCars = [];
     this.rainLines = null;
