@@ -56,11 +56,6 @@ import {
 } from './DriveCustomsBuilder.js?v=3';
 import { MultiplayerService } from '../services/MultiplayerService.js?v=32';
 import { AccountService } from '../services/AccountService.js?v=30';
-import {
-  buildCharacterPlaytestStage,
-  setCharacterFoodItem,
-  updateCharacterRigAnimation
-} from './DriveCharacterBuilder.js?v=1';
 
 const THREE_JSDELIVR_BASE = 'https://cdn.jsdelivr.net/npm/three@0.188.0';
 const THREE_ESMSH_BASE = 'https://esm.sh/three@0.188.0';
@@ -125,7 +120,7 @@ const SLOT_DEFAULT_XFORM_KEY = 'vespera_slot_default_xform_v1';
 const TRAFFIC_DEFAULT_HIDDEN_KEY = 'vespera_traffic_default_hidden_v1';
 const TRAFFIC_DEFAULT_XFORM_KEY = 'vespera_traffic_default_xform_v1';
 const STORE_INTERIOR_IMG_PATH = 'public/assets/aistudio/Neon_24_7_Convenience_Store_at_Night_1be86015.png';
-const FOOD_SHOP_INTERIOR_IMG_PATH = 'public/assets/aistudio/Neon_Night_Takeout_Interior_57ab4b32.png';
+const FOOD_SHOP_INTERIOR_IMG_PATH = 'public/assets/aistudio/Late-Night_Neon_Noodle_Bar_10d5f48d.png';
 
 const GAS_STATION_SECTIONS = [
   {
@@ -532,6 +527,28 @@ export class Driving3DModule {
     this.interiorStatsEl = null;
     this.interiorMenuEl = null;
     this.interiorNoteEl = null;
+    this.mission = null;
+    this.waypoint = null;
+    this.waypointGroup = null;
+    this.waypointRingMesh = null;
+    this.waypointDiamondMesh = null;
+    this.waypointBeamMat = null;
+    this.minimapCanvas = null;
+    this.minimapCtx = null;
+    this.minimapStaticCanvas = null;
+    this.minimapOverview = false;
+    this.minimapModeTagEl = null;
+    this.missionCardEl = null;
+    this.missionTitleEl = null;
+    this.missionObjectiveEl = null;
+    this.missionDistEl = null;
+    this.gpsSegments = [];
+    this.gpsNodes = [];
+    this.gpsAdj = [];
+    this.gpsRoute = [];
+    this.lastGpsSolveX = Infinity;
+    this.lastGpsSolveZ = Infinity;
+    this.lastMissionDistText = '';
     this.baseControlsHint = 'W/S drive · Space drift · F refuel · C camera · Park at Gas/Food Shops (E)';
 
     // Open-world scenery, colliders, tire smoke, traffic fleet & parked cars
@@ -1066,19 +1083,17 @@ export class Driving3DModule {
     this.lastNetSyncMs = 0;
     this.hasMovedFromSpawn = false;
     this.netConnected = false;
-    this.isInCharPlaytest = false;
-    this.charPlaytestFromStory = false;
-    this.charPlaytestFocus = 'both';
-    this.charPlaytestAnim = 'hold_food';
-    this.charPlaytestFood = 'noodles';
-    this.charPlaytestCamPreset = 'full';
-    this.charPlaytestYaw = 0.14;
-    this.charPlaytestPitch = 0.14;
-    this.charPlaytestRadius = 3.1;
-    this.charPlaytestDragging = false;
-    this.charPlaytestDragLast = { x: 0, y: 0 };
-    this.charPlaytestStage = null;
-    this.charPlaytestBasePos = { x: 26, y: 0.08, z: 36 };
+    this.mission = config?.mission ? { ...config.mission } : null;
+    this.waypoint = null;
+    this.waypointGroup = null;
+    this.waypointRingMesh = null;
+    this.waypointDiamondMesh = null;
+    this.waypointBeamMat = null;
+    this.minimapOverview = false;
+    this.gpsRoute = [];
+    this.lastGpsSolveX = Infinity;
+    this.lastGpsSolveZ = Infinity;
+    this.lastMissionDistText = '';
     this.driveAudio = new DriveAudioSynth({
       isSoundEnabled: () => this.context?.engine?.settingsManager?.getAll?.()?.soundEnabled !== false
     });
@@ -1144,10 +1159,6 @@ export class Driving3DModule {
 
     this.bindInputs();
     this.initDriveMultiplayer(config, myToken);
-
-    if (config?.mode === 'characterPlaytest') {
-      this.enterCharacterPlaytestMode({ fromStory: true });
-    }
 
     const audio = this.context?.engine?.moduleManager?.getModule?.('audio');
     if (audio && typeof audio.playSfx === 'function') {
@@ -1336,16 +1347,17 @@ export class Driving3DModule {
     }
   }
 
-  stopDrive({ navigateNext = false } = {}) {
+  stopDrive({ navigateNext = false, nextSceneOverride = null } = {}) {
     this.saveWalletCash(this.cash, true);
     this.saveFuelLevel(this.fuel, true);
-    const nextSceneId = navigateNext ? this.activeConfig?.nextScene : null;
+    const nextSceneId = nextSceneOverride || (navigateNext ? this.activeConfig?.nextScene : null);
     this.launchToken += 1;
     this.isActive = false;
     this.isInsideBuilding = false;
     this.isInCustomsGarage = false;
-    this.isInCharPlaytest = false;
     this.insideZone = null;
+    this.mission = null;
+    this.waypoint = null;
     this.activeConfig = null;
     this.cleanupDriveMultiplayerListeners();
     MultiplayerService.leaveDrive();
@@ -1442,6 +1454,20 @@ export class Driving3DModule {
           </div>
         </div>
       </div>
+
+      <aside class="driving-gps-hud" id="driving-gps-hud" aria-label="GPS Minimap and Mission">
+        <button type="button" class="driving-gps-map-wrap" id="driving-gps-map-wrap" title="Click to switch GPS Radar / Full City Map">
+          <canvas class="driving-minimap-canvas" id="driving-minimap-canvas" width="336" height="336"></canvas>
+          <span class="driving-gps-mode-tag" id="driving-gps-mode-tag">GPS</span>
+        </button>
+        <div class="driving-mission-card is-hidden" id="driving-mission-card">
+          <div class="driving-mission-head">
+            <span class="driving-mission-kicker" id="driving-mission-title">MISSION</span>
+            <span class="driving-mission-dist" id="driving-mission-dist">-- m</span>
+          </div>
+          <span class="driving-mission-obj" id="driving-mission-objective"></span>
+        </div>
+      </aside>
 
       <div class="driving-bottom-dock" id="driving-bottom-dock">
         <div class="driving-swap-drawer is-hidden" id="driving-swap-drawer">
@@ -1664,9 +1690,6 @@ export class Driving3DModule {
             <button type="button" class="driving-btn driving-btn-refuel is-hidden" id="btn-drive-refuel" title="Hold or tap to refuel beside a gas pump (F)">
               Refuel (F)
             </button>
-            <button type="button" class="driving-btn driving-btn-upload" id="btn-drive-char-playtest" title="Inspect 3D Iris &amp; Taleel models and Eat Food animation">
-              3D Characters
-            </button>
             <button type="button" class="driving-btn driving-btn-upload" id="btn-drive-swap-toggle">
               3D Studio
             </button>
@@ -1832,70 +1855,6 @@ export class Driving3DModule {
           </div>
         </div>
       </section>
-
-      <section class="driving-customs-panel driving-char-panel is-hidden" id="driving-char-panel" role="dialog" aria-label="3D Character &amp; Eat Animation Play-Test">
-        <div class="customs-header">
-          <div class="customs-brand">
-            <span class="customs-kicker">3D Rig Experiment &middot; Drag Viewport to Orbit &middot; Scroll to Zoom</span>
-            <h2 class="customs-title">Iris &amp; Taleel — Character Play-Test</h2>
-          </div>
-          <div class="customs-header-right">
-            <button type="button" class="driving-btn driving-btn-sm" id="btn-char-to-drive">
-              Free Drive
-            </button>
-            <button type="button" class="driving-btn driving-btn-sm" id="btn-char-to-story">
-              Back to Story
-            </button>
-          </div>
-        </div>
-
-        <div class="char-playtest-rows">
-          <div class="char-playtest-group">
-            <span class="customs-sublabel">Character</span>
-            <div class="char-playtest-btns" id="char-focus-btns">
-              <button type="button" class="customs-cam-btn is-active" data-char-focus="both">Both</button>
-              <button type="button" class="customs-cam-btn" data-char-focus="iris">Iris</button>
-              <button type="button" class="customs-cam-btn" data-char-focus="taleel">Taleel</button>
-            </div>
-          </div>
-
-          <div class="char-playtest-group">
-            <span class="customs-sublabel">Camera</span>
-            <div class="char-playtest-btns" id="char-cam-btns">
-              <button type="button" class="customs-cam-btn is-active" data-char-cam="full">Full Body</button>
-              <button type="button" class="customs-cam-btn" data-char-cam="face">Face &amp; Hair</button>
-              <button type="button" class="customs-cam-btn" data-char-cam="food">Food &amp; Hands</button>
-            </div>
-          </div>
-
-          <div class="char-playtest-group">
-            <span class="customs-sublabel">Food Item in Hand</span>
-            <div class="char-playtest-btns" id="char-food-btns">
-              <button type="button" class="customs-cam-btn is-active" data-char-food="noodles">Noodle Box</button>
-              <button type="button" class="customs-cam-btn" data-char-food="bowl">Rice Bowl</button>
-              <button type="button" class="customs-cam-btn" data-char-food="soda">Iced Drink</button>
-              <button type="button" class="customs-cam-btn" data-char-food="none">No Food</button>
-            </div>
-          </div>
-
-          <div class="char-playtest-group">
-            <span class="customs-sublabel">Animation</span>
-            <div class="char-playtest-btns" id="char-anim-btns">
-              <button type="button" class="customs-cam-btn" data-char-anim="idle">Idle</button>
-              <button type="button" class="customs-cam-btn" data-char-anim="walk">Walk</button>
-              <button type="button" class="customs-cam-btn" data-char-anim="talk">Talk</button>
-              <button type="button" class="customs-cam-btn is-active" data-char-anim="hold_food">Hold Food</button>
-              <button type="button" class="driving-btn driving-btn-enter char-eat-btn" id="btn-char-eat-food" data-char-anim="eat">
-                Eat Food
-              </button>
-            </div>
-          </div>
-        </div>
-
-        <div class="char-playtest-status" id="char-playtest-status">
-          Inspecting Iris (box braids &amp; laid edges) and Taleel — select Eat Food to trigger the eating animation.
-        </div>
-      </section>
     `;
 
     this.canvasWrapEl = document.getElementById('driving-canvas-wrap');
@@ -1925,6 +1884,24 @@ export class Driving3DModule {
     this.interiorStatsEl = document.getElementById('driving-interior-stats');
     this.interiorMenuEl = document.getElementById('driving-interior-menu');
     this.interiorNoteEl = document.getElementById('driving-interior-note');
+    this.minimapCanvas = document.getElementById('driving-minimap-canvas');
+    this.minimapCtx = this.minimapCanvas ? this.minimapCanvas.getContext('2d') : null;
+    this.minimapModeTagEl = document.getElementById('driving-gps-mode-tag');
+    this.missionCardEl = document.getElementById('driving-mission-card');
+    this.missionTitleEl = document.getElementById('driving-mission-title');
+    this.missionObjectiveEl = document.getElementById('driving-mission-objective');
+    this.missionDistEl = document.getElementById('driving-mission-dist');
+    const minimapToggleBtn = document.getElementById('driving-gps-map-wrap');
+    if (minimapToggleBtn) {
+      minimapToggleBtn.addEventListener('click', () => {
+        this.minimapOverview = !this.minimapOverview;
+        if (this.minimapModeTagEl) {
+          this.minimapModeTagEl.textContent = this.minimapOverview ? 'CITY MAP' : 'GPS';
+        }
+        this.renderMinimap();
+        minimapToggleBtn.blur();
+      });
+    }
     this.camBtnEl = document.getElementById('btn-drive-camera');
     this.paintBtnEl = document.getElementById('btn-drive-paint');
     this.atmoBtnEl = document.getElementById('btn-drive-atmosphere');
@@ -2299,11 +2276,7 @@ export class Driving3DModule {
         this.driveAudio?.unlock();
         this._pointerDownPos.x = e.clientX;
         this._pointerDownPos.y = e.clientY;
-        if (this.isInCharPlaytest) {
-          this.charPlaytestDragging = true;
-          this.charPlaytestDragLast.x = e.clientX;
-          this.charPlaytestDragLast.y = e.clientY;
-        } else if (this.isInCustomsGarage) {
+        if (this.isInCustomsGarage) {
           this.customsOrbitDragging = true;
           this.customsAutoOrbit = false;
           this.customsDragLast.x = e.clientX;
@@ -2311,15 +2284,6 @@ export class Driving3DModule {
         }
       });
       this.canvasWrapEl.addEventListener('pointermove', (e) => {
-        if (this.isInCharPlaytest && this.charPlaytestDragging) {
-          const dx = e.clientX - this.charPlaytestDragLast.x;
-          const dy = e.clientY - this.charPlaytestDragLast.y;
-          this.charPlaytestDragLast.x = e.clientX;
-          this.charPlaytestDragLast.y = e.clientY;
-          this.charPlaytestYaw -= dx * 0.0085;
-          this.charPlaytestPitch = Math.max(-0.28, Math.min(1.05, this.charPlaytestPitch + dy * 0.0065));
-          return;
-        }
         if (!this.isInCustomsGarage || !this.customsOrbitDragging) return;
         const dx = e.clientX - this.customsDragLast.x;
         const dy = e.clientY - this.customsDragLast.y;
@@ -2331,24 +2295,18 @@ export class Driving3DModule {
       });
       const stopCustomsDrag = () => {
         this.customsOrbitDragging = false;
-        this.charPlaytestDragging = false;
       };
       this.canvasWrapEl.addEventListener('pointerup', (e) => {
         stopCustomsDrag();
         const dx = Math.abs(e.clientX - this._pointerDownPos.x);
         const dy = Math.abs(e.clientY - this._pointerDownPos.y);
-        if (dx <= 6 && dy <= 6 && this.swapDrawerOpen && !this.isInCustomsGarage && !this.isInCharPlaytest) {
+        if (dx <= 6 && dy <= 6 && this.swapDrawerOpen && !this.isInCustomsGarage) {
           this.handleViewportPick(e);
         }
       });
       this.canvasWrapEl.addEventListener('pointercancel', stopCustomsDrag);
       this.canvasWrapEl.addEventListener('pointerleave', stopCustomsDrag);
       this.canvasWrapEl.addEventListener('wheel', (e) => {
-        if (this.isInCharPlaytest) {
-          e.preventDefault();
-          this.charPlaytestRadius = Math.max(0.62, Math.min(5.2, this.charPlaytestRadius + Math.sign(e.deltaY) * 0.22));
-          return;
-        }
         if (!this.isInCustomsGarage) return;
         e.preventDefault();
         this.customsOrbitRadius = Math.max(2.3, Math.min(7.8, this.customsOrbitRadius + Math.sign(e.deltaY) * 0.35));
@@ -2432,7 +2390,6 @@ export class Driving3DModule {
     });
 
     this.initCustomsPanelBindings();
-    this.initCharPlaytestPanelBindings();
     this.refreshSwapUI();
   }
 
@@ -3382,36 +3339,10 @@ export class Driving3DModule {
     this.buildTireSmokePool();
     this.buildBackfireSystem();
     this.buildUnderglowSystem();
-    this.charPlaytestStage = buildCharacterPlaytestStage(THREE);
-    if (this.charPlaytestStage?.stageGroup) {
-      this.charPlaytestStage.stageGroup.position.set(
-        this.charPlaytestBasePos.x,
-        this.charPlaytestBasePos.y,
-        this.charPlaytestBasePos.z
-      );
-      scene.add(this.charPlaytestStage.stageGroup);
-      const onBite = (rig) => {
-        if (!this.isInCharPlaytest) return;
-        const isDrink = this.charPlaytestFood === 'soda';
-        if (isDrink) {
-          this.thirst = Math.min(100, this.thirst + 14);
-        } else {
-          this.hunger = Math.min(100, this.hunger + 16);
-        }
-        this.saveVitals({ hunger: this.hunger, thirst: this.thirst }, false);
-        this.updateFuelAndStatusUI();
-        const audio = this.context?.engine?.moduleManager?.getModule?.('audio');
-        if (audio && typeof audio.playSfx === 'function') {
-          audio.playSfx('choice');
-        }
-        if (this.charPlaytestStatusEl && rig?.id) {
-          const name = rig.id === 'iris' ? 'Iris' : 'Taleel';
-          this.charPlaytestStatusEl.textContent = `${name} enjoyed a bite! Hunger ${Math.round(this.hunger)}% · Thirst ${Math.round(this.thirst)}%`;
-        }
-      };
-      this.charPlaytestStage.irisRig.onEatCycleDone = onBite;
-      this.charPlaytestStage.taleelRig.onEatCycleDone = onBite;
-    }
+    this.buildRoadGraphForGps();
+    this.resolveMissionWaypoint();
+    this.buildMinimapStaticLayer();
+    this.updateMissionAndGpsUI(true);
 
     const supportsFloatTarget = Boolean(
       !this.isSoftwareGl &&
@@ -5597,7 +5528,7 @@ export class Driving3DModule {
             width: 14.5,
             depth: Math.min(10.0, shopDepth + 0.5),
             style: 'bistro',
-            signText: cx > 0 ? 'BAYSIDE GRILL' : 'KITSUNE SUSHI',
+            signText: cx > 0 ? 'BAYSIDE GRILL' : (cz > -85 ? 'KITSUNE NOODLES' : 'KITSUNE SUSHI'),
             awningStyle: cx > 0 ? 'teal' : 'coral'
           }, arch, mats);
         } else {
@@ -9928,14 +9859,29 @@ export class Driving3DModule {
     this.interiorStatsEl.textContent = `${this.formatCurrency(this.cash)} · Hunger ${hRound}% · Thirst ${tRound}% · Tank ${roundedFuel}%`;
   }
 
+  isMissionTargetZone(zone) {
+    if (!this.mission || !zone) return false;
+    const expectedKind = this.mission.targetKind || 'food_shop';
+    if (zone.kind !== expectedKind) return false;
+    if (!this.mission.targetShopName) return true;
+    const needle = String(this.mission.targetShopName).toUpperCase();
+    const haystack = String(zone.shopName || zone.label || '').toUpperCase();
+    return haystack.includes(needle);
+  }
+
   triggerEnterBuildingAction() {
     if (!this.isActive) return;
     if (this.isInsideBuilding) {
       this.closeStoreInterior();
       return;
     }
+    if (this.nearbyZone && this.isMissionTargetZone(this.nearbyZone) && this.speed <= 2.6 && this.mission?.arriveScene) {
+      this.stopDrive({ nextSceneOverride: this.mission.arriveScene });
+      return;
+    }
     if (this.nearbyZone?.kind === 'motel_lot' && this.speed <= 2.2) {
-      this.stopDrive({ navigateNext: true });
+      const motelTarget = this.mission?.abandonScene || null;
+      this.stopDrive({ navigateNext: !motelTarget, nextSceneOverride: motelTarget });
       return;
     }
     if (
@@ -9949,7 +9895,8 @@ export class Driving3DModule {
   handleMotelReturnClick() {
     if (!this.isActive) return;
     if (this.nearbyZone?.kind === 'motel_lot' && this.speed <= 2.2) {
-      this.stopDrive({ navigateNext: true });
+      const motelTarget = this.mission?.abandonScene || null;
+      this.stopDrive({ navigateNext: !motelTarget, nextSceneOverride: motelTarget });
       return;
     }
     if (this.nearbyZone?.kind === 'motel_lot') {
@@ -9999,14 +9946,6 @@ export class Driving3DModule {
   handleKeyDown(e) {
     if (!this.isActive) return;
     this.driveAudio?.unlock();
-
-    if (this.isInCharPlaytest) {
-      if (e.code === 'Escape') {
-        e.preventDefault();
-        this.exitCharacterPlaytestMode();
-      }
-      return;
-    }
 
     if (this.isInCustomsGarage) {
       if (e.code === 'KeyE' || e.code === 'Escape') {
@@ -10398,10 +10337,13 @@ export class Driving3DModule {
     const parkedInMotel = Boolean(this.nearbyZone?.kind === 'motel_lot' && this.speed <= 2.2);
     const parkedInGasStore = Boolean(this.nearbyZone?.kind === 'gas_store' && this.speed <= 2.6);
     const parkedInFoodShop = Boolean(this.nearbyZone?.kind === 'food_shop' && this.speed <= 2.6);
+    const parkedAtMissionTarget = Boolean(this.nearbyZone && this.isMissionTargetZone(this.nearbyZone) && this.speed <= 2.6);
 
     if (this.enterPlaceBtnEl) {
       this.enterPlaceBtnEl.classList.toggle('is-hidden', !parkedInMotel && !parkedInGasStore && !parkedInFoodShop);
-      if (parkedInMotel) {
+      if (parkedAtMissionTarget) {
+        this.enterPlaceBtnEl.textContent = 'Go Inside Restaurant (E)';
+      } else if (parkedInMotel) {
         this.enterPlaceBtnEl.textContent = 'Enter Motel (E)';
       } else if (parkedInGasStore) {
         this.enterPlaceBtnEl.textContent = 'Enter 24/7 Store (E)';
@@ -10418,6 +10360,8 @@ export class Driving3DModule {
     if (this.statusBadgeEl && !this.swapDrawerOpen) {
       if (this.isRefueling) {
         this.statusBadgeEl.textContent = `Pumping gas (${rounded}%) · Spent ${this.formatCurrency(this.sessionRefuelSpent)} at $${FUEL_PRICE_PER_GALLON.toFixed(2)}/gal`;
+      } else if (parkedAtMissionTarget) {
+        this.statusBadgeEl.textContent = `Arrived at ${this.nearbyZone.shopName || 'Restaurant'} · Press [E] or click Go Inside Restaurant`;
       } else if (parkedInMotel) {
         this.statusBadgeEl.textContent = 'Parked at Neon Moonlight Motel · Press [E] or Enter Motel to go back inside';
       } else if (parkedInGasStore) {
@@ -10465,25 +10409,6 @@ export class Driving3DModule {
   }
 
   updatePhysics(dt) {
-    if (this.isInCharPlaytest) {
-      this.forwardSpeed = 0;
-      this.lateralSpeed = 0;
-      this.speed = 0;
-      this.gearMode = 'P';
-      this.isParked = true;
-      this.driveAudio?.update({
-        speed: 0,
-        throttle: false,
-        boost: false,
-        isReverse: false,
-        slip: 0,
-        isRefueling: false,
-        outOfFuel: false
-      });
-      this.updateFuelAndStatusUI();
-      return;
-    }
-
     if (this.isInCustomsGarage && this.customsBay) {
       const bay = this.customsBay;
       this.forwardSpeed = 0;
@@ -10955,16 +10880,25 @@ export class Driving3DModule {
     this._worldFrame = (this._worldFrame + 1) & 0x7fffffff;
     this.updateWorldStreaming(false);
 
-    if (this.charPlaytestStage) {
-      updateCharacterRigAnimation(this.charPlaytestStage.irisRig, this.charPlaytestAnim, dt);
-      updateCharacterRigAnimation(this.charPlaytestStage.taleelRig, this.charPlaytestAnim, dt);
+    if (this.waypointGroup) {
+      if (this.waypointRingMesh) {
+        this.waypointRingMesh.rotation.z += dt * 1.4;
+        const pulse = 1 + Math.sin(this._cinematicTime * 3.5) * 0.08;
+        this.waypointRingMesh.scale.set(pulse, pulse, 1);
+      }
+      if (this.waypointDiamondMesh) {
+        this.waypointDiamondMesh.rotation.y += dt * 2.1;
+        this.waypointDiamondMesh.position.y = 3.6 + Math.sin(this._cinematicTime * 2.8) * 0.42;
+      }
     }
+    this.updateMissionAndGpsUI(false);
+    this.renderMinimap();
 
     // Keep texel-snapped directional shadow frustum centered around the player anywhere in city & countryside
     if (this.lightingRefs.moonKey && this.lightingRefs.moonKey.target) {
-      const focusX = this.isInCharPlaytest ? this.charPlaytestBasePos.x : this.carX;
-      const focusY = this.isInCharPlaytest ? this.charPlaytestBasePos.y : this.carY;
-      const focusZ = this.isInCharPlaytest ? this.charPlaytestBasePos.z : this.carZ;
+      const focusX = this.carX;
+      const focusY = this.carY;
+      const focusZ = this.carZ;
       const shadowRes = this.lightingRefs.moonKey.shadow?.mapSize?.x || 1024;
       const texelSize = 52 / shadowRes;
       const snapX = Math.round(focusX / texelSize) * texelSize;
@@ -11267,56 +11201,6 @@ export class Driving3DModule {
 
   updateCamera(dt) {
     if (!this.camera || !this._vecA || !this._vecB || !this._camLookPos) return;
-
-    if (this.isInCharPlaytest && this.charPlaytestStage) {
-      const targetFov = this.charPlaytestCamPreset === 'face' || this.charPlaytestCamPreset === 'food' ? 40 : 48;
-      const fovBlend = 1 - Math.exp(-6.0 * dt);
-      if (Math.abs(targetFov - this.camera.fov) > 0.02) {
-        this.camera.fov += (targetFov - this.camera.fov) * fovBlend;
-        this.camera.updateProjectionMatrix();
-      }
-
-      const base = this.charPlaytestBasePos;
-      let focusX = base.x;
-      if (this.charPlaytestFocus === 'iris') {
-        focusX = base.x + this.charPlaytestStage.irisRig.root.position.x;
-      } else if (this.charPlaytestFocus === 'taleel') {
-        focusX = base.x + this.charPlaytestStage.taleelRig.root.position.x;
-      }
-
-      let focusY = base.y + 1.02;
-      if (this.charPlaytestCamPreset === 'face') {
-        focusY = base.y + 1.56;
-      } else if (this.charPlaytestCamPreset === 'food') {
-        focusY = base.y + 1.12;
-      }
-
-      this._vecB.set(focusX, focusY, base.z + 0.12);
-
-      const cosP = Math.cos(this.charPlaytestPitch);
-      const offX = Math.sin(this.charPlaytestYaw) * cosP * this.charPlaytestRadius;
-      const offY = Math.sin(this.charPlaytestPitch) * this.charPlaytestRadius;
-      const offZ = Math.cos(this.charPlaytestYaw) * cosP * this.charPlaytestRadius;
-      this._vecA.set(
-        this._vecB.x + offX,
-        Math.max(base.y + 0.32, this._vecB.y + offY),
-        this._vecB.z + offZ
-      );
-
-      const posBlend = 1 - Math.exp(-9.0 * dt);
-      if (this._camLookPos.lengthSq() < 0.0001) {
-        this._camLookPos.copy(this._vecB);
-      } else {
-        this._camLookPos.lerp(this._vecB, posBlend);
-      }
-      this.camera.position.lerp(this._vecA, posBlend);
-      this.camera.lookAt(this._camLookPos);
-
-      if (this.skyDomeMesh) {
-        this.skyDomeMesh.position.set(this.camera.position.x, 0, this.camera.position.z);
-      }
-      return;
-    }
 
     if (this.isInCustomsGarage) {
       const targetFov = this.customsCamPreset === 'rim' ? 46 : 52;
@@ -11722,8 +11606,22 @@ export class Driving3DModule {
     this.customsBay = null;
     this.customsDoorOpenRatio = 0;
     this.isInCustomsGarage = false;
-    this.isInCharPlaytest = false;
-    this.charPlaytestStage = null;
+    this.waypointGroup = null;
+    this.waypointRingMesh = null;
+    this.waypointDiamondMesh = null;
+    this.waypointBeamMat = null;
+    this.minimapCanvas = null;
+    this.minimapCtx = null;
+    this.minimapStaticCanvas = null;
+    this.minimapModeTagEl = null;
+    this.missionCardEl = null;
+    this.missionTitleEl = null;
+    this.missionObjectiveEl = null;
+    this.missionDistEl = null;
+    this.gpsSegments = [];
+    this.gpsNodes = [];
+    this.gpsAdj = [];
+    this.gpsRoute = [];
 
     this.scene = null;
     this.camera = null;
@@ -13293,213 +13191,640 @@ export class Driving3DModule {
     }
   }
 
-  enterCharacterPlaytestMode({ fromStory = false } = {}) {
-    if (!this.isActive || !this.charPlaytestStage) return;
-    if (this.isInCustomsGarage) {
-      this.exitCustomsGarage();
-    }
-    if (this.isInsideBuilding) {
-      this.closeStoreInterior();
-    }
-    if (this.swapDrawerOpen) {
-      this.toggleSwapDrawer();
-    }
+  buildRoadGraphForGps() {
+    // Straight avenue/street road segments & key parking/restaurant connectors
+    const rawSegs = [];
+    const xs = [-195, -100, 0, 100, 207];
+    const zs = [-195, -100, 0, 100, 195];
 
-    this.isInCharPlaytest = true;
-    this.charPlaytestFromStory = Boolean(fromStory);
-    this.resetInputs();
-    this.syncInteriorCameraVisuals(false);
-
-    this.hudDockEl?.classList.add('is-hidden');
-    this.collapsedControlsEl?.classList.add('is-hidden');
-    this.customsPanelEl?.classList.add('is-hidden');
-    this.vitalsHudEl?.classList.remove('is-hidden');
-    this.charPlaytestPanelEl?.classList.remove('is-hidden');
-
-    this.applyCharPlaytestCamPreset(this.charPlaytestCamPreset || 'full');
-    this.applyCharPlaytestFocus(this.charPlaytestFocus || 'both');
-    this.applyCharPlaytestFood(this.charPlaytestFood || 'noodles');
-    this.applyCharPlaytestAnim(this.charPlaytestAnim || 'hold_food');
-    this.updateWorldStreaming(true);
-    this.stageEl?.focus({ preventScroll: true });
-  }
-
-  exitCharacterPlaytestMode() {
-    if (!this.isInCharPlaytest) return;
-    this.isInCharPlaytest = false;
-    this.charPlaytestDragging = false;
-    this.charPlaytestPanelEl?.classList.add('is-hidden');
-
-    if (this.hudDockEl) {
-      this.hudDockEl.classList.remove('is-hidden');
-      this.hudDockEl.classList.toggle('is-bar-hidden', Boolean(this.hudCollapsed));
-    }
-    this.collapsedControlsEl?.classList.toggle('is-hidden', !this.hudCollapsed);
-    this.syncInteriorCameraVisuals(CAMERA_MODES[this.cameraModeIndex] === 'interior');
-    this.updateWorldStreaming(true);
-    this.stageEl?.focus({ preventScroll: true });
-    this.updateFuelAndStatusUI();
-  }
-
-  applyCharPlaytestFocus(focusId = 'both') {
-    this.charPlaytestFocus = focusId;
-    if (this.charPlaytestStage) {
-      const { irisRig, taleelRig } = this.charPlaytestStage;
-      if (focusId === 'iris') {
-        irisRig.root.visible = true;
-        taleelRig.root.visible = false;
-        irisRig.root.position.set(0, 0, 0.12);
-        irisRig.root.rotation.y = 0;
-      } else if (focusId === 'taleel') {
-        irisRig.root.visible = false;
-        taleelRig.root.visible = true;
-        taleelRig.root.position.set(0, 0, 0.12);
-        taleelRig.root.rotation.y = 0;
-      } else {
-        irisRig.root.visible = true;
-        taleelRig.root.visible = true;
-        irisRig.root.position.set(0.54, 0, 0.12);
-        irisRig.root.rotation.y = -0.22;
-        taleelRig.root.position.set(-0.54, 0, 0.12);
-        taleelRig.root.rotation.y = 0.22;
+    // Grid horizontal streets
+    for (let r = 0; r < zs.length; r += 1) {
+      const z = zs[r];
+      for (let c = 0; c < xs.length - 1; c += 1) {
+        const x1 = xs[c];
+        const x2 = (z === 0 && c + 1 === 4) ? 214 : xs[c + 1];
+        const x0 = (z === 0 && c === 4) ? 214 : x1;
+        rawSegs.push([x0, z, x2, z]);
       }
     }
-    this.stageEl?.querySelectorAll('[data-char-focus]').forEach((btn) => {
-      btn.classList.toggle('is-active', btn.dataset.charFocus === focusId);
+    // Grid vertical avenues
+    for (let c = 0; c < xs.length; c += 1) {
+      const x = xs[c];
+      for (let r = 0; r < zs.length - 1; r += 1) {
+        const z1 = zs[r];
+        const z2 = zs[r + 1];
+        const x1 = (c === 4 && z1 === 0) ? 214 : x;
+        const x2 = (c === 4 && z2 === 0) ? 214 : x;
+        rawSegs.push([x1, z1, x2, z2]);
+      }
+    }
+    // Key connectors: Motel lot, Neon Plaza / Kitsune Noodles, Midnight Diner, Vespera Gas, Underpass feeder
+    rawSegs.push([0, 34, 22, 30]);
+    rawSegs.push([0, 0, 0, -18]);
+    rawSegs.push([0, -18, 0, -100]);
+    rawSegs.push([0, -18, -48, -18]);
+    rawSegs.push([-48, 0, -48, -18]);
+    rawSegs.push([-48, -18, -63.3, -18]);
+    rawSegs.push([0, 0, -48, 0]);
+    rawSegs.push([-48, 0, -100, 0]);
+    rawSegs.push([0, 34, 0, 72.5]);
+    rawSegs.push([0, 72.5, 0, 100]);
+    rawSegs.push([0, 72.5, 14, 72.5]);
+    rawSegs.push([0, 42, -52, 42]);
+
+    const nodes = [];
+    const findOrAddNode = (nx, nz) => {
+      for (let i = 0; i < nodes.length; i += 1) {
+        if (Math.hypot(nodes[i].x - nx, nodes[i].z - nz) < 1.0) return i;
+      }
+      nodes.push({ x: nx, z: nz });
+      return nodes.length - 1;
+    };
+
+    const segList = [];
+    const edgeSet = new Set();
+    const adj = [];
+    const addEdge = (a, b) => {
+      if (a === b) return;
+      const key = a < b ? `${a}:${b}` : `${b}:${a}`;
+      if (edgeSet.has(key)) return;
+      edgeSet.add(key);
+      const dist = Math.hypot(nodes[a].x - nodes[b].x, nodes[a].z - nodes[b].z);
+      while (adj.length < nodes.length) adj.push([]);
+      adj[a].push({ to: b, w: dist });
+      adj[b].push({ to: a, w: dist });
+      segList.push({ ax: nodes[a].x, az: nodes[a].z, bx: nodes[b].x, bz: nodes[b].z, a, b });
+    };
+
+    rawSegs.forEach(([x1, z1, x2, z2]) => {
+      const a = findOrAddNode(x1, z1);
+      const b = findOrAddNode(x2, z2);
+      addEdge(a, b);
     });
+
+    this.gpsNodes = nodes;
+    this.gpsAdj = adj;
+    this.gpsSegments = segList;
   }
 
-  applyCharPlaytestCamPreset(presetId = 'full') {
-    this.charPlaytestCamPreset = presetId;
-    if (presetId === 'face') {
-      if (this.charPlaytestFocus === 'both') {
-        this.applyCharPlaytestFocus('iris');
+  projectPointToGpsSegment(px, pz) {
+    let bestDistSq = Infinity;
+    let best = null;
+    for (let i = 0; i < this.gpsSegments.length; i += 1) {
+      const s = this.gpsSegments[i];
+      const dx = s.bx - s.ax;
+      const dz = s.bz - s.az;
+      const lenSq = dx * dx + dz * dz || 1;
+      const t = Math.max(0, Math.min(1, ((px - s.ax) * dx + (pz - s.az) * dz) / lenSq));
+      const qx = s.ax + t * dx;
+      const qz = s.az + t * dz;
+      const dSq = (px - qx) * (px - qx) + (pz - qz) * (pz - qz);
+      if (dSq < bestDistSq) {
+        bestDistSq = dSq;
+        best = { x: qx, z: qz, seg: s, dist: Math.sqrt(dSq) };
       }
-      this.charPlaytestYaw = 0.12;
-      this.charPlaytestPitch = 0.06;
-      this.charPlaytestRadius = 0.96;
-    } else if (presetId === 'food') {
-      if (this.charPlaytestFocus === 'both') {
-        this.applyCharPlaytestFocus('iris');
+    }
+    return best;
+  }
+
+  solveGpsRoute(startX, startZ, targetX, targetZ) {
+    if (!this.gpsNodes.length || !this.gpsSegments.length) {
+      return [{ x: startX, z: startZ }, { x: targetX, z: targetZ }];
+    }
+    if (Math.hypot(targetX - startX, targetZ - startZ) < 24) {
+      return [{ x: startX, z: startZ }, { x: targetX, z: targetZ }];
+    }
+
+    const sProj = this.projectPointToGpsSegment(startX, startZ);
+    const eProj = this.projectPointToGpsSegment(targetX, targetZ);
+    if (!sProj || !eProj) {
+      return [{ x: startX, z: startZ }, { x: targetX, z: targetZ }];
+    }
+
+    const baseN = this.gpsNodes.length;
+    const startIdx = baseN;
+    const endIdx = baseN + 1;
+    const totalN = baseN + 2;
+
+    const coords = new Array(totalN);
+    const adj = new Array(totalN);
+    for (let i = 0; i < baseN; i += 1) {
+      coords[i] = this.gpsNodes[i];
+      adj[i] = this.gpsAdj[i] ? this.gpsAdj[i].slice() : [];
+    }
+    coords[startIdx] = { x: sProj.x, z: sProj.z };
+    coords[endIdx] = { x: eProj.x, z: eProj.z };
+    adj[startIdx] = [];
+    adj[endIdx] = [];
+
+    const connectProj = (pIdx, proj) => {
+      const { a, b } = proj.seg;
+      const dA = Math.hypot(coords[pIdx].x - coords[a].x, coords[pIdx].z - coords[a].z);
+      const dB = Math.hypot(coords[pIdx].x - coords[b].x, coords[pIdx].z - coords[b].z);
+      adj[pIdx].push({ to: a, w: dA });
+      adj[a].push({ to: pIdx, w: dA });
+      adj[pIdx].push({ to: b, w: dB });
+      adj[b].push({ to: pIdx, w: dB });
+    };
+    connectProj(startIdx, sProj);
+    connectProj(endIdx, eProj);
+
+    if (sProj.seg === eProj.seg) {
+      const dDirect = Math.hypot(sProj.x - eProj.x, sProj.z - eProj.z);
+      adj[startIdx].push({ to: endIdx, w: dDirect });
+    }
+
+    const dist = new Float64Array(totalN).fill(Infinity);
+    const prev = new Int32Array(totalN).fill(-1);
+    const visited = new Uint8Array(totalN);
+    dist[startIdx] = 0;
+
+    for (let step = 0; step < totalN; step += 1) {
+      let u = -1;
+      let best = Infinity;
+      for (let i = 0; i < totalN; i += 1) {
+        if (!visited[i] && dist[i] < best) {
+          best = dist[i];
+          u = i;
+        }
       }
-      this.charPlaytestYaw = 0.34;
-      this.charPlaytestPitch = 0.16;
-      this.charPlaytestRadius = 1.18;
+      if (u === -1 || u === endIdx) break;
+      visited[u] = 1;
+      const edges = adj[u];
+      for (let e = 0; e < edges.length; e += 1) {
+        const edge = edges[e];
+        const alt = dist[u] + edge.w;
+        if (alt < dist[edge.to]) {
+          dist[edge.to] = alt;
+          prev[edge.to] = u;
+        }
+      }
+    }
+
+    const poly = [];
+    if (prev[endIdx] !== -1 || startIdx === endIdx) {
+      const chain = [];
+      let cur = endIdx;
+      while (cur !== -1) {
+        chain.push(coords[cur]);
+        if (cur === startIdx) break;
+        cur = prev[cur];
+      }
+      chain.reverse();
+      poly.push({ x: startX, z: startZ });
+      for (let i = 0; i < chain.length; i += 1) {
+        const last = poly[poly.length - 1];
+        if (Math.hypot(chain[i].x - last.x, chain[i].z - last.z) > 1.5) {
+          poly.push({ x: chain[i].x, z: chain[i].z });
+        }
+      }
+      const last = poly[poly.length - 1];
+      if (Math.hypot(targetX - last.x, targetZ - last.z) > 1.5) {
+        poly.push({ x: targetX, z: targetZ });
+      }
     } else {
-      this.charPlaytestYaw = 0.14;
-      this.charPlaytestPitch = 0.14;
-      this.charPlaytestRadius = this.charPlaytestFocus === 'both' ? 3.1 : 2.45;
+      poly.push({ x: startX, z: startZ }, { x: targetX, z: targetZ });
     }
-    this.stageEl?.querySelectorAll('[data-char-cam]').forEach((btn) => {
-      btn.classList.toggle('is-active', btn.dataset.charCam === presetId);
-    });
+    return poly;
   }
 
-  applyCharPlaytestFood(foodType = 'noodles') {
-    this.charPlaytestFood = foodType;
-    if (this.charPlaytestStage && this.THREE) {
-      setCharacterFoodItem(this.THREE, this.charPlaytestStage.irisRig, foodType);
-      setCharacterFoodItem(this.THREE, this.charPlaytestStage.taleelRig, foodType);
+  resolveMissionWaypoint() {
+    if (this.waypointGroup && this.scene) {
+      this.scene.remove(this.waypointGroup);
+      this.disposeObject3D(this.waypointGroup, false);
     }
-    if (foodType === 'none' && (this.charPlaytestAnim === 'eat' || this.charPlaytestAnim === 'hold_food')) {
-      this.applyCharPlaytestAnim('idle');
+    this.waypointGroup = null;
+    this.waypointRingMesh = null;
+    this.waypointDiamondMesh = null;
+    this.waypointBeamMat = null;
+    this.waypoint = null;
+
+    if (!this.mission) return;
+
+    const targetKind = this.mission.targetKind || 'food_shop';
+    const targetName = String(this.mission.targetShopName || '').toUpperCase();
+    let matchedZone = null;
+
+    if (targetName) {
+      matchedZone = this.stopZones.find(
+        (z) => z.kind === targetKind && String(z.shopName || z.label || '').toUpperCase().includes(targetName)
+      );
     }
-    this.stageEl?.querySelectorAll('[data-char-food]').forEach((btn) => {
-      btn.classList.toggle('is-active', btn.dataset.charFood === foodType);
-    });
-    if (this.charPlaytestStatusEl) {
-      const foodLabelMap = {
-        noodles: 'Night Market Noodle Box + Chopsticks',
-        bowl: 'Teriyaki Rice Bowl',
-        soda: 'Iced Neon Soda Cup',
-        none: 'Empty Hands'
-      };
-      this.charPlaytestStatusEl.textContent = `Equipped in hand: ${foodLabelMap[foodType] || foodType}`;
+    if (!matchedZone) {
+      matchedZone = this.stopZones.find((z) => z.kind === targetKind);
     }
+
+    const wx = matchedZone
+      ? (matchedZone.minX + matchedZone.maxX) * 0.5
+      : Number(this.mission.targetX ?? -63.3);
+    const wz = matchedZone
+      ? (matchedZone.minZ + matchedZone.maxZ) * 0.5
+      : Number(this.mission.targetZ ?? -18.0);
+
+    this.waypoint = {
+      x: wx,
+      z: wz,
+      label: matchedZone?.shopName || this.mission.targetShopName || 'Restaurant',
+      zone: matchedZone || null
+    };
+
+    if (this.scene && this.THREE) {
+      const THREE = this.THREE;
+      const grp = new THREE.Group();
+      grp.position.set(wx, 0, wz);
+
+      const beamMat = new THREE.MeshBasicMaterial({
+        color: 0xff4ad8,
+        transparent: true,
+        opacity: 0.20,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide
+      });
+      const beamMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.92, 46, 16, 1, true), beamMat);
+      beamMesh.position.y = 23;
+      grp.add(beamMesh);
+
+      const coreMat = new THREE.MeshBasicMaterial({
+        color: 0x52ecff,
+        transparent: true,
+        opacity: 0.34,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide
+      });
+      const coreMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.24, 46, 12, 1, true), coreMat);
+      coreMesh.position.y = 23;
+      grp.add(coreMesh);
+
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: 0xff5ce0,
+        transparent: true,
+        opacity: 0.88,
+        side: THREE.DoubleSide,
+        depthWrite: false
+      });
+      const ringMesh = new THREE.Mesh(new THREE.RingGeometry(2.6, 3.25, 32), ringMat);
+      ringMesh.rotation.x = -Math.PI / 2;
+      ringMesh.position.y = 0.085;
+      grp.add(ringMesh);
+
+      const diamondMat = new THREE.MeshBasicMaterial({
+        color: 0xff5ce0,
+        transparent: true,
+        opacity: 0.92
+      });
+      const diamondMesh = new THREE.Mesh(new THREE.OctahedronGeometry(0.85, 0), diamondMat);
+      diamondMesh.position.y = 3.6;
+      grp.add(diamondMesh);
+
+      this.scene.add(grp);
+      this.waypointGroup = grp;
+      this.waypointRingMesh = ringMesh;
+      this.waypointDiamondMesh = diamondMesh;
+      this.waypointBeamMat = beamMat;
+    }
+
+    this.lastGpsSolveX = Infinity;
+    this.lastGpsSolveZ = Infinity;
+    this.gpsRoute = this.solveGpsRoute(this.carX, this.carZ, wx, wz);
   }
 
-  applyCharPlaytestAnim(animId = 'hold_food') {
-    if ((animId === 'eat' || animId === 'hold_food') && this.charPlaytestFood === 'none') {
-      this.applyCharPlaytestFood('noodles');
+  buildMinimapStaticLayer() {
+    const size = 480; // World [-240..240] mapped 1m = 1px, centered at (240, 240)
+    const c = document.createElement('canvas');
+    c.width = size;
+    c.height = size;
+    const ctx = c.getContext('2d');
+    const ox = 240;
+    const oz = 240;
+
+    ctx.fillStyle = '#090d18';
+    ctx.fillRect(0, 0, size, size);
+
+    // Countryside west of city
+    ctx.fillStyle = '#0c181a';
+    ctx.fillRect(0, 0, ox - 195, size);
+
+    // Biscayne Bay east ocean water
+    ctx.fillStyle = '#07213d';
+    ctx.beginPath();
+    ctx.moveTo(ox + 220, 0);
+    ctx.lineTo(size, 0);
+    ctx.lineTo(size, size);
+    ctx.lineTo(ox + 220, size);
+    for (let z = 180; z >= -180; z -= 20) {
+      const t = (z + 150) / 300;
+      const shoreX = 217 + Math.sin(Math.max(0, Math.min(1, t)) * Math.PI) * 11.5;
+      ctx.lineTo(ox + shoreX, oz + z);
     }
-    this.charPlaytestAnim = animId;
-    if (this.charPlaytestStage) {
-      this.charPlaytestStage.irisRig.eatTimer = 0;
-      this.charPlaytestStage.taleelRig.eatTimer = 0;
-    }
-    this.stageEl?.querySelectorAll('[data-char-anim]').forEach((btn) => {
-      btn.classList.toggle('is-active', btn.dataset.charAnim === animId);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = '#2088ab';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    // City block footprints
+    const cols = [[-188, -107], [-93, -9], [9, 93], [107, 188]];
+    const rows = [[-188, -107], [-93, -8], [8, 93], [107, 188]];
+    ctx.fillStyle = '#12182b';
+    ctx.strokeStyle = '#1d2640';
+    ctx.lineWidth = 1;
+    rows.forEach(([z0, z1]) => {
+      cols.forEach(([x0, x1]) => {
+        ctx.fillRect(ox + x0, oz + z0, x1 - x0, z1 - z0);
+        ctx.strokeRect(ox + x0, oz + z0, x1 - x0, z1 - z0);
+      });
     });
-    if (this.charPlaytestStatusEl) {
-      const labelMap = {
-        idle: 'Playing Idle (breathing, natural blinking & braid sway)',
-        walk: 'Playing Walk Cycle (coordinated gait & steady food carry)',
-        talk: 'Playing Talk Animation (jaw lip-sync & hand gestures)',
-        hold_food: 'Holding takeout food in hand — press Eat Food to take a bite!',
-        eat: 'Playing Eat Food Animation (raise food -> bite -> chew -> hunger boost)'
-      };
-      this.charPlaytestStatusEl.textContent = labelMap[animId] || '';
-    }
+
+    // Neon Plaza Lot & Motel Lot pads
+    ctx.fillStyle = '#1a2034';
+    ctx.fillRect(ox - 48, oz - 42, 36, 32);
+    ctx.fillRect(ox + 9, oz + 8, 43, 42);
+
+    // Road network base
+    ctx.strokeStyle = '#2a3352';
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    // Grid avenues & streets
+    [-195, -100, 0, 100, 207].forEach((ax) => {
+      ctx.lineWidth = ax === 0 ? 16 : 13;
+      ctx.beginPath();
+      ctx.moveTo(ox + ax, oz - 195);
+      ctx.lineTo(ox + (ax === 207 ? 214 : ax), oz);
+      ctx.lineTo(ox + ax, oz + 195);
+      ctx.stroke();
+    });
+    [-195, -100, 0, 100, 195].forEach((sz) => {
+      ctx.lineWidth = sz === 0 ? 15 : 13;
+      ctx.beginPath();
+      ctx.moveTo(ox - 202, oz + sz);
+      ctx.lineTo(ox + (sz === 0 ? 214 : 207), oz + sz);
+      ctx.stroke();
+    });
+
+    // Underpass feeder
+    ctx.lineWidth = 10;
+    ctx.beginPath();
+    ctx.moveTo(ox, oz + 42);
+    ctx.lineTo(ox - 52, oz + 42);
+    ctx.stroke();
+
+    // Subtle road center markings
+    ctx.strokeStyle = 'rgba(220, 232, 255, 0.22)';
+    ctx.lineWidth = 1.2;
+    ctx.setLineDash([5, 6]);
+    [-100, 0, 100].forEach((ax) => {
+      ctx.beginPath();
+      ctx.moveTo(ox + ax, oz - 195);
+      ctx.lineTo(ox + ax, oz + 195);
+      ctx.stroke();
+    });
+    [-100, 0, 100].forEach((sz) => {
+      ctx.beginPath();
+      ctx.moveTo(ox - 195, oz + sz);
+      ctx.lineTo(ox + 207, oz + sz);
+      ctx.stroke();
+    });
+    ctx.setLineDash([]);
+
+    // Static POIs (Gas, Motel, Restaurants)
+    this.stopZones.forEach((z) => {
+      const cx = ox + (z.minX + z.maxX) * 0.5;
+      const cz = oz + (z.minZ + z.maxZ) * 0.5;
+      if (z.kind === 'motel_lot') {
+        ctx.fillStyle = '#f2b950';
+        ctx.beginPath();
+        ctx.arc(cx, cz, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (z.kind === 'gas_store') {
+        ctx.fillStyle = '#52ecff';
+        ctx.fillRect(cx - 3.5, cz - 3.5, 7, 7);
+      } else if (z.kind === 'food_shop') {
+        ctx.fillStyle = '#ff9f43';
+        ctx.beginPath();
+        ctx.arc(cx, cz, 3.6, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    });
+
+    this.minimapStaticCanvas = c;
   }
 
-  initCharPlaytestPanelBindings() {
-    this.charPlaytestPanelEl = document.getElementById('driving-char-panel');
-    this.charPlaytestStatusEl = document.getElementById('char-playtest-status');
-
-    const openBtn = document.getElementById('btn-drive-char-playtest');
-    const toDriveBtn = document.getElementById('btn-char-to-drive');
-    const toStoryBtn = document.getElementById('btn-char-to-story');
-    const eatBtn = document.getElementById('btn-char-eat-food');
-
-    if (openBtn) {
-      openBtn.addEventListener('click', () => {
-        this.enterCharacterPlaytestMode({ fromStory: false });
-        openBtn.blur();
-      });
-    }
-    if (toDriveBtn) {
-      toDriveBtn.addEventListener('click', () => {
-        this.exitCharacterPlaytestMode();
-        toDriveBtn.blur();
-      });
-    }
-    if (toStoryBtn) {
-      toStoryBtn.addEventListener('click', () => {
-        this.stopDrive({ navigateNext: true });
-        toStoryBtn.blur();
-      });
-    }
-    if (eatBtn) {
-      eatBtn.addEventListener('click', () => {
-        this.applyCharPlaytestAnim('eat');
-        eatBtn.blur();
-      });
+  updateMissionAndGpsUI(forceSolve = false) {
+    if (this.waypoint) {
+      const movedSinceSolve = Math.hypot(this.carX - this.lastGpsSolveX, this.carZ - this.lastGpsSolveZ);
+      if (forceSolve || movedSinceSolve > 3.0) {
+        this.lastGpsSolveX = this.carX;
+        this.lastGpsSolveZ = this.carZ;
+        this.gpsRoute = this.solveGpsRoute(this.carX, this.carZ, this.waypoint.x, this.waypoint.z);
+      }
     }
 
-    this.stageEl?.querySelectorAll('[data-char-focus]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        this.applyCharPlaytestFocus(btn.dataset.charFocus);
-        btn.blur();
-      });
-    });
-    this.stageEl?.querySelectorAll('[data-char-cam]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        this.applyCharPlaytestCamPreset(btn.dataset.charCam);
-        btn.blur();
-      });
-    });
-    this.stageEl?.querySelectorAll('[data-char-food]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        this.applyCharPlaytestFood(btn.dataset.charFood);
-        btn.blur();
-      });
-    });
-    this.stageEl?.querySelectorAll('[data-char-anim]').forEach((btn) => {
-      if (btn.id === 'btn-char-eat-food') return;
-      btn.addEventListener('click', () => {
-        this.applyCharPlaytestAnim(btn.dataset.charAnim);
-        btn.blur();
-      });
-    });
+    if (!this.missionCardEl) return;
+    if (!this.mission || !this.waypoint) {
+      this.missionCardEl.classList.add('is-hidden');
+      return;
+    }
+
+    this.missionCardEl.classList.remove('is-hidden');
+    if (this.missionTitleEl && this.missionTitleEl.textContent !== (this.mission.title || 'MISSION')) {
+      this.missionTitleEl.textContent = this.mission.title || 'MISSION';
+    }
+    const dist = Math.max(0, Math.round(Math.hypot(this.waypoint.x - this.carX, this.waypoint.z - this.carZ)));
+    const atTarget = Boolean(this.nearbyZone && this.isMissionTargetZone(this.nearbyZone));
+    const distText = atTarget ? (this.speed <= 2.6 ? 'ARRIVED' : 'STOP HERE') : `${dist} m`;
+    if (this.missionDistEl && this.lastMissionDistText !== distText) {
+      this.lastMissionDistText = distText;
+      this.missionDistEl.textContent = distText;
+    }
+    if (this.missionObjectiveEl) {
+      const objText = atTarget
+        ? (this.speed <= 2.6 ? 'Press [E] to go inside with Iris' : 'Slow down & park at Kitsune Noodles')
+        : (this.mission.objective || `Drive to ${this.waypoint.label}`);
+      if (this.missionObjectiveEl.textContent !== objText) {
+        this.missionObjectiveEl.textContent = objText;
+      }
+    }
+    this.missionCardEl.classList.toggle('is-arrived', atTarget && this.speed <= 2.6);
+  }
+
+  renderMinimap() {
+    const ctx = this.minimapCtx;
+    const canvas = this.minimapCanvas;
+    if (!ctx || !canvas || !this.minimapStaticCanvas) return;
+
+    const W = canvas.width;
+    const H = canvas.height;
+    ctx.clearRect(0, 0, W, H);
+    ctx.fillStyle = '#070a13';
+    ctx.fillRect(0, 0, W, H);
+
+    ctx.save();
+    if (this.minimapOverview) {
+      // Full City North-Up Overview
+      const scale = W / 460;
+      const cx = W * 0.5;
+      const cy = H * 0.5;
+      ctx.translate(cx, cy);
+      ctx.scale(scale, scale);
+      ctx.drawImage(this.minimapStaticCanvas, -240, -240);
+
+      // GPS Route line
+      if (this.gpsRoute && this.gpsRoute.length >= 2) {
+        ctx.beginPath();
+        ctx.moveTo(this.gpsRoute[0].x, this.gpsRoute[0].z);
+        for (let i = 1; i < this.gpsRoute.length; i += 1) {
+          ctx.lineTo(this.gpsRoute[i].x, this.gpsRoute[i].z);
+        }
+        ctx.strokeStyle = 'rgba(255, 62, 207, 0.42)';
+        ctx.lineWidth = 8.5;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.stroke();
+        ctx.strokeStyle = '#ff6ae2';
+        ctx.lineWidth = 3.8;
+        ctx.stroke();
+      }
+
+      // Waypoint pin
+      if (this.waypoint) {
+        ctx.fillStyle = '#ff3ecf';
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.arc(this.waypoint.x, this.waypoint.z, 8.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+
+      // Player heading arrow
+      ctx.save();
+      ctx.translate(this.carX, this.carZ);
+      ctx.rotate(-this.carYaw);
+      ctx.beginPath();
+      ctx.moveTo(0, -11);
+      ctx.lineTo(8, 9);
+      ctx.lineTo(0, 4.5);
+      ctx.lineTo(-8, 9);
+      ctx.closePath();
+      ctx.fillStyle = '#52ecff';
+      ctx.strokeStyle = '#07101d';
+      ctx.lineWidth = 2;
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    } else {
+      // GTA Heading-Up Radar GPS
+      const zoom = 1.72;
+      const anchorX = W * 0.5;
+      const anchorY = H * 0.66;
+
+      ctx.save();
+      ctx.translate(anchorX, anchorY);
+      ctx.rotate(this.carYaw);
+      ctx.scale(zoom, zoom);
+      ctx.translate(-this.carX, -this.carZ);
+
+      ctx.drawImage(this.minimapStaticCanvas, -240, -240);
+
+      // GPS Route line
+      if (this.gpsRoute && this.gpsRoute.length >= 2) {
+        ctx.beginPath();
+        ctx.moveTo(this.gpsRoute[0].x, this.gpsRoute[0].z);
+        for (let i = 1; i < this.gpsRoute.length; i += 1) {
+          ctx.lineTo(this.gpsRoute[i].x, this.gpsRoute[i].z);
+        }
+        ctx.strokeStyle = 'rgba(255, 62, 207, 0.36)';
+        ctx.lineWidth = 7.2;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.stroke();
+        ctx.strokeStyle = '#ff6fe4';
+        ctx.lineWidth = 3.2;
+        ctx.stroke();
+      }
+
+      // Waypoint marker inside world transform
+      if (this.waypoint) {
+        ctx.fillStyle = '#ff3ecf';
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(this.waypoint.x, this.waypoint.z, 6.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      // If waypoint is off-radar, draw directional edge indicator along minimap perimeter
+      if (this.waypoint) {
+        const dx = this.waypoint.x - this.carX;
+        const dz = this.waypoint.z - this.carZ;
+        const cosY = Math.cos(this.carYaw);
+        const sinY = Math.sin(this.carYaw);
+        const sx = (dx * cosY - dz * sinY) * zoom;
+        const sy = (dx * sinY + dz * cosY) * zoom;
+        const px = anchorX + sx;
+        const py = anchorY + sy;
+        const pad = 16;
+        if (px < pad || px > W - pad || py < pad || py > H - pad) {
+          const ang = Math.atan2(sy, sx);
+          const halfR = W * 0.5 - pad;
+          const maxC = Math.max(Math.abs(Math.cos(ang)), Math.abs(Math.sin(ang))) || 1;
+          const bx = W * 0.5 + (Math.cos(ang) / maxC) * (W * 0.5 - 15);
+          const by = H * 0.5 + (Math.sin(ang) / maxC) * (H * 0.5 - 15);
+          ctx.save();
+          ctx.translate(bx, by);
+          ctx.rotate(ang);
+          ctx.beginPath();
+          ctx.moveTo(9, 0);
+          ctx.lineTo(-6, 6.5);
+          ctx.lineTo(-3, 0);
+          ctx.lineTo(-6, -6.5);
+          ctx.closePath();
+          ctx.fillStyle = '#ff4ad8';
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 1.6;
+          ctx.fill();
+          ctx.stroke();
+          ctx.restore();
+          void halfR;
+        }
+      }
+
+      // Player heading arrow pointing straight UP
+      ctx.save();
+      ctx.translate(anchorX, anchorY);
+      ctx.beginPath();
+      ctx.moveTo(0, -13);
+      ctx.lineTo(10, 10);
+      ctx.lineTo(0, 5);
+      ctx.lineTo(-10, 10);
+      ctx.closePath();
+      ctx.fillStyle = '#52ecff';
+      ctx.strokeStyle = '#07101d';
+      ctx.lineWidth = 2.4;
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+
+      // North compass blip on circular arc
+      const nAng = this.carYaw - Math.PI * 0.5;
+      const nr = Math.min(W, H) * 0.43;
+      const nx = W * 0.5 + Math.cos(nAng) * nr;
+      const ny = H * 0.5 + Math.sin(nAng) * nr;
+      ctx.fillStyle = 'rgba(10, 14, 24, 0.9)';
+      ctx.beginPath();
+      ctx.arc(nx, ny, 10, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#f2b950';
+      ctx.font = 'bold 12px Inter, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('N', nx, ny + 0.5);
+    }
+    ctx.restore();
   }
 }

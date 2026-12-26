@@ -283,7 +283,7 @@ export class Renderer {
     list.forEach((char, idx) => {
       const id = String(char.id || char.name || `char_${idx}`);
       const slot = ['left', 'center', 'right'].includes(char.slot) ? char.slot : 'center';
-      const framing = ['full', 'waistUp', 'closeup'].includes(char.framing) ? char.framing : 'waistUp';
+      const framing = ['full', 'waistUp', 'closeup', 'seated'].includes(char.framing) ? char.framing : 'waistUp';
       const presentation = char.presentation === 'portrait' ? 'portrait' : 'cutout';
       const idleSrc = char.frames?.idle || char.src || '';
       if (!idleSrc) return;
@@ -321,7 +321,7 @@ export class Renderer {
       entry.data = char;
       const { el, imgEl } = entry;
 
-      el.classList.remove('slot-left', 'slot-center', 'slot-right', 'framing-full', 'framing-waistUp', 'framing-closeup', 'pres-cutout', 'pres-portrait');
+      el.classList.remove('slot-left', 'slot-center', 'slot-right', 'framing-full', 'framing-waistUp', 'framing-closeup', 'framing-seated', 'pres-cutout', 'pres-portrait');
       el.classList.add(`slot-${slot}`, `framing-${framing}`, `pres-${presentation}`);
       el.classList.toggle('is-flipped', Boolean(char.flip));
       el.classList.toggle('has-idle-motion', motionEnabled && char.idle !== false);
