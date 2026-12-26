@@ -12,6 +12,7 @@ const PORT = Number(process.env.PORT) || 3000;
 const HOST = '0.0.0.0';
 
 // Expose only the static site asset directories and HTML entry points.
+app.use(express.json({ type: ['application/json', 'text/plain'], limit: '32kb' }));
 app.use('/assets', express.static(path.join(__dirname, 'assets')));
 app.use('/public', express.static(path.join(__dirname, 'public')));
 for (const dir of ['js', 'stories', 'styles']) {
@@ -48,10 +49,20 @@ app.get('/favicon.ico', (_req, res) => {
 });
 
 // ============================================================================
-// REAL-TIME MULTIPLAYER SERVER (3D Drive Shared Server + Optional Co-op Rooms)
+// REAL-TIME MULTIPLAYER SERVER (3D Drive Shared Server: WebSocket + HTTP Sync)
 // ============================================================================
 const server = http.createServer(app);
 const wss = new WebSocketServer({ server, path: '/ws' });
+
+const DRIVE_WORLD_BOUNDS = {
+  minX: -670,
+  maxX: 300,
+  minY: -10,
+  maxY: 60,
+  minZ: -370,
+  maxZ: 370
+};
+const HTTP_PLAYER_TTL_MS = 8000;
 
 const DRIVE_SPAWN_SLOTS = [
   { x: 3.5, z: 34, yaw: 0 },
@@ -87,8 +98,8 @@ function computeDriveSpawn(room) {
     ];
     for (let i = 0; i < formation.length; i += 1) {
       const f = formation[(room.size - 1 + i) % formation.length];
-      const cx = clampNum(host.x + fwdX * f.fwd + rightX * f.side, -188, 188, 0);
-      const cz = clampNum(host.z + fwdZ * f.fwd + rightZ * f.side, -188, 188, 0);
+      const cx = clampNum(host.x + fwdX * f.fwd + rightX * f.side, -650, 275, 0);
+      const cz = clampNum(host.z + fwdZ * f.fwd + rightZ * f.side, -340, 340, 0);
       const tooClose = active.some((entry) => Math.hypot((entry.state?.x ?? 0) - cx, (entry.state?.z ?? 0) - cz) < 4.0);
       if (!tooClose) {
         return { x: Number(cx.toFixed(2)), z: Number(cz.toFixed(2)), yaw: Number(yaw.toFixed(4)) };
@@ -98,7 +109,7 @@ function computeDriveSpawn(room) {
   return { ...DRIVE_SPAWN_SLOTS[room.size % DRIVE_SPAWN_SLOTS.length] };
 }
 
-const driveRooms = new Map(); // roomId -> Map<playerId, { ws, state }>
+const driveRooms = new Map(); // roomId -> Map<playerId, { transport, ws, lastSeenAt, state }>
 
 let nextClientSeq = 1;
 
@@ -107,8 +118,14 @@ function sanitizeRoomId(raw, fallback = 'night-boulevard') {
   return cleaned || fallback;
 }
 
+function sanitizePlayerId(raw) {
+  if (typeof raw !== 'string') return '';
+  const cleaned = raw.trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+  return cleaned;
+}
+
 function sanitizeName(raw, fallback = 'Driver') {
-  const cleaned = String(raw || fallback).trim().slice(0, 28);
+  const cleaned = String(raw || '').trim().slice(0, 28);
   return cleaned || fallback;
 }
 
@@ -116,6 +133,12 @@ function clampNum(val, min, max, fallback = 0) {
   const n = Number(val);
   if (!Number.isFinite(n)) return fallback;
   return Math.max(min, Math.min(max, n));
+}
+
+function normalizeYaw(val, fallback = 0) {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return fallback;
+  return Number((n % (Math.PI * 200)).toFixed(4));
 }
 
 function sendJson(ws, payload) {
@@ -143,14 +166,42 @@ function broadcastDriveRoom(roomId, payload, excludePlayerId = null) {
   });
 }
 
-function leaveDriveRoom(ws) {
-  const info = ws._driveInfo;
-  if (!info) return;
-  const { roomId, playerId } = info;
-  ws._driveInfo = null;
-
+function pruneStaleHttpPlayers(roomId, now = Date.now()) {
   const room = driveRooms.get(roomId);
   if (!room) return;
+  const expiredIds = [];
+  room.forEach((entry, playerId) => {
+    if (entry.transport === 'http' && now - entry.lastSeenAt > HTTP_PLAYER_TTL_MS) {
+      expiredIds.push(playerId);
+    }
+  });
+  expiredIds.forEach((playerId) => {
+    room.delete(playerId);
+    broadcastDriveRoom(roomId, {
+      type: 'drive:player_left',
+      playerId
+    });
+  });
+  if (room.size === 0) {
+    driveRooms.delete(roomId);
+  }
+}
+
+function getRoomPlayersPayload(roomId, excludePlayerId = null) {
+  pruneStaleHttpPlayers(roomId);
+  const room = driveRooms.get(roomId);
+  if (!room) return [];
+  const players = [];
+  room.forEach((entry, playerId) => {
+    if (excludePlayerId && playerId === excludePlayerId) return;
+    players.push(entry.state);
+  });
+  return players;
+}
+
+function removePlayerFromRoom(roomId, playerId) {
+  const room = driveRooms.get(roomId);
+  if (!room || !room.has(playerId)) return;
   room.delete(playerId);
   if (room.size === 0) {
     driveRooms.delete(roomId);
@@ -161,6 +212,172 @@ function leaveDriveRoom(ws) {
     });
   }
 }
+
+function removePlayerEverywhere(playerId) {
+  if (!playerId) return;
+  Array.from(driveRooms.keys()).forEach((roomId) => {
+    removePlayerFromRoom(roomId, playerId);
+  });
+}
+
+function applyStateUpdate(s, msg) {
+  s.x = clampNum(msg.x, DRIVE_WORLD_BOUNDS.minX, DRIVE_WORLD_BOUNDS.maxX, s.x);
+  s.y = clampNum(msg.y, DRIVE_WORLD_BOUNDS.minY, DRIVE_WORLD_BOUNDS.maxY, s.y);
+  s.z = clampNum(msg.z, DRIVE_WORLD_BOUNDS.minZ, DRIVE_WORLD_BOUNDS.maxZ, s.z);
+  s.yaw = normalizeYaw(msg.yaw, s.yaw);
+  s.forwardSpeed = clampNum(msg.forwardSpeed, -40, 100, 0);
+  s.lateralSpeed = clampNum(msg.lateralSpeed, -60, 60, 0);
+  s.steerAngle = clampNum(msg.steerAngle, -1.2, 1.2, 0);
+  s.gearMode = ['P', 'D', 'R'].includes(msg.gearMode) ? msg.gearMode : 'D';
+  s.braking = Boolean(msg.braking);
+  s.boost = Boolean(msg.boost);
+  if (typeof msg.name === 'string' && msg.name.trim()) {
+    s.name = sanitizeName(msg.name, s.name);
+  }
+  if (Number.isFinite(Number(msg.paintIndex))) {
+    s.paintIndex = clampNum(msg.paintIndex, 0, 16, s.paintIndex);
+  }
+  s.updatedAt = Date.now();
+}
+
+function joinDriveRoom({ roomId, playerId, msg, transport, ws = null }) {
+  const safeRoomId = sanitizeRoomId(roomId, 'night-boulevard');
+  pruneStaleHttpPlayers(safeRoomId);
+  removePlayerEverywhere(playerId);
+
+  let room = driveRooms.get(safeRoomId);
+  if (!room) {
+    room = new Map();
+    driveRooms.set(safeRoomId, room);
+  }
+
+  const spawnSlot = computeDriveSpawn(room);
+  const spawn = {
+    x: clampNum(msg.x, DRIVE_WORLD_BOUNDS.minX, DRIVE_WORLD_BOUNDS.maxX, spawnSlot.x),
+    y: clampNum(msg.y, DRIVE_WORLD_BOUNDS.minY, DRIVE_WORLD_BOUNDS.maxY, 0),
+    z: clampNum(msg.z, DRIVE_WORLD_BOUNDS.minZ, DRIVE_WORLD_BOUNDS.maxZ, spawnSlot.z),
+    yaw: normalizeYaw(msg.yaw, spawnSlot.yaw ?? 0)
+  };
+
+  const initialState = {
+    playerId,
+    name: sanitizeName(msg.name, `Driver ${room.size + 1}`),
+    x: spawn.x,
+    y: spawn.y,
+    z: spawn.z,
+    yaw: spawn.yaw,
+    forwardSpeed: 0,
+    lateralSpeed: 0,
+    steerAngle: 0,
+    gearMode: 'P',
+    braking: false,
+    boost: false,
+    paintIndex: clampNum(msg.paintIndex, 0, 16, 0),
+    updatedAt: Date.now()
+  };
+
+  const existingPlayers = Array.from(room.values()).map((entry) => entry.state);
+  room.set(playerId, {
+    transport,
+    ws,
+    lastSeenAt: Date.now(),
+    state: initialState
+  });
+
+  broadcastDriveRoom(safeRoomId, {
+    type: 'drive:player_joined',
+    player: initialState
+  }, playerId);
+
+  return { roomId: safeRoomId, spawn: spawnSlot, initialState, existingPlayers };
+}
+
+function leaveDriveRoom(ws) {
+  const info = ws._driveInfo;
+  if (!info) return;
+  const { roomId, playerId } = info;
+  ws._driveInfo = null;
+  removePlayerFromRoom(roomId, playerId);
+}
+
+// HTTP Multiplayer API (works seamlessly across proxies, mobile browsers & iframes)
+app.post('/api/drive/join', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const requestedId = sanitizePlayerId(body.playerId);
+  const playerId = requestedId || `h_${nextClientSeq++}_${Math.random().toString(36).slice(2, 6)}`;
+  const joined = joinDriveRoom({
+    roomId: body.roomId,
+    playerId,
+    msg: body,
+    transport: 'http'
+  });
+  res.json({
+    ok: true,
+    playerId,
+    roomId: joined.roomId,
+    name: joined.initialState.name,
+    spawn: joined.spawn,
+    players: joined.existingPlayers,
+    serverTime: Date.now()
+  });
+});
+
+app.post('/api/drive/sync', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const roomId = sanitizeRoomId(body.roomId, 'night-boulevard');
+  const requestedId = sanitizePlayerId(body.playerId);
+  const playerId = requestedId || `h_${nextClientSeq++}_${Math.random().toString(36).slice(2, 6)}`;
+
+  pruneStaleHttpPlayers(roomId);
+  let room = driveRooms.get(roomId);
+  let entry = room?.get(playerId);
+
+  if (!entry) {
+    const joined = joinDriveRoom({
+      roomId,
+      playerId,
+      msg: body,
+      transport: 'http'
+    });
+    room = driveRooms.get(joined.roomId);
+    entry = room?.get(playerId);
+  } else {
+    entry.transport = 'http';
+    entry.lastSeenAt = Date.now();
+    applyStateUpdate(entry.state, body);
+    broadcastDriveRoom(roomId, {
+      type: 'drive:state',
+      playerId,
+      state: entry.state
+    }, playerId);
+  }
+
+  const players = getRoomPlayersPayload(roomId, playerId);
+  res.json({
+    ok: true,
+    playerId,
+    roomId,
+    name: entry?.state?.name || 'Driver',
+    players,
+    serverTime: Date.now()
+  });
+});
+
+app.post('/api/drive/leave', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const playerId = sanitizePlayerId(body.playerId);
+  if (playerId) {
+    if (body.roomId) {
+      removePlayerFromRoom(sanitizeRoomId(body.roomId), playerId);
+    } else {
+      removePlayerEverywhere(playerId);
+    }
+  }
+  res.json({ ok: true });
+});
 
 wss.on('connection', (ws) => {
   ws.isAlive = true;
@@ -184,59 +401,24 @@ wss.on('connection', (ws) => {
     // ------------------------------------------------------------------------
     if (msg.type === 'drive:join') {
       leaveDriveRoom(ws);
-      const roomId = sanitizeRoomId(msg.roomId, 'night-boulevard');
-      let room = driveRooms.get(roomId);
-      if (!room) {
-        room = new Map();
-        driveRooms.set(roomId, room);
-      }
-
       const playerId = ws.clientId;
-      const spawnSlot = computeDriveSpawn(room);
-      const spawn = {
-        x: clampNum(msg.x, -200, 200, spawnSlot.x),
-        y: clampNum(msg.y, -2, 10, 0),
-        z: clampNum(msg.z, -200, 200, spawnSlot.z),
-        yaw: clampNum(msg.yaw, -10, 10, spawnSlot.yaw ?? 0)
-      };
-
-      const initialState = {
+      const joined = joinDriveRoom({
+        roomId: msg.roomId,
         playerId,
-        name: sanitizeName(msg.name, `Driver ${room.size + 1}`),
-        x: spawn.x,
-        y: spawn.y,
-        z: spawn.z,
-        yaw: spawn.yaw,
-        forwardSpeed: 0,
-        lateralSpeed: 0,
-        steerAngle: 0,
-        gearMode: 'P',
-        braking: false,
-        boost: false,
-        paintIndex: clampNum(msg.paintIndex, 0, 10, 0),
-        updatedAt: Date.now()
-      };
-
-      const existingPlayers = [];
-      room.forEach((entry) => {
-        existingPlayers.push(entry.state);
+        msg,
+        transport: 'ws',
+        ws
       });
-
-      room.set(playerId, { ws, state: initialState });
-      ws._driveInfo = { roomId, playerId };
+      ws._driveInfo = { roomId: joined.roomId, playerId };
 
       sendJson(ws, {
         type: 'drive:welcome',
         playerId,
-        roomId,
-        spawn: spawnSlot,
-        players: existingPlayers
+        roomId: joined.roomId,
+        name: joined.initialState.name,
+        spawn: joined.spawn,
+        players: joined.existingPlayers
       });
-
-      broadcastDriveRoom(roomId, {
-        type: 'drive:player_joined',
-        player: initialState
-      }, playerId);
       return;
     }
 
@@ -247,27 +429,13 @@ wss.on('connection', (ws) => {
       const entry = room?.get(info.playerId);
       if (!entry) return;
 
-      const s = entry.state;
-      s.x = clampNum(msg.x, -210, 210, s.x);
-      s.y = clampNum(msg.y, -2, 12, s.y);
-      s.z = clampNum(msg.z, -210, 210, s.z);
-      s.yaw = clampNum(msg.yaw, -1000, 1000, s.yaw);
-      s.forwardSpeed = clampNum(msg.forwardSpeed, -30, 80, 0);
-      s.lateralSpeed = clampNum(msg.lateralSpeed, -50, 50, 0);
-      s.steerAngle = clampNum(msg.steerAngle, -1.2, 1.2, 0);
-      s.gearMode = ['P', 'D', 'R'].includes(msg.gearMode) ? msg.gearMode : 'D';
-      s.braking = Boolean(msg.braking);
-      s.boost = Boolean(msg.boost);
-      if (msg.name) s.name = sanitizeName(msg.name, s.name);
-      if (Number.isFinite(Number(msg.paintIndex))) {
-        s.paintIndex = clampNum(msg.paintIndex, 0, 10, s.paintIndex);
-      }
-      s.updatedAt = Date.now();
+      entry.lastSeenAt = Date.now();
+      applyStateUpdate(entry.state, msg);
 
       broadcastDriveRoom(info.roomId, {
         type: 'drive:state',
         playerId: info.playerId,
-        state: s
+        state: entry.state
       }, info.playerId);
       return;
     }
@@ -287,6 +455,10 @@ wss.on('connection', (ws) => {
 });
 
 const heartbeatTimer = setInterval(() => {
+  const now = Date.now();
+  Array.from(driveRooms.keys()).forEach((roomId) => {
+    pruneStaleHttpPlayers(roomId, now);
+  });
   wss.clients.forEach((ws) => {
     if (ws.isAlive === false) {
       ws.terminate();
@@ -295,7 +467,7 @@ const heartbeatTimer = setInterval(() => {
     ws.isAlive = false;
     ws.ping();
   });
-}, 25000);
+}, 4000);
 
 wss.on('close', () => {
   clearInterval(heartbeatTimer);

@@ -65,7 +65,7 @@ import {
   attachLivreaShaderHook,
   buildCustomsGarageLocation
 } from './DriveCustomsBuilder.js?v=5';
-import { MultiplayerService } from '../services/MultiplayerService.js?v=32';
+import { MultiplayerService } from '../services/MultiplayerService.js?v=33';
 import { AccountService } from '../services/AccountService.js?v=31';
 
 const THREE_JSDELIVR_BASE = 'https://cdn.jsdelivr.net/npm/three@0.188.0';
@@ -12822,7 +12822,7 @@ export class Driving3DModule {
   getLocalDriverDisplayName() {
     const acc = AccountService.getState?.();
     const raw = acc?.profile?.displayName || acc?.user?.displayName || '';
-    return raw.trim() || 'Driver';
+    return raw.trim() || this.assignedDriverName || '';
   }
 
   cleanupDriveMultiplayerListeners() {
@@ -12859,8 +12859,8 @@ export class Driving3DModule {
     const rightZ = -Math.sin(yaw);
 
     // Place local car 9.5m behind and 2.4m beside target driver on matching elevation
-    let nextX = Math.max(-188, Math.min(188, rp.x - fwdX * 9.5 - rightX * 2.4));
-    let nextZ = Math.max(-188, Math.min(188, rp.z - fwdZ * 9.5 - rightZ * 2.4));
+    let nextX = Math.max(-648, Math.min(275, rp.x - fwdX * 9.5 - rightX * 2.4));
+    let nextZ = Math.max(-340, Math.min(340, rp.z - fwdZ * 9.5 - rightZ * 2.4));
     const destY = this.sampleElevationAt(nextX, nextZ, rp.y || 0);
     const push = this.resolveCircleCollider(nextX, nextZ, 1.4, destY);
     nextX += push.pushX;
@@ -12915,6 +12915,7 @@ export class Driving3DModule {
   }
 
   initDriveMultiplayer(config = {}, token) {
+    this.assignedDriverName = '';
     this.cleanupDriveMultiplayerListeners();
     this.lastOnlineText = '';
     this.netConnected = Boolean(MultiplayerService.connected);
@@ -12929,6 +12930,9 @@ export class Driving3DModule {
       MultiplayerService.on('drive:welcome', (msg) => {
         if (!this.isActive || this.launchToken !== token) return;
         this.netConnected = true;
+        if (typeof msg?.name === 'string' && msg.name.trim()) {
+          this.assignedDriverName = msg.name.trim();
+        }
 
         if (!this.hasMovedFromSpawn && msg.spawn) {
           this.carX = Number.isFinite(Number(msg.spawn.x)) ? Number(msg.spawn.x) : this.carX;
@@ -13282,10 +13286,11 @@ export class Driving3DModule {
       if (!rp.group) return;
 
       // Subtle velocity extrapolation + smooth exponential convergence
+      const stepDt = Math.min(0.05, dt);
       const extSin = Math.sin(rp.targetYaw);
       const extCos = Math.cos(rp.targetYaw);
-      rp.targetX = Math.max(-205, Math.min(205, rp.targetX + (-extSin * rp.forwardSpeed + extCos * rp.lateralSpeed) * dt * 0.35));
-      rp.targetZ = Math.max(-205, Math.min(205, rp.targetZ + (-extCos * rp.forwardSpeed - extSin * rp.lateralSpeed) * dt * 0.35));
+      rp.targetX = Math.max(-660, Math.min(290, rp.targetX + (-extSin * rp.forwardSpeed + extCos * rp.lateralSpeed) * stepDt * 0.35));
+      rp.targetZ = Math.max(-355, Math.min(355, rp.targetZ + (-extCos * rp.forwardSpeed - extSin * rp.lateralSpeed) * stepDt * 0.35));
 
       const posBlend = Math.min(1, 14 * dt);
       rp.x += (rp.targetX - rp.x) * posBlend;
