@@ -22,7 +22,7 @@ import {
   readFileAsDataUrl,
   createAaaSkyShaderMaterial
 } from './DriveTextureLibrary.js?v=38';
-import { DriveAudioSynth } from './DriveAudioSynth.js?v=31';
+import { DriveAudioSynth } from './DriveAudioSynth.js?v=32';
 import {
   createArchitectureAssetPack,
   buildNeighborhoodHouse,
@@ -66,10 +66,10 @@ import {
   generateLiveryCanvasTexture,
   attachLivreaShaderHook,
   buildCustomsGarageLocation
-} from './DriveCustomsBuilder.js?v=5';
+} from './DriveCustomsBuilder.js?v=6';
 import { MultiplayerService } from '../services/MultiplayerService.js?v=33';
 import { AccountService } from '../services/AccountService.js?v=31';
-import { DriveFirstPersonArms } from './DriveFirstPersonArms.js?v=1';
+import { DriveFirstPersonArms } from './DriveFirstPersonArms.js?v=2';
 import {
   isMobileDevice,
   setFullscreenLocked,
@@ -481,6 +481,18 @@ export class Driving3DModule {
     this.reverseHoldTimer = 0;
     this.gearMode = 'P';
     this.speed = 0;
+    this.engineRpm = 0.16;
+    this.rearWheelSpinSpeed = 0;
+    this.driftFactor = 0;
+    this.isBurnout = false;
+    this.isDonut = false;
+    this.isRevving = false;
+    this.prevForwardSpeed = 0;
+    this.longAccelSmoothed = 0;
+    this.camDistSmoothed = 4.55;
+    this.camHeightSmoothed = 1.88;
+    this.camBreathPhase = 0;
+    this.camRollSmoothed = 0;
     this.cameraModeIndex = 0;
     this.shakeTimer = 0;
     this.flashCooldown = 0;
@@ -539,6 +551,7 @@ export class Driving3DModule {
       rimColorId: 'satin_black',
       perfUpgrades: { ...DEFAULT_PERF_UPGRADES },
       ownedUpgrades: {
+        tune: [...DEFAULT_OWNED_PERF_UPGRADES.tune],
         exhaust: [...DEFAULT_OWNED_PERF_UPGRADES.exhaust],
         engine: [...DEFAULT_OWNED_PERF_UPGRADES.engine],
         turbo: [...DEFAULT_OWNED_PERF_UPGRADES.turbo],
@@ -557,7 +570,7 @@ export class Driving3DModule {
     this.customsCostEl = null;
     this.customsApplyBtnEl = null;
 
-    // Purchasable Underbody Neon Underglow VFX
+    // Purchasable Underbody Neon Underglow VFX (zero-PointLight GPU additive projection)
     this.underglowPoolTex = null;
     this.underglowPoolMesh = null;
     this.underglowPoolMat = null;
@@ -574,6 +587,9 @@ export class Driving3DModule {
     this.backfireFlameMat = null;
     this.backfireFlameTips = [];
     this.backfireLight = null;
+    this.backfireRearGlowTex = null;
+    this.backfireRearGlowMesh = null;
+    this.backfireRearGlowMat = null;
     this.backfireSparks = null;
     this.backfireSparkData = null;
     this.backfireSparkPositions = null;
@@ -584,6 +600,7 @@ export class Driving3DModule {
     this.backfireTime = 0;
     this.backfireFlashPower = 0;
     this.backfireFlashLength = 1.0;
+    this.backfireIsBlueJet = false;
     this.backfireQueueCount = 0;
     this.backfireQueueTimer = 0;
     this.backfireQueueIntensity = 0.9;
@@ -655,7 +672,7 @@ export class Driving3DModule {
     this.lastGpsSolveX = Infinity;
     this.lastGpsSolveZ = Infinity;
     this.lastMissionDistText = '';
-    this.baseControlsHint = 'W/S drive · Space drift · G exit/enter car · F refuel · C camera · Park at Shops (E)';
+    this.baseControlsHint = 'W/S drive · W+S burnout/donut · R rev · Space drift · G exit/enter · C cam · Shops (E)';
 
     // Open-world scenery, colliders, tire smoke, traffic fleet & parked cars
     this.roadSegments = [];
@@ -704,8 +721,8 @@ export class Driving3DModule {
     this._smokeHadActive = false;
     this.driveAudio = null;
 
-    this.keys = { left: false, right: false, gas: false, brake: false, handbrake: false, boost: false, refuel: false };
-    this.touch = { left: false, right: false, gas: false, brake: false, handbrake: false, boost: false, refuel: false };
+    this.keys = { left: false, right: false, gas: false, brake: false, handbrake: false, boost: false, rev: false, refuel: false };
+    this.touch = { left: false, right: false, gas: false, brake: false, handbrake: false, boost: false, rev: false, refuel: false };
     this.gamepad = {
       connected: false,
       id: '',
@@ -1946,7 +1963,7 @@ export class Driving3DModule {
             <div class="driving-meta-block">
               <span class="driving-test-title">${title}</span>
               <span class="driving-controls-hint" id="driving-status-badge">
-                W/S drive &amp; reverse &middot; Space drift &middot; F refuel &middot; Park in Motel Lot to enter
+                W/S drive &middot; W+S burnout/donut &middot; R rev &middot; Space drift &middot; F refuel
               </span>
             </div>
           </div>
@@ -3793,8 +3810,8 @@ export class Driving3DModule {
     scene.environmentIntensity = 0.56;
     this.scene = scene;
 
-    const camera = new THREE.PerspectiveCamera(60, width / height, 0.1, 1600);
-    camera.position.set(this.carX, 2.25, this.carZ + 6.4);
+    const camera = new THREE.PerspectiveCamera(56, width / height, 0.1, 1600);
+    camera.position.set(this.carX, 1.92, this.carZ + 4.62);
     this.camera = camera;
 
     try {
@@ -8255,6 +8272,7 @@ export class Driving3DModule {
         spinGroup.add(spoke);
       }
 
+      spinGroup.userData.isRearWheel = !wc.front;
       steerPivot.add(spinGroup);
       bmw.add(steerPivot);
       this.wheels.push(spinGroup);
@@ -8750,10 +8768,9 @@ export class Driving3DModule {
       }
       this.backfireFlameInstanced.instanceMatrix.needsUpdate = true;
     }
-    if (this.backfireLight && tips.length > 0) {
-      const avgY = tips.reduce((s, t) => s + t.y, 0) / tips.length;
+    if (this.backfireRearGlowMesh && tips.length > 0) {
       const maxZ = Math.max(...tips.map((t) => t.z));
-      this.backfireLight.position.set(0, avgY + 0.08, maxZ + 0.24);
+      this.backfireRearGlowMesh.position.set(0, 0.042, maxZ + 0.65);
     }
   }
 
@@ -8772,17 +8789,17 @@ export class Driving3DModule {
     this.carBodyGroup.add(rig);
     this.backfireRigGroup = rig;
 
-    // Tapered volumetric cone + crossed inner planes merged into 1 single InstancedMesh draw call
-    const coneGeo = new THREE.ConeGeometry(0.105, 1.0, 12, 8, true);
+    // Larger, bold tapered volumetric cone + crossed inner planes merged into 1 single InstancedMesh draw call
+    const coneGeo = new THREE.ConeGeometry(0.148, 1.0, 12, 8, true);
     coneGeo.translate(0, 0.5, 0);
     coneGeo.rotateX(Math.PI / 2);
 
-    const finGeoH = new THREE.PlaneGeometry(0.19, 0.96, 1, 6);
-    finGeoH.translate(0, 0.48, 0);
+    const finGeoH = new THREE.PlaneGeometry(0.28, 0.98, 1, 6);
+    finGeoH.translate(0, 0.49, 0);
     finGeoH.rotateX(Math.PI / 2);
 
-    const finGeoV = new THREE.PlaneGeometry(0.19, 0.96, 1, 6);
-    finGeoV.translate(0, 0.48, 0);
+    const finGeoV = new THREE.PlaneGeometry(0.28, 0.98, 1, 6);
+    finGeoV.translate(0, 0.49, 0);
     finGeoV.rotateX(Math.PI / 2);
     finGeoV.rotateZ(Math.PI / 2);
 
@@ -8804,6 +8821,7 @@ export class Driving3DModule {
         uTime: { value: 0 },
         uIntensity: { value: 0 },
         uRaceSpec: { value: 0 },
+        uBlueJet: { value: 0 },
         uLenScale: { value: 1 },
         uRadScale: { value: 1 }
       },
@@ -8822,8 +8840,8 @@ export class Driving3DModule {
           p.xy *= uRadScale;
           p.z *= uLenScale;
           float dist = clamp(position.z, 0.0, 1.0);
-          p.x += sin(uTime * 54.0 + dist * 16.0 + aSeed * 6.283) * 0.022 * dist * uIntensity;
-          p.y += cos(uTime * 48.0 + dist * 14.0 + aSeed * 4.1) * 0.018 * dist * uIntensity;
+          p.x += sin(uTime * 58.0 + dist * 16.0 + aSeed * 6.283) * 0.032 * dist * uIntensity;
+          p.y += cos(uTime * 50.0 + dist * 14.0 + aSeed * 4.1) * 0.024 * dist * uIntensity;
           gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(p, 1.0);
         }
       `,
@@ -8831,6 +8849,7 @@ export class Driving3DModule {
         uniform float uTime;
         uniform float uIntensity;
         uniform float uRaceSpec;
+        uniform float uBlueJet;
         varying vec2 vUv;
         varying float vSeed;
 
@@ -8839,33 +8858,33 @@ export class Driving3DModule {
           float y = clamp(vUv.y, 0.0, 1.0);
           float radial = 1.0 - abs(vUv.x - 0.5) * 2.0;
 
-          float tScroll = uTime * (uRaceSpec > 0.5 ? 32.0 : 24.0) + vSeed * 11.0;
+          float tScroll = uTime * (uRaceSpec > 0.5 ? 36.0 : 28.0) + vSeed * 11.0;
           float waveA = 0.5 + 0.5 * sin(y * 14.0 - tScroll + sin(vUv.x * 12.0 + vSeed * 5.0));
           float waveB = 0.5 + 0.5 * cos(y * 26.0 - tScroll * 1.35 + vUv.x * 9.0);
           float turb = waveA * 0.65 + waveB * 0.35;
 
-          float diamonds = 0.5 + 0.5 * cos(y * 28.0 - uTime * 38.0 + vSeed * 3.0);
-          float diamondMask = smoothstep(0.55, 0.04, y) * diamonds;
+          float diamonds = 0.5 + 0.5 * cos(y * 30.0 - uTime * 42.0 + vSeed * 3.0);
+          float diamondMask = smoothstep(0.68, 0.04, y) * diamonds;
 
-          float reach = mix(0.28, 1.0, clamp(uIntensity, 0.0, 1.0));
-          float tipClip = smoothstep(reach, reach * 0.32, y + (turb - 0.5) * 0.22);
-          float mouthFade = smoothstep(0.0, 0.06, y);
+          float reach = mix(0.45, 1.0, clamp(uIntensity, 0.0, 1.0));
+          float tipClip = smoothstep(reach, reach * 0.25, y + (turb - 0.5) * 0.18);
+          float mouthFade = smoothstep(0.0, 0.035, y);
 
-          vec3 whiteHot = vec3(0.92, 0.98, 1.0);
-          vec3 plasmaBlue = vec3(0.16, 0.58, 1.0);
-          vec3 goldFlame = vec3(1.0, 0.74, 0.16);
-          vec3 orangeTail = vec3(1.0, 0.26, 0.02);
+          vec3 whiteHot = vec3(1.0, 0.99, 1.0);
+          vec3 plasmaBlue = vec3(0.22, 0.66, 1.0);
+          vec3 goldFlame = uBlueJet > 0.5 ? vec3(0.24, 0.72, 1.0) : vec3(1.0, 0.78, 0.18);
+          vec3 orangeTail = uBlueJet > 0.5 ? vec3(0.18, 0.42, 1.0) : vec3(1.0, 0.30, 0.02);
 
-          vec3 col = mix(whiteHot, plasmaBlue, smoothstep(0.02, 0.26, y));
-          col = mix(col, goldFlame, smoothstep(0.16, 0.46, y + (turb - 0.5) * 0.10));
-          col = mix(col, orangeTail, smoothstep(0.42, 0.88, y));
-          col += plasmaBlue * diamondMask * 0.55;
+          vec3 col = mix(whiteHot, plasmaBlue, smoothstep(0.02, 0.24, y));
+          col = mix(col, goldFlame, smoothstep(0.14, 0.44, y + (turb - 0.5) * 0.08));
+          col = mix(col, orangeTail, smoothstep(0.40, 0.88, y));
+          col += plasmaBlue * diamondMask * 0.85;
 
-          float coreDensity = pow(clamp(radial, 0.0, 1.0), 0.75);
-          float alpha = tipClip * mouthFade * (0.45 + 0.55 * coreDensity) * (0.65 + 0.5 * turb) * uIntensity;
-          if (alpha < 0.015) discard;
+          float coreDensity = pow(clamp(radial, 0.0, 1.0), 0.58);
+          float alpha = tipClip * mouthFade * (0.58 + 0.42 * coreDensity) * (0.72 + 0.45 * turb) * clamp(uIntensity * 1.15, 0.0, 1.0);
+          if (alpha < 0.012) discard;
 
-          gl_FragColor = vec4(col * (1.2 + uIntensity * 0.8), clamp(alpha, 0.0, 1.0));
+          gl_FragColor = vec4(col * (1.85 + uIntensity * 1.45), clamp(alpha, 0.0, 1.0));
         }
       `
     });
@@ -8874,15 +8893,48 @@ export class Driving3DModule {
     flameInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     flameInst.frustumCulled = false;
     flameInst.visible = false;
+    flameInst.renderOrder = 6;
     rig.add(flameInst);
     this.backfireFlameInstanced = flameInst;
     this.backfireFlameMat = flameMat;
 
-    // Dynamic rear exhaust PointLight illuminating wet asphalt, bumper & garage walls
-    const bfLight = new THREE.PointLight(0xff7e28, 0, 10.5, 1.75);
-    bfLight.visible = false;
-    rig.add(bfLight);
-    this.backfireLight = bfLight;
+    // Zero-lag Additive Asphalt & Diffuser Glow Wash (replaces dynamic PointLight to prevent shader recompile stutter)
+    if (!this.backfireRearGlowTex) {
+      const c = document.createElement('canvas');
+      c.width = 128;
+      c.height = 128;
+      const gCtx = c.getContext('2d');
+      if (gCtx) {
+        const g = gCtx.createRadialGradient(64, 64, 4, 64, 64, 62);
+        g.addColorStop(0.0, 'rgba(255, 240, 210, 0.92)');
+        g.addColorStop(0.32, 'rgba(255, 130, 42, 0.64)');
+        g.addColorStop(0.68, 'rgba(255, 72, 14, 0.20)');
+        g.addColorStop(1.0, 'rgba(255, 40, 0, 0.0)');
+        gCtx.fillStyle = g;
+        gCtx.fillRect(0, 0, 128, 128);
+      }
+      this.backfireRearGlowTex = new THREE.CanvasTexture(c);
+      this.backfireRearGlowTex.colorSpace = THREE.SRGBColorSpace;
+    }
+    const glowMat = new THREE.MeshBasicMaterial({
+      map: this.backfireRearGlowTex,
+      color: 0xff943a,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -4
+    });
+    const glowPlane = new THREE.Mesh(new THREE.PlaneGeometry(2.8, 2.8), glowMat);
+    glowPlane.rotation.x = -Math.PI / 2;
+    glowPlane.position.set(0, 0.042, 2.82);
+    glowPlane.renderOrder = 4;
+    glowPlane.visible = false;
+    rig.add(glowPlane);
+    this.backfireRearGlowMesh = glowPlane;
+    this.backfireRearGlowMat = glowMat;
+    this.backfireLight = null;
 
     this.syncBackfireRigPositions();
 
@@ -8970,24 +9022,23 @@ export class Driving3DModule {
     p.size = size;
   }
 
-  triggerBackfirePop({ intensity = 0.95, isRaceSpec = false, forceAudioUnlock = false } = {}) {
+  triggerBackfirePop({ intensity = 0.95, isRaceSpec = false, blueJet = false, forceAudioUnlock = false } = {}) {
     const level = isRaceSpec ? 2 : 1;
-    const amp = Math.max(0.45, Math.min(1.25, intensity));
+    const amp = Math.max(0.55, Math.min(1.4, intensity));
 
     this.backfireFlashPower = Math.max(this.backfireFlashPower, amp);
-    this.backfireFlashLength = (level === 2 ? 0.92 : 0.66) * (0.82 + Math.random() * 0.42) * amp;
+    this.backfireFlashLength = (level === 2 ? 1.48 : 1.08) * (0.85 + Math.random() * 0.42) * amp;
+    this.backfireIsBlueJet = Boolean(blueJet);
 
-    // Slight chassis kick & crisp gunshot crackle audio
     if (forceAudioUnlock) {
       this.driveAudio?.unlock?.();
     }
     this.driveAudio?.playBackfirePop({ intensity: amp, isRaceSpec: level === 2 });
     this.triggerGamepadRumble(0.28 * amp, 0.45 * amp, 95);
 
-    // Emit glowing hot sparks + subtle unburned-fuel puff out of rear tailpipes
+    // Emit glowing hot sparks + subtle fuel puff out of rear tailpipes using lightweight trig (zero matrix traversal)
     const tips = this.backfireFlameTips;
-    if (tips && tips.length > 0 && this.carBodyGroup && this._exhaustWorldOrigin && this._exhaustWorldDir) {
-      this.carBodyGroup.updateMatrixWorld();
+    if (tips && tips.length > 0) {
       const sinY = Math.sin(this.carYaw);
       const cosY = Math.cos(this.carYaw);
       const rearDirX = sinY;
@@ -8998,51 +9049,47 @@ export class Driving3DModule {
 
       for (let s = 0; s < sparkCountPerPop; s += 1) {
         const tip = tips[s % tips.length];
-        this._exhaustWorldOrigin.set(tip.x, tip.y, tip.z).applyMatrix4(this.carBodyGroup.matrixWorld);
+        const wx = this.carX + tip.x * cosY + tip.z * sinY;
+        const wy = this.carY + tip.y;
+        const wz = this.carZ - tip.x * sinY + tip.z * cosY;
         const ejectSpd = (level === 2 ? 11.5 : 8.2) + Math.random() * 7.5;
         const spreadX = (Math.random() - 0.5) * 3.2;
         const spreadY = 0.6 + Math.random() * 2.4;
         const spreadZ = (Math.random() - 0.5) * 3.2;
         this.emitBackfireSpark(
-          this._exhaustWorldOrigin.x,
-          this._exhaustWorldOrigin.y,
-          this._exhaustWorldOrigin.z,
+          wx,
+          wy,
+          wz,
           carVelX + rearDirX * ejectSpd + spreadX,
           spreadY,
           carVelZ + rearDirZ * ejectSpd + spreadZ,
           (level === 2 ? 0.34 : 0.25) + Math.random() * 0.22,
-          (level === 2 ? 0.19 : 0.14) + Math.random() * 0.08
+          (level === 2 ? 0.21 : 0.16) + Math.random() * 0.08
         );
       }
 
-      // Light unburned-fuel exhaust puff from outer left/right tips
-      if (this.smokeData && Math.random() < 0.78) {
+      if (this.smokeData && Math.random() < 0.72) {
         const tip = tips[Math.random() < 0.5 ? 0 : tips.length - 1];
-        this._exhaustWorldOrigin.set(tip.x, tip.y, tip.z).applyMatrix4(this.carBodyGroup.matrixWorld);
+        const wx = this.carX + tip.x * cosY + tip.z * sinY;
+        const wy = this.carY + tip.y;
+        const wz = this.carZ - tip.x * sinY + tip.z * cosY;
         this.emitTireSmokePuff(
-          this._exhaustWorldOrigin.x,
-          this._exhaustWorldOrigin.y,
-          this._exhaustWorldOrigin.z,
+          wx,
+          wy,
+          wz,
           carVelX + rearDirX * 3.6,
           carVelZ + rearDirZ * 3.6,
-          0.38 * amp
+          0.35 * amp
         );
       }
     }
   }
 
-  evaluateBackfireTriggers(dt, { gas = false, boost = false, brake = false, handbrake = false } = {}) {
-    if (!this.hasBackfireUnlocked()) {
-      this.backfireQueueCount = 0;
-      this.backfirePrevThrottle = false;
-      this.backfirePrevBoost = false;
-      this.backfireThrottleHold = 0;
-      return;
-    }
-
+  evaluateBackfireTriggers(dt, { gas = false, boost = false, brake = false, handbrake = false, revving = false } = {}) {
     const perf = this.getAppliedPerformanceStats();
+    const hasCustomExhaust = this.hasBackfireUnlocked();
     const isRaceSpec = perf.backfireLevel >= 2;
-    const throttleOn = Boolean(gas || boost);
+    const throttleOn = Boolean(gas || boost || revving);
 
     if (this.backfireCooldown > 0) {
       this.backfireCooldown = Math.max(0, this.backfireCooldown - dt);
@@ -9061,61 +9108,81 @@ export class Driving3DModule {
       if (absFwd >= gThresholds[g]) gearIdx = g;
     }
 
+    // Continuous Nitrous / Boost blue afterburner jet (works on all exhausts, much larger with upgrades)
+    if (boost && (gas || revving || this.forwardSpeed > 2.5)) {
+      const targetJet = hasCustomExhaust ? (isRaceSpec ? 1.15 : 0.92) : 0.65;
+      this.backfireFlashPower = Math.max(this.backfireFlashPower, targetJet);
+      this.backfireFlashLength = Math.max(this.backfireFlashLength, hasCustomExhaust ? (isRaceSpec ? 1.45 : 1.12) : 0.88);
+      this.backfireIsBlueJet = !hasCustomExhaust || Math.random() < 0.65;
+    }
+
     // 1. Boost / Nitrous Release (big aggressive multi-pop burst)
-    if (this.backfirePrevBoost && !boost && this.forwardSpeed > 11.5 && this.backfireCooldown <= 0) {
-      const burstCount = isRaceSpec ? (3 + Math.floor(Math.random() * 2)) : 2;
-      this.triggerBackfirePop({ intensity: isRaceSpec ? 1.15 : 0.96, isRaceSpec });
-      this.backfireQueueCount = burstCount - 1;
-      this.backfireQueueTimer = isRaceSpec ? 0.075 : 0.105;
-      this.backfireQueueIntensity = isRaceSpec ? 1.05 : 0.85;
-      this.backfireCooldown = isRaceSpec ? 0.34 : 0.55;
+    if (this.backfirePrevBoost && !boost && (this.forwardSpeed > 8.5 || revving) && this.backfireCooldown <= 0) {
+      const burstCount = hasCustomExhaust ? (isRaceSpec ? (3 + Math.floor(Math.random() * 2)) : 2) : 1;
+      this.triggerBackfirePop({ intensity: hasCustomExhaust ? (isRaceSpec ? 1.28 : 1.05) : 0.78, isRaceSpec, blueJet: !hasCustomExhaust });
+      this.backfireQueueCount = Math.max(0, burstCount - 1);
+      this.backfireQueueTimer = isRaceSpec ? 0.08 : 0.11;
+      this.backfireQueueIntensity = isRaceSpec ? 1.12 : 0.92;
+      this.backfireCooldown = isRaceSpec ? 0.30 : 0.48;
     } else if (
-      // 2. Throttle Lift-Off Overrun (release W after accelerating)
+      // 2. Throttle or Rev Lift-Off Overrun
+      hasCustomExhaust &&
       this.backfirePrevThrottle &&
       !throttleOn &&
-      this.backfireThrottleHold >= 0.22 &&
-      this.forwardSpeed > (isRaceSpec ? 7.0 : 10.0) &&
+      this.backfireThrottleHold >= 0.20 &&
+      (this.forwardSpeed > (isRaceSpec ? 6.0 : 9.0) || this.engineRpm > 0.78) &&
       this.backfireCooldown <= 0
     ) {
-      const burstCount = isRaceSpec ? (2 + Math.floor(Math.random() * 3)) : (1 + (Math.random() < 0.55 ? 1 : 0));
-      this.triggerBackfirePop({ intensity: isRaceSpec ? 1.05 : 0.88, isRaceSpec });
+      const burstCount = isRaceSpec ? (2 + Math.floor(Math.random() * 3)) : (1 + (Math.random() < 0.65 ? 1 : 0));
+      this.triggerBackfirePop({ intensity: isRaceSpec ? 1.20 : 0.98, isRaceSpec });
       this.backfireQueueCount = Math.max(0, burstCount - 1);
-      this.backfireQueueTimer = (isRaceSpec ? 0.068 : 0.095) + Math.random() * 0.045;
-      this.backfireQueueIntensity = isRaceSpec ? 0.94 : 0.78;
-      this.backfireCooldown = isRaceSpec ? 0.32 : 0.52;
+      this.backfireQueueTimer = (isRaceSpec ? 0.072 : 0.10) + Math.random() * 0.045;
+      this.backfireQueueIntensity = isRaceSpec ? 1.05 : 0.88;
+      this.backfireCooldown = isRaceSpec ? 0.28 : 0.46;
     } else if (
       // 3. High-RPM Upshift Bang under hard throttle
       throttleOn &&
       gearIdx > this.backfirePrevGear &&
-      this.forwardSpeed > 9.5 &&
+      this.forwardSpeed > 8.5 &&
       this.backfireCooldown <= 0
     ) {
-      this.triggerBackfirePop({ intensity: (boost ? 1.12 : 0.92), isRaceSpec });
-      if (isRaceSpec && Math.random() < 0.45) {
-        this.backfireQueueCount = 1;
-        this.backfireQueueTimer = 0.078;
-        this.backfireQueueIntensity = 0.84;
+      if (hasCustomExhaust || boost) {
+        this.triggerBackfirePop({
+          intensity: hasCustomExhaust ? (boost ? 1.22 : 1.0) : 0.72,
+          isRaceSpec,
+          blueJet: !hasCustomExhaust
+        });
+        if (hasCustomExhaust && isRaceSpec && Math.random() < 0.5) {
+          this.backfireQueueCount = 1;
+          this.backfireQueueTimer = 0.082;
+          this.backfireQueueIntensity = 0.94;
+        }
+        this.backfireCooldown = isRaceSpec ? 0.24 : 0.38;
       }
-      this.backfireCooldown = isRaceSpec ? 0.26 : 0.42;
     } else if (
       // 4. Hard braking downshift burbles from speed
+      hasCustomExhaust &&
       brake &&
-      this.forwardSpeed > 13.5 &&
+      this.forwardSpeed > 12.5 &&
       this.backfireCooldown <= 0 &&
-      Math.random() < dt * (isRaceSpec ? 3.2 : 1.7)
+      Math.random() < dt * (isRaceSpec ? 3.5 : 1.9)
     ) {
-      this.triggerBackfirePop({ intensity: isRaceSpec ? 0.9 : 0.74, isRaceSpec });
-      this.backfireCooldown = isRaceSpec ? 0.42 : 0.72;
+      this.triggerBackfirePop({ intensity: isRaceSpec ? 0.98 : 0.80, isRaceSpec });
+      this.backfireCooldown = isRaceSpec ? 0.38 : 0.64;
     } else if (
-      // 5. Launch Control / 2-Step Anti-Lag while holding Handbrake + Gas/Boost
-      isRaceSpec &&
-      handbrake &&
-      throttleOn &&
-      this.speed < 4.5 &&
+      // 5. Rev-Limiter Bounce / Burnout / 2-Step Anti-Lag flames
+      this.engineRpm >= 0.91 &&
+      (throttleOn || handbrake) &&
       this.backfireCooldown <= 0
     ) {
-      this.triggerBackfirePop({ intensity: 1.08, isRaceSpec: true });
-      this.backfireCooldown = 0.14 + Math.random() * 0.08;
+      if (hasCustomExhaust || this.isBurnout || this.isDonut || boost) {
+        this.triggerBackfirePop({
+          intensity: hasCustomExhaust ? (isRaceSpec ? 1.25 : 1.02) : 0.68,
+          isRaceSpec,
+          blueJet: !hasCustomExhaust
+        });
+        this.backfireCooldown = isRaceSpec ? 0.13 + Math.random() * 0.07 : 0.20 + Math.random() * 0.09;
+      }
     }
 
     if (!throttleOn) {
@@ -9135,15 +9202,15 @@ export class Driving3DModule {
       if (this.backfireQueueTimer <= 0) {
         const perf = this.getAppliedPerformanceStats();
         const isRaceSpec = perf.backfireLevel >= 2;
-        const popAmp = Math.max(0.55, this.backfireQueueIntensity * (0.82 + Math.random() * 0.25));
+        const popAmp = Math.max(0.62, this.backfireQueueIntensity * (0.86 + Math.random() * 0.25));
         this.triggerBackfirePop({ intensity: popAmp, isRaceSpec });
         this.backfireQueueCount -= 1;
-        this.backfireQueueTimer = (isRaceSpec ? 0.062 : 0.095) + Math.random() * 0.055;
+        this.backfireQueueTimer = (isRaceSpec ? 0.068 : 0.098) + Math.random() * 0.05;
       }
     }
 
-    // Decay volumetric flame meshes & rear illumination PointLight
-    const decayRate = 11.5;
+    // Smooth, crisp flame visibility decay (longer hold than before so flames read clearly!)
+    const decayRate = 6.4;
     if (this.backfireFlashPower > 0.001) {
       this.backfireFlashPower = Math.max(0, this.backfireFlashPower - decayRate * dt);
     } else {
@@ -9159,25 +9226,24 @@ export class Driving3DModule {
       if (active) {
         const u = this.backfireFlameMat.uniforms;
         u.uTime.value = this.backfireTime;
-        u.uIntensity.value = this.backfireFlashPower;
+        u.uIntensity.value = Math.min(1.4, this.backfireFlashPower);
         u.uRaceSpec.value = isRaceSpec ? 1.0 : 0.0;
-        u.uLenScale.value = Math.max(0.22, this.backfireFlashLength * (0.4 + 0.65 * this.backfireFlashPower));
-        u.uRadScale.value = 0.72 + 0.45 * this.backfireFlashPower;
+        u.uBlueJet.value = this.backfireIsBlueJet ? 1.0 : 0.0;
+        u.uLenScale.value = Math.max(0.32, this.backfireFlashLength * (0.48 + 0.62 * Math.min(1.2, this.backfireFlashPower)));
+        u.uRadScale.value = 0.88 + 0.45 * Math.min(1.2, this.backfireFlashPower);
       }
     }
 
-    if (this.backfireLight) {
-      this.backfireLight.visible = active;
+    if (this.backfireRearGlowMesh && this.backfireRearGlowMat) {
+      this.backfireRearGlowMesh.visible = active;
       if (active) {
-        const flickerL = 0.82 + 0.36 * Math.sin(this.backfireTime * 88);
-        this.backfireLight.intensity = (isRaceSpec ? 8.5 : 5.6) * this.backfireFlashPower * flickerL;
-        if (this.backfireFlashPower > 0.72) {
-          this.backfireLight.color.setHex(0xffae52);
-        } else {
-          this.backfireLight.color.setHex(0xff5e1a);
-        }
+        const flicker = 0.84 + 0.28 * Math.sin(this.backfireTime * 84);
+        this.backfireRearGlowMat.opacity = Math.min(0.88, this.backfireFlashPower * 0.56 * flicker);
+        this.backfireRearGlowMat.color.setHex(this.backfireIsBlueJet ? 0x4caeff : 0xff8b2c);
+        const s = 0.85 + Math.min(1.2, this.backfireFlashPower) * 0.55;
+        this.backfireRearGlowMesh.scale.set(s, s, 1);
       } else {
-        this.backfireLight.intensity = 0;
+        this.backfireRearGlowMat.opacity = 0;
       }
     }
   }
@@ -9191,16 +9257,17 @@ export class Driving3DModule {
       ctx.clearRect(0, 0, 256, 512);
       ctx.save();
       ctx.translate(128, 256);
-      ctx.scale(1.0, 2.05);
-      const grad = ctx.createRadialGradient(0, 0, 26, 0, 0, 122);
-      grad.addColorStop(0.0, 'rgba(255, 255, 255, 0.08)');
-      grad.addColorStop(0.38, 'rgba(255, 255, 255, 0.92)');
-      grad.addColorStop(0.56, 'rgba(255, 255, 255, 0.65)');
-      grad.addColorStop(0.76, 'rgba(255, 255, 255, 0.24)');
+      ctx.scale(1.0, 2.02);
+      // Outer soft neon reflection wash + bright skirt tube rim
+      const grad = ctx.createRadialGradient(0, 0, 20, 0, 0, 124);
+      grad.addColorStop(0.0, 'rgba(255, 255, 255, 0.14)');
+      grad.addColorStop(0.36, 'rgba(255, 255, 255, 0.96)');
+      grad.addColorStop(0.52, 'rgba(255, 255, 255, 0.72)');
+      grad.addColorStop(0.74, 'rgba(255, 255, 255, 0.28)');
       grad.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
       ctx.fillStyle = grad;
       ctx.beginPath();
-      ctx.arc(0, 0, 124, 0, Math.PI * 2);
+      ctx.arc(0, 0, 125, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
     }
@@ -9228,19 +9295,20 @@ export class Driving3DModule {
     }
     if (this.underglowLight && this.underglowLight.parent) {
       this.underglowLight.parent.remove(this.underglowLight);
+      this.underglowLight = null;
     }
 
     if (!this.underglowPoolTex) {
       this.underglowPoolTex = this.createUnderglowPoolTexture();
     }
 
-    // Ground neon projection pool attached to playerCar (hugs wet asphalt cleanly)
-    const poolGeo = new THREE.PlaneGeometry(3.45, 5.85);
+    // Ground neon projection pool attached to playerCar (hugs wet asphalt cleanly, zero PointLight overhead)
+    const poolGeo = new THREE.PlaneGeometry(3.85, 6.25);
     const poolMat = new THREE.MeshBasicMaterial({
       map: this.underglowPoolTex,
       color: 0x38ecff,
       transparent: true,
-      opacity: 0.62,
+      opacity: 0.72,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       polygonOffset: true,
@@ -9273,7 +9341,7 @@ export class Driving3DModule {
     const tubeMat = new THREE.MeshBasicMaterial({
       color: 0x38ecff,
       transparent: true,
-      opacity: 0.90
+      opacity: 0.92
     });
     this.underglowTubeMat = tubeMat;
     const tubeMesh = new THREE.Mesh(mergedTubesGeo, tubeMat);
@@ -9281,13 +9349,7 @@ export class Driving3DModule {
     tubeMesh.visible = false;
     this.carBodyGroup.add(tubeMesh);
     this.underglowTubeMesh = tubeMesh;
-
-    // Road-illuminating under-chassis PointLight (gated at high speeds to preserve GPU fillrate)
-    const ugLight = new THREE.PointLight(0x38ecff, 0, 9.0, 1.75);
-    ugLight.position.set(0, 0.24, 0);
-    ugLight.visible = false;
-    this.carBodyGroup.add(ugLight);
-    this.underglowLight = ugLight;
+    this.underglowLight = null;
 
     this.syncUnderglowRigPositions();
     this.applyUnderglowConfig(
@@ -9322,14 +9384,10 @@ export class Driving3DModule {
     const enabled = spec.id !== 'none';
     if (this.underglowPoolMesh) this.underglowPoolMesh.visible = enabled;
     if (this.underglowTubeMesh) this.underglowTubeMesh.visible = enabled;
-    if (this.underglowLight) {
-      this.underglowLight.visible = enabled && (this.isInCustomsGarage || (!this.isSoftwareGl && this.speed < 24));
-    }
 
     if (enabled && !spec.isRainbow) {
       if (this.underglowPoolMat) this.underglowPoolMat.color.set(spec.glowHex);
       if (this.underglowTubeMat) this.underglowTubeMat.color.set(spec.glowHex);
-      if (this.underglowLight) this.underglowLight.color.set(spec.glowHex);
     }
   }
 
@@ -9339,10 +9397,6 @@ export class Driving3DModule {
     if (!spec || spec.id === 'none') {
       if (this.underglowPoolMesh) this.underglowPoolMesh.visible = false;
       if (this.underglowTubeMesh) this.underglowTubeMesh.visible = false;
-      if (this.underglowLight) {
-        this.underglowLight.visible = false;
-        this.underglowLight.intensity = 0;
-      }
       return;
     }
 
@@ -9356,27 +9410,19 @@ export class Driving3DModule {
       this._underglowColorTmp.setHSL((t * 0.16) % 1, 0.98, 0.54);
       if (this.underglowPoolMat) this.underglowPoolMat.color.copy(this._underglowColorTmp);
       if (this.underglowTubeMat) this.underglowTubeMat.color.copy(this._underglowColorTmp);
-      if (this.underglowLight) this.underglowLight.color.copy(this._underglowColorTmp);
     }
 
     if (this.underglowPoolMesh) {
       this.underglowPoolMesh.visible = true;
       if (this.underglowPoolMat) {
-        this.underglowPoolMat.opacity = (this.isInCustomsGarage ? 0.68 : 0.60) * pulse;
+        this.underglowPoolMat.opacity = (this.isInCustomsGarage ? 0.78 : 0.72) * pulse;
       }
     }
     if (this.underglowTubeMesh) {
       this.underglowTubeMesh.visible = true;
       if (this.underglowTubeMat) {
-        this.underglowTubeMat.opacity = 0.88 * Math.max(0.35, pulse);
+        this.underglowTubeMat.opacity = 0.92 * Math.max(0.38, pulse);
       }
-    }
-    if (this.underglowLight) {
-      const showLight = this.isInCustomsGarage || (!this.isSoftwareGl && this.speed < 24);
-      this.underglowLight.visible = showLight;
-      this.underglowLight.intensity = showLight
-        ? (this.isInCustomsGarage ? 4.4 : 3.2) * pulse
-        : 0;
     }
   }
 
@@ -10163,6 +10209,7 @@ export class Driving3DModule {
       st.template.traverse((obj) => {
         const name = obj.name || '';
         if (obj.isMesh && /wheel|tire|rim/i.test(name)) {
+          obj.userData.isRearWheel = /rear|_r_|rr|rl|back/i.test(name) || (obj.position && obj.position.z > 0.2);
           this.customWheelMeshes.push(obj);
         }
         if (!this.customSteerWheelObj && /steer_hr|steering_wheel|steeringwheel|volant/i.test(name)) {
@@ -11838,6 +11885,9 @@ export class Driving3DModule {
         this.triggerRefuelAction();
       }
       this.keys.refuel = true;
+    } else if (e.code === 'KeyR') {
+      e.preventDefault();
+      this.keys.rev = true;
     } else if (e.code === 'KeyC') {
       e.preventDefault();
       if (!this.isOnFoot) {
@@ -11857,6 +11907,7 @@ export class Driving3DModule {
     else if (e.code === 'Space') this.keys.handbrake = false;
     else if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') this.keys.boost = false;
     else if (e.code === 'KeyF') this.keys.refuel = false;
+    else if (e.code === 'KeyR') this.keys.rev = false;
   }
 
   resetInputs() {
@@ -11871,6 +11922,7 @@ export class Driving3DModule {
       this.gamepad.handbrake = false;
       this.gamepad.boost = false;
       this.gamepad.refuel = false;
+      this.gamepad.rev = false;
       this.gamepad.lookX = 0;
       this.gamepad.lookY = 0;
     }
@@ -12087,6 +12139,9 @@ export class Driving3DModule {
 
       // Circle(1) or R1(5) -> Handbrake / Drift
       this.gamepad.handbrake = pressed(1) || pressed(5);
+
+      // R3(11) -> Rev Engine
+      this.gamepad.rev = pressed(11);
 
       // Square(2) -> Enter Building if stopped/on foot at zone, otherwise Refuel (hold/tap)
       const squareDown = pressed(2);
@@ -12640,6 +12695,11 @@ export class Driving3DModule {
       }
       if (this.speedEl) this.speedEl.textContent = '0';
       const garagePerf = this.getAppliedPerformanceStats();
+      this.engineRpm = 0.14;
+      this.isRevving = false;
+      this.isBurnout = false;
+      this.isDonut = false;
+      this.rearWheelSpinSpeed = 0;
       this.driveAudio?.update({
         speed: 0,
         throttle: false,
@@ -12650,7 +12710,8 @@ export class Driving3DModule {
         outOfFuel: false,
         exhaustLevel: garagePerf.exhaustLevel,
         turboLevel: garagePerf.turboLevel,
-        maxSpeedRef: garagePerf.maxFwd
+        maxSpeedRef: garagePerf.maxFwd,
+        rpmOverride: 0.14
       });
       this.updateBackfireVfx(dt);
       this.updateUnderglowVfx(dt);
@@ -12673,6 +12734,11 @@ export class Driving3DModule {
       this.forwardSpeed = 0;
       this.lateralSpeed = 0;
       this.speed = 0;
+      this.engineRpm = 0.14;
+      this.isRevving = false;
+      this.isBurnout = false;
+      this.isDonut = false;
+      this.rearWheelSpinSpeed = 0;
       this.isParked = true;
       this.steerInput = 0;
       this.steerAngle = 0;
@@ -13041,6 +13107,11 @@ export class Driving3DModule {
       this.lateralSpeed = 0;
       this.reverseHoldTimer = 0;
       this.isParked = true;
+      this.isBurnout = false;
+      this.isDonut = false;
+      this.isRevving = false;
+      this.rearWheelSpinSpeed = 0;
+      this.engineRpm += (0.14 - this.engineRpm) * (1 - Math.exp(-6.0 * dt));
       const prevFuel = this.fuel;
       const maxFuelRoom = Math.max(0, 100 - this.fuel);
       const maxAffordablePct = (this.cash / (FUEL_TANK_GALLONS * FUEL_PRICE_PER_GALLON)) * 100;
@@ -13074,61 +13145,104 @@ export class Driving3DModule {
       }
       const maxFwd = boost ? perf.maxBoostFwd : perf.maxFwd;
       const maxRev = -10.0;
+      const revHold = Boolean((this.keys.rev || this.touch.rev || this.gamepad?.rev) && this.fuel > 0);
+      const steerAbs = Math.abs((steerLeft ? 1 : 0) - (steerRight ? 1 : 0) + (this.gamepad?.steer || 0));
 
-      if (handbrake) {
-        const decel = 27.5 * perf.brakeMult * dt;
-        if (Math.abs(this.forwardSpeed) <= decel) this.forwardSpeed = 0;
-        else this.forwardSpeed -= Math.sign(this.forwardSpeed) * decel;
-      }
+      // Burnout (Gas + Brake while slow, or Gas + Handbrake while nearly stopped) & Donut detection
+      const gasBrakeBurnout = Boolean((gas || boost) && brake && this.speed < 8.5 && this.fuel > 0);
+      const handbrakeBurnout = Boolean((gas || boost) && handbrake && this.speed < 4.8 && this.fuel > 0);
+      const powerDonutTrigger = Boolean(
+        (gas || boost) &&
+        steerAbs > 0.35 &&
+        this.speed < 11.5 &&
+        this.fuel > 0 &&
+        (brake || handbrake || perf.tuneProfile === 'drift' || perf.tuneProfile === 'gymkhana')
+      );
 
-      if (gas || boost) {
-        this.reverseHoldTimer = 0;
-        const throttleAmt = boost ? 1 : gasLevel;
-        if (this.forwardSpeed < -0.5) {
-          isBrakingLights = true;
-          this.forwardSpeed = Math.min(0, this.forwardSpeed + 30 * perf.brakeMult * throttleAmt * dt);
-        } else {
-          this.isParked = false;
-          this.hasMovedFromSpawn = true;
-          const speedFrac = Math.min(1, Math.max(0, this.forwardSpeed / Math.max(1, maxFwd)));
-          const torqueCurve = 1.18 - 0.64 * Math.pow(speedFrac, 1.35);
-          const accel = boost
-            ? (14.6 * perf.boostAccelMult * (1.12 - 0.52 * Math.pow(speedFrac, 1.35)))
-            : (9.8 * perf.accelMult * throttleAmt * torqueCurve);
-          this.forwardSpeed = Math.min(maxFwd, this.forwardSpeed + accel * dt);
-        }
-      } else if (brake) {
+      this.isDonut = Boolean(powerDonutTrigger && (gasBrakeBurnout || handbrake || perf.tuneProfile === 'drift' || perf.tuneProfile === 'gymkhana'));
+      this.isBurnout = Boolean((gasBrakeBurnout || handbrakeBurnout) && !this.isDonut);
+      this.isRevving = Boolean(revHold || this.isBurnout || this.isDonut);
+
+      if (this.isBurnout) {
         isBrakingLights = true;
-        if (this.forwardSpeed > 0.45) {
-          this.forwardSpeed = Math.max(0, this.forwardSpeed - 28 * perf.brakeMult * brakeLevel * dt);
+        this.reverseHoldTimer = 0;
+        this.isParked = false;
+        this.hasMovedFromSpawn = true;
+        // Front brake line-lock clamps speed to zero/slow creep while rear wheels spin freely
+        const targetBurnoutCreep = boost ? 3.2 : 0.0;
+        const clampRate = this.forwardSpeed > targetBurnoutCreep ? 18.0 : 4.5;
+        this.forwardSpeed += (targetBurnoutCreep - this.forwardSpeed) * (1 - Math.exp(-clampRate * dt));
+      } else if (this.isDonut) {
+        if (brake) isBrakingLights = true;
+        this.reverseHoldTimer = 0;
+        this.isParked = false;
+        this.hasMovedFromSpawn = true;
+        const targetDonutFwd = Math.min(7.4, Math.max(3.8, 5.2 * (perf.donutYawBoost || 1)));
+        this.forwardSpeed += (targetDonutFwd - this.forwardSpeed) * (1 - Math.exp(-5.5 * dt));
+      } else if (revHold && !gas && !brake && !boost) {
+        // Pure neutral / clutch-in rev: hold car steady so player can rev & smoke rear tires
+        this.reverseHoldTimer = 0;
+        if (Math.abs(this.forwardSpeed) < 3.2) {
+          this.forwardSpeed *= Math.exp(-6.5 * dt);
+          if (Math.abs(this.forwardSpeed) < 0.08) this.forwardSpeed = 0;
+        }
+      } else {
+        if (handbrake) {
+          const decel = 26.5 * perf.brakeMult * dt;
+          if (Math.abs(this.forwardSpeed) <= decel) this.forwardSpeed = 0;
+          else this.forwardSpeed -= Math.sign(this.forwardSpeed) * decel;
+        }
+
+        if (gas || boost) {
           this.reverseHoldTimer = 0;
-        } else if (this.fuel > 0) {
-          this.reverseHoldTimer += dt;
-          if (this.reverseHoldTimer >= 0.14 || this.forwardSpeed < -0.2) {
+          const throttleAmt = boost ? 1 : gasLevel;
+          if (this.forwardSpeed < -0.5) {
+            isBrakingLights = true;
+            this.forwardSpeed = Math.min(0, this.forwardSpeed + 30 * perf.brakeMult * throttleAmt * dt);
+          } else {
             this.isParked = false;
             this.hasMovedFromSpawn = true;
-            this.forwardSpeed = Math.max(maxRev, this.forwardSpeed - 9.4 * perf.accelMult * brakeLevel * dt);
+            const speedFrac = Math.min(1, Math.max(0, this.forwardSpeed / Math.max(1, maxFwd)));
+            const torqueCurve = 1.18 - 0.62 * Math.pow(speedFrac, 1.35);
+            const accel = boost
+              ? (15.2 * perf.boostAccelMult * (1.12 - 0.50 * Math.pow(speedFrac, 1.35)))
+              : (10.2 * perf.accelMult * throttleAmt * torqueCurve);
+            this.forwardSpeed = Math.min(maxFwd, this.forwardSpeed + accel * dt);
+          }
+        } else if (brake) {
+          isBrakingLights = true;
+          if (this.forwardSpeed > 0.45) {
+            this.forwardSpeed = Math.max(0, this.forwardSpeed - 28 * perf.brakeMult * brakeLevel * dt);
+            this.reverseHoldTimer = 0;
+          } else if (this.fuel > 0) {
+            this.reverseHoldTimer += dt;
+            if (this.reverseHoldTimer >= 0.14 || this.forwardSpeed < -0.2) {
+              this.isParked = false;
+              this.hasMovedFromSpawn = true;
+              this.forwardSpeed = Math.max(maxRev, this.forwardSpeed - 9.4 * perf.accelMult * brakeLevel * dt);
+            } else {
+              this.forwardSpeed = 0;
+            }
           } else {
             this.forwardSpeed = 0;
           }
         } else {
-          this.forwardSpeed = 0;
-        }
-      } else {
-        this.reverseHoldTimer = 0;
-        const absV = Math.abs(this.forwardSpeed);
-        const drag = ((activeZone ? 7.5 : 2.1) + 0.0085 * absV * absV) * dt;
-        if (absV <= drag) {
-          this.forwardSpeed = 0;
-          this.isParked = true;
-        } else {
-          this.forwardSpeed -= Math.sign(this.forwardSpeed) * drag;
+          this.reverseHoldTimer = 0;
+          const absV = Math.abs(this.forwardSpeed);
+          const drag = ((activeZone ? 7.5 : 2.1) + 0.0085 * absV * absV) * dt;
+          if (absV <= drag) {
+            this.forwardSpeed = 0;
+            this.isParked = true;
+          } else {
+            this.forwardSpeed -= Math.sign(this.forwardSpeed) * drag;
+          }
         }
       }
 
-      if (Math.abs(this.forwardSpeed) > 0.3 && this.fuel > 0) {
+      if ((Math.abs(this.forwardSpeed) > 0.3 || this.isRevving) && this.fuel > 0) {
         const absSpd = Math.abs(this.forwardSpeed);
-        const burnRate = boost ? (0.34 * perf.boostFuelScale) : (0.09 + (absSpd / Math.max(36, perf.maxFwd)) * 0.08);
+        const revBurn = this.isRevving ? 0.14 : 0;
+        const burnRate = boost ? (0.34 * perf.boostFuelScale) : (0.09 + revBurn + (absSpd / Math.max(36, perf.maxFwd)) * 0.08);
         this.fuel = Math.max(0, this.fuel - burnRate * dt);
         if (this.fuel <= 20 && !this.lowFuelWarned) {
           this.lowFuelWarned = true;
@@ -13137,12 +13251,38 @@ export class Driving3DModule {
     }
 
     this.speed = Math.abs(this.forwardSpeed);
-    if (this.forwardSpeed < -0.35) this.gearMode = 'R';
-    else if (this.forwardSpeed > 0.35 || gas || boost) this.gearMode = 'D';
+    if (this.forwardSpeed < -0.35 && !this.isBurnout && !this.isDonut) this.gearMode = 'R';
+    else if (this.forwardSpeed > 0.35 || gas || boost || this.isBurnout || this.isDonut) this.gearMode = 'D';
     else if (this.isParked && this.speed <= 0.35) this.gearMode = 'P';
     else this.gearMode = 'D';
 
-    // 3. Responsive sporty-arcadey Ackermann steering + controlled drift physics
+    // Virtual Engine RPM & Redline Bounce (powers Audio, Backfire, Rev-Smoke & Rear Wheelspin)
+    let targetRpm = 0.15;
+    if (this.fuel <= 0.1) {
+      targetRpm = 0.05;
+    } else if (this.isRevving) {
+      const limiterWave = 0.92 + 0.075 * Math.sin(this._cinematicTime * 48.0);
+      targetRpm = this.engineRpm > 0.87 ? limiterWave : 1.0;
+    } else {
+      const speedFracRpm = Math.min(1, this.speed / Math.max(18, perf.maxFwd));
+      const gearBand = (speedFracRpm * 4.35) % 1;
+      const baseSpdRpm = 0.16 + speedFracRpm * 0.42 + gearBand * 0.28;
+      const loadKick = (gas || boost) ? (boost ? 0.18 : 0.12) : 0;
+      targetRpm = Math.min(0.98, baseSpdRpm + loadKick);
+    }
+    const rpmRate = targetRpm > this.engineRpm ? (this.isRevving ? 11.5 : 8.2) : 4.8;
+    this.engineRpm += (targetRpm - this.engineRpm) * (1 - Math.exp(-rpmRate * dt));
+
+    // Rear wheel spin override for burnouts, donuts, and rev-launch
+    if (this.isBurnout || this.isDonut) {
+      this.rearWheelSpinSpeed = 28 + this.engineRpm * 24;
+    } else if (this.isRevving && this.engineRpm > 0.45) {
+      this.rearWheelSpinSpeed = (this.engineRpm - 0.38) * 32;
+    } else {
+      this.rearWheelSpinSpeed *= Math.exp(-7.5 * dt);
+    }
+
+    // 3. NFS / Forza Progressive Speed-Sensitive Steering + Tune-Specific Drift / Grip Physics
     const rawKeySteer = (steerLeft ? 1 : 0) - (steerRight ? 1 : 0);
     const rawSteer = Math.max(-1, Math.min(1, rawKeySteer + (this.gamepad?.steer || 0)));
 
@@ -13152,6 +13292,7 @@ export class Driving3DModule {
       !brake &&
       !handbrake &&
       !boost &&
+      !this.isRevving &&
       Math.abs(rawSteer) < 0.05 &&
       Math.abs(this.gamepad?.lookX || 0) < 0.05 &&
       Math.abs(this.gamepad?.lookY || 0) < 0.05 &&
@@ -13161,31 +13302,68 @@ export class Driving3DModule {
       !this.isRefueling;
     this.carIdleTime = isDriverIdle ? (this.carIdleTime + dt) : 0;
 
-    const steerBlend = 1 - Math.exp(-(8.2 * perf.steerMult) * dt);
-    this.steerInput += (rawSteer - this.steerInput) * steerBlend;
-    const speedFactor = Math.max(0.46, 1 - Math.min(1, this.speed / Math.max(36, perf.maxFwd + 8)) * 0.48);
-    const maxSteerAngle = 0.56 * speedFactor;
-    const targetSteerAngle = this.steerInput * maxSteerAngle;
-    this.steerAngle += (targetSteerAngle - this.steerAngle) * (1 - Math.exp(-(9.6 * perf.steerMult) * dt));
+    // Lower sensitivity turn-in with progressive speed-sensitive tapering + crisp self-centering
+    const isActivelySteering = Math.abs(rawSteer) > 0.04;
+    const lowSpdBoost = this.speed < 8 ? 1.12 : 1.0;
+    const steerInRate = (isActivelySteering ? 3.85 * lowSpdBoost : 7.4) * perf.steerMult;
+    this.steerInput += (rawSteer - this.steerInput) * (1 - Math.exp(-steerInRate * dt));
+
+    // Gentle exponential curve on input so small taps never snap uncontrollably
+    const curvedSteer = Math.sign(this.steerInput) * Math.pow(Math.min(1, Math.abs(this.steerInput)), 1.32);
+    const speedNorm = Math.min(1, this.speed / Math.max(30, perf.maxFwd + 4));
+    const speedFactor = Math.max(0.20, 1 - Math.pow(speedNorm, 0.80) * 0.78);
+    const maxSteerAngle = 0.48 * (perf.maxSteerScale || 1.0) * speedFactor;
+    const targetSteerAngle = curvedSteer * maxSteerAngle;
+    this.steerAngle += (targetSteerAngle - this.steerAngle) * (1 - Math.exp(-(6.8 * perf.steerMult) * dt));
 
     const wheelbase = 2.68;
     const prevLat = this.lateralSpeed;
     let yawRate = 0;
-    if (Math.abs(this.forwardSpeed) > 0.12) {
-      yawRate = (this.forwardSpeed / wheelbase) * Math.tan(this.steerAngle);
-      if (handbrake && this.forwardSpeed > 4) {
-        yawRate *= 1.48;
-      }
-      this.carYaw += yawRate * dt;
-    }
 
-    // Balanced centrifugal lateral slip for snappy grip in normal corners + playful oversteer on handbrake
-    const gripDecay = handbrake ? 2.2 : (8.8 * perf.gripMult);
-    this.lateralSpeed += yawRate * this.forwardSpeed * 0.26 * dt * (handbrake ? 1.88 : (0.68 / perf.gripMult));
-    this.lateralSpeed *= Math.exp(-gripDecay * dt);
-    if (Math.abs(this.forwardSpeed) < 0.2 && Math.abs(this.lateralSpeed) < 0.05) {
-      this.lateralSpeed = 0;
+    if (this.isDonut && Math.abs(rawSteer) > 0.05) {
+      // Tight, smoky front-pivot donut physics
+      const donutSign = Math.sign(this.steerInput || rawSteer);
+      const donutStrength = 0.45 + 0.55 * Math.min(1, Math.abs(this.steerInput) + 0.25);
+      yawRate = donutSign * (2.45 + 0.55 * (perf.donutYawBoost || 1)) * donutStrength;
+      this.carYaw += yawRate * dt;
+      // Kick rear tail outward while keeping orbit tight around front nose
+      const targetDonutLat = -donutSign * 4.4 * Math.min(1.4, perf.donutYawBoost || 1);
+      this.lateralSpeed += (targetDonutLat - this.lateralSpeed) * (1 - Math.exp(-6.2 * dt));
+    } else {
+      if (Math.abs(this.forwardSpeed) > 0.12) {
+        yawRate = (this.forwardSpeed / wheelbase) * Math.tan(this.steerAngle);
+        // Weight & speed-stability taper (Forza/NFS high-speed stability, while Drift tune retains lively yaw)
+        const stabilityScale = 1 / (1 + 0.011 * this.speed * (perf.tuneProfile === 'grip' ? 1.35 : 0.72));
+        yawRate *= stabilityScale;
+        if (handbrake && this.forwardSpeed > 4) {
+          yawRate *= 1.44;
+        } else if (perf.tuneProfile === 'drift' && (gas || boost) && Math.abs(this.steerAngle) > 0.08 && this.speed > 5) {
+          yawRate *= 1.24;
+        }
+        this.carYaw += yawRate * dt;
+      }
+
+      // Forza/NFS lateral slip & counter-steer stability tuned by Garage Tune profile
+      const activeDriftRetain = perf.driftSlipRetain || 1.0;
+      const isPowerDrift = (gas || boost) && Math.abs(this.steerAngle) > 0.09 && this.speed > 8 && (perf.tuneProfile === 'drift' || perf.tuneProfile === 'gymkhana');
+      const gripDecay = handbrake
+        ? Math.max(1.4, 2.0 / activeDriftRetain)
+        : (isPowerDrift ? (4.6 * perf.gripMult / activeDriftRetain) : (9.6 * perf.gripMult));
+
+      const slipDriveFactor = handbrake
+        ? 1.92 * activeDriftRetain
+        : (isPowerDrift ? (1.18 * activeDriftRetain / Math.max(0.55, perf.gripMult)) : (0.58 / Math.max(0.65, perf.gripMult)));
+
+      // Smooth counter-steer stability aid: steering into the slide gently catches & holds angle cleanly
+      const counterSteering = Math.abs(this.lateralSpeed) > 1.2 && Math.sign(this.steerInput) === Math.sign(this.lateralSpeed);
+      this.lateralSpeed += yawRate * this.forwardSpeed * 0.24 * dt * slipDriveFactor;
+      const decayEff = counterSteering ? gripDecay * 0.72 : gripDecay;
+      this.lateralSpeed *= Math.exp(-decayEff * dt);
+      if (Math.abs(this.forwardSpeed) < 0.2 && Math.abs(this.lateralSpeed) < 0.05) {
+        this.lateralSpeed = 0;
+      }
     }
+    this.driftFactor = Math.min(1, Math.abs(this.lateralSpeed) / 7.5);
     const latDelta = this.lateralSpeed - prevLat;
 
     // 4. Integrate world position along car heading (-Z forward when yaw = 0)
@@ -13394,23 +13572,29 @@ export class Driving3DModule {
       this.saveFuelLevel(this.fuel, false);
     }
 
-    // 5. Rear tire smoke emission on drift slip, handbrake slide, or boost launch
+    // 5. Rear tire smoke emission on revving, burnouts, donuts, drift slip, handbrake slide, or boost launch
     const slipSpeed = Math.abs(this.lateralSpeed) + (handbrake && this.speed > 4 ? this.speed * 0.42 : 0);
     const launchSpin = boost && this.forwardSpeed > 0.5 && this.forwardSpeed < 16 ? 1.0 : 0;
-    const tireSlipRatio = Math.min(1, Math.max(slipSpeed / 8.0, launchSpin * 0.72));
+    const burnoutSmoke = (this.isBurnout || this.isDonut) ? Math.min(1.15, 0.72 + this.engineRpm * 0.45) : 0;
+    const revvingSmoke = (this.isRevving && this.engineRpm > 0.52) ? Math.min(0.88, (this.engineRpm - 0.42) * 1.45) : 0;
+    const tireSlipRatio = Math.min(
+      1.15,
+      Math.max(slipSpeed / 7.8, launchSpin * 0.72, burnoutSmoke, revvingSmoke) * (perf.smokeMult || 1.0)
+    );
     if (tireSlipRatio > 0.38) {
       this.triggerGamepadRumble(tireSlipRatio * 0.28, tireSlipRatio * 0.14, 75);
     }
 
     if (tireSlipRatio > 0.10 && this.smokeData) {
-      this.smokeEmitAcc += dt * (20 + tireSlipRatio * 44);
+      const smokeSpawnRate = (this.isBurnout || this.isDonut) ? (42 + tireSlipRatio * 56) : (22 + tireSlipRatio * 46);
+      this.smokeEmitAcc += dt * smokeSpawnRate;
       while (this.smokeEmitAcc >= 1) {
         this.smokeEmitAcc -= 1;
         const rearCenterX = this.carX - fwdX * 1.32;
         const rearCenterZ = this.carZ - fwdZ * 1.32;
-        const rearVelX = -fwdX * this.forwardSpeed * 0.10;
-        const rearVelZ = -fwdZ * this.forwardSpeed * 0.10;
-        if (tireSlipRatio > 0.28) {
+        const rearVelX = -fwdX * (this.forwardSpeed * 0.10 + (this.isBurnout || this.isRevving ? 2.4 : 0));
+        const rearVelZ = -fwdZ * (this.forwardSpeed * 0.10 + (this.isBurnout || this.isRevving ? 2.4 : 0));
+        if (tireSlipRatio > 0.25) {
           this.emitTireSmokePuff(
             rearCenterX - rightX * 0.84,
             this.carY + 0.18,
@@ -13451,21 +13635,24 @@ export class Driving3DModule {
       const rearY = this.sampleElevationAt(this.carX - fwdX * 1.45, this.carZ - fwdZ * 1.45, this.carY);
       const slopePitch = Math.max(-0.34, Math.min(0.34, Math.atan2(frontY - rearY, 2.9)));
       this.carSlopePitch = slopePitch;
-      const targetRoll = Math.max(-0.06, Math.min(0.06, (-yawRate * this.speed * 0.0038 - this.lateralSpeed * 0.005) * perf.rollScale));
-      const dynamicPitch = (isBrakingLights && this.forwardSpeed > 0.5)
-        ? 0.026 * perf.rollScale
-        : ((boost || gas) ? -0.018 * perf.rollScale : (Math.abs(latDelta) > 0.4 ? 0.008 : 0));
+      const targetRoll = Math.max(-0.065, Math.min(0.065, (-yawRate * Math.max(this.speed, this.isDonut ? 9 : 0) * 0.0038 - this.lateralSpeed * 0.0055) * perf.rollScale));
+      const dynamicPitch = (isBrakingLights && this.forwardSpeed > 0.5 && !this.isBurnout)
+        ? 0.028 * perf.rollScale
+        : ((boost || gas || this.isBurnout || this.isDonut) ? -0.022 * perf.rollScale : (Math.abs(latDelta) > 0.4 ? 0.008 : 0));
       const targetPitch = slopePitch + dynamicPitch;
       this.carBodyGroup.rotation.z += (targetRoll - this.carBodyGroup.rotation.z) * (1 - Math.exp(-7.5 * dt));
       this.carBodyGroup.rotation.x += (targetPitch - this.carBodyGroup.rotation.x) * (1 - Math.exp(-10.5 * dt));
     }
 
     const wheelSpinDelta = (this.forwardSpeed / 0.35) * dt;
+    const rearSpinDelta = Math.max(wheelSpinDelta, this.rearWheelSpinSpeed * dt);
     for (let i = 0; i < this.wheels.length; i += 1) {
-      this.wheels[i].rotation.x -= wheelSpinDelta;
+      const w = this.wheels[i];
+      w.rotation.x -= w.userData?.isRearWheel ? rearSpinDelta : wheelSpinDelta;
     }
     for (let i = 0; i < this.customWheelMeshes.length; i += 1) {
-      this.customWheelMeshes[i].rotation.x -= wheelSpinDelta;
+      const cw = this.customWheelMeshes[i];
+      cw.rotation.x -= cw.userData?.isRearWheel ? rearSpinDelta : wheelSpinDelta;
     }
     const visualFrontSteer = this.steerAngle * 0.72;
     for (let i = 0; i < this.frontWheelSteerPivots.length; i += 1) {
@@ -13485,20 +13672,21 @@ export class Driving3DModule {
     if (this.driveAudio) {
       this.driveAudio.update({
         speed: this.forwardSpeed,
-        throttle: gas || boost,
+        throttle: gas || boost || this.isRevving,
         boost,
         isReverse: this.gearMode === 'R',
-        slip: tireSlipRatio,
+        slip: Math.min(1, tireSlipRatio),
         isRefueling: this.isRefueling,
         outOfFuel: this.fuel <= 0.1,
         exhaustLevel: perf.exhaustLevel,
         turboLevel: perf.turboLevel,
-        maxSpeedRef: perf.maxFwd
+        maxSpeedRef: perf.maxFwd,
+        rpmOverride: this.engineRpm
       });
     }
 
     // Shop-gated Exhaust Backfire & Underbody Underglow VFX
-    this.evaluateBackfireTriggers(dt, { gas, boost, brake, handbrake });
+    this.evaluateBackfireTriggers(dt, { gas, boost, brake, handbrake, revving: this.isRevving });
     this.updateBackfireVfx(dt);
     this.updateUnderglowVfx(dt);
 
@@ -14117,26 +14305,39 @@ export class Driving3DModule {
       this._cockpitGlassHidden = false;
     }
 
-    const speedRatio = Math.max(0, Math.min(1, (this.speed - 6) / 38));
+    const perf = this.getAppliedPerformanceStats();
+    const speedRatio = Math.max(0, Math.min(1, this.speed / Math.max(24, perf.maxFwd)));
+    const boostingNow = Boolean((this.keys.boost || this.touch.boost || this.gamepad?.boost) && this.fuel > 0);
     const revRatio = this.forwardSpeed < -0.2
       ? Math.max(0, Math.min(1, (-this.forwardSpeed - 0.2) / 13.3))
       : 0;
-    const brakingInward = (this.keys.brake || this.touch.brake || (this.gamepad?.brake || 0) > 0.15 || this.keys.handbrake || this.touch.handbrake || this.gamepad?.handbrake) && this.forwardSpeed > 1.5
-      ? Math.min(1, this.forwardSpeed / 22)
+    const brakingInward = (this.keys.brake || this.touch.brake || (this.gamepad?.brake || 0) > 0.15 || this.keys.handbrake || this.touch.handbrake || this.gamepad?.handbrake) && this.forwardSpeed > 1.5 && !this.isBurnout
+      ? Math.min(1, this.forwardSpeed / 16)
       : 0;
     const revBrakingInward = (this.keys.gas || this.touch.gas || (this.gamepad?.gas || 0) > 0.15 || this.keys.handbrake || this.touch.handbrake || this.gamepad?.handbrake) && this.forwardSpeed < -1.0
-      ? Math.min(1, -this.forwardSpeed / 12)
+      ? Math.min(1, -this.forwardSpeed / 11)
       : 0;
     const inwardAmt = Math.max(brakingInward, revBrakingInward);
+
+    // Fast, aggressive longitudinal acceleration tracking for visceral FOV punch & braking snap-in
+    const rawLongAccel = (this.forwardSpeed - this.prevForwardSpeed) / Math.max(0.006, dt);
+    this.prevForwardSpeed = this.forwardSpeed;
+    this.longAccelSmoothed += (rawLongAccel - this.longAccelSmoothed) * (1 - Math.exp(-15.0 * dt));
+    const accelFovKick = Math.max(-7.5, Math.min(13.0, this.longAccelSmoothed * 0.72));
+
     let targetFov;
     if (mode === 'interior') {
-      targetFov = 60 - 6 * this.idleOrbitBlend;
+      const intSpeedKick = speedRatio * 7.5 + (boostingNow ? 3.5 : 0) + Math.max(-3.0, Math.min(4.5, accelFovKick * 0.35));
+      targetFov = (59 + intSpeedKick) * (1 - this.idleOrbitBlend) + 54 * this.idleOrbitBlend;
     } else {
-      const activeRatio = Math.max(speedRatio, revRatio * 0.5);
-      targetFov = (58 + activeRatio * 3.2 - inwardAmt * 1.0) * (1 - this.idleOrbitBlend) + 54 * this.idleOrbitBlend;
+      const activeRatio = Math.max(speedRatio, revRatio * 0.45);
+      const extSpeedFov = 56 + Math.pow(activeRatio, 0.85) * 16.5 + (boostingNow && this.forwardSpeed > 1 ? 6.5 : 0) + accelFovKick - inwardAmt * 4.2;
+      targetFov = Math.max(49, Math.min(86, extSpeedFov)) * (1 - this.idleOrbitBlend) + 54 * this.idleOrbitBlend;
     }
-    const fovBlend = mode === 'interior' && this.idleOrbitBlend < 0.01 ? 1 : (1 - Math.exp(-4.2 * dt));
-    if (Math.abs(targetFov - this.camera.fov) > 0.06) {
+    const fovExpanding = targetFov >= this.camera.fov;
+    const fovRate = mode === 'interior' && this.idleOrbitBlend < 0.01 ? 14.0 : (fovExpanding ? 15.0 : 18.5);
+    const fovBlend = 1 - Math.exp(-fovRate * dt);
+    if (Math.abs(targetFov - this.camera.fov) > 0.04) {
       this.camera.fov += (targetFov - this.camera.fov) * fovBlend;
       this.camera.updateProjectionMatrix();
     }
@@ -14155,11 +14356,11 @@ export class Driving3DModule {
       }
     }
 
-    // Gentle, non-bouncy exponential camera heading follow around turns & parking maneuvers
+    // Crisp, non-bouncy camera heading follow around turns & donuts
     let yawDiff = this.carYaw - this.camYaw;
     yawDiff = Math.atan2(Math.sin(yawDiff), Math.cos(yawDiff));
     const followTurnRate = mode === 'chase'
-      ? (this.gearMode === 'R' ? 2.2 : 3.2)
+      ? (this.isDonut ? 4.4 : (this.gearMode === 'R' ? 3.2 : 5.2))
       : 16;
     this.camYaw += yawDiff * (1 - Math.exp(-followTurnRate * dt));
 
@@ -14171,9 +14372,32 @@ export class Driving3DModule {
     this.camLookYawOffset += (targetLookYaw - this.camLookYawOffset) * lookStickBlend;
     this.camLookPitchOffset += (targetLookPitch - this.camLookPitchOffset) * lookStickBlend;
 
+    // Subtle organic breathing sway + dynamic screen shake
+    this.camBreathPhase = (this.camBreathPhase + dt * (1.28 + speedRatio * 0.9)) % 1000;
+    const breathAmp = mode === 'interior' ? 0.35 : 1.0;
+    const breathX = Math.sin(this.camBreathPhase * 0.92) * 0.028 * breathAmp;
+    const breathY = Math.sin(this.camBreathPhase * 1.48 + 0.6) * 0.022 * breathAmp;
+    const breathRoll = Math.sin(this.camBreathPhase * 0.74) * 0.0048 * breathAmp;
+
+    const speedBuffet = speedRatio > 0.22 ? Math.pow((speedRatio - 0.22) / 0.78, 1.35) * 0.024 : 0;
+    const boostVib = boostingNow && this.speed > 1.5 ? 0.022 : 0;
+    const revBurnVib = (this.isBurnout || this.isDonut || (this.isRevving && this.engineRpm > 0.72))
+      ? (0.012 + this.engineRpm * 0.020)
+      : 0;
+    const popShake = this.backfireFlashPower > 0.15 ? Math.min(0.036, this.backfireFlashPower * 0.028) : 0;
+    const impactShake = this.shakeTimer > 0 ? Math.min(0.11, this.shakeTimer * 0.42) : 0;
+    const totalShakeAmp = (speedBuffet + boostVib + revBurnVib + popShake + impactShake) * (mode === 'interior' ? 0.42 : 1.0);
+
+    const shakeTime = this._cinematicTime * 54.0;
+    const shakeX = (Math.sin(shakeTime * 1.13) + Math.cos(shakeTime * 2.31) * 0.55) * 0.65 * totalShakeAmp;
+    const shakeY = (Math.cos(shakeTime * 1.47) + Math.sin(shakeTime * 2.77) * 0.5) * 0.55 * totalShakeAmp;
+    const shakeRoll = Math.sin(shakeTime * 1.85) * totalShakeAmp * 0.32;
+
     const activeYaw = (mode === 'chase' ? this.camYaw : this.carYaw) + (mode === 'chase' ? this.camLookYawOffset : 0);
     const fwdX = -Math.sin(activeYaw);
     const fwdZ = -Math.cos(activeYaw);
+    const rightX = Math.cos(activeYaw);
+    const rightZ = -Math.sin(activeYaw);
     const carFwdX = -Math.sin(this.carYaw);
     const carFwdZ = -Math.cos(this.carYaw);
     const cy = this.carY || 0;
@@ -14185,9 +14409,9 @@ export class Driving3DModule {
       const cosSp = Math.cos(sp);
       const sinSp = Math.sin(sp);
       this._camLocalA.set(
-        eye.x,
-        eye.y * cosSp - eye.z * sinSp,
-        eye.y * sinSp + eye.z * cosSp
+        eye.x + breathX * 0.4 + shakeX * 0.4,
+        (eye.y + breathY * 0.4 + shakeY * 0.4) * cosSp - eye.z * sinSp,
+        (eye.y + breathY * 0.4 + shakeY * 0.4) * sinSp + eye.z * cosSp
       );
       const lookDist = 24.0;
       const lookSin = Math.sin(this.camLookYawOffset);
@@ -14203,25 +14427,30 @@ export class Driving3DModule {
       this._vecA.copy(this._camLocalA).applyMatrix4(this.playerCar.matrixWorld);
       this._vecB.copy(this._camLocalB).applyMatrix4(this.playerCar.matrixWorld);
     } else if (mode === 'chase') {
-      const chaseDist = 6.3 + Math.max(speedRatio, revRatio * 0.5) * 0.32 - inwardAmt * 0.25;
+      // Car-relative tight chase distance: stays close at high speeds (ZERO world-space lerp trailing lag!)
+      const targetChaseDist = 4.62 - speedRatio * 0.34 - (boostingNow && this.forwardSpeed > 2 ? 0.16 : 0) - inwardAmt * 0.18 + Math.min(0.18, Math.max(-0.22, -this.longAccelSmoothed * 0.012));
+      const targetChaseH = 1.72 - speedRatio * 0.10 - this.camLookPitchOffset * 1.9;
+      this.camDistSmoothed += (targetChaseDist - this.camDistSmoothed) * (1 - Math.exp(-10.5 * dt));
+      this.camHeightSmoothed += (targetChaseH - this.camHeightSmoothed) * (1 - Math.exp(-9.5 * dt));
+
       this._vecA.set(
-        this.carX - fwdX * chaseDist,
-        2.2 + cy - this.camLookPitchOffset * 2.2,
-        this.carZ - fwdZ * chaseDist
+        this.carX - fwdX * this.camDistSmoothed + rightX * (breathX + shakeX),
+        this.camHeightSmoothed + cy + breathY + shakeY,
+        this.carZ - fwdZ * this.camDistSmoothed + rightZ * (breathX + shakeX)
       );
       this._vecB.set(
-        this.carX + fwdX * 11.5,
-        0.95 + cy + this.camLookPitchOffset * 2.5,
-        this.carZ + fwdZ * 11.5
+        this.carX + fwdX * 9.5,
+        0.74 + cy + this.camLookPitchOffset * 2.2 + breathY * 0.45,
+        this.carZ + fwdZ * 9.5
       );
     } else if (mode === 'bumper') {
       const bYaw = this.carYaw + this.camLookYawOffset;
       const bFwdX = -Math.sin(bYaw);
       const bFwdZ = -Math.cos(bYaw);
       this._vecA.set(
-        this.carX + carFwdX * 2.35,
-        0.72 + cy,
-        this.carZ + carFwdZ * 2.35
+        this.carX + carFwdX * 2.35 + rightX * (breathX * 0.4 + shakeX * 0.6),
+        0.72 + cy + breathY * 0.4 + shakeY * 0.6,
+        this.carZ + carFwdZ * 2.35 + rightZ * (breathX * 0.4 + shakeX * 0.6)
       );
       this._vecB.set(
         this.carX + carFwdX * 2.35 + bFwdX * 25.6,
@@ -14233,9 +14462,9 @@ export class Driving3DModule {
       const hFwdX = -Math.sin(hYaw);
       const hFwdZ = -Math.cos(hYaw);
       this._vecA.set(
-        this.carX + carFwdX * 0.35,
-        1.46 + cy,
-        this.carZ + carFwdZ * 0.35
+        this.carX + carFwdX * 0.35 + rightX * (breathX * 0.4 + shakeX * 0.6),
+        1.46 + cy + breathY * 0.4 + shakeY * 0.6,
+        this.carZ + carFwdZ * 0.35 + rightZ * (breathX * 0.4 + shakeX * 0.6)
       );
       this._vecB.set(
         this.carX + carFwdX * 0.35 + hFwdX * 25.6,
@@ -14244,14 +14473,9 @@ export class Driving3DModule {
       );
     }
 
-    if (this.shakeTimer > 0 && mode !== 'interior') {
-      this._vecA.x += (Math.random() - 0.5) * 0.16;
-      this._vecA.y += (Math.random() - 0.5) * 0.11;
-    }
-
     if (this.idleOrbitBlend > 0.005) {
-      const orbitR = 5.95 + Math.sin(this.idleBreathPhase * 0.55) * 0.48;
-      const orbitH = cy + 1.92 + Math.sin(this.idleBreathPhase * 0.42 + 0.9) * 0.24;
+      const orbitR = 5.45 + Math.sin(this.idleBreathPhase * 0.55) * 0.42;
+      const orbitH = cy + 1.85 + Math.sin(this.idleBreathPhase * 0.42 + 0.9) * 0.22;
       const lookH = cy + 0.78 + Math.sin(this.idleBreathPhase * 0.42) * 0.08;
       this._camLocalA.set(
         this.carX + Math.sin(this.idleOrbitAngle) * orbitR,
@@ -14263,20 +14487,24 @@ export class Driving3DModule {
       this._vecB.lerp(this._camLocalB, this.idleOrbitBlend);
     }
 
-    if (mode === 'chase' || this.idleOrbitBlend > 0.005) {
-      const posBlend = 1 - Math.exp(-(this.idleOrbitBlend > 0.15 ? 4.8 : 7.2) * dt);
-      const lookBlend = 1 - Math.exp(-(this.idleOrbitBlend > 0.15 ? 5.6 : 10.5) * dt);
-      if (this._camLookPos.lengthSq() < 0.0001) {
-        this._camLookPos.copy(this._vecB);
-      } else {
-        this._camLookPos.lerp(this._vecB, lookBlend);
-      }
-      this.camera.position.lerp(this._vecA, posBlend);
-      this.camera.lookAt(this._camLookPos);
+    // Place camera car-relatively in normal driving (zero world-lerp distance lag!) and only blend smoothly during idle orbit
+    if (this.idleOrbitBlend > 0.005) {
+      const orbitBlend = 1 - Math.exp(-5.4 * dt);
+      this.camera.position.lerp(this._vecA, orbitBlend);
+      this._camLookPos.lerp(this._vecB, orbitBlend);
     } else {
       this.camera.position.copy(this._vecA);
       this._camLookPos.copy(this._vecB);
-      this.camera.lookAt(this._camLookPos);
+    }
+    this.camera.lookAt(this._camLookPos);
+
+    // Subtle dynamic cornering roll + breathing roll + shake tilt
+    const targetCamRoll = mode === 'interior'
+      ? (breathRoll * 0.5 + shakeRoll * 0.4)
+      : (Math.max(-0.022, Math.min(0.022, -this.lateralSpeed * 0.0022)) + breathRoll + shakeRoll) * (1 - this.idleOrbitBlend);
+    this.camRollSmoothed += (targetCamRoll - this.camRollSmoothed) * (1 - Math.exp(-9.0 * dt));
+    if (Math.abs(this.camRollSmoothed) > 0.0001) {
+      this.camera.rotateZ(this.camRollSmoothed);
     }
 
     if (this.skyDomeMesh) {
@@ -15158,6 +15386,7 @@ export class Driving3DModule {
       ownedUnderglows: Array.from(new Set(['none', ...ownedUgSrc])),
       ownedUnderglowModes: Array.from(new Set(['solid', ...ownedUgModeSrc])),
       perfUpgrades: {
+        tune: String(perfSrc.tune || DEFAULT_PERF_UPGRADES.tune),
         exhaust: String(perfSrc.exhaust || DEFAULT_PERF_UPGRADES.exhaust),
         engine: String(perfSrc.engine || DEFAULT_PERF_UPGRADES.engine),
         turbo: String(perfSrc.turbo || DEFAULT_PERF_UPGRADES.turbo),
@@ -15165,6 +15394,7 @@ export class Driving3DModule {
         brakes: String(perfSrc.brakes || DEFAULT_PERF_UPGRADES.brakes)
       },
       ownedUpgrades: {
+        tune: Array.from(new Set(['stock', ...(Array.isArray(ownedSrc.tune) ? ownedSrc.tune : [])])),
         exhaust: Array.from(new Set(['stock', ...(Array.isArray(ownedSrc.exhaust) ? ownedSrc.exhaust : [])])),
         engine: Array.from(new Set(['stock', ...(Array.isArray(ownedSrc.engine) ? ownedSrc.engine : [])])),
         turbo: Array.from(new Set(['stock', ...(Array.isArray(ownedSrc.turbo) ? ownedSrc.turbo : [])])),
@@ -15597,11 +15827,13 @@ export class Driving3DModule {
       if (this.camera) {
         const fwdX = -Math.sin(this.carYaw);
         const fwdZ = -Math.cos(this.carYaw);
-        this.camera.fov = 58;
+        this.camera.fov = 56;
         this.camera.updateProjectionMatrix();
-        this.camera.position.set(this.carX - fwdX * 6.3, 2.2 + this.carY, this.carZ - fwdZ * 6.3);
-        this._camLookPos?.set(this.carX + fwdX * 11.5, 0.95 + this.carY, this.carZ + fwdZ * 11.5);
-        this.camera.lookAt(this.carX + fwdX * 11.5, 0.95 + this.carY, this.carZ + fwdZ * 11.5);
+        this.camDistSmoothed = 4.62;
+        this.camHeightSmoothed = 1.72;
+        this.camera.position.set(this.carX - fwdX * 4.62, 1.72 + this.carY, this.carZ - fwdZ * 4.62);
+        this._camLookPos?.set(this.carX + fwdX * 9.5, 0.74 + this.carY, this.carZ + fwdZ * 9.5);
+        this.camera.lookAt(this.carX + fwdX * 9.5, 0.74 + this.carY, this.carZ + fwdZ * 9.5);
       }
     }
     this.syncInteriorCameraVisuals(CAMERA_MODES[this.cameraModeIndex] === 'interior');
@@ -15954,10 +16186,15 @@ export class Driving3DModule {
       const brakePct = Math.min(100, Math.round((previewStats.brakeMult / 1.7) * 100));
       const bfLabel = previewStats.backfireLevel === 2
         ? 'ANTI-LAG POPS'
-        : (previewStats.backfireLevel === 1 ? 'SPORT POPS' : 'LOCKED (STOCK)');
+        : (previewStats.backfireLevel === 1 ? 'SPORT POPS' : 'NITROUS ONLY');
+      const tuneLabel = (previewStats.tuneProfile || 'street').toUpperCase();
 
       perfSummaryEl.innerHTML = `
         <div class="customs-spec-bars">
+          <div class="customs-spec-chip">
+            <span class="customs-spec-k">Tune</span>
+            <span class="customs-spec-v">${tuneLabel}</span>
+          </div>
           <div class="customs-spec-chip">
             <span class="customs-spec-k">Top Speed</span>
             <span class="customs-spec-v">${topMph} / ${boostMph} MPH</span>

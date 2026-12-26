@@ -185,7 +185,8 @@ export class DriveAudioSynth {
     outOfFuel = false,
     exhaustLevel = 0,
     turboLevel = 0,
-    maxSpeedRef = 36
+    maxSpeedRef = 36,
+    rpmOverride = null
   } = {}) {
     if (this.disposed || !this.ctx || !this.started) return;
     if (this.ctx.state !== 'running') return;
@@ -198,10 +199,12 @@ export class DriveAudioSynth {
     const absSpeed = Math.max(0, Math.abs(speed));
     const speedScale = Math.max(1, maxSpeedRef / 36);
 
-    // Simulate smooth 5-speed automatic transmission RPM curve (scales cleanly with engine tune)
+    // Simulate smooth 5-speed automatic transmission RPM curve or explicit rev/burnout RPM
     let rpmNorm = 0.14;
     if (!outOfFuel) {
-      if (isReverse) {
+      if (typeof rpmOverride === 'number' && Number.isFinite(rpmOverride)) {
+        rpmNorm = Math.max(0.14, Math.min(1.0, rpmOverride));
+      } else if (isReverse) {
         rpmNorm = 0.22 + Math.min(0.65, (absSpeed / 16) * 0.65);
       } else if (absSpeed < 0.4) {
         rpmNorm = throttle ? 0.44 : 0.16;
@@ -222,19 +225,20 @@ export class DriveAudioSynth {
 
     const exhBoost = Math.max(0, Math.min(2, exhaustLevel));
     const turbBoost = Math.max(0, Math.min(2, turboLevel));
+    const revving = rpmNorm > 0.36;
     const baseFreq = outOfFuel
       ? 24
-      : (46 + rpmNorm * (boost ? 152 : 120) + (isReverse ? 18 : 0) + exhBoost * 3.5);
+      : (46 + rpmNorm * (boost ? 156 : 126) + (isReverse ? 18 : 0) + exhBoost * 3.8);
     const cutoff = outOfFuel
       ? 90
-      : (150 + rpmNorm * (throttle ? 1180 : 640) + (boost ? 340 : 0) + exhBoost * (throttle ? 220 : 95));
+      : (150 + rpmNorm * ((throttle || revving) ? 1240 : 640) + (boost ? 340 : 0) + exhBoost * ((throttle || revving) ? 240 : 95));
     const engineVol = outOfFuel
       ? 0.002
-      : (0.062 + (throttle ? 0.065 : 0.015) + rpmNorm * 0.055 + exhBoost * 0.012);
+      : (0.062 + ((throttle || revving) ? 0.068 : 0.015) + rpmNorm * 0.062 + exhBoost * 0.014);
 
-    this.engOscMain.frequency.setTargetAtTime(baseFreq, now, 0.045);
-    this.engOscSub.frequency.setTargetAtTime(baseFreq * 0.5, now, 0.045);
-    this.engOscHarm.frequency.setTargetAtTime(baseFreq * (isReverse ? 2.5 : (turbBoost > 0 && boost ? 2.04 : 2.0)), now, 0.045);
+    this.engOscMain.frequency.setTargetAtTime(baseFreq, now, 0.036);
+    this.engOscSub.frequency.setTargetAtTime(baseFreq * 0.5, now, 0.036);
+    this.engOscHarm.frequency.setTargetAtTime(baseFreq * (isReverse ? 2.5 : (turbBoost > 0 && boost ? 2.04 : 2.0)), now, 0.036);
     if (this.engSubGain) {
       this.engSubGain.gain.setTargetAtTime(0.55 + exhBoost * 0.14, now, 0.05);
     }

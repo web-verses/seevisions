@@ -1,10 +1,10 @@
 /* ==========================================================================
    CORELITE 3D DRIVE — FIRST-PERSON RIGGED ARMS & STEERING WHEEL IK CONTROLLER
-   Loads /assets/rigged_arms.glb and drives smooth analytical 2-bone arm IK,
-   forearm pronation/supination twist, hand/wrist alignment, and finger curl
-   for both:
-     1. First-person on-foot exploration (idle breathing, walk/run swing, look sway)
-     2. Car interior cockpit view (hands locked cleanly onto the steering wheel rim)
+   Loads /assets/rigged_arms.glb, calibrates per-side anatomical palm/thumb/wrist
+   frames directly from the rest skeleton, and drives smooth analytical 2-bone IK
+   with natural forearm pronation/supination twist and finger curl for:
+     1. First-person on-foot exploration (firm natural stance, athletic stride, reach)
+     2. Car interior cockpit view (palms & fingers cleanly gripping steering rim)
    ========================================================================== */
 
 const DEFAULT_ARMS_URL = 'assets/rigged_arms.glb';
@@ -39,14 +39,14 @@ export class DriveFirstPersonArms {
     this.swayPitch = 0;
     this.breathTime = 0;
 
-    // Smoothed arm pose targets (world/rig local)
-    this.leftTargetPos = new THREE.Vector3(-0.22, -0.26, -0.34);
-    this.rightTargetPos = new THREE.Vector3(0.22, -0.26, -0.34);
+    // Smoothed arm pose targets (local to camera on foot / carBodyGroup in interior)
+    this.leftTargetPos = new THREE.Vector3(-0.235, -0.285, -0.34);
+    this.rightTargetPos = new THREE.Vector3(0.235, -0.285, -0.34);
     this.leftTargetQuat = new THREE.Quaternion();
     this.rightTargetQuat = new THREE.Quaternion();
     this.hasInitializedTargets = false;
-    this.smoothedCurlLeft = 0.25;
-    this.smoothedCurlRight = 0.25;
+    this.smoothedCurlLeft = 0.56;
+    this.smoothedCurlRight = 0.56;
     this.smoothedReachLeft = 0;
     this.smoothedReachRight = 0;
 
@@ -93,6 +93,7 @@ export class DriveFirstPersonArms {
     this._q1 = new THREE.Quaternion();
     this._q2 = new THREE.Quaternion();
     this._q3 = new THREE.Quaternion();
+    this._q4 = new THREE.Quaternion();
     this._qLeftGoal = new THREE.Quaternion();
     this._qRightGoal = new THREE.Quaternion();
     this._euler = new THREE.Euler();
@@ -190,9 +191,11 @@ export class DriveFirstPersonArms {
     rawScene.position.sub(mid);
     this.rigRoot.updateMatrixWorld(true);
 
-    // Compute exact world-space bone lengths (L1 upper arm, L2 forearm)
+    // Measure exact bone lengths and calibrate per-side anatomical hand/forearm rest transforms
     this._measureArmSide(this.sides.left);
     this._measureArmSide(this.sides.right);
+    this._calibrateHandFrame(this.sides.left);
+    this._calibrateHandFrame(this.sides.right);
 
     scene.add(this.rigRoot);
     this.ready = true;
@@ -209,6 +212,7 @@ export class DriveFirstPersonArms {
   }
 
   _buildSideRig(sideChar, root) {
+    const THREE = this.THREE;
     const clavicle = this._findBoneByPrefix(root, `clavicle_${sideChar}_`);
     const upper = this._findBoneByPrefix(root, `upperarm_${sideChar}_`);
     const lower = this._findBoneByPrefix(root, `lowerarm_${sideChar}_`);
@@ -250,6 +254,9 @@ export class DriveFirstPersonArms {
       lowerRestQuat: lower.quaternion.clone(),
       hand,
       handRestQuat: hand.quaternion.clone(),
+      handAnatQuat: new THREE.Quaternion(),
+      handAnatInv: new THREE.Quaternion(),
+      anatToLowerRestQuat: new THREE.Quaternion(),
       fingers,
       thumb,
       upperLen: 0.275,
@@ -267,6 +274,59 @@ export class DriveFirstPersonArms {
     sideRig.hand.getWorldPosition(pH);
     sideRig.upperLen = Math.max(0.12, pU.distanceTo(pL));
     sideRig.lowerLen = Math.max(0.12, pL.distanceTo(pH));
+  }
+
+  // Calibrates the exact anatomical basis (X=sideSign*thumb, Y=fingers, Z=palmIn)
+  // inside each GLB hand bone so the ±50 deg raw hand-bone roll never twists grips sideways.
+  _calibrateHandFrame(sideRig) {
+    const THREE = this.THREE;
+    const { hand, lower, fingers, sign } = sideRig;
+    const indexBone = fingers.find((f) => f.name === 'index')?.chain?.[0]?.bone || fingers[0]?.chain?.[0]?.bone;
+    const pinkyBone = fingers.find((f) => f.name === 'pinky')?.chain?.[0]?.bone || fingers[fingers.length - 1]?.chain?.[0]?.bone;
+
+    const restFingers = new THREE.Vector3(0, 1, 0);
+    const thumbDir = new THREE.Vector3(-sign, 0, 0);
+
+    if (indexBone && pinkyBone) {
+      const pIdx = new THREE.Vector3();
+      const pPnk = new THREE.Vector3();
+      indexBone.getWorldPosition(pIdx);
+      pinkyBone.getWorldPosition(pPnk);
+      hand.worldToLocal(pIdx);
+      hand.worldToLocal(pPnk);
+      thumbDir.subVectors(pIdx, pPnk);
+      thumbDir.addScaledVector(restFingers, -restFingers.dot(thumbDir));
+      if (thumbDir.lengthSq() > 1e-5) {
+        thumbDir.normalize();
+      } else {
+        thumbDir.set(-sign, 0, 0);
+      }
+    }
+
+    // Palm inward normal = direction fingers curl toward under +X phalanx flexion
+    const palmIn = new THREE.Vector3().crossVectors(thumbDir, restFingers).multiplyScalar(sign);
+    if (palmIn.z < 0) palmIn.negate();
+    if (palmIn.lengthSq() < 1e-5) {
+      palmIn.set(0, 0, 1);
+    } else {
+      palmIn.normalize();
+    }
+
+    // Right-handed anatomical basis: Y=fingers, Z=palmIn, X = Y x Z (so Left X=-thumb, Right X=+thumb)
+    const xAnat = new THREE.Vector3().crossVectors(restFingers, palmIn).normalize();
+    const zAnat = new THREE.Vector3().crossVectors(xAnat, restFingers).normalize();
+    const basisMat = new THREE.Matrix4().makeBasis(xAnat, restFingers, zAnat);
+
+    sideRig.handAnatQuat.setFromRotationMatrix(basisMat);
+    sideRig.handAnatInv.copy(sideRig.handAnatQuat).invert();
+
+    // Natural straight-wrist forearm relation: anatWorldRest * anatToLowerRestQuat = lowerWorldRest
+    const handWorldRest = new THREE.Quaternion();
+    const lowerWorldRest = new THREE.Quaternion();
+    hand.getWorldQuaternion(handWorldRest);
+    lower.getWorldQuaternion(lowerWorldRest);
+    const anatWorldRest = handWorldRest.multiply(sideRig.handAnatQuat);
+    sideRig.anatToLowerRestQuat.copy(anatWorldRest).invert().multiply(lowerWorldRest);
   }
 
   hide() {
@@ -323,7 +383,7 @@ export class DriveFirstPersonArms {
   }
 
   // --------------------------------------------------------------------------
-  // MODE 1: FIRST-PERSON ON-FOOT ARMS (Idle, Walk, Sprint, Refuel Reach)
+  // MODE 1: FIRST-PERSON ON-FOOT ARMS (Firm Natural Stance, Stride & Reach)
   // --------------------------------------------------------------------------
   _updateFirstPersonFoot(dt, state) {
     const {
@@ -342,139 +402,136 @@ export class DriveFirstPersonArms {
     // Camera looks down -Z in its local frame
     this._camFwd.setFromMatrixColumn(camera.matrixWorld, 2).multiplyScalar(-1).normalize();
 
-    // Subtle damped camera-look lag sway
+    // Subtle crisp camera-look inertia (tight & responsive, never rubbery/floppy)
     let dYaw = playerYaw - this.prevYaw;
     dYaw = Math.atan2(Math.sin(dYaw), Math.cos(dYaw));
     const dPitch = playerPitch - this.prevPitch;
     this.prevYaw = playerYaw;
     this.prevPitch = playerPitch;
 
-    const targetSwayYaw = Math.max(-0.08, Math.min(0.08, -dYaw * 0.45));
-    const targetSwayPitch = Math.max(-0.06, Math.min(0.06, -dPitch * 0.45));
-    const swayAlpha = dampAlpha(11, dt);
+    const targetSwayYaw = Math.max(-0.045, Math.min(0.045, -dYaw * 0.25));
+    const targetSwayPitch = Math.max(-0.035, Math.min(0.035, -dPitch * 0.22));
+    const swayAlpha = dampAlpha(18, dt);
     this.swayYaw += (targetSwayYaw - this.swayYaw) * swayAlpha;
     this.swayPitch += (targetSwayPitch - this.swayPitch) * swayAlpha;
 
     // Position shoulder root cleanly below & slightly behind camera eye
-    const strideNorm = Math.min(1.3, footSpeed / 5.2);
-    const breathY = Math.sin(this.breathTime * 2.1) * 0.0055;
-    const breathZ = Math.cos(this.breathTime * 2.1) * 0.004;
+    const strideNorm = Math.min(1.25, footSpeed / 5.4);
+    const breathY = Math.sin(this.breathTime * 2.0) * 0.004;
+    const breathZ = Math.cos(this.breathTime * 2.0) * 0.003;
 
     this.rigRoot.position.copy(this._camPos)
-      .addScaledVector(this._camUp, -0.215 + breathY + this.swayPitch * 0.22)
-      .addScaledVector(this._camFwd, -0.065 + breathZ)
-      .addScaledVector(this._camRight, this.swayYaw * 0.32);
+      .addScaledVector(this._camUp, -0.235 + breathY + this.swayPitch * 0.14)
+      .addScaledVector(this._camFwd, -0.075 + breathZ)
+      .addScaledVector(this._camRight, this.swayYaw * 0.18);
 
     this.rigRoot.quaternion.copy(camera.quaternion);
     this.rigRoot.updateMatrixWorld(true);
 
-    // Reset clavicles to clean rest pose
     this._resetClavicles();
 
-    // Compute dynamic hand goals in camera-local space (+X right, +Y up, -Z forward)
+    // Natural low-peripheral FPS ready posture (+X right, +Y up, -Z forward)
     const swingL = Math.sin(footBobPhase) * strideNorm;
     const swingR = -swingL;
-    const liftL = Math.max(0, Math.cos(footBobPhase)) * 0.042 * strideNorm;
-    const liftR = Math.max(0, -Math.cos(footBobPhase)) * 0.042 * strideNorm;
+    const liftL = Math.max(0, Math.cos(footBobPhase)) * 0.026 * strideNorm;
+    const liftR = Math.max(0, -Math.cos(footBobPhase)) * 0.026 * strideNorm;
+    const runRaise = Math.min(1, strideNorm) * 0.028;
     const refuelBlendTarget = isRefueling ? 1 : 0;
-    this.smoothedReachRight += (refuelBlendTarget - this.smoothedReachRight) * dampAlpha(8, dt);
+    this.smoothedReachRight += (refuelBlendTarget - this.smoothedReachRight) * dampAlpha(10, dt);
 
-    // Left hand goal (camera-local)
-    const lx = -0.215 + this.swayYaw * 0.42 - Math.abs(swingL) * 0.014;
-    const ly = -0.205 + liftL + breathY * 1.4 + this.swayPitch * 0.38;
-    const lz = 0.39 + swingL * 0.135;
+    const lx = -0.228 + this.swayYaw * 0.16 + Math.max(0, swingL) * 0.014;
+    const ly = -0.305 + runRaise + liftL + breathY + this.swayPitch * 0.14;
+    const lz = 0.345 + swingL * 0.092;
 
-    // Right hand goal (blends toward refueling reach when holding nozzle)
-    const rxBase = 0.215 + this.swayYaw * 0.42 + Math.abs(swingR) * 0.014;
-    const ryBase = -0.205 + liftR + breathY * 1.4 + this.swayPitch * 0.38;
-    const rzBase = 0.39 + swingR * 0.135;
+    const rxBase = 0.228 + this.swayYaw * 0.16 - Math.max(0, swingR) * 0.014;
+    const ryBase = -0.305 + runRaise + liftR + breathY + this.swayPitch * 0.14;
+    const rzBase = 0.345 + swingR * 0.092;
 
     const rx = rxBase + (0.145 - rxBase) * this.smoothedReachRight;
-    const ry = ryBase + (-0.115 - ryBase) * this.smoothedReachRight;
-    const rz = rzBase + (0.475 - rzBase) * this.smoothedReachRight;
+    const ry = ryBase + (-0.135 - ryBase) * this.smoothedReachRight;
+    const rz = rzBase + (0.450 - rzBase) * this.smoothedReachRight;
 
     this._v1.set(lx, ly, -lz);
     this._v2.set(rx, ry, -rz);
 
-    // Hand orientations in camera-local space: fingers forward (-Z), tilted slightly inward & down, palms inward
-    this._buildFootHandQuatLocal(-1, swingL, 0, this._qLeftGoal);
-    this._buildFootHandQuatLocal(1, swingR, this.smoothedReachRight, this._qRightGoal);
+    // Firm anatomical hand-ready orientations aligned with forearm line (ZERO wrist droop/flop)
+    this._buildFootHandQuatLocal(-1, 0, this._qLeftGoal);
+    this._buildFootHandQuatLocal(1, this.smoothedReachRight, this._qRightGoal);
 
-    // Smooth in camera-local space so sprint/walk velocity never lags hands behind camera
-    const posAlpha = this.hasInitializedTargets ? dampAlpha(18, dt) : 1;
-    const rotAlpha = this.hasInitializedTargets ? dampAlpha(16, dt) : 1;
+    const posAlpha = this.hasInitializedTargets ? dampAlpha(22, dt) : 1;
+    const rotAlpha = this.hasInitializedTargets ? dampAlpha(20, dt) : 1;
     this.leftTargetPos.lerp(this._v1, posAlpha);
     this.rightTargetPos.lerp(this._v2, posAlpha);
     this.leftTargetQuat.slerp(this._qLeftGoal, rotAlpha);
     this.rightTargetQuat.slerp(this._qRightGoal, rotAlpha);
     this.hasInitializedTargets = true;
 
-    // Transform smoothed camera-local targets to world space for IK solve
     camera.getWorldQuaternion(this._q3);
     this._v1.copy(this.leftTargetPos).applyMatrix4(camera.matrixWorld);
     this._v2.copy(this.rightTargetPos).applyMatrix4(camera.matrixWorld);
     this._qLeftGoal.multiplyQuaternions(this._q3, this.leftTargetQuat);
     this._qRightGoal.multiplyQuaternions(this._q3, this.rightTargetQuat);
 
-    // Elbow pole vectors: down, outward, and behind shoulder
+    // Natural athletic elbow poles (slightly wider than shoulders, gentle forearm slope)
     this._polePos.copy(this.rigRoot.position)
-      .addScaledVector(this._camRight, -0.34)
-      .addScaledVector(this._camUp, -0.52)
-      .addScaledVector(this._camFwd, -0.22);
-    this._solveArmIK(this.sides.left, this._v1, this._qLeftGoal, this._polePos, 0.35);
+      .addScaledVector(this._camRight, -0.32)
+      .addScaledVector(this._camUp, -0.40)
+      .addScaledVector(this._camFwd, -0.24);
+    this._solveArmIK(this.sides.left, this._v1, this._qLeftGoal, this._polePos, 0.84);
 
     this._polePos.copy(this.rigRoot.position)
-      .addScaledVector(this._camRight, 0.34)
-      .addScaledVector(this._camUp, -0.52)
-      .addScaledVector(this._camFwd, -0.22);
-    this._solveArmIK(this.sides.right, this._v2, this._qRightGoal, this._polePos, 0.35);
+      .addScaledVector(this._camRight, 0.32)
+      .addScaledVector(this._camUp, -0.40)
+      .addScaledVector(this._camFwd, -0.24);
+    this._solveArmIK(this.sides.right, this._v2, this._qRightGoal, this._polePos, 0.84);
 
-    // Relaxed natural finger curl (tighter grip when refueling)
-    const curlL = 0.28 + strideNorm * 0.14;
-    const curlR = 0.28 + strideNorm * 0.14 + this.smoothedReachRight * 0.45;
-    this.smoothedCurlLeft += (curlL - this.smoothedCurlLeft) * dampAlpha(10, dt);
-    this.smoothedCurlRight += (curlR - this.smoothedCurlRight) * dampAlpha(10, dt);
-    this._applyFingerCurl(this.sides.left, this.smoothedCurlLeft, 0.16);
-    this._applyFingerCurl(this.sides.right, this.smoothedCurlRight, 0.16 + this.smoothedReachRight * 0.32);
+    // Natural relaxed fist/carry curl (no flat floppy fingers)
+    const curlL = 0.58 + strideNorm * 0.14;
+    const curlR = 0.58 + strideNorm * 0.14 + this.smoothedReachRight * 0.22;
+    this.smoothedCurlLeft += (curlL - this.smoothedCurlLeft) * dampAlpha(12, dt);
+    this.smoothedCurlRight += (curlR - this.smoothedCurlRight) * dampAlpha(12, dt);
+    this._applyFingerCurl(this.sides.left, this.smoothedCurlLeft, 0.46);
+    this._applyFingerCurl(this.sides.right, this.smoothedCurlRight, 0.46 + this.smoothedReachRight * 0.18);
 
     this.rigRoot.updateMatrixWorld(true);
   }
 
-  _buildFootHandQuatLocal(sideSign, swingVal, reachVal, outQuat) {
-    // Camera-local axes: right=(1,0,0), up=(0,1,0), fwd=(0,0,-1)
-    // sideSign: -1 left, +1 right; hand +Y = fingers forward (-Z)
+  _buildFootHandQuatLocal(sideSign, reachVal, outQuat) {
+    // Camera-local anatomical frame: Y=fingers, Z=palmIn, X=Y x Z
+    // Fingers continue naturally along the gentle upward forearm pitch (+0.16),
+    // angled slightly inward; thumbs UP; palms facing inward.
     this._handY.set(
-      -sideSign * 0.24,
-      -0.12 + swingVal * 0.20 + reachVal * 0.16,
-      -1.0
+      -sideSign * 0.18,
+      0.16 + reachVal * 0.18,
+      -0.97
     ).normalize();
 
-    // Thumb side points up-and-slightly-inward (Left thumb = -handX, Right thumb = +handX)
-    const thumbTarget = this._v3.set(-sideSign * 0.26, 1.0, 0.0).normalize();
-
-    this._handX.copy(thumbTarget)
-      .multiplyScalar(sideSign)
-      .addScaledVector(this._handY, -this._handY.dot(thumbTarget) * sideSign);
-    if (this._handX.lengthSq() < 1e-5) {
-      this._handX.set(1, 0, 0);
+    this._handZ.set(
+      -sideSign * 0.94,
+      -0.14 + reachVal * 0.10,
+      0.22
+    );
+    this._handZ.addScaledVector(this._handY, -this._handY.dot(this._handZ));
+    if (this._handZ.lengthSq() < 1e-5) {
+      this._handZ.set(-sideSign, 0, 0);
     }
-    this._handX.normalize();
-    this._handZ.crossVectors(this._handX, this._handY).normalize();
+    this._handZ.normalize();
+
     this._handX.crossVectors(this._handY, this._handZ).normalize();
+    this._handZ.crossVectors(this._handX, this._handY).normalize();
 
     this._mat4.makeBasis(this._handX, this._handY, this._handZ);
     outQuat.setFromRotationMatrix(this._mat4);
   }
 
   // --------------------------------------------------------------------------
-  // MODE 2: CAR INTERIOR VIEW (Hands IK-Locked onto Rotating Steering Wheel)
+  // MODE 2: CAR INTERIOR VIEW (Hands Anatomically Locked onto Steering Wheel Rim)
   // --------------------------------------------------------------------------
   _getWheelMetrics(steerWheelObj, carBodyGroup) {
     let cached = this._wheelMetricCache.get(steerWheelObj);
     if (cached) return cached;
 
     const THREE = this.THREE;
-    // Measure steering wheel bounds in its own local space (regardless of current rotation)
     const savedQuat = steerWheelObj.quaternion.clone();
     if (steerWheelObj.userData?._baseSteerQuat) {
       steerWheelObj.quaternion.copy(steerWheelObj.userData._baseSteerQuat);
@@ -515,21 +572,18 @@ export class DriveFirstPersonArms {
         centerLocal: new THREE.Vector3(0, 0, 0),
         rimRadius: 0.165,
         gripZ: 0.0,
-        leftSignX: -1
+        leftSignX: -1,
+        driverAxisSignZ: 1
       };
     } else {
       const size = localBox.getSize(new THREE.Vector3());
       const center = localBox.getCenter(new THREE.Vector3());
-      // Measure wheel world scale (accounts for FBX/GLB parent node scales like 0.01176 on STEER_HR)
       const scaleX = new THREE.Vector3().setFromMatrixColumn(steerWheelObj.matrixWorld, 0).length() || 1;
       const scaleY = new THREE.Vector3().setFromMatrixColumn(steerWheelObj.matrixWorld, 1).length() || 1;
       const scaleAvg = Math.max(1e-5, (scaleX + scaleY) * 0.5);
-      // Rim centerline is ~88% of half-width (0.44 * full width) in physical meters, converted back to wheel local units
       const rawRadiusMeters = Math.max(size.x * scaleX, size.y * scaleY) * 0.44;
-      const rimRadius = Math.max(0.12, Math.min(0.21, rawRadiusMeters)) / scaleAvg;
+      const rimRadius = Math.max(0.125, Math.min(0.205, rawRadiusMeters)) / scaleAvg;
 
-      // Determine which local +/-X corresponds to driver's RIGHT in carBodyGroup space,
-      // and which local +/-Z points toward the driver (rear of car, +Z in car space).
       carBodyGroup.updateMatrixWorld(true);
       const carRightW = new THREE.Vector3(1, 0, 0).transformDirection(carBodyGroup.matrixWorld);
       const carRearW = new THREE.Vector3(0, 0, 1).transformDirection(carBodyGroup.matrixWorld);
@@ -539,8 +593,8 @@ export class DriveFirstPersonArms {
       const leftSignX = wheelRightW.dot(carRightW) >= 0 ? -1 : 1;
       const rearIsPosZ = wheelZW.dot(carRearW) >= 0;
       const gripZ = rearIsPosZ
-        ? (localBox.max.z - size.z * 0.22)
-        : (localBox.min.z + size.z * 0.22);
+        ? (localBox.max.z - size.z * 0.24)
+        : (localBox.min.z + size.z * 0.24);
 
       cached = {
         centerLocal: new THREE.Vector3(center.x, center.y, gripZ),
@@ -570,22 +624,19 @@ export class DriveFirstPersonArms {
 
     const metrics = this._getWheelMetrics(steerWheelObj, carBodyGroup);
 
-    // Car world basis vectors (Car forward is -Z, car right is +X, car up is +Y)
     this._carRight.setFromMatrixColumn(carBodyGroup.matrixWorld, 0).normalize();
     this._carUp.setFromMatrixColumn(carBodyGroup.matrixWorld, 1).normalize();
     this._carFwd.setFromMatrixColumn(carBodyGroup.matrixWorld, 2).multiplyScalar(-1).normalize();
     carBodyGroup.getWorldQuaternion(this._q3);
 
-    // Steering wheel center & axis in world space
     this._wheelCenterW.copy(metrics.centerLocal).applyMatrix4(steerWheelObj.matrixWorld);
     this._wheelAxisW
       .set(0, 0, metrics.driverAxisSignZ || 1)
       .transformDirection(steerWheelObj.matrixWorld)
       .normalize();
 
-    // Grip points in steerWheelObj local space (10 o'clock & 2 o'clock on the wheel rim,
-    // rotating smoothly around local Z as the steering wheel turns!).
-    const gripAngleBias = 0.44;
+    // Natural 9:20 & 2:40 rim grip rotating seamlessly with wheel
+    const gripAngleBias = 0.14;
     const lx = metrics.leftSignX * metrics.rimRadius * Math.cos(gripAngleBias);
     const ly = metrics.rimRadius * Math.sin(gripAngleBias);
     const rx = -metrics.leftSignX * metrics.rimRadius * Math.cos(gripAngleBias);
@@ -603,37 +654,43 @@ export class DriveFirstPersonArms {
       metrics.centerLocal.z
     ).applyMatrix4(steerWheelObj.matrixWorld);
 
-    // Seat shoulder anchor in car space: aligned behind the steering wheel & below eye level
+    // Realistic seated shoulder height (~19cm below eye level, aligned with wheel center or higher)
     const eye = interiorEyeOffset || { x: -0.25, y: 1.14, z: 0.02 };
     this._v1.copy(this._wheelCenterW);
-    carBodyGroup.worldToLocal(this._v1); // wheelCenter in carBodyGroup local space
+    carBodyGroup.worldToLocal(this._v1);
 
-    // Subtle driver G-force lean into turns & acceleration
-    const latLean = Math.max(-0.028, Math.min(0.028, -lateralSpeed * 0.0045 - steerAngle * 0.032));
-    const lonLean = Math.max(-0.022, Math.min(0.022, -forwardSpeed * 0.0005));
+    const latLean = Math.max(-0.024, Math.min(0.024, -lateralSpeed * 0.004 - steerAngle * 0.025));
+    const lonLean = Math.max(-0.018, Math.min(0.018, -forwardSpeed * 0.00045));
 
-    // Shoulder center positioned ~0.41m behind steering wheel, comfortably below camera eye
     const shoulderCarX = this._v1.x + latLean;
-    const shoulderCarY = Math.min(eye.y - 0.22, this._v1.y + 0.01);
-    const shoulderCarZ = Math.max(eye.z + 0.03, this._v1.z + 0.41) + lonLean;
+    const shoulderCarY = Math.max(this._v1.y + 0.055, eye.y - 0.195);
+    const shoulderCarZ = Math.max(eye.z + 0.04, this._v1.z + 0.44) + lonLean;
 
     this.rigRoot.position.set(shoulderCarX, shoulderCarY, shoulderCarZ).applyMatrix4(carBodyGroup.matrixWorld);
     this.rigRoot.quaternion.copy(this._q3);
     this.rigRoot.updateMatrixWorld(true);
 
-    // Subtle clavicle shrug with steering wheel rotation
     this._updateCarClavicles(steerAngle);
 
-    // Build exact hand-on-rim world orientations
-    this._buildWheelHandQuat(this._gripLeftW, -1, this._qLeftGoal);
-    this._buildWheelHandQuat(this._gripRightW, 1, this._qRightGoal);
-
-    // Nudge wrist targets slightly outward along radial rim normal so the palm rests flush on the outer rim
+    // Offset wrist bone slightly behind & just outside rim so palm center sits flush on steering rim
     this._radialW.subVectors(this._gripLeftW, this._wheelCenterW).normalize();
-    this._gripLeftW.addScaledVector(this._radialW, 0.016).addScaledVector(this._wheelAxisW, 0.036);
+    this._gripLeftW.addScaledVector(this._radialW, 0.016).addScaledVector(this._wheelAxisW, 0.046);
 
     this._radialW.subVectors(this._gripRightW, this._wheelCenterW).normalize();
-    this._gripRightW.addScaledVector(this._radialW, 0.016).addScaledVector(this._wheelAxisW, 0.036);
+    this._gripRightW.addScaledVector(this._radialW, 0.016).addScaledVector(this._wheelAxisW, 0.046);
+
+    // Build anatomical hand-on-rim target frames using natural driver elbow positions
+    const elbowLeftW = this._v4.copy(this.rigRoot.position)
+      .addScaledVector(this._carRight, -0.32 + latLean * 0.8)
+      .addScaledVector(this._carUp, -0.28)
+      .addScaledVector(this._carFwd, 0.10);
+    this._buildWheelHandQuat(this._gripLeftW, -1, elbowLeftW, this._qLeftGoal);
+
+    const elbowRightW = this._v5.copy(this.rigRoot.position)
+      .addScaledVector(this._carRight, 0.32 + latLean * 0.8)
+      .addScaledVector(this._carUp, -0.28)
+      .addScaledVector(this._carFwd, 0.10);
+    this._buildWheelHandQuat(this._gripRightW, 1, elbowRightW, this._qRightGoal);
 
     // Smooth in carBodyGroup local space so car velocity never causes hand lag
     carBodyGroup.worldToLocal(this._gripLeftW);
@@ -642,78 +699,76 @@ export class DriveFirstPersonArms {
     this._qLeftGoal.premultiply(this._q2);
     this._qRightGoal.premultiply(this._q2);
 
-    const targetAlpha = this.hasInitializedTargets ? dampAlpha(42, dt) : 1;
+    const targetAlpha = this.hasInitializedTargets ? dampAlpha(44, dt) : 1;
     this.leftTargetPos.lerp(this._gripLeftW, targetAlpha);
     this.rightTargetPos.lerp(this._gripRightW, targetAlpha);
     this.leftTargetQuat.slerp(this._qLeftGoal, targetAlpha);
     this.rightTargetQuat.slerp(this._qRightGoal, targetAlpha);
     this.hasInitializedTargets = true;
 
-    // Transform smoothed car-local targets back to world space for IK solve
     this._gripLeftW.copy(this.leftTargetPos).applyMatrix4(carBodyGroup.matrixWorld);
     this._gripRightW.copy(this.rightTargetPos).applyMatrix4(carBodyGroup.matrixWorld);
     this._qLeftGoal.multiplyQuaternions(this._q3, this.leftTargetQuat);
     this._qRightGoal.multiplyQuaternions(this._q3, this.rightTargetQuat);
 
-    // Elbow poles: naturally tucked down, slightly outward, and back toward the seat bolster
+    // Natural relaxed driver elbows (slightly down & outward toward seat bolster)
     this._polePos.copy(this.rigRoot.position)
       .addScaledVector(this._carRight, -0.32 + latLean * 0.8)
-      .addScaledVector(this._carUp, -0.44)
-      .addScaledVector(this._carFwd, -0.14);
-    this._solveArmIK(this.sides.left, this._gripLeftW, this._qLeftGoal, this._polePos, 0.45);
+      .addScaledVector(this._carUp, -0.30)
+      .addScaledVector(this._carFwd, -0.10);
+    this._solveArmIK(this.sides.left, this._gripLeftW, this._qLeftGoal, this._polePos, 0.78);
 
     this._polePos.copy(this.rigRoot.position)
       .addScaledVector(this._carRight, 0.32 + latLean * 0.8)
-      .addScaledVector(this._carUp, -0.44)
-      .addScaledVector(this._carFwd, -0.14);
-    this._solveArmIK(this.sides.right, this._gripRightW, this._qRightGoal, this._polePos, 0.45);
+      .addScaledVector(this._carUp, -0.30)
+      .addScaledVector(this._carFwd, -0.10);
+    this._solveArmIK(this.sides.right, this._gripRightW, this._qRightGoal, this._polePos, 0.78);
 
     // Firm, natural wrap around the steering wheel rim
-    this.smoothedCurlLeft += (0.82 - this.smoothedCurlLeft) * dampAlpha(16, dt);
-    this.smoothedCurlRight += (0.82 - this.smoothedCurlRight) * dampAlpha(16, dt);
-    this._applyFingerCurl(this.sides.left, this.smoothedCurlLeft, 0.42);
-    this._applyFingerCurl(this.sides.right, this.smoothedCurlRight, 0.42);
+    this.smoothedCurlLeft += (0.86 - this.smoothedCurlLeft) * dampAlpha(18, dt);
+    this.smoothedCurlRight += (0.86 - this.smoothedCurlRight) * dampAlpha(18, dt);
+    this._applyFingerCurl(this.sides.left, this.smoothedCurlLeft, 0.50);
+    this._applyFingerCurl(this.sides.right, this.smoothedCurlRight, 0.50);
 
     this.rigRoot.updateMatrixWorld(true);
   }
 
-  _buildWheelHandQuat(gripPosW, sideSign, outQuat) {
-    // sideSign: -1 left hand, +1 right hand
+  _buildWheelHandQuat(gripPosW, sideSign, elbowHintW, outQuat) {
     // radialW = outward from wheel center to grip point
     this._radialW.subVectors(gripPosW, this._wheelCenterW).normalize();
 
-    // Tangent along the rim pointing UP toward 12 o'clock when neutral:
-    // Left (radial = -Right): radial x wheelAxis(-Fwd) = (-X) x (+Z) = +Y (Up)
-    // Right (radial = +Right): wheelAxis(+Z) x radial(+X) = +Y (Up)
+    // Tangent along rim pointing UP toward 12 o'clock when wheel is neutral
     if (sideSign < 0) {
       this._tangentW.crossVectors(this._radialW, this._wheelAxisW).normalize();
     } else {
       this._tangentW.crossVectors(this._wheelAxisW, this._radialW).normalize();
     }
 
-    // Fingers (+Y) reach forward through the rim & slightly inward toward hub so knuckles wrap cleanly
-    this._handY.copy(this._wheelAxisW).multiplyScalar(-0.84)
-      .addScaledVector(this._radialW, -0.54)
+    // Approach forearm direction projected onto plane orthogonal to thumb/tangent so wrist bends naturally
+    this._v6.subVectors(gripPosW, elbowHintW).normalize();
+
+    // Fingers (+Y) reach forward over the outer rim face (-wheelAxis), inward (-radialW),
+    // and softly follow the incoming forearm pitch so steering at lock never kinks the wrist.
+    this._handY.copy(this._wheelAxisW).multiplyScalar(-0.78)
+      .addScaledVector(this._radialW, -0.32)
+      .addScaledVector(this._v6, 0.44)
       .normalize();
 
-    // Thumb axis: Left thumb is -handX, Right thumb is +handX => handX = sideSign * tangentW
-    this._handX.copy(this._tangentW).multiplyScalar(sideSign);
-    this._handX.addScaledVector(this._handY, -this._handY.dot(this._handX));
-    if (this._handX.lengthSq() < 1e-5) {
-      this._handX.copy(this._carUp).multiplyScalar(sideSign);
-    }
-    this._handX.normalize();
+    // Palm (+Z) presses inward toward the wheel hub/rim centerline (-radialW) and slightly forward-down
+    this._handZ.copy(this._radialW).multiplyScalar(-0.92)
+      .addScaledVector(this._wheelAxisW, 0.36)
+      .normalize();
 
-    // Palm (+Z = X x Y) automatically faces inward toward the wheel rim/hub!
-    this._handZ.crossVectors(this._handX, this._handY).normalize();
+    // Right-handed check: handX = handY x handZ (thumb stays along +tangentW)
     this._handX.crossVectors(this._handY, this._handZ).normalize();
+    this._handZ.crossVectors(this._handX, this._handY).normalize();
 
     this._mat4.makeBasis(this._handX, this._handY, this._handZ);
     outQuat.setFromRotationMatrix(this._mat4);
   }
 
   // --------------------------------------------------------------------------
-  // ANALYTICAL 2-BONE ARM IK SOLVER + FOREARM TWIST + CLAVICLE + FINGERS
+  // ANALYTICAL 2-BONE ARM IK SOLVER + ANATOMICAL FOREARM TWIST + CLAVICLE + FINGERS
   // --------------------------------------------------------------------------
   _resetClavicles() {
     if (this.sides.left?.clavicle && this.sides.left.clavicleRestQuat) {
@@ -726,8 +781,7 @@ export class DriveFirstPersonArms {
   }
 
   _updateCarClavicles(steerAngle) {
-    // Subtle shoulder follow when turning hard
-    const rollAmt = Math.max(-0.08, Math.min(0.08, steerAngle * 0.12));
+    const rollAmt = Math.max(-0.07, Math.min(0.07, steerAngle * 0.10));
     if (this.sides.left?.clavicle && this.sides.left.clavicleRestQuat) {
       this._euler.set(0, 0, rollAmt);
       this._q1.setFromEuler(this._euler);
@@ -741,18 +795,17 @@ export class DriveFirstPersonArms {
     this.rigRoot.updateMatrixWorld(true);
   }
 
-  _solveArmIK(sideRig, wristTargetW, handTargetQuatW, poleTargetW, wristTwistWeight = 0.42) {
+  _solveArmIK(sideRig, wristTargetW, handAnatTargetQuatW, poleTargetW, wristTwistWeight = 0.72) {
     if (!sideRig) return;
-    const { upper, lower, hand, upperLen: L1, lowerLen: L2 } = sideRig;
+    const { upper, lower, hand, upperLen: L1, lowerLen: L2, handAnatInv, anatToLowerRestQuat } = sideRig;
 
     upper.parent.updateMatrixWorld(true);
     upper.getWorldPosition(this._shoulderPos);
 
-    // Clamp target reach cleanly within [minReach, 99.2% maxReach]
     this._dirSW.subVectors(wristTargetW, this._shoulderPos);
     const rawDist = this._dirSW.length();
     const minReach = Math.max(0.06, Math.abs(L1 - L2) + 0.03);
-    const maxReach = (L1 + L2) * 0.992;
+    const maxReach = (L1 + L2) * 0.99;
     const d = Math.max(minReach, Math.min(maxReach, rawDist));
 
     if (rawDist > 1e-5) {
@@ -763,7 +816,6 @@ export class DriveFirstPersonArms {
 
     this._wristPos.copy(this._shoulderPos).addScaledVector(this._dirSW, d);
 
-    // Project pole vector perpendicular to shoulder->wrist line
     this._v4.subVectors(poleTargetW, this._shoulderPos);
     this._bendAxis.copy(this._v4).addScaledVector(this._dirSW, -this._dirSW.dot(this._v4));
     if (this._bendAxis.lengthSq() < 1e-5) {
@@ -772,7 +824,6 @@ export class DriveFirstPersonArms {
     }
     this._bendAxis.normalize();
 
-    // Law of Cosines for exact elbow angle at shoulder
     const cosAlpha = Math.max(-1, Math.min(1, (L1 * L1 + d * d - L2 * L2) / (2 * L1 * d)));
     const sinAlpha = Math.sqrt(Math.max(0, 1 - cosAlpha * cosAlpha));
 
@@ -780,7 +831,6 @@ export class DriveFirstPersonArms {
       .addScaledVector(this._dirSW, L1 * cosAlpha)
       .addScaledVector(this._bendAxis, L1 * sinAlpha);
 
-    // Anatomical hinge normal (+X of both upperarm & lowerarm in rigged_arms.glb)
     this._hingeAxis.crossVectors(this._bendAxis, this._dirSW).normalize();
 
     // 1. Orient Upper Arm (+Y along shoulder->elbow, +X along elbow hinge)
@@ -795,13 +845,13 @@ export class DriveFirstPersonArms {
     this._basisX.crossVectors(this._basisY, this._basisZ).normalize();
 
     this._mat4.makeBasis(this._basisX, this._basisY, this._basisZ);
-    this._q1.setFromRotationMatrix(this._mat4); // upperarm target world quat
+    this._q1.setFromRotationMatrix(this._mat4);
 
     upper.parent.getWorldQuaternion(this._q2);
     upper.quaternion.copy(this._q2.invert().multiply(this._q1));
     upper.updateMatrixWorld(true);
 
-    // 2. Orient Lower Arm (+Y along elbow->wrist, blending forearm twist toward hand target)
+    // 2. Orient Lower Arm (+Y along elbow->wrist, pronating smoothly to match the anatomical straight-wrist plane)
     lower.getWorldPosition(this._v5);
     this._dirEW.subVectors(this._wristPos, this._v5);
     if (this._dirEW.lengthSq() < 1e-6) {
@@ -817,13 +867,13 @@ export class DriveFirstPersonArms {
     }
     this._basisX.normalize();
 
-    // Blend forearm twist partially with target hand's X axis projected onto forearm plane
     if (wristTwistWeight > 0) {
-      this._v6.set(1, 0, 0).applyQuaternion(handTargetQuatW);
+      // Exact zero-twist natural forearm world quaternion for this anatomical hand orientation
+      this._q4.multiplyQuaternions(handAnatTargetQuatW, anatToLowerRestQuat);
+      this._v6.set(1, 0, 0).applyQuaternion(this._q4);
       this._v6.addScaledVector(this._basisY, -this._basisY.dot(this._v6));
       if (this._v6.lengthSq() > 1e-4) {
         this._v6.normalize();
-        // Keep shortest-hemisphere twist alignment so forearm never flips 180 deg
         if (this._basisX.dot(this._v6) < 0) {
           this._v6.negate();
         }
@@ -835,15 +885,16 @@ export class DriveFirstPersonArms {
     this._basisX.crossVectors(this._basisY, this._basisZ).normalize();
 
     this._mat4.makeBasis(this._basisX, this._basisY, this._basisZ);
-    this._q1.setFromRotationMatrix(this._mat4); // lowerarm target world quat
+    this._q1.setFromRotationMatrix(this._mat4);
 
     lower.parent.getWorldQuaternion(this._q2);
     lower.quaternion.copy(this._q2.invert().multiply(this._q1));
     lower.updateMatrixWorld(true);
 
-    // 3. Orient Hand directly to target world orientation
+    // 3. Orient Raw Hand Bone via calibrated anatomical-to-bone offset: handBoneW = handAnatW * handAnatInv
+    this._q4.multiplyQuaternions(handAnatTargetQuatW, handAnatInv);
     hand.parent.getWorldQuaternion(this._q2);
-    hand.quaternion.copy(this._q2.invert().multiply(handTargetQuatW));
+    hand.quaternion.copy(this._q2.invert().multiply(this._q4));
     hand.updateMatrixWorld(true);
   }
 
@@ -852,12 +903,10 @@ export class DriveFirstPersonArms {
     const c = Math.max(0, Math.min(1.25, curlAmount));
     const tc = Math.max(0, Math.min(1.0, thumbCurlAmount));
 
-    // Phalanx curl distribution: proximal (38%), middle (44%), distal (32%)
     const jointWeights = [0.38, 0.44, 0.32];
 
     for (let f = 0; f < sideRig.fingers.length; f += 1) {
       const finger = sideRig.fingers[f];
-      // Subtle natural cascade (pinky curls slightly more than index)
       const cascade = 1 + f * 0.06;
       for (let j = 0; j < finger.chain.length; j += 1) {
         const entry = finger.chain[j];

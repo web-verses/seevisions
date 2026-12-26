@@ -181,6 +181,7 @@ export const CUSTOMS_UNDERGLOW_MODES = [
 ];
 
 export const DEFAULT_PERF_UPGRADES = {
+  tune: 'stock',
   exhaust: 'stock',
   engine: 'stock',
   turbo: 'stock',
@@ -189,6 +190,7 @@ export const DEFAULT_PERF_UPGRADES = {
 };
 
 export const DEFAULT_OWNED_PERF_UPGRADES = {
+  tune: ['stock'],
   exhaust: ['stock'],
   engine: ['stock'],
   turbo: ['stock'],
@@ -198,6 +200,73 @@ export const DEFAULT_OWNED_PERF_UPGRADES = {
 
 export const CUSTOMS_PERF_CATEGORIES = [
   {
+    id: 'tune',
+    label: 'Handling & Diff Tune',
+    badge: 'DRIFT / GRIP',
+    items: [
+      {
+        id: 'stock',
+        name: 'Street Balanced Tune',
+        desc: 'Forza-style balanced street setup · Smooth turn-in, planted apex & burnout on demand',
+        price: 0,
+        tuneProfile: 'street',
+        gripScale: 1.0,
+        steerSensScale: 1.0,
+        maxSteerScale: 1.0,
+        driftSlipRetain: 1.0,
+        donutYawBoost: 1.0,
+        smokeMult: 1.0,
+        rollScaleMult: 1.0,
+        accelBonus: 0
+      },
+      {
+        id: 'drift',
+        name: 'Drift Spec Pro Tune',
+        desc: 'Welded 2-way diff, high lock angle & progressive rear slip for effortless drifts & donuts',
+        price: 180,
+        tuneProfile: 'drift',
+        gripScale: 0.62,
+        steerSensScale: 1.08,
+        maxSteerScale: 1.26,
+        driftSlipRetain: 1.58,
+        donutYawBoost: 1.48,
+        smokeMult: 1.45,
+        rollScaleMult: 1.12,
+        accelBonus: 0.03
+      },
+      {
+        id: 'grip',
+        name: 'Tight Grip Time-Attack',
+        desc: 'Aero downforce & high-bite diff · Razor-sharp planted corners with minimal tail slide',
+        price: 220,
+        tuneProfile: 'grip',
+        gripScale: 1.46,
+        steerSensScale: 0.90,
+        maxSteerScale: 0.94,
+        driftSlipRetain: 0.65,
+        donutYawBoost: 0.85,
+        smokeMult: 0.90,
+        rollScaleMult: 0.72,
+        accelBonus: 0.06
+      },
+      {
+        id: 'gymkhana',
+        name: 'Gymkhana Hybrid Tune',
+        desc: 'Quick-bite front end with instant rear snap for tight street donuts & fast transitions',
+        price: 260,
+        tuneProfile: 'gymkhana',
+        gripScale: 1.08,
+        steerSensScale: 1.04,
+        maxSteerScale: 1.18,
+        driftSlipRetain: 1.28,
+        donutYawBoost: 1.35,
+        smokeMult: 1.30,
+        rollScaleMult: 0.88,
+        accelBonus: 0.05
+      }
+    ]
+  },
+  {
     id: 'exhaust',
     label: 'Exhaust & Backfire',
     badge: 'FLAMES + POPS',
@@ -205,7 +274,7 @@ export const CUSTOMS_PERF_CATEGORIES = [
       {
         id: 'stock',
         name: 'Factory Quiet Muffler',
-        desc: 'Clean daily exhaust · Backfire disabled',
+        desc: 'Clean daily exhaust · Nitrous blue shift flames only',
         price: 0,
         backfireLevel: 0,
         exhaustLevel: 0,
@@ -215,7 +284,7 @@ export const CUSTOMS_PERF_CATEGORIES = [
       {
         id: 'sport_pops',
         name: 'Sport Pop & Bang Exhaust',
-        desc: 'Unlocks gunshot pops & blue-amber tailpipe flames on lift-off & shifts',
+        desc: 'Loud gunshot pops & blazing blue-amber tailpipe flames on lift-off, rev & shifts',
         price: 240,
         backfireLevel: 1,
         exhaustLevel: 1,
@@ -381,19 +450,24 @@ export function computePerformanceStats(perf = {}) {
     return cat.items.find((it) => it.id === itemId) || cat.items[0];
   };
 
+  const tune = findItem('tune', perf.tune);
   const exh = findItem('exhaust', perf.exhaust);
   const eng = findItem('engine', perf.engine);
   const turb = findItem('turbo', perf.turbo);
   const susp = findItem('suspension', perf.suspension);
   const brk = findItem('brakes', perf.brakes);
 
-  const accelMult = 1 + (eng?.accelBonus || 0) + (exh?.accelBonus || 0);
+  const accelMult = 1 + (eng?.accelBonus || 0) + (exh?.accelBonus || 0) + (tune?.accelBonus || 0);
   const maxFwd = 23.5 + (eng?.topSpeedBonus || 0) + (exh?.topSpeedBonus || 0);
   const maxBoostFwd = maxFwd + 5.5 + (turb?.boostSpeedBonus || 0);
   const boostAccelMult = accelMult * (1 + (turb?.boostAccelBonus || 0));
-  const gripMult = 1 + (susp?.gripBonus || 0);
-  const steerMult = 1 + (susp?.steerBonus || 0);
-  const rollScale = susp?.rollScale ?? 1.0;
+  const gripMult = (1 + (susp?.gripBonus || 0)) * (tune?.gripScale ?? 1.0);
+  const steerMult = (1 + (susp?.steerBonus || 0)) * (tune?.steerSensScale ?? 1.0);
+  const maxSteerScale = tune?.maxSteerScale ?? 1.0;
+  const driftSlipRetain = tune?.driftSlipRetain ?? 1.0;
+  const donutYawBoost = tune?.donutYawBoost ?? 1.0;
+  const smokeMult = tune?.smokeMult ?? 1.0;
+  const rollScale = (susp?.rollScale ?? 1.0) * (tune?.rollScaleMult ?? 1.0);
   const brakeMult = 1 + (brk?.brakeBonus || 0);
   const boostFuelScale = turb?.boostFuelScale ?? 1.0;
   const backfireLevel = exh?.backfireLevel || 0;
@@ -401,12 +475,19 @@ export function computePerformanceStats(perf = {}) {
   const turboLevel = turb?.turboLevel || 0;
 
   return {
+    tuneId: tune?.id || 'stock',
+    tuneProfile: tune?.tuneProfile || 'street',
+    tuneName: tune?.name || 'Street Balanced Tune',
     accelMult,
     boostAccelMult,
     maxFwd,
     maxBoostFwd,
     gripMult,
     steerMult,
+    maxSteerScale,
+    driftSlipRetain,
+    donutYawBoost,
+    smokeMult,
     rollScale,
     brakeMult,
     boostFuelScale,
