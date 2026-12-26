@@ -3570,6 +3570,25 @@ body[data-font-size='large'] .choice-btn {
   box-shadow: none;
 }
 
+.driving-gamepad-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.32rem 0.62rem;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: #bcefff;
+  background: rgba(18, 28, 56, 0.92);
+  border: 1px solid rgba(82, 168, 255, 0.56);
+  border-radius: var(--radius-sm);
+  white-space: nowrap;
+}
+
+.driving-gamepad-badge.is-hidden {
+  display: none;
+}
+
 .driving-btn-meet {
   background: rgba(14, 42, 54, 0.9);
   border-color: rgba(82, 236, 255, 0.42);

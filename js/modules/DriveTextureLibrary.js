@@ -19,12 +19,12 @@ export const SURFACE_TARGETS_BY_SLOT = {
     { id: 'shoulder', label: 'Outer Ground', defaultColor: '#090b14', defaultRoughness: 0.92, defaultMetalness: 0.05 }
   ],
   buildings: [
-    { id: 'motel', label: 'Motel Buildings', defaultColor: '#161a2b', defaultRoughness: 0.68, defaultMetalness: 0.18 },
-    { id: 'trim', label: 'Balconies & Trim', defaultColor: '#28304a', defaultRoughness: 0.45, defaultMetalness: 0.35 },
-    { id: 'shop', label: 'Corner Shops', defaultColor: '#181d30', defaultRoughness: 0.64, defaultMetalness: 0.2 },
-    { id: 'block', label: 'Apartment Blocks', defaultColor: '#141828', defaultRoughness: 0.7, defaultMetalness: 0.16 },
-    { id: 'towers', label: 'Skyline Towers', defaultColor: '#111526', defaultRoughness: 0.7, defaultMetalness: 0.2 },
-    { id: 'poles', label: 'Streetlight Poles', defaultColor: '#262d42', defaultRoughness: 0.42, defaultMetalness: 0.65 }
+    { id: 'motel', label: 'Motel Buildings', defaultColor: '#2c3454', defaultRoughness: 0.62, defaultMetalness: 0.18 },
+    { id: 'trim', label: 'Balconies & Trim', defaultColor: '#424e76', defaultRoughness: 0.44, defaultMetalness: 0.34 },
+    { id: 'shop', label: 'Corner Shops', defaultColor: '#2e3758', defaultRoughness: 0.58, defaultMetalness: 0.2 },
+    { id: 'block', label: 'Apartment Blocks', defaultColor: '#262e4b', defaultRoughness: 0.64, defaultMetalness: 0.18 },
+    { id: 'towers', label: 'Skyline Towers', defaultColor: '#263154', defaultRoughness: 0.6, defaultMetalness: 0.24 },
+    { id: 'poles', label: 'Streetlight Poles', defaultColor: '#303954', defaultRoughness: 0.42, defaultMetalness: 0.65 }
   ],
   traffic: [
     { id: 'body', label: 'Traffic Sedans', defaultColor: '#ffffff', defaultRoughness: 0.25, defaultMetalness: 0.55 }

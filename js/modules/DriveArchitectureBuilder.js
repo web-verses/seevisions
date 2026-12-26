@@ -214,123 +214,155 @@ export function createArchitectureAssetPack(THREE, maxAnisotropy = 4) {
   const awningAmberTex = makeAwningTex('#c77a24', '#f6efe2');
   const awningNavyTex = makeAwningTex('#1f355e', '#edf1f7');
 
-  // 2. Shared Architectural Materials (contrasting roughness/metalness)
+  // 2. Shared Architectural Materials (contrasting roughness/metalness + nocturnal city bounce)
   const roofShingleMat = new THREE.MeshStandardMaterial({
     map: shingleTex,
-    roughness: 0.88,
+    color: 0x525a72,
+    emissive: 0x161c2e,
+    emissiveIntensity: 0.34,
+    roughness: 0.86,
     metalness: 0.04
   });
   const roofTerracottaMat = new THREE.MeshStandardMaterial({
     map: terracottaTex,
-    roughness: 0.78,
+    color: 0xd07e62,
+    emissive: 0x2c1914,
+    emissiveIntensity: 0.28,
+    roughness: 0.76,
     metalness: 0.05
   });
   const brickMat = new THREE.MeshStandardMaterial({
     map: brickTex,
-    roughness: 0.85,
+    color: 0xd09d8e,
+    emissive: 0x2d1d1c,
+    emissiveIntensity: 0.34,
+    roughness: 0.84,
     metalness: 0.04
   });
   const stonePlinthMat = new THREE.MeshStandardMaterial({
-    color: 0x3b4254,
-    roughness: 0.82,
+    color: 0x556078,
+    emissive: 0x1b2338,
+    emissiveIntensity: 0.32,
+    roughness: 0.8,
     metalness: 0.08
   });
   const fasciaWhiteMat = new THREE.MeshStandardMaterial({
-    color: 0xe2e6ee,
-    roughness: 0.54,
+    color: 0xeef2fb,
+    emissive: 0x2d3752,
+    emissiveIntensity: 0.36,
+    roughness: 0.52,
     metalness: 0.06
   });
   const darkMetalMat = new THREE.MeshStandardMaterial({
-    color: 0x1a1f2c,
+    color: 0x283044,
+    emissive: 0x111624,
+    emissiveIntensity: 0.24,
     roughness: 0.34,
     metalness: 0.78
   });
   const chromeMat = new THREE.MeshStandardMaterial({
-    color: 0xd0dae8,
+    color: 0xd8e2f0,
     roughness: 0.18,
     metalness: 0.9
   });
   const porchFloorMat = new THREE.MeshStandardMaterial({
-    color: 0x4b4744,
-    roughness: 0.84,
+    color: 0x625c58,
+    emissive: 0x1f1b1a,
+    emissiveIntensity: 0.28,
+    roughness: 0.82,
     metalness: 0.05
   });
   const lawnMat = new THREE.MeshStandardMaterial({
-    color: 0x13281d,
-    roughness: 0.95,
+    color: 0x193627,
+    emissive: 0x09150f,
+    emissiveIntensity: 0.25,
+    roughness: 0.94,
     metalness: 0.02
   });
   const drivewayMat = new THREE.MeshStandardMaterial({
-    color: 0x262b38,
+    color: 0x303647,
+    emissive: 0x111520,
+    emissiveIntensity: 0.24,
     roughness: 0.78,
     metalness: 0.08
   });
   const hedgeMat = new THREE.MeshStandardMaterial({
-    color: 0x173c2a,
-    roughness: 0.9,
+    color: 0x1e4c36,
+    emissive: 0x091a12,
+    emissiveIntensity: 0.22,
+    roughness: 0.88,
     metalness: 0.02
   });
   const fenceMat = new THREE.MeshStandardMaterial({
-    color: 0xcbd2de,
+    color: 0xd6dde8,
+    emissive: 0x242c3c,
+    emissiveIntensity: 0.28,
     roughness: 0.68,
     metalness: 0.05
   });
   const garageDoorMat = new THREE.MeshStandardMaterial({
-    color: 0xcfd6e2,
+    color: 0xd8dfeb,
+    emissive: 0x222a3a,
+    emissiveIntensity: 0.3,
     roughness: 0.48,
     metalness: 0.25
   });
   const glassDarkMat = new THREE.MeshPhysicalMaterial({
-    color: 0x111a2b,
+    color: 0x1c2b46,
+    emissive: 0x0d1a30,
+    emissiveIntensity: 0.35,
     roughness: 0.1,
     metalness: 0.25,
     clearcoat: 0.9
   });
   const warmWinMat = new THREE.MeshStandardMaterial({
-    color: 0xffd592,
-    emissive: 0xffaa44,
-    emissiveIntensity: 1.05,
+    color: 0xffdf9e,
+    emissive: 0xffb24c,
+    emissiveIntensity: 1.78,
     roughness: 0.24,
     metalness: 0.1
   });
   const coolWinMat = new THREE.MeshStandardMaterial({
-    color: 0x9deeff,
-    emissive: 0x42d6ff,
-    emissiveIntensity: 0.95,
+    color: 0xaaf2ff,
+    emissive: 0x4ae0ff,
+    emissiveIntensity: 1.65,
     roughness: 0.24,
     metalness: 0.1
   });
-  const porchBulbMat = new THREE.MeshBasicMaterial({ color: 0xffd27d });
+  const porchBulbMat = new THREE.MeshBasicMaterial({
+    color: new THREE.Color(0xffd27d).multiplyScalar(1.65),
+    toneMapped: false
+  });
 
   const awningMaterials = {
-    teal: new THREE.MeshStandardMaterial({ map: awningTealTex, roughness: 0.76, metalness: 0.04 }),
-    coral: new THREE.MeshStandardMaterial({ map: awningCoralTex, roughness: 0.76, metalness: 0.04 }),
-    amber: new THREE.MeshStandardMaterial({ map: awningAmberTex, roughness: 0.76, metalness: 0.04 }),
-    navy: new THREE.MeshStandardMaterial({ map: awningNavyTex, roughness: 0.76, metalness: 0.04 })
+    teal: new THREE.MeshStandardMaterial({ map: awningTealTex, emissive: 0x0f2d30, emissiveIntensity: 0.32, roughness: 0.74, metalness: 0.04 }),
+    coral: new THREE.MeshStandardMaterial({ map: awningCoralTex, emissive: 0x331420, emissiveIntensity: 0.32, roughness: 0.74, metalness: 0.04 }),
+    amber: new THREE.MeshStandardMaterial({ map: awningAmberTex, emissive: 0x33200f, emissiveIntensity: 0.32, roughness: 0.74, metalness: 0.04 }),
+    navy: new THREE.MeshStandardMaterial({ map: awningNavyTex, emissive: 0x142038, emissiveIntensity: 0.32, roughness: 0.74, metalness: 0.04 })
   };
 
   const houseWallPalettes = [
-    new THREE.MeshStandardMaterial({ map: sidingTex, color: 0xc5d2de, roughness: 0.68, metalness: 0.04 }),
-    new THREE.MeshStandardMaterial({ map: stuccoTex, color: 0xead8be, roughness: 0.78, metalness: 0.03 }),
-    new THREE.MeshStandardMaterial({ map: sidingTex, color: 0x9cb8ae, roughness: 0.68, metalness: 0.04 }),
-    new THREE.MeshStandardMaterial({ map: stuccoTex, color: 0xe6bcae, roughness: 0.78, metalness: 0.03 }),
-    new THREE.MeshStandardMaterial({ map: sidingTex, color: 0xbac3d4, roughness: 0.68, metalness: 0.04 })
+    new THREE.MeshStandardMaterial({ map: sidingTex, color: 0xcad6e2, emissive: 0x263248, emissiveIntensity: 0.36, roughness: 0.66, metalness: 0.04 }),
+    new THREE.MeshStandardMaterial({ map: stuccoTex, color: 0xf0dfc6, emissive: 0x342a22, emissiveIntensity: 0.36, roughness: 0.76, metalness: 0.03 }),
+    new THREE.MeshStandardMaterial({ map: sidingTex, color: 0xa6c4ba, emissive: 0x223430, emissiveIntensity: 0.36, roughness: 0.66, metalness: 0.04 }),
+    new THREE.MeshStandardMaterial({ map: stuccoTex, color: 0xedc4b6, emissive: 0x362422, emissiveIntensity: 0.36, roughness: 0.76, metalness: 0.03 }),
+    new THREE.MeshStandardMaterial({ map: sidingTex, color: 0xc2cbe0, emissive: 0x272e44, emissiveIntensity: 0.36, roughness: 0.66, metalness: 0.04 })
   ];
 
   const shopWallPalettes = [
-    new THREE.MeshStandardMaterial({ map: brickTex, color: 0xc69888, roughness: 0.82, metalness: 0.05 }),
-    new THREE.MeshStandardMaterial({ map: stuccoTex, color: 0x3b4868, roughness: 0.68, metalness: 0.12 }),
-    new THREE.MeshStandardMaterial({ map: brickTex, color: 0x9aa4b4, roughness: 0.8, metalness: 0.06 }),
-    new THREE.MeshStandardMaterial({ map: stuccoTex, color: 0x624658, roughness: 0.7, metalness: 0.1 })
+    new THREE.MeshStandardMaterial({ map: brickTex, color: 0xd0a292, emissive: 0x2c1f20, emissiveIntensity: 0.4, roughness: 0.8, metalness: 0.05 }),
+    new THREE.MeshStandardMaterial({ map: stuccoTex, color: 0x52648c, emissive: 0x202b48, emissiveIntensity: 0.42, roughness: 0.66, metalness: 0.12 }),
+    new THREE.MeshStandardMaterial({ map: brickTex, color: 0xa9b4c6, emissive: 0x252c3e, emissiveIntensity: 0.4, roughness: 0.78, metalness: 0.06 }),
+    new THREE.MeshStandardMaterial({ map: stuccoTex, color: 0x7a596e, emissive: 0x322132, emissiveIntensity: 0.42, roughness: 0.68, metalness: 0.1 })
   ];
 
   const towerCurtainMat = new THREE.MeshStandardMaterial({
     map: towerFacadeTex,
     emissiveMap: towerFacadeTex,
     emissive: new THREE.Color(0xffffff),
-    emissiveIntensity: 0.50,
+    emissiveIntensity: 1.35,
     roughness: 0.26,
-    metalness: 0.55
+    metalness: 0.52
   });
 
   // 3. Pre-generated Shop & Restaurant Marquee Sign Materials
@@ -363,7 +395,7 @@ export function createArchitectureAssetPack(THREE, maxAnisotropy = 4) {
       map: tex,
       emissiveMap: tex,
       emissive: new THREE.Color(0xffffff),
-      emissiveIntensity: 0.68,
+      emissiveIntensity: 1.32,
       roughness: 0.28,
       metalness: 0.1
     });

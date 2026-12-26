@@ -276,6 +276,7 @@ export class Driving3DModule {
 
     this.renderer = null;
     this.composer = null;
+    this.dofPass = null;
     this.bloomPass = null;
     this.cinematicPass = null;
     this._cinematicTime = 0;
@@ -364,7 +365,7 @@ export class Driving3DModule {
     this.interiorCockpitGroup = null;
     this.interiorSteerWheel = null;
     this.customSteerWheelObj = null;
-    this._interiorEyeOffset = { x: -0.26, y: 1.07, z: -0.08 };
+    this._interiorEyeOffset = { x: -0.19, y: 1.14, z: 0.05 };
     this._interiorGlassCache = [];
     this.carSlopePitch = 0;
     this.paintIndex = 0;
@@ -599,11 +600,31 @@ export class Driving3DModule {
 
     this.keys = { left: false, right: false, gas: false, brake: false, handbrake: false, boost: false, refuel: false };
     this.touch = { left: false, right: false, gas: false, brake: false, handbrake: false, boost: false, refuel: false };
+    this.gamepad = {
+      connected: false,
+      id: '',
+      isDualSense: false,
+      steer: 0,
+      gas: 0,
+      brake: 0,
+      handbrake: false,
+      boost: false,
+      refuel: false,
+      lookX: 0,
+      lookY: 0,
+      prevButtons: new Array(20).fill(false),
+      lastRumbleMs: 0
+    };
+    this.gamepadBadgeEl = null;
+    this.camLookYawOffset = 0;
+    this.camLookPitchOffset = 0;
 
     this.boundKeyDown = (e) => this.handleKeyDown(e);
     this.boundKeyUp = (e) => this.handleKeyUp(e);
     this.boundResize = () => this.handleResize();
     this.boundFullscreenChange = () => this.handleFullscreenChange();
+    this.boundGamepadConnected = () => this.syncGamepadConnectionUI();
+    this.boundGamepadDisconnected = () => this.syncGamepadConnectionUI();
     this.boundTick = (ts) => this.tick(ts);
   }
 
@@ -1043,9 +1064,11 @@ export class Driving3DModule {
     this.interiorCockpitGroup = null;
     this.interiorSteerWheel = null;
     this.customSteerWheelObj = null;
-    this._interiorEyeOffset = { x: -0.26, y: 1.07, z: -0.08 };
+    this._interiorEyeOffset = { x: -0.19, y: 1.14, z: 0.05 };
     this._interiorGlassCache = [];
     this.carSlopePitch = 0;
+    this.camLookYawOffset = 0;
+    this.camLookPitchOffset = 0;
     this.cityColliders = [];
     this.curbAreas = [];
     this.roadCurves = [];
@@ -1688,6 +1711,9 @@ export class Driving3DModule {
               <span class="driving-online-dot" aria-hidden="true"></span>
               <span id="driving-online-count">Connecting...</span>
             </div>
+            <div class="driving-gamepad-badge is-hidden" id="driving-gamepad-badge" title="PS5 DualSense / Gamepad Support Active">
+              PS5 Controller
+            </div>
             <button type="button" class="driving-btn driving-btn-sm driving-btn-meet is-hidden" id="btn-drive-meet" title="Warp near the closest online driver">
               Meet Driver
             </button>
@@ -1932,6 +1958,8 @@ export class Driving3DModule {
     this.statusBadgeEl = document.getElementById('driving-status-badge');
     this.onlineBadgeEl = document.getElementById('driving-online-badge');
     this.onlineCountEl = document.getElementById('driving-online-count');
+    this.gamepadBadgeEl = document.getElementById('driving-gamepad-badge');
+    this.syncGamepadConnectionUI();
     this.meetDriverBtnEl = document.getElementById('btn-drive-meet');
     this.fileInputEl = document.getElementById('input-drive-glb');
     this.dropHintEl = document.getElementById('driving-drop-hint');
@@ -3298,7 +3326,7 @@ export class Driving3DModule {
     renderer.setSize(width, height);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 0.72;
+    renderer.toneMappingExposure = 0.84;
     renderer.shadowMap.enabled = !this.isSoftwareGl;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
@@ -3315,7 +3343,7 @@ export class Driving3DModule {
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(preset.bg);
     scene.fog = new THREE.FogExp2(preset.fogColor, preset.fogDensity);
-    scene.environmentIntensity = 0.42;
+    scene.environmentIntensity = 0.56;
     this.scene = scene;
 
     const camera = new THREE.PerspectiveCamera(60, width / height, 0.1, 1600);
@@ -3373,14 +3401,133 @@ export class Driving3DModule {
       try {
         const pp = await this.ensurePostProcessing();
         if (!this.isActive || this.renderer !== renderer) return;
-        const composer = new pp.EffectComposer(renderer);
+
+        const dpr = renderer.getPixelRatio();
+        const effW = Math.max(1, Math.round(width * dpr));
+        const effH = Math.max(1, Math.round(height * dpr));
+        const depthTex = new THREE.DepthTexture(effW, effH, THREE.UnsignedIntType);
+        depthTex.minFilter = THREE.NearestFilter;
+        depthTex.magFilter = THREE.NearestFilter;
+
+        const composerRt = new THREE.WebGLRenderTarget(width, height, {
+          type: THREE.HalfFloatType,
+          depthBuffer: true,
+          depthTexture: depthTex
+        });
+        const composer = new pp.EffectComposer(renderer, composerRt);
         composer.addPass(new pp.RenderPass(scene, camera));
+
+        const DofFarBlurShader = {
+          uniforms: {
+            tDiffuse: { value: null },
+            tDepth: { value: null },
+            uTexelSize: { value: new THREE.Vector2(1 / effW, 1 / effH) },
+            uNear: { value: camera.near },
+            uFar: { value: camera.far },
+            uFocusDist: { value: 7.5 },
+            uFarStart: { value: 22.0 },
+            uFarEnd: { value: 115.0 },
+            uNearBlurScale: { value: 0.16 },
+            uMaxBlur: { value: 5.2 },
+            uDofEnabled: { value: 1.0 }
+          },
+          vertexShader: /* glsl */`
+            varying vec2 vUv;
+            void main() {
+              vUv = uv;
+              gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+            }
+          `,
+          fragmentShader: /* glsl */`
+            uniform sampler2D tDiffuse;
+            uniform sampler2D tDepth;
+            uniform vec2 uTexelSize;
+            uniform float uNear;
+            uniform float uFar;
+            uniform float uFocusDist;
+            uniform float uFarStart;
+            uniform float uFarEnd;
+            uniform float uNearBlurScale;
+            uniform float uMaxBlur;
+            uniform float uDofEnabled;
+            varying vec2 vUv;
+
+            float getViewDist(vec2 uv) {
+              float d = texture2D(tDepth, clamp(uv, vec2(0.001), vec2(0.999))).x;
+              float z = d * 2.0 - 1.0;
+              return (2.0 * uNear * uFar) / max(0.0001, (uFar + uNear - z * (uFar - uNear)));
+            }
+
+            float calcCoc(float dist) {
+              float farCoc = smoothstep(uFarStart, uFarEnd, dist);
+              float nearCoc = smoothstep(uFocusDist * 0.65, 0.4, dist) * uNearBlurScale;
+              return clamp(max(farCoc, nearCoc), 0.0, 1.0);
+            }
+
+            void main() {
+              vec4 centerCol = texture2D(tDiffuse, vUv);
+              if (uDofEnabled < 0.5) {
+                gl_FragColor = centerCol;
+                return;
+              }
+              float centerDist = getViewDist(vUv);
+              float centerCoc = calcCoc(centerDist);
+              if (centerCoc < 0.03) {
+                gl_FragColor = centerCol;
+                return;
+              }
+
+              vec2 radius = uTexelSize * (centerCoc * uMaxBlur);
+              vec3 accum = centerCol.rgb;
+              float totalW = 1.0;
+
+              // 12-tap Vogel disk bokeh kernel with depth-aware foreground protection
+              vec2 offsets[12];
+              offsets[0]  = vec2( 0.289,  0.000);
+              offsets[1]  = vec2(-0.299,  0.275);
+              offsets[2]  = vec2( 0.044, -0.525);
+              offsets[3]  = vec2( 0.371,  0.491);
+              offsets[4]  = vec2(-0.674, -0.068);
+              offsets[5]  = vec2( 0.524, -0.528);
+              offsets[6]  = vec2(-0.042,  0.795);
+              offsets[7]  = vec2(-0.584, -0.606);
+              offsets[8]  = vec2( 0.875,  0.119);
+              offsets[9]  = vec2(-0.625,  0.665);
+              offsets[10] = vec2(-0.044, -0.949);
+              offsets[11] = vec2( 0.727, -0.678);
+
+              for (int i = 0; i < 12; i++) {
+                vec2 tapUv = clamp(vUv + offsets[i] * radius, vec2(0.001), vec2(0.999));
+                float tapDist = getViewDist(tapUv);
+                float tapCoc = calcCoc(tapDist);
+                float w = tapDist >= (centerDist - 1.5) ? 1.0 : clamp(tapCoc * 1.4, 0.06, 1.0);
+                accum += texture2D(tDiffuse, tapUv).rgb * w;
+                totalW += w;
+              }
+
+              vec3 blurred = accum / totalW;
+              // Soft atmospheric depth softening for very distant background objects
+              float farMix = smoothstep(uFarStart * 1.35, uFarEnd * 1.15, centerDist) * 0.24;
+              blurred = mix(blurred, blurred * vec3(0.94, 0.96, 1.04), farMix);
+
+              gl_FragColor = vec4(max(blurred, vec3(0.0)), centerCol.a);
+            }
+          `
+        };
+
+        const dofPass = new pp.ShaderPass(DofFarBlurShader);
+        const origDofRender = dofPass.render.bind(dofPass);
+        dofPass.render = (rend, writeBuf, readBuf, delta, mask) => {
+          dofPass.uniforms.tDepth.value = readBuf?.depthTexture || null;
+          origDofRender(rend, writeBuf, readBuf, delta, mask);
+        };
+        composer.addPass(dofPass);
 
         const bloomPass = new pp.UnrealBloomPass(
           new THREE.Vector2(width, height),
-          0.14,
-          0.28,
-          1.05
+          0.26,
+          0.42,
+          0.86
         );
         composer.addPass(bloomPass);
 
@@ -3452,11 +3599,15 @@ export class Driving3DModule {
         composer.addPass(new pp.OutputPass());
 
         this.composer = composer;
+        this.dofPass = dofPass;
         this.bloomPass = bloomPass;
         this.cinematicPass = cinematicPass;
+        composer.setSize(width, height);
+        this._syncComposerDepthTextureSizes(width, height);
       } catch (ppErr) {
         console.warn('Cinematic post-processing skipped; falling back to direct render:', ppErr);
         this.composer = null;
+        this.dofPass = null;
         this.bloomPass = null;
         this.cinematicPass = null;
       }
@@ -3600,19 +3751,30 @@ export class Driving3DModule {
     this.skyDomeMesh = skyDome;
 
     this.towerWallMat = new THREE.MeshStandardMaterial({
-      color: 0x161c32,
-      roughness: 0.62,
+      color: 0x263154,
+      emissive: 0x1c274a,
+      emissiveIntensity: 0.55,
+      roughness: 0.6,
       metalness: 0.24
     });
     this.registerSurfaceTarget('buildings', 'towers', 'Skyline Towers', this.towerWallMat, {
-      colorHex: '#161c32',
-      roughness: 0.62,
+      colorHex: '#263154',
+      roughness: 0.6,
       metalness: 0.24
     });
 
-    const winWarmMat = new THREE.MeshBasicMaterial({ color: 0xffc670 });
-    const winPinkMat = new THREE.MeshBasicMaterial({ color: 0xff54c4 });
-    const winCyanMat = new THREE.MeshBasicMaterial({ color: 0x38f2e8 });
+    const winWarmMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(0xffc670).multiplyScalar(1.75),
+      toneMapped: false
+    });
+    const winPinkMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(0xff54c4).multiplyScalar(1.7),
+      toneMapped: false
+    });
+    const winCyanMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(0x38f2e8).multiplyScalar(1.7),
+      toneMapped: false
+    });
     const spireMat = new THREE.MeshStandardMaterial({ color: 0x7c8aa8, roughness: 0.35, metalness: 0.72 });
 
     // North & South Urban Miami Skyline Backdrop (east of x = -175 so West Countryside & Highway stay open)
@@ -6491,54 +6653,105 @@ export class Driving3DModule {
     this.sidePropSpacing = DEFAULT_PROP_SPACING;
     this.clearSlotSurfaceEntries('buildings', false);
 
-    const poleMat = new THREE.MeshStandardMaterial({ color: 0x262d42, roughness: 0.42, metalness: 0.65 });
-    const lampGlowMat = new THREE.MeshBasicMaterial({ color: 0xffe2aa });
-    const motelMat = new THREE.MeshStandardMaterial({ color: 0x1c2035, roughness: 0.64, metalness: 0.18 });
-    const shopMat = new THREE.MeshStandardMaterial({ color: 0x1e243a, roughness: 0.6, metalness: 0.2 });
-    const blockMat = new THREE.MeshStandardMaterial({ color: 0x171c30, roughness: 0.66, metalness: 0.18 });
-    const trimMat = new THREE.MeshStandardMaterial({ color: 0x2e3754, roughness: 0.44, metalness: 0.34 });
-    const sidewalkMat = new THREE.MeshStandardMaterial({ color: 0x1d2134, roughness: 0.72, metalness: 0.08 });
-    const lotAsphaltMat = new THREE.MeshStandardMaterial({ color: 0x141720, roughness: 0.92, metalness: 0.02, envMapIntensity: 0.1 });
-    const curbConcreteMat = new THREE.MeshStandardMaterial({ color: 0x56607a, roughness: 0.76, metalness: 0.08 });
+    const poleMat = new THREE.MeshStandardMaterial({
+      color: 0x303954,
+      emissive: 0x101526,
+      emissiveIntensity: 0.28,
+      roughness: 0.42,
+      metalness: 0.65
+    });
+    const lampGlowMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(0xffe2aa).multiplyScalar(1.72),
+      toneMapped: false
+    });
+    const motelMat = new THREE.MeshStandardMaterial({
+      color: 0x2c3454,
+      emissive: 0x232444,
+      emissiveIntensity: 0.44,
+      roughness: 0.62,
+      metalness: 0.18
+    });
+    const shopMat = new THREE.MeshStandardMaterial({
+      color: 0x2e3758,
+      emissive: 0x1e2b48,
+      emissiveIntensity: 0.44,
+      roughness: 0.58,
+      metalness: 0.2
+    });
+    const blockMat = new THREE.MeshStandardMaterial({
+      color: 0x262e4b,
+      emissive: 0x1c2440,
+      emissiveIntensity: 0.44,
+      roughness: 0.64,
+      metalness: 0.18
+    });
+    const trimMat = new THREE.MeshStandardMaterial({
+      color: 0x424e76,
+      emissive: 0x263252,
+      emissiveIntensity: 0.38,
+      roughness: 0.44,
+      metalness: 0.34
+    });
+    const sidewalkMat = new THREE.MeshStandardMaterial({ color: 0x23283d, roughness: 0.72, metalness: 0.08 });
+    const lotAsphaltMat = new THREE.MeshStandardMaterial({ color: 0x181b26, roughness: 0.92, metalness: 0.02, envMapIntensity: 0.12 });
+    const curbConcreteMat = new THREE.MeshStandardMaterial({ color: 0x5c6782, roughness: 0.76, metalness: 0.08 });
     const safetyYellowMat = new THREE.MeshStandardMaterial({ color: 0xe6a62c, roughness: 0.45, metalness: 0.22 });
     const pumpBodyMat = new THREE.MeshStandardMaterial({ color: 0xbec9dd, roughness: 0.28, metalness: 0.68 });
 
     this.registerSurfaceTarget('buildings', 'motel', 'Motel Buildings', motelMat, {
-      colorHex: '#1c2035',
-      roughness: 0.64,
+      colorHex: '#2c3454',
+      roughness: 0.62,
       metalness: 0.18
     });
     this.registerSurfaceTarget('buildings', 'trim', 'Balconies & Trim', trimMat, {
-      colorHex: '#2e3754',
+      colorHex: '#424e76',
       roughness: 0.44,
       metalness: 0.34
     });
     this.registerSurfaceTarget('buildings', 'shop', 'Corner Shops', shopMat, {
-      colorHex: '#1e243a',
-      roughness: 0.6,
+      colorHex: '#2e3758',
+      roughness: 0.58,
       metalness: 0.2
     });
     this.registerSurfaceTarget('buildings', 'block', 'Apartment Blocks', blockMat, {
-      colorHex: '#171c30',
-      roughness: 0.66,
+      colorHex: '#262e4b',
+      roughness: 0.64,
       metalness: 0.18
     });
     this.registerSurfaceTarget('buildings', 'poles', 'Streetlight Poles', poleMat, {
-      colorHex: '#262d42',
+      colorHex: '#303954',
       roughness: 0.42,
       metalness: 0.65
     });
 
-    const neonPinkMat = new THREE.MeshBasicMaterial({ color: 0xff52c4 });
-    const neonCyanMat = new THREE.MeshBasicMaterial({ color: 0x38f2e8 });
-    const neonAquaMat = new THREE.MeshBasicMaterial({ color: 0x2ff2da });
-    const neonSunsetMat = new THREE.MeshBasicMaterial({ color: 0xffa64d });
-    const pumpScreenMat = new THREE.MeshBasicMaterial({ color: 0x5effb2 });
-    const windowWarmMat = new THREE.MeshBasicMaterial({ color: 0xf7be6e });
+    const neonPinkMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(0xff52c4).multiplyScalar(1.68),
+      toneMapped: false
+    });
+    const neonCyanMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(0x38f2e8).multiplyScalar(1.65),
+      toneMapped: false
+    });
+    const neonAquaMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(0x2ff2da).multiplyScalar(1.65),
+      toneMapped: false
+    });
+    const neonSunsetMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(0xffa64d).multiplyScalar(1.65),
+      toneMapped: false
+    });
+    const pumpScreenMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(0x5effb2).multiplyScalar(1.5),
+      toneMapped: false
+    });
+    const windowWarmMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(0xf7be6e).multiplyScalar(1.65),
+      toneMapped: false
+    });
 
-    const palmTrunkMat = new THREE.MeshStandardMaterial({ color: 0x26212e, roughness: 0.84, metalness: 0.05 });
+    const palmTrunkMat = new THREE.MeshStandardMaterial({ color: 0x2e2838, roughness: 0.84, metalness: 0.05 });
     const palmLeafMat = new THREE.MeshStandardMaterial({
-      color: 0x18423a,
+      color: 0x1d4d44,
       roughness: 0.56,
       metalness: 0.08
     });
@@ -6546,7 +6759,7 @@ export class Driving3DModule {
     const amberPoolMat = new THREE.MeshBasicMaterial({
       map: this.amberPoolTex,
       transparent: true,
-      opacity: 0.06,
+      opacity: 0.13,
       depthWrite: false,
       polygonOffset: true,
       polygonOffsetFactor: -1
@@ -6554,7 +6767,7 @@ export class Driving3DModule {
     const pinkPoolMat = new THREE.MeshBasicMaterial({
       map: this.pinkPoolTex,
       transparent: true,
-      opacity: 0.06,
+      opacity: 0.13,
       depthWrite: false,
       polygonOffset: true,
       polygonOffsetFactor: -1
@@ -6562,7 +6775,7 @@ export class Driving3DModule {
     const cyanPoolMat = new THREE.MeshBasicMaterial({
       map: this.cyanPoolTex,
       transparent: true,
-      opacity: 0.06,
+      opacity: 0.13,
       depthWrite: false,
       polygonOffset: true,
       polygonOffsetFactor: -1
@@ -8067,6 +8280,7 @@ export class Driving3DModule {
       this.driveAudio?.unlock?.();
     }
     this.driveAudio?.playBackfirePop({ intensity: amp, isRaceSpec: level === 2 });
+    this.triggerGamepadRumble(0.28 * amp, 0.45 * amp, 95);
 
     // Emit glowing hot sparks + subtle unburned-fuel puff out of rear tailpipes
     const tips = this.backfireFlameTips;
@@ -9210,7 +9424,7 @@ export class Driving3DModule {
           this._customCarHasInterior = true;
         }
       });
-      this._interiorEyeOffset = { x: -0.26, y: 1.07, z: -0.08 };
+      this._interiorEyeOffset = { x: -0.19, y: 1.14, z: 0.05 };
       if (this.customSteerWheelObj && this._box3 && this._center3) {
         this.carBodyGroup.updateMatrixWorld(true);
         this._box3.setFromObject(this.customSteerWheelObj);
@@ -9222,9 +9436,9 @@ export class Driving3DModule {
           Number.isFinite(this._center3.z)
         ) {
           this._interiorEyeOffset = {
-            x: Math.max(-0.48, Math.min(0.52, this._center3.x + 0.05)),
-            y: Math.max(0.96, Math.min(1.22, this._center3.y + 0.16)),
-            z: Math.max(-0.30, Math.min(-0.08, this._center3.z + 0.12))
+            x: Math.max(-0.42, Math.min(0.56, this._center3.x + 0.12)),
+            y: Math.max(1.02, Math.min(1.28, this._center3.y + 0.23)),
+            z: Math.max(-0.20, Math.min(0.14, this._center3.z + 0.25))
           };
         }
       }
@@ -9453,7 +9667,7 @@ export class Driving3DModule {
       }
       this.customSteerWheelObj = null;
       this._customCarHasInterior = false;
-      this._interiorEyeOffset = { x: -0.26, y: 1.07, z: -0.08 };
+      this._interiorEyeOffset = { x: -0.19, y: 1.14, z: 0.05 };
       if (this.bmwPaintMat) {
         const finish = PAINT_FINISHES[this.paintIndex];
         this.registerSurfaceTarget('car', 'body', 'Hero Car Body', this.bmwPaintMat, {
@@ -9746,6 +9960,10 @@ export class Driving3DModule {
     if (this.lightingRefs.hemi) {
       this.lightingRefs.hemi.color.setHex(preset.lightColor ?? 0x6e84cc);
       this.lightingRefs.hemi.groundColor.setHex(preset.bg);
+      if (this.THREE) {
+        this.lightingRefs.hemi.groundColor.lerp(new this.THREE.Color(preset.cityBounce ?? 0x3b2a58), 0.30);
+        this.lightingRefs.hemi.groundColor.lerp(new this.THREE.Color(0x1f2844), 0.32);
+      }
     }
     if (this.rainLines) {
       this.rainLines.visible = Boolean(preset.rain) && (this.carY || 0) > -1.8;
@@ -10223,20 +10441,257 @@ export class Driving3DModule {
   resetInputs() {
     Object.keys(this.keys).forEach((k) => { this.keys[k] = false; });
     Object.keys(this.touch).forEach((k) => { this.touch[k] = false; });
+    if (this.gamepad) {
+      this.gamepad.steer = 0;
+      this.gamepad.gas = 0;
+      this.gamepad.brake = 0;
+      this.gamepad.handbrake = false;
+      this.gamepad.boost = false;
+      this.gamepad.refuel = false;
+      this.gamepad.lookX = 0;
+      this.gamepad.lookY = 0;
+    }
+  }
+
+  getActiveGamepad() {
+    if (typeof navigator === 'undefined' || typeof navigator.getGamepads !== 'function') return null;
+    let list;
+    try {
+      list = navigator.getGamepads();
+    } catch (_err) {
+      return null;
+    }
+    if (!list) return null;
+    let fallback = null;
+    for (let i = 0; i < list.length; i += 1) {
+      const gp = list[i];
+      if (!gp || !gp.connected) continue;
+      if (/dualsense|054c|sony|wireless controller|ps5/i.test(gp.id || '')) {
+        return gp;
+      }
+      if (!fallback && (gp.mapping === 'standard' || (gp.axes?.length >= 4 && gp.buttons?.length >= 12))) {
+        fallback = gp;
+      }
+    }
+    return fallback;
+  }
+
+  syncGamepadConnectionUI() {
+    const gp = this.getActiveGamepad();
+    const connected = Boolean(gp);
+    const isDualSense = Boolean(gp && /dualsense|054c|sony|wireless controller|ps5/i.test(gp.id || ''));
+    if (this.gamepad) {
+      this.gamepad.connected = connected;
+      this.gamepad.id = gp?.id || '';
+      this.gamepad.isDualSense = isDualSense;
+    }
+    if (this.gamepadBadgeEl) {
+      this.gamepadBadgeEl.classList.toggle('is-hidden', !connected);
+      if (connected) {
+        this.gamepadBadgeEl.textContent = isDualSense ? 'PS5 DualSense' : 'Controller';
+      }
+    }
+  }
+
+  triggerGamepadRumble(weak = 0.25, strong = 0.45, durationMs = 110) {
+    const gp = this.getActiveGamepad();
+    if (!gp) return;
+    const now = performance.now();
+    if (now - (this.gamepad?.lastRumbleMs || 0) < 65) return;
+    const actuator = gp.vibrationActuator;
+    if (!actuator || typeof actuator.playEffect !== 'function') return;
+    this.gamepad.lastRumbleMs = now;
+    try {
+      const res = actuator.playEffect('dual-rumble', {
+        startDelay: 0,
+        duration: Math.max(40, Math.min(350, durationMs)),
+        weakMagnitude: Math.max(0, Math.min(1, weak)),
+        strongMagnitude: Math.max(0, Math.min(1, strong))
+      });
+      if (res && typeof res.catch === 'function') res.catch(() => {});
+    } catch (_err) {
+      // Ignore unsupported dual-rumble implementations
+    }
+  }
+
+  applyStickDeadzone(val, deadzone = 0.11, curve = 1.35) {
+    const abs = Math.abs(val || 0);
+    if (abs <= deadzone) return 0;
+    const norm = Math.min(1, (abs - deadzone) / (1 - deadzone));
+    return Math.sign(val) * Math.pow(norm, curve);
+  }
+
+  pollGamepad(dt) {
+    const gp = this.getActiveGamepad();
+    if (!gp) {
+      if (this.gamepad.connected) {
+        this.syncGamepadConnectionUI();
+        this.resetInputs();
+      }
+      return;
+    }
+    if (!this.gamepad.connected) {
+      this.syncGamepadConnectionUI();
+    }
+
+    const btns = gp.buttons || [];
+    const axes = gp.axes || [];
+    const prev = this.gamepad.prevButtons;
+    const pressed = (idx) => Boolean(btns[idx]?.pressed || (btns[idx]?.value ?? 0) > 0.5);
+    const justPressed = (idx) => pressed(idx) && !prev[idx];
+    const btnVal = (idx) => Math.max(0, Math.min(1, btns[idx]?.value ?? (btns[idx]?.pressed ? 1 : 0)));
+
+    // Unlock Web Audio on first DualSense button or trigger engagement
+    let anyEngaged = false;
+    for (let i = 0; i < Math.min(16, btns.length); i += 1) {
+      if (pressed(i) || btnVal(i) > 0.15) {
+        anyEngaged = true;
+        break;
+      }
+    }
+    if (anyEngaged) {
+      this.driveAudio?.unlock();
+    }
+
+    // PS5 DualSense / Standard Gamepad single-press actions
+    if (this.isInCustomsGarage) {
+      if (justPressed(1) || justPressed(2) || justPressed(9)) {
+        // Circle, Square, or Options exits Customs Garage
+        this.exitCustomsGarage();
+      }
+      // Right stick orbits inspection camera smoothly inside Customs Garage
+      const rx = this.applyStickDeadzone(axes[2] || 0, 0.13, 1.2);
+      const ry = this.applyStickDeadzone(axes[3] || 0, 0.13, 1.2);
+      if (Math.abs(rx) > 0.001 || Math.abs(ry) > 0.001) {
+        this.customsAutoOrbit = false;
+        this.customsOrbitYaw -= rx * 2.1 * dt;
+        this.customsOrbitPitch = Math.max(-0.08, Math.min(1.18, this.customsOrbitPitch + ry * 1.35 * dt));
+      }
+      this.gamepad.steer = 0;
+      this.gamepad.gas = 0;
+      this.gamepad.brake = 0;
+      this.gamepad.handbrake = false;
+      this.gamepad.boost = false;
+      this.gamepad.refuel = false;
+      this.gamepad.lookX = 0;
+      this.gamepad.lookY = 0;
+    } else if (this.isInsideBuilding) {
+      if (justPressed(1) || justPressed(2)) {
+        // Circle or Square closes Store/Restaurant interior
+        this.closeStoreInterior();
+      }
+      this.gamepad.steer = 0;
+      this.gamepad.gas = 0;
+      this.gamepad.brake = 0;
+      this.gamepad.handbrake = false;
+      this.gamepad.boost = false;
+      this.gamepad.refuel = false;
+      this.gamepad.lookX = 0;
+      this.gamepad.lookY = 0;
+    } else {
+      // Driving Controls (PS5 DualSense standard mapping):
+      // Left Stick X + D-Pad Left(14)/Right(15) -> Analog Steering
+      const stickSteer = -this.applyStickDeadzone(axes[0] || 0, 0.10, 1.35);
+      const dpadSteer = (pressed(14) ? 1 : 0) - (pressed(15) ? 1 : 0);
+      this.gamepad.steer = Math.max(-1, Math.min(1, Math.abs(dpadSteer) > 0 ? dpadSteer : stickSteer));
+
+      // R2(7) analog trigger / D-Pad Up(12) -> Gas
+      const r2 = btnVal(7);
+      this.gamepad.gas = Math.max(r2 > 0.04 ? r2 : 0, pressed(12) ? 1 : 0);
+
+      // L2(6) analog trigger / D-Pad Down(13) -> Brake / Reverse
+      const l2 = btnVal(6);
+      this.gamepad.brake = Math.max(l2 > 0.04 ? l2 : 0, pressed(13) ? 1 : 0);
+
+      // Cross(0) -> Boost / Nitro
+      this.gamepad.boost = pressed(0);
+
+      // Circle(1) or R1(5) -> Handbrake / Drift
+      this.gamepad.handbrake = pressed(1) || pressed(5);
+
+      // Square(2) -> Enter Building if parked at zone, otherwise Refuel (hold/tap)
+      const squareDown = pressed(2);
+      if (justPressed(2)) {
+        const atBuildingZone = (
+          this.nearbyZone?.kind === 'motel_lot' ||
+          this.nearbyZone?.kind === 'gas_store' ||
+          this.nearbyZone?.kind === 'food_shop'
+        ) && this.speed <= 2.6;
+        if (atBuildingZone) {
+          this.triggerEnterBuildingAction();
+        } else if (this.fuel <= 0.1 && !this.nearbyPump && this.speed <= 0.5) {
+          this.triggerRefuelAction();
+        }
+      }
+      this.gamepad.refuel = squareDown && !((
+        this.nearbyZone?.kind === 'motel_lot' ||
+        this.nearbyZone?.kind === 'gas_store' ||
+        this.nearbyZone?.kind === 'food_shop'
+      ) && this.speed <= 2.6);
+
+      // Triangle(3) -> Cycle Camera Mode
+      if (justPressed(3)) {
+        this.cycleCameraMode();
+      }
+      // L1(4) -> Cycle Car Paint
+      if (justPressed(4)) {
+        this.cyclePaintFinish();
+      }
+      // Create/Share(8) -> Cycle Sky / Weather
+      if (justPressed(8)) {
+        this.cycleAtmosphere();
+      }
+      // Options(9) -> Toggle Bottom HUD Dock
+      if (justPressed(9)) {
+        this.toggleHudDock();
+      }
+
+      // Right Stick -> Smooth Look-Around Offset
+      this.gamepad.lookX = this.applyStickDeadzone(axes[2] || 0, 0.13, 1.25);
+      this.gamepad.lookY = this.applyStickDeadzone(axes[3] || 0, 0.13, 1.25);
+    }
+
+    for (let i = 0; i < prev.length; i += 1) {
+      prev[i] = i < btns.length ? pressed(i) : false;
+    }
+  }
+
+  _syncComposerDepthTextureSizes(width, height) {
+    if (!this.composer || !this.renderer) return;
+    const dpr = this.renderer.getPixelRatio() || 1;
+    const effW = Math.max(1, Math.round(width * dpr));
+    const effH = Math.max(1, Math.round(height * dpr));
+    [this.composer.renderTarget1, this.composer.renderTarget2].forEach((rt) => {
+      if (rt?.depthTexture?.image) {
+        if (rt.depthTexture.image.width !== effW || rt.depthTexture.image.height !== effH) {
+          rt.depthTexture.image.width = effW;
+          rt.depthTexture.image.height = effH;
+          rt.depthTexture.needsUpdate = true;
+        }
+      }
+    });
+    if (this.dofPass?.uniforms?.uTexelSize) {
+      this.dofPass.uniforms.uTexelSize.value.set(1 / effW, 1 / effH);
+    }
   }
 
   bindInputs() {
     window.addEventListener('keydown', this.boundKeyDown);
     window.addEventListener('keyup', this.boundKeyUp);
     window.addEventListener('resize', this.boundResize);
+    window.addEventListener('gamepadconnected', this.boundGamepadConnected);
+    window.addEventListener('gamepaddisconnected', this.boundGamepadDisconnected);
     document.addEventListener('fullscreenchange', this.boundFullscreenChange);
     document.addEventListener('webkitfullscreenchange', this.boundFullscreenChange);
+    this.syncGamepadConnectionUI();
   }
 
   unbindInputs() {
     window.removeEventListener('keydown', this.boundKeyDown);
     window.removeEventListener('keyup', this.boundKeyUp);
     window.removeEventListener('resize', this.boundResize);
+    window.removeEventListener('gamepadconnected', this.boundGamepadConnected);
+    window.removeEventListener('gamepaddisconnected', this.boundGamepadDisconnected);
     document.removeEventListener('fullscreenchange', this.boundFullscreenChange);
     document.removeEventListener('webkitfullscreenchange', this.boundFullscreenChange);
   }
@@ -10250,6 +10705,7 @@ export class Driving3DModule {
     this.renderer.setSize(width, height);
     if (this.composer) {
       this.composer.setSize(width, height);
+      this._syncComposerDepthTextureSizes(width, height);
     }
     if (this.bloomPass) {
       this.bloomPass.setSize(width, height);
@@ -10387,6 +10843,7 @@ export class Driving3DModule {
       } catch (err) {
         console.warn('Composer render failed, falling back to direct render:', err);
         this.composer = null;
+        this.dofPass = null;
         this.bloomPass = null;
         this.cinematicPass = null;
       }
@@ -10409,16 +10866,49 @@ export class Driving3DModule {
     const dt = Math.min(0.1, Math.max(0.001, (timestamp - this.lastTime) / 1000));
     this.lastTime = timestamp;
 
+    this.pollGamepad(dt);
     this.updatePhysics(dt);
     this.updateRemotePlayers(dt);
     this.updateWorld(dt);
     this.updateCamera(dt);
     this.syncDriveMultiplayer(timestamp);
 
+    if (this.dofPass?.uniforms) {
+      const mode = CAMERA_MODES[this.cameraModeIndex];
+      const u = this.dofPass.uniforms;
+      u.uNear.value = this.camera.near;
+      u.uFar.value = this.camera.far;
+      if (this.isInCustomsGarage) {
+        u.uFocusDist.value = Math.max(2.5, this.customsOrbitRadius || 5.4);
+        u.uFarStart.value = 12.0;
+        u.uFarEnd.value = 38.0;
+        u.uNearBlurScale.value = 0.25;
+        u.uMaxBlur.value = 3.8;
+      } else if (mode === 'interior') {
+        u.uFocusDist.value = 16.0;
+        u.uFarStart.value = 26.0;
+        u.uFarEnd.value = 115.0;
+        u.uNearBlurScale.value = 0.0;
+        u.uMaxBlur.value = 4.6;
+      } else if (mode === 'chase') {
+        u.uFocusDist.value = 7.5;
+        u.uFarStart.value = 22.0;
+        u.uFarEnd.value = 112.0;
+        u.uNearBlurScale.value = 0.16;
+        u.uMaxBlur.value = 5.2;
+      } else {
+        u.uFocusDist.value = 18.0;
+        u.uFarStart.value = 24.0;
+        u.uFarEnd.value = 115.0;
+        u.uNearBlurScale.value = 0.05;
+        u.uMaxBlur.value = 5.0;
+      }
+    }
+
     if (this.cinematicPass?.uniforms) {
       this._cinematicTime = (this._cinematicTime + dt) % 1000;
       const speedRatio = this.isInCustomsGarage ? 0 : Math.max(0, Math.min(1, (this.speed - 6) / 38));
-      const boosting = Boolean((this.keys.boost || this.touch.boost) && this.fuel > 0 && !this.isInCustomsGarage);
+      const boosting = Boolean((this.keys.boost || this.touch.boost || this.gamepad?.boost) && this.fuel > 0 && !this.isInCustomsGarage);
       this.cinematicPass.uniforms.uTime.value = this._cinematicTime;
       this.cinematicPass.uniforms.uSpeedRatio.value = speedRatio;
       this.cinematicPass.uniforms.uChromaticAmount.value = this.isInCustomsGarage
@@ -10676,11 +11166,15 @@ export class Driving3DModule {
 
     const steerLeft = this.keys.left || this.touch.left;
     const steerRight = this.keys.right || this.touch.right;
-    const gas = (this.keys.gas || this.touch.gas) && this.fuel > 0;
-    const brake = this.keys.brake || this.touch.brake;
-    const handbrake = this.keys.handbrake || this.touch.handbrake;
-    const boost = (this.keys.boost || this.touch.boost) && this.fuel > 0;
-    const wantRefuel = this.keys.refuel || this.touch.refuel || this.autoRefuelLatch;
+    const gasLevel = this.fuel > 0
+      ? Math.max((this.keys.gas || this.touch.gas) ? 1 : 0, this.gamepad?.gas || 0)
+      : 0;
+    const gas = gasLevel > 0.02;
+    const brakeLevel = Math.max((this.keys.brake || this.touch.brake) ? 1 : 0, this.gamepad?.brake || 0);
+    const brake = brakeLevel > 0.02;
+    const handbrake = this.keys.handbrake || this.touch.handbrake || Boolean(this.gamepad?.handbrake);
+    const boost = (this.keys.boost || this.touch.boost || Boolean(this.gamepad?.boost)) && this.fuel > 0;
+    const wantRefuel = this.keys.refuel || this.touch.refuel || Boolean(this.gamepad?.refuel) || this.autoRefuelLatch;
 
     // 1. Check active parking lots, roadside bays, food shops, gas stations, B1 garage, pumps, and road elevation
     const ZONE_PRIORITY = {
@@ -10830,26 +11324,27 @@ export class Driving3DModule {
 
       if (gas || boost) {
         this.reverseHoldTimer = 0;
+        const throttleAmt = boost ? 1 : gasLevel;
         if (this.forwardSpeed < -0.5) {
           isBrakingLights = true;
-          this.forwardSpeed = Math.min(0, this.forwardSpeed + 34 * perf.brakeMult * dt);
+          this.forwardSpeed = Math.min(0, this.forwardSpeed + 34 * perf.brakeMult * throttleAmt * dt);
         } else {
           this.isParked = false;
           this.hasMovedFromSpawn = true;
-          const accel = boost ? (24 * perf.boostAccelMult) : (14.8 * perf.accelMult);
+          const accel = boost ? (24 * perf.boostAccelMult) : (14.8 * perf.accelMult * throttleAmt);
           this.forwardSpeed = Math.min(maxFwd, this.forwardSpeed + accel * dt);
         }
       } else if (brake) {
         isBrakingLights = true;
         if (this.forwardSpeed > 0.45) {
-          this.forwardSpeed = Math.max(0, this.forwardSpeed - 32 * perf.brakeMult * dt);
+          this.forwardSpeed = Math.max(0, this.forwardSpeed - 32 * perf.brakeMult * brakeLevel * dt);
           this.reverseHoldTimer = 0;
         } else if (this.fuel > 0) {
           this.reverseHoldTimer += dt;
           if (this.reverseHoldTimer >= 0.14 || this.forwardSpeed < -0.2) {
             this.isParked = false;
             this.hasMovedFromSpawn = true;
-            this.forwardSpeed = Math.max(maxRev, this.forwardSpeed - 12.5 * perf.accelMult * dt);
+            this.forwardSpeed = Math.max(maxRev, this.forwardSpeed - 12.5 * perf.accelMult * brakeLevel * dt);
           } else {
             this.forwardSpeed = 0;
           }
@@ -10884,7 +11379,8 @@ export class Driving3DModule {
     else this.gearMode = 'D';
 
     // 3. True Ackermann steering + drift physics (enhanced by Tires & Suspension upgrades)
-    const rawSteer = (steerLeft ? 1 : 0) - (steerRight ? 1 : 0);
+    const rawKeySteer = (steerLeft ? 1 : 0) - (steerRight ? 1 : 0);
+    const rawSteer = Math.max(-1, Math.min(1, rawKeySteer + (this.gamepad?.steer || 0)));
     const steerBlend = 1 - Math.exp(-(7.2 * perf.steerMult) * dt);
     this.steerInput += (rawSteer - this.steerInput) * steerBlend;
     const speedFactor = Math.max(0.42, 1 - Math.min(1, this.speed / Math.max(44, perf.maxFwd + 8)) * 0.52);
@@ -11096,6 +11592,8 @@ export class Driving3DModule {
 
     if (collidedHitSpeed > 3.5) {
       this.shakeTimer = Math.max(this.shakeTimer, Math.min(0.28, collidedHitSpeed * 0.015));
+      const hitAmp = Math.min(1, (collidedHitSpeed - 3.5) / 18);
+      this.triggerGamepadRumble(0.25 + hitAmp * 0.65, 0.35 + hitAmp * 0.65, 160);
     }
 
     this.carY += (targetCarY - this.carY) * Math.min(1, 18 * dt);
@@ -11110,6 +11608,9 @@ export class Driving3DModule {
     const slipSpeed = Math.abs(this.lateralSpeed) + (handbrake && this.speed > 4 ? this.speed * 0.42 : 0);
     const launchSpin = boost && this.forwardSpeed > 0.5 && this.forwardSpeed < 16 ? 1.0 : 0;
     const tireSlipRatio = Math.min(1, Math.max(slipSpeed / 8.0, launchSpin * 0.72));
+    if (tireSlipRatio > 0.38) {
+      this.triggerGamepadRumble(tireSlipRatio * 0.28, tireSlipRatio * 0.14, 75);
+    }
 
     if (tireSlipRatio > 0.10 && this.smokeData) {
       this.smokeEmitAcc += dt * (20 + tireSlipRatio * 44);
@@ -11623,10 +12124,10 @@ export class Driving3DModule {
     const revRatio = this.forwardSpeed < -0.2
       ? Math.max(0, Math.min(1, (-this.forwardSpeed - 0.2) / 13.3))
       : 0;
-    const brakingInward = (this.keys.brake || this.touch.brake || this.keys.handbrake || this.touch.handbrake) && this.forwardSpeed > 1.5
+    const brakingInward = (this.keys.brake || this.touch.brake || (this.gamepad?.brake || 0) > 0.15 || this.keys.handbrake || this.touch.handbrake || this.gamepad?.handbrake) && this.forwardSpeed > 1.5
       ? Math.min(1, this.forwardSpeed / 22)
       : 0;
-    const revBrakingInward = (this.keys.gas || this.touch.gas || this.keys.handbrake || this.touch.handbrake) && this.forwardSpeed < -1.0
+    const revBrakingInward = (this.keys.gas || this.touch.gas || (this.gamepad?.gas || 0) > 0.15 || this.keys.handbrake || this.touch.handbrake || this.gamepad?.handbrake) && this.forwardSpeed < -1.0
       ? Math.min(1, -this.forwardSpeed / 12)
       : 0;
     const inwardAmt = Math.max(brakingInward, revBrakingInward);
@@ -11635,7 +12136,7 @@ export class Driving3DModule {
       targetFov = 60;
     } else {
       const activeRatio = Math.max(speedRatio, revRatio * 0.5);
-      targetFov = 58 + activeRatio * 10 - inwardAmt * 1.6;
+      targetFov = 58 + activeRatio * 3.2 - inwardAmt * 1.0;
     }
     const fovBlend = mode === 'interior' ? 1 : (1 - Math.exp(-4.2 * dt));
     if (Math.abs(targetFov - this.camera.fov) > 0.06) {
@@ -11665,7 +12166,15 @@ export class Driving3DModule {
       : 16;
     this.camYaw += yawDiff * (1 - Math.exp(-followTurnRate * dt));
 
-    const activeYaw = mode === 'chase' ? this.camYaw : this.carYaw;
+    // Smooth right-stick look-around offset (springs back cleanly when released)
+    const targetLookYaw = -(this.gamepad?.lookX || 0) * 1.25;
+    const targetLookPitch = -(this.gamepad?.lookY || 0) * 0.28;
+    const lookStickRate = Math.abs(targetLookYaw) > 0.01 || Math.abs(targetLookPitch) > 0.01 ? 9.5 : 5.5;
+    const lookStickBlend = 1 - Math.exp(-lookStickRate * dt);
+    this.camLookYawOffset += (targetLookYaw - this.camLookYawOffset) * lookStickBlend;
+    this.camLookPitchOffset += (targetLookPitch - this.camLookPitchOffset) * lookStickBlend;
+
+    const activeYaw = (mode === 'chase' ? this.camYaw : this.carYaw) + (mode === 'chase' ? this.camLookYawOffset : 0);
     const fwdX = -Math.sin(activeYaw);
     const fwdZ = -Math.cos(activeYaw);
     const carFwdX = -Math.sin(this.carYaw);
@@ -11674,7 +12183,7 @@ export class Driving3DModule {
 
     if (mode === 'interior' && this.playerCar && this._camLocalA && this._camLocalB) {
       this.playerCar.updateMatrixWorld();
-      const eye = this._interiorEyeOffset || { x: -0.26, y: 1.07, z: -0.08 };
+      const eye = this._interiorEyeOffset || { x: -0.19, y: 1.14, z: 0.05 };
       const sp = this.carSlopePitch || 0;
       const cosSp = Math.cos(sp);
       const sinSp = Math.sin(sp);
@@ -11683,48 +12192,58 @@ export class Driving3DModule {
         eye.y * cosSp - eye.z * sinSp,
         eye.y * sinSp + eye.z * cosSp
       );
-      const lookY = eye.y - 0.08;
-      const lookZ = -24.0;
+      const lookDist = 24.0;
+      const lookSin = Math.sin(this.camLookYawOffset);
+      const lookCos = Math.cos(this.camLookYawOffset);
+      const lookX = eye.x - lookSin * lookDist;
+      const lookY = eye.y - 0.08 + this.camLookPitchOffset * 8.0;
+      const lookZ = eye.z - lookCos * lookDist;
       this._camLocalB.set(
-        eye.x,
+        lookX,
         lookY * cosSp - lookZ * sinSp,
         lookY * sinSp + lookZ * cosSp
       );
       this._vecA.copy(this._camLocalA).applyMatrix4(this.playerCar.matrixWorld);
       this._vecB.copy(this._camLocalB).applyMatrix4(this.playerCar.matrixWorld);
     } else if (mode === 'chase') {
-      const chaseDist = 6.3 + Math.max(speedRatio, revRatio * 0.5) * 0.75 - inwardAmt * 0.35;
+      const chaseDist = 6.3 + Math.max(speedRatio, revRatio * 0.5) * 0.32 - inwardAmt * 0.25;
       this._vecA.set(
         this.carX - fwdX * chaseDist,
-        2.2 + cy,
+        2.2 + cy - this.camLookPitchOffset * 2.2,
         this.carZ - fwdZ * chaseDist
       );
       this._vecB.set(
         this.carX + fwdX * 11.5,
-        0.95 + cy,
+        0.95 + cy + this.camLookPitchOffset * 2.5,
         this.carZ + fwdZ * 11.5
       );
     } else if (mode === 'bumper') {
+      const bYaw = this.carYaw + this.camLookYawOffset;
+      const bFwdX = -Math.sin(bYaw);
+      const bFwdZ = -Math.cos(bYaw);
       this._vecA.set(
         this.carX + carFwdX * 2.35,
         0.72 + cy,
         this.carZ + carFwdZ * 2.35
       );
       this._vecB.set(
-        this.carX + carFwdX * 28,
-        0.66 + cy,
-        this.carZ + carFwdZ * 28
+        this.carX + carFwdX * 2.35 + bFwdX * 25.6,
+        0.66 + cy + this.camLookPitchOffset * 6.0,
+        this.carZ + carFwdZ * 2.35 + bFwdZ * 25.6
       );
     } else {
+      const hYaw = this.carYaw + this.camLookYawOffset;
+      const hFwdX = -Math.sin(hYaw);
+      const hFwdZ = -Math.cos(hYaw);
       this._vecA.set(
         this.carX + carFwdX * 0.35,
         1.46 + cy,
         this.carZ + carFwdZ * 0.35
       );
       this._vecB.set(
-        this.carX + carFwdX * 26,
-        0.92 + cy,
-        this.carZ + carFwdZ * 26
+        this.carX + carFwdX * 0.35 + hFwdX * 25.6,
+        0.92 + cy + this.camLookPitchOffset * 6.0,
+        this.carZ + carFwdZ * 0.35 + hFwdZ * 25.6
       );
     }
 
@@ -11870,6 +12389,7 @@ export class Driving3DModule {
     if (this.composer) {
       this.composer.dispose();
       this.composer = null;
+      this.dofPass = null;
       this.bloomPass = null;
       this.cinematicPass = null;
     }
