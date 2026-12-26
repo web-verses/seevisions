@@ -17,10 +17,11 @@ import {
   TEXTURE_PATTERNS,
   AAA_SKY_PRESETS,
   generateProceduralPbrSet,
+  createMiamiSidewalkPaverSet,
   loadTextureFromDataUrl,
   readFileAsDataUrl,
   createAaaSkyShaderMaterial
-} from './DriveTextureLibrary.js?v=37';
+} from './DriveTextureLibrary.js?v=38';
 import { DriveAudioSynth } from './DriveAudioSynth.js?v=31';
 import {
   createArchitectureAssetPack,
@@ -28,7 +29,7 @@ import {
   buildShopBuilding,
   buildRestaurantBuilding,
   buildDetailedMidriseTower
-} from './DriveArchitectureBuilder.js?v=4';
+} from './DriveArchitectureBuilder.js?v=5';
 import {
   createCityLandmarkAssets,
   buildConstructionZone,
@@ -43,11 +44,12 @@ import {
 import {
   COUNTRYSIDE_MIN_X,
   COUNTRYSIDE_MAX_Z,
+  createCountrysideHighwayIndex,
   getCountrysideTerrainY,
   createCountrysideTextures,
   buildCountrysideHighways,
   buildCountrysideLandscapeAndVegetation
-} from './DriveCountrysideBuilder.js?v=4';
+} from './DriveCountrysideBuilder.js?v=5';
 import {
   CUSTOMS_BODY_COLORS,
   CUSTOMS_FINISHES,
@@ -593,6 +595,9 @@ export class Driving3DModule {
     this.countryTexPack = null;
     this.creekWaterMat = null;
     this.highwayBridgeCurves = [];
+    this.bridgeMergePts = [];
+    this.highwayBridgeSamples = [];
+    this.miamiSidewalkPaverSet = null;
     this.cityStreetBulbMat = null;
     this.cityStreetPoolMat = null;
     this.cityStreetPoolMeshes = [];
@@ -3880,7 +3885,34 @@ export class Driving3DModule {
     this.elevatedCurveSegments = [];
     this.countryHighwayIndex = null;
     this.highwayBridgeCurves = [];
+    this.bridgeMergePts = [];
+    this.highwayBridgeSamples = [];
     this.bayWaterMat = null;
+  }
+
+  createMiamiBoxGeo(width, height, depth, tileSize = 4.4) {
+    const geo = new this.THREE.BoxGeometry(width, height, depth);
+    const uv = geo.attributes.uv;
+    if (uv) {
+      // Three.js BoxGeometry faces: 0:+x (d,h), 1:-x (d,h), 2:+y (w,d), 3:-y (w,d), 4:+z (w,h), 5:-z (w,h)
+      const faceScales = [
+        [depth / tileSize, height / tileSize],
+        [depth / tileSize, height / tileSize],
+        [width / tileSize, depth / tileSize],
+        [width / tileSize, depth / tileSize],
+        [width / tileSize, height / tileSize],
+        [width / tileSize, height / tileSize]
+      ];
+      for (let f = 0; f < 6; f += 1) {
+        const [sx, sy] = faceScales[f];
+        for (let v = 0; v < 4; v += 1) {
+          const idx = f * 4 + v;
+          uv.setXY(idx, uv.getX(idx) * sx, uv.getY(idx) * sy);
+        }
+      }
+      uv.needsUpdate = true;
+    }
+    return geo;
   }
 
   createRoadStripGeo(width, length) {
@@ -3961,10 +3993,10 @@ export class Driving3DModule {
     return geo;
   }
 
-  createCurvedEmbankmentGeo(curve, width, segments = 64) {
+  createCurvedEmbankmentGeo(curve, width, segments = 64, { isBridge = false } = {}) {
     const THREE = this.THREE;
     const halfW = width * 0.5;
-    const baseOut = halfW + 0.6;
+    const baseOut = halfW + (isBridge ? 0.34 : 0.6);
     const count = segments + 1;
     // Left face (top + bottom) and Right face (top + bottom) -> 4 vertices per ring
     const positions = new Float32Array(count * 4 * 3);
@@ -3980,7 +4012,7 @@ export class Driving3DModule {
       const rx = -tz;
       const rz = tx;
       const topY = pt.y + 0.01;
-      const botY = -0.25;
+      const botY = isBridge ? Math.max(-0.22, pt.y - 0.65) : -0.25;
 
       const baseIdx = i * 4;
       // 0: Left Top, 1: Left Base, 2: Right Top, 3: Right Base
@@ -4012,6 +4044,10 @@ export class Driving3DModule {
         // Left outward face & Right outward face
         indices.push(lt0, lt1, lb1, lt0, lb1, lb0);
         indices.push(rt0, rb0, rb1, rt0, rb1, rt1);
+        if (isBridge) {
+          // Underside concrete box-girder soffit face
+          indices.push(lb0, lb1, rb1, lb0, rb1, rb0);
+        }
       }
     }
 
@@ -4073,23 +4109,8 @@ export class Driving3DModule {
     }
   }
 
-  calcSkywayY(x) {
-    const ax = Math.abs(x);
-    if (ax >= 93) return 0;
-    if (ax <= 34) return 6.4;
-    const u = (93 - ax) / (93 - 34);
-    return 6.4 * u * u * (3 - 2 * u);
-  }
-
   sampleElevationAt(x, z, curY = 0) {
-    // 1. Elevated Miami Skyway Overpass (z = -66, half-width = 6.5m, x = -96..96)
-    if (z >= -72.8 && z <= -59.2 && Math.abs(x) <= 95.5) {
-      if (Math.abs(x) >= 34.0 || curY >= 2.8) {
-        return this.calcSkywayY(x);
-      }
-    }
-
-    // 2. Rolling Elevated Curved Boulevards, Highway Bridge Roads & Countryside Highways
+    // 1. Rolling Elevated Curved Boulevards, Highway Bridge Roads & Countryside Highways
     let bestY = null;
     let bestDistSq = Infinity;
     for (let i = 0; i < this.elevatedCurveSegments.length; i += 1) {
@@ -4113,9 +4134,9 @@ export class Driving3DModule {
       return bestY + (x < -206 ? 0.011 : 0);
     }
 
-    // 5. Rolling Natural Countryside Terrain (west of city edge x < -208)
+    // 2. Rolling Natural Countryside Terrain (west of city edge x < -208)
     if (x < -208.0) {
-      return getCountrysideTerrainY(x, z, this.countryHighwayIndex);
+      return getCountrysideTerrainY(x, z, this.countryHighwayIndex, this.highwayBridgeSamples);
     }
     return 0;
   }
@@ -4131,6 +4152,21 @@ export class Driving3DModule {
       }
     }
     return false;
+  }
+
+  isOnAnyCityRoadOrLot(x, z, margin = 1.6) {
+    if (Math.abs(x) < 9.5 + margin && Math.abs(z) <= 204) return true;
+    if (Math.abs(x + 100) < 7.0 + margin && Math.abs(z) <= 204) return true;
+    if (Math.abs(x - 100) < 7.0 + margin && Math.abs(z) <= 204) return true;
+    if (Math.abs(x + 195) < 7.5 + margin && Math.abs(z) <= 204) return true;
+    if (Math.abs(z) < 8.0 + margin && x >= -204 && x <= 218) return true;
+    if (Math.abs(z + 100) < 7.0 + margin && x >= -204 && x <= 214) return true;
+    if (Math.abs(z - 100) < 7.0 + margin && x >= -204 && x <= 214) return true;
+    // Kitsune Noodles Flagship Drive-In Lot & entrance
+    if (x >= -26.5 - margin && x <= -8.5 && z >= -71.5 - margin && z <= -46.5 + margin) return true;
+    // Waterfront pier driveways
+    if (x >= 198 && ((z >= -148 && z <= -76) || (z >= -10 && z <= 56) || (z >= 84 && z <= 140))) return true;
+    return this.isNearCurvedRoad(x, z, margin);
   }
 
   createBiscayneWaterMaterial() {
@@ -4203,16 +4239,24 @@ export class Driving3DModule {
       polygonOffsetUnits: -1
     });
 
+    if (!this.miamiSidewalkPaverSet) {
+      this.miamiSidewalkPaverSet = createMiamiSidewalkPaverSet(THREE, this.maxAnisotropy || 4);
+    }
+
     const sidewalkMat = new THREE.MeshStandardMaterial({
-      color: 0x1d2134,
-      roughness: 0.72,
-      metalness: 0.08
+      color: 0xd0c6b6,
+      map: this.miamiSidewalkPaverSet.map,
+      roughnessMap: this.miamiSidewalkPaverSet.roughnessMap,
+      bumpMap: this.miamiSidewalkPaverSet.bumpMap,
+      bumpScale: 0.032,
+      roughness: 0.74,
+      metalness: 0.05
     });
 
     const curbMat = new THREE.MeshStandardMaterial({
-      color: 0x353c56,
-      roughness: 0.62,
-      metalness: 0.15
+      color: 0x626a7e,
+      roughness: 0.66,
+      metalness: 0.12
     });
 
     const groundMat = new THREE.MeshStandardMaterial({
@@ -4227,14 +4271,14 @@ export class Driving3DModule {
       metalness: 0.02
     });
     this.registerSurfaceTarget('road', 'sidewalk', 'Sidewalks', sidewalkMat, {
-      colorHex: '#1d2134',
-      roughness: 0.72,
-      metalness: 0.08
+      colorHex: '#d0c6b6',
+      roughness: 0.74,
+      metalness: 0.05
     });
     this.registerSurfaceTarget('road', 'curb', 'Curbs', curbMat, {
-      colorHex: '#353c56',
-      roughness: 0.62,
-      metalness: 0.15
+      colorHex: '#626a7e',
+      roughness: 0.66,
+      metalness: 0.12
     });
     this.registerSurfaceTarget('road', 'shoulder', 'Outer Ground', groundMat, {
       colorHex: '#0a0d17',
@@ -4299,89 +4343,96 @@ export class Driving3DModule {
       root.add(road);
     });
 
-    // 2. Smooth Continuous Outer Coastal Parkway & Ocean Drive Bayfront Loop (with rolling coastal elevation)
+    // 2. Smooth Continuous Outer Coastal Parkway & Ocean Drive Bayfront Loop (y=0 anchors at every T-junction)
     const oceanCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(-148, 1.5, -195),
+      new THREE.Vector3(-148, 0.75, -195),
+      new THREE.Vector3(-100, 0, -195),
       new THREE.Vector3(0, 0, -195),
-      new THREE.Vector3(148, 1.4, -195),
-      new THREE.Vector3(183, 2.3, -187),
-      new THREE.Vector3(199, 1.6, -152),
+      new THREE.Vector3(100, 0, -195),
+      new THREE.Vector3(148, 0.75, -195),
+      new THREE.Vector3(183, 1.35, -187),
+      new THREE.Vector3(199, 0, -152),
       new THREE.Vector3(207, 0, -100),
       new THREE.Vector3(214, 0, 0),
       new THREE.Vector3(207, 0, 100),
-      new THREE.Vector3(199, 1.6, 152),
-      new THREE.Vector3(183, 2.4, 187),
-      new THREE.Vector3(148, 1.4, 195),
+      new THREE.Vector3(199, 0, 152),
+      new THREE.Vector3(183, 1.35, 187),
+      new THREE.Vector3(148, 0.75, 195),
+      new THREE.Vector3(100, 0, 195),
       new THREE.Vector3(0, 0, 195),
-      new THREE.Vector3(-148, 1.5, 195),
-      new THREE.Vector3(-184, 1.8, 187),
-      new THREE.Vector3(-195, 1.0, 152),
+      new THREE.Vector3(-100, 0, 195),
+      new THREE.Vector3(-148, 0.75, 195),
+      new THREE.Vector3(-184, 1.05, 187),
+      new THREE.Vector3(-195, 0.4, 152),
       new THREE.Vector3(-195, 0, 100),
       new THREE.Vector3(-195, 0, 0),
       new THREE.Vector3(-195, 0, -100),
-      new THREE.Vector3(-195, 1.0, -152),
-      new THREE.Vector3(-184, 1.8, -187)
+      new THREE.Vector3(-195, 0.4, -152),
+      new THREE.Vector3(-184, 1.05, -187)
     ], true, 'centripetal', 0.28);
 
-    const oceanLoopMesh = new THREE.Mesh(this.createCurvedRoadRibbonGeo(oceanCurve, 15.0, 420), roadMat);
+    const oceanLoopMesh = new THREE.Mesh(this.createCurvedRoadRibbonGeo(oceanCurve, 15.0, 440), roadMat);
     oceanLoopMesh.position.y = 0.008;
     oceanLoopMesh.receiveShadow = !this.isSoftwareGl;
     oceanLoopMesh.userData = { editSlot: 'road', editTarget: 'asphalt' };
     root.add(oceanLoopMesh);
-    const oceanEmbankment = new THREE.Mesh(this.createCurvedEmbankmentGeo(oceanCurve, 15.0, 420), curbMat);
+    const oceanEmbankment = new THREE.Mesh(this.createCurvedEmbankmentGeo(oceanCurve, 15.0, 440), curbMat);
     oceanEmbankment.userData = { editSlot: 'road', editTarget: 'curb' };
     root.add(oceanEmbankment);
     this.registerCurvedRoadCorridor('ocean_drive', oceanCurve, 15.0, true);
 
-    // 3. Interior Sweeping Curved Boulevards with realistic Miami causeway elevation
+    // 3. Interior Sweeping Curved Boulevards with smooth flush T-junction transitions
     const interiorCurves = [
       {
         id: 'palm_bay_crescent',
         width: 13.5,
-        segments: 100,
+        segments: 108,
         pts: [
           [-100, 0, 56],
-          [-88, 0.9, 50],
-          [-74, 2.0, 32],
-          [-58, 0.9, 12],
+          [-92, 0.15, 53],
+          [-74, 1.5, 32],
+          [-53, 0.15, 8],
           [-48, 0, 0]
         ]
       },
       {
         id: 'sunset_causeway_curve',
         width: 13.5,
-        segments: 112,
+        segments: 118,
         pts: [
           [100, 0, -56],
-          [124, 1.1, -54],
-          [154, 2.8, -40],
-          [180, 1.3, -24],
-          [213, 0, -18]
+          [112, 0.15, -56],
+          [150, 2.0, -40],
+          [190, 0.2, -20],
+          [213.5, 0, -18]
         ]
       },
       {
         id: 'coral_gables_curve',
         width: 13.5,
-        segments: 96,
+        segments: 104,
         pts: [
           [-195, 0, -54],
-          [-172, 1.0, -52],
-          [-152, 2.1, -32],
+          [-184, 0.15, -53],
+          [-156, 1.5, -34],
+          [-145, 0.15, -8],
           [-144, 0, 0]
         ]
       },
       {
         id: 'south_beach_marina_sweep',
         width: 13.5,
-        segments: 160,
+        segments: 176,
         pts: [
           [0, 0, 148],
-          [38, 1.2, 146],
-          [72, 2.2, 128],
+          [14, 0.15, 148],
+          [46, 1.4, 142],
+          [78, 0.9, 122],
           [100, 0, 108],
-          [134, 2.2, 128],
-          [168, 1.2, 146],
-          [202, 0, 146]
+          [126, 0.9, 124],
+          [164, 1.4, 146],
+          [188, 0.15, 147],
+          [200, 0, 147]
         ]
       }
     ];
@@ -4498,7 +4549,7 @@ export class Driving3DModule {
       root.add(cap);
     });
 
-    // 5. Biscayne Bay Waterfront Seawall Promenade (East Coast) + Outer City Curbs
+    // 5. Biscayne Bay Waterfront Seawall Promenade (East Coast) + Miami Limestone Sidewalks
     const oceanSeawallPts = [
       new THREE.Vector3(208, 0, -154),
       new THREE.Vector3(215.5, 0, -100),
@@ -4507,8 +4558,28 @@ export class Driving3DModule {
       new THREE.Vector3(208, 0, 154)
     ];
     const seawallCurve = new THREE.CatmullRomCurve3(oceanSeawallPts, false, 'centripetal', 0.4);
-    const boardwalkMat = new THREE.MeshStandardMaterial({ color: 0x262d42, roughness: 0.64, metalness: 0.12 });
-    const boardwalkRibbon = new THREE.Mesh(this.createCurvedRoadRibbonGeo(seawallCurve, 7.2, 64), boardwalkMat);
+    const boardwalkMat = new THREE.MeshStandardMaterial({
+      color: 0xd8cebe,
+      map: this.miamiSidewalkPaverSet.map,
+      roughnessMap: this.miamiSidewalkPaverSet.roughnessMap,
+      bumpMap: this.miamiSidewalkPaverSet.bumpMap,
+      bumpScale: 0.032,
+      roughness: 0.72,
+      metalness: 0.05
+    });
+    const roadSidewalkEntry = this.surfaceMaterials.get('road:sidewalk');
+    if (roadSidewalkEntry && !roadSidewalkEntry.materials.includes(boardwalkMat)) {
+      roadSidewalkEntry.materials.push(boardwalkMat);
+    }
+    const boardwalkGeo = this.createCurvedRoadRibbonGeo(seawallCurve, 7.6, 64);
+    const bwUv = boardwalkGeo.attributes.uv;
+    if (bwUv) {
+      for (let i = 0; i < bwUv.count; i += 1) {
+        bwUv.setXY(i, bwUv.getX(i) * 1.8, bwUv.getY(i) * 10.5);
+      }
+      bwUv.needsUpdate = true;
+    }
+    const boardwalkRibbon = new THREE.Mesh(boardwalkGeo, boardwalkMat);
     boardwalkRibbon.position.set(3.2, 0.12, 0);
     boardwalkRibbon.userData = { editSlot: 'road', editTarget: 'sidewalk' };
     root.add(boardwalkRibbon);
@@ -4517,7 +4588,6 @@ export class Driving3DModule {
     for (let i = 0; i <= seawallStep; i += 1) {
       const t = i / seawallStep;
       const pt = seawallCurve.getPointAt(t);
-      // Leave clean driveway openings onto Port Biscayne Cargo Dock, Ferry Terminal & Rainbow Ferris Wheel Pier
       const inPierOpening =
         (pt.z >= -147 && pt.z <= -77) ||
         (pt.z >= -9 && pt.z <= 55) ||
@@ -4532,87 +4602,110 @@ export class Driving3DModule {
       root.add(wallSeg);
     }
 
-    // Outer perimeter walkways on West, North, South land edges (split cleanly around bridge portals at x = -100)
+    // Outer Miami coral-limestone perimeter sidewalks (split cleanly around bridge portals at x = -100 & west gates)
     [-1, 1].forEach((side) => {
       [[-175, -108], [-92, 175]].forEach(([x0, x1]) => {
-        const nsWalk = new THREE.Mesh(new THREE.BoxGeometry(x1 - x0, 0.16, 10), sidewalkMat);
+        const nsWalk = new THREE.Mesh(this.createMiamiBoxGeo(x1 - x0, 0.16, 10, 4.4), sidewalkMat);
         nsWalk.position.set((x0 + x1) * 0.5, 0.08, side * 207.8);
         nsWalk.userData = { editSlot: 'road', editTarget: 'sidewalk' };
         root.add(nsWalk);
       });
     });
-    // Split West Perimeter Walkway cleanly around Highway Exits at z = -100, 0, +100
     [[-175, -112], [-88, -14], [14, 88], [112, 175]].forEach(([z0, z1]) => {
-      const westWalkSeg = new THREE.Mesh(new THREE.BoxGeometry(10, 0.16, z1 - z0), sidewalkMat);
+      const westWalkSeg = new THREE.Mesh(this.createMiamiBoxGeo(10, 0.16, z1 - z0, 4.4), sidewalkMat);
       westWalkSeg.position.set(-207.8, 0.08, (z0 + z1) * 0.5);
       westWalkSeg.userData = { editSlot: 'road', editTarget: 'sidewalk' };
       root.add(westWalkSeg);
     });
 
-    // 6. Westbound Divided 4-Lane Interstate Highway Network into the Countryside
+    // 6. Westbound Divided 4-Lane Interstate Highway Network & Tangential Highway Bridges
     if (!this.countryTexPack) {
       this.countryTexPack = createCountrysideTextures(THREE, this.maxAnisotropy || 4);
     }
-    this.countryHighwayIndex = buildCountrysideHighways(this, root, curbMat, this.countryTexPack);
-
-    // 6b. Elevated Bridge Roads Connecting City Parkway Junctions Directly to the Countryside Interstate Highway
-    const findCurvePtNear = (curve, tx, tz) => {
+    const highwayIndex = createCountrysideHighwayIndex(THREE);
+    const findCurvePtAndTanNear = (curve, tx, tz) => {
+      let bestT = 0;
       let bestPt = curve.getPointAt(0);
       let bestDist = Infinity;
-      for (let s = 0; s <= 120; s += 1) {
-        const p = curve.getPointAt(s / 120);
+      for (let s = 0; s <= 160; s += 1) {
+        const t = s / 160;
+        const p = curve.getPointAt(t);
         const d = Math.hypot(p.x - tx, p.z - tz);
         if (d < bestDist) {
           bestDist = d;
+          bestT = t;
           bestPt = p;
         }
       }
-      return bestPt;
+      return { pt: bestPt, tan: curve.getTangentAt(bestT) };
     };
 
-    const highwayEntries = this.countryHighwayIndex?.curves || [];
+    const highwayEntries = highwayIndex?.curves || [];
     const northHwyEntry = highwayEntries.find((c) => c.spec?.id === 'country_highway_north');
     const loopHwyEntry = highwayEntries.find((c) => c.spec?.id === 'country_highway_loop');
-    const northStartPt = findCurvePtNear(oceanCurve, -100, -195);
-    const southStartPt = findCurvePtNear(oceanCurve, -100, 195);
+    const northStartPt = findCurvePtAndTanNear(oceanCurve, -100, -195).pt;
+    const southStartPt = findCurvePtAndTanNear(oceanCurve, -100, 195).pt;
 
     const bridgeSpecs = [];
+    this.bridgeMergePts = [];
+    this.highwayBridgeSamples = [];
+
     if (northHwyEntry?.curve) {
-      const mergePt = findCurvePtNear(northHwyEntry.curve, -342, -172);
+      const { pt: mergePt, tan: mergeTan } = findCurvePtAndTanNear(northHwyEntry.curve, -418, -221);
+      const tLen = Math.hypot(mergeTan.x, mergeTan.z) || 1;
+      const nx = mergeTan.x / tLen;
+      const nz = mergeTan.z / tLen;
+      const preMergeX = mergePt.x - nx * 32;
+      const preMergeZ = mergePt.z - nz * 32;
+      this.bridgeMergePts.push({ x: mergePt.x, y: mergePt.y, z: mergePt.z });
       bridgeSpecs.push({
         id: 'north_highway_bridge',
         label: 'NORTH INTERSTATE BRIDGE',
         width: 14.0,
-        segments: 130,
+        segments: 148,
         pts: [
           [-100, northStartPt.y, -195],
-          [-104, northStartPt.y + 1.4, -214],
-          [-140, 6.2, -238],
-          [-202, 7.6, -242],
-          [-264, 5.8, -222],
-          [-312, mergePt.y + 1.4, -194],
+          [-100, northStartPt.y, -212],
+          [-114, 2.2, -238],
+          [-168, 6.2, -252],
+          [-246, 7.2, -252],
+          [-322, 4.8, -238],
+          [preMergeX, mergePt.y + 0.62, preMergeZ],
           [mergePt.x, mergePt.y + 0.02, mergePt.z]
         ]
       });
     }
     if (loopHwyEntry?.curve) {
-      const mergePt = findCurvePtNear(loopHwyEntry.curve, -318, 202);
+      const { pt: mergePt, tan: mergeTan } = findCurvePtAndTanNear(loopHwyEntry.curve, -424, 253);
+      const tLen = Math.hypot(mergeTan.x, mergeTan.z) || 1;
+      const nx = mergeTan.x / tLen;
+      const nz = mergeTan.z / tLen;
+      // Align with westbound traffic (-tan direction) so approach comes smoothly from east shoulder
+      const preMergeX = mergePt.x + nx * 32;
+      const preMergeZ = mergePt.z + nz * 32;
+      this.bridgeMergePts.push({ x: mergePt.x, y: mergePt.y, z: mergePt.z });
       bridgeSpecs.push({
         id: 'south_highway_bridge',
         label: 'SOUTH INTERSTATE BRIDGE',
         width: 14.0,
-        segments: 130,
+        segments: 148,
         pts: [
           [-100, southStartPt.y, 195],
-          [-104, southStartPt.y + 1.4, 214],
-          [-142, 6.2, 236],
-          [-204, 7.6, 236],
-          [-262, 5.4, 222],
-          [mergePt.x + 26, mergePt.y + 1.2, mergePt.z + 10],
+          [-100, southStartPt.y, 212],
+          [-118, 2.3, 240],
+          [-178, 6.2, 258],
+          [-256, 7.2, 260],
+          [-334, 4.6, 254],
+          [preMergeX, mergePt.y + 0.62, preMergeZ],
           [mergePt.x, mergePt.y + 0.02, mergePt.z]
         ]
       });
     }
+
+    this.countryHighwayIndex = buildCountrysideHighways(this, root, curbMat, this.countryTexPack, {
+      highwayIndex,
+      bridgeMergePts: this.bridgeMergePts
+    });
 
     bridgeSpecs.forEach((bSpec) => {
       const bCurve = new THREE.CatmullRomCurve3(
@@ -4625,13 +4718,13 @@ export class Driving3DModule {
         this.createCurvedRoadRibbonGeo(bCurve, bSpec.width, bSpec.segments),
         roadMat
       );
-      deckRibbon.position.y = 0.015;
+      deckRibbon.position.y = 0.018;
       deckRibbon.receiveShadow = !this.isSoftwareGl;
       deckRibbon.userData = { editSlot: 'road', editTarget: 'asphalt' };
       root.add(deckRibbon);
 
       const deckCurb = new THREE.Mesh(
-        this.createCurvedEmbankmentGeo(bCurve, bSpec.width, bSpec.segments),
+        this.createCurvedEmbankmentGeo(bCurve, bSpec.width, bSpec.segments, { isBridge: true }),
         curbMat
       );
       deckCurb.userData = { editSlot: 'road', editTarget: 'curb' };
@@ -4645,10 +4738,18 @@ export class Driving3DModule {
         width: bSpec.width
       });
 
+      const bLen = bCurve.getLength();
+      const bSamples = Math.max(80, Math.ceil(bLen / 2.4));
+      for (let i = 0; i <= bSamples; i += 1) {
+        const u = i / bSamples;
+        const bp = bCurve.getPointAt(u);
+        this.highwayBridgeSamples.push({ x: bp.x, y: bp.y, z: bp.z, u });
+      }
+
       [bCurve.getPointAt(0), bCurve.getPointAt(1)].forEach((jp) => {
         const cap = new THREE.Mesh(new THREE.CircleGeometry(bSpec.width * 0.62, 28), intersectionMat);
         cap.rotation.x = -Math.PI / 2;
-        cap.position.set(jp.x, jp.y + 0.018, jp.z);
+        cap.position.set(jp.x, jp.y + 0.02, jp.z);
         cap.userData = { editSlot: 'road', editTarget: 'asphalt' };
         root.add(cap);
       });
@@ -4844,15 +4945,7 @@ export class Driving3DModule {
       }
     });
 
-    // 3. Miami Skyway Overpass (z = -66)
-    for (let x = -90; x <= 90; x += 8) {
-      const y = this.calcSkywayY(x);
-      const yNext = this.calcSkywayY(x + 1);
-      const pitch = -Math.atan2(yNext - y, 1);
-      pushStud(amberXforms, x, y + 0.036, -66, Math.PI * 0.5, pitch);
-    }
-
-    // 4. Curved City Boulevards, Highway Bridges & Countryside Interstate Highways
+    // 3. Curved City Boulevards, Highway Bridges & Countryside Interstate Highways
     for (let ci = 0; ci < this.roadCurves.length; ci += 1) {
       const rc = this.roadCurves[ci];
       if (!rc?.curve) continue;
@@ -5190,7 +5283,7 @@ export class Driving3DModule {
     const bD = lotD + 2.0;
     const arch = mats.archPack;
 
-    const walkwayPad = new THREE.Mesh(new THREE.BoxGeometry(bW + 3.0, 0.24, bD + 2.0), mats.sidewalkMat);
+    const walkwayPad = new THREE.Mesh(this.createMiamiBoxGeo(bW + 3.0, 0.24, bD + 2.0, 4.4), mats.sidewalkMat);
     walkwayPad.position.set(bCx - 0.7, 0.06, lotCz);
     walkwayPad.userData = { editSlot: 'road', editTarget: 'sidewalk' };
     grp.add(walkwayPad);
@@ -5751,7 +5844,7 @@ export class Driving3DModule {
 
     const slabBlocked = this.isNearCurvedRoad(cx, cz, Math.min(w, d) * 0.35);
     if (!slabBlocked) {
-      const slab = new THREE.Mesh(new THREE.BoxGeometry(w, 0.24, d), mats.sidewalkMat);
+      const slab = new THREE.Mesh(this.createMiamiBoxGeo(w, 0.24, d, 4.4), mats.sidewalkMat);
       slab.position.set(cx, 0.0, cz);
       slab.receiveShadow = !this.isSoftwareGl;
       slab.userData = { editSlot: 'road', editTarget: 'sidewalk' };
@@ -5800,7 +5893,7 @@ export class Driving3DModule {
       grovePts.forEach(([ox, oz], pIdx) => {
         const px = cx + ox;
         const pz = cz + oz;
-        if (Math.abs(ox) < w * 0.44 && Math.abs(oz) < d * 0.44 && !this.isNearCurvedRoad(px, pz, 2.4)) {
+        if (Math.abs(ox) < w * 0.44 && Math.abs(oz) < d * 0.44 && !this.isOnAnyCityRoadOrLot(px, pz, 2.4)) {
           blkGrp.add(this.buildDetailedPalmTree(px, pz, mats, {
             scale: 0.94 + (pIdx % 3) * 0.14,
             leanX: ox > 0 ? 0.25 : -0.25,
@@ -5843,7 +5936,7 @@ export class Driving3DModule {
       // Central neighborhood greenbelt median with coastal palms & flowering shrubs
       [-24, -8, 8, 24].forEach((pxOff, idx) => {
         const px = cx + pxOff;
-        if (Math.abs(pxOff) < w * 0.4 && !this.isNearCurvedRoad(px, cz, 3.5)) {
+        if (Math.abs(pxOff) < w * 0.4 && !this.isOnAnyCityRoadOrLot(px, cz, 3.0)) {
           blkGrp.add(this.buildDetailedPalmTree(px, cz + (idx % 2 === 0 ? -1.4 : 1.4), mats, {
             scale: 0.94 + (idx % 2) * 0.12,
             leanX: idx % 2 === 0 ? -0.18 : 0.2,
@@ -5946,7 +6039,7 @@ export class Driving3DModule {
             width: 14.5,
             depth: Math.min(10.0, shopDepth + 0.5),
             style: 'bistro',
-            signText: cx > 0 ? 'BAYSIDE GRILL' : (cz > -85 ? 'KITSUNE NOODLES' : 'KITSUNE SUSHI'),
+            signText: cx > 0 ? 'BAYSIDE GRILL' : 'KITSUNE SUSHI',
             awningStyle: cx > 0 ? 'teal' : 'coral'
           }, arch, mats);
         } else {
@@ -6126,18 +6219,130 @@ export class Driving3DModule {
       }
     }
 
-    // Perimeter Miami palms safely outside curved roads
+    // Perimeter Miami palms safely outside all roads & lots
     [
       [minX + 3.2, minZ + 3.2],
       [maxX - 3.2, maxZ - 3.2]
     ].forEach(([px, pz], idx) => {
-      if (w >= 26 && d >= 26 && !this.isNearCurvedRoad(px, pz, 2.2)) {
+      if (w >= 26 && d >= 26 && !this.isOnAnyCityRoadOrLot(px, pz, 2.2)) {
         blkGrp.add(this.buildDetailedPalmTree(px, pz, mats, {
           scale: idx === 0 ? 1.06 : 0.94,
           leanX: idx === 0 ? -0.22 : 0.24,
           leanZ: idx === 0 ? -0.18 : 0.18
         }));
       }
+    });
+  }
+
+  buildKitsuneNoodlesPlaza(root, mats) {
+    const THREE = this.THREE;
+    const arch = mats.archPack;
+    const grp = new THREE.Group();
+
+    // Flagship Miami sidewalk terrace on Block 1:1 (Neon Plaza, facing Grand Ocean Blvd +X)
+    const terrace = new THREE.Mesh(this.createMiamiBoxGeo(39, 0.24, 28, 4.4), mats.sidewalkMat);
+    terrace.position.set(-28.5, 0.0, -59);
+    terrace.receiveShadow = !this.isSoftwareGl;
+    terrace.userData = { editSlot: 'road', editTarget: 'sidewalk' };
+    grp.add(terrace);
+    this.addCurbArea(-48, -9, -73, -45, 0.12);
+
+    // Flagship KITSUNE NOODLES building + outdoor dining patio facing east onto the drive-in lot
+    buildRestaurantBuilding(THREE, this, grp, {
+      cx: -36.5,
+      cz: -59,
+      rotY: Math.PI / 2,
+      baseY: 0.12,
+      width: 17.5,
+      depth: 10.5,
+      style: 'bistro',
+      signText: 'KITSUNE NOODLES',
+      awningStyle: 'coral',
+      skipDefaultCurbZone: true
+    }, arch, mats);
+
+    // Dedicated open asphalt drive-in parking lot directly between patio (x = -26) & Grand Ocean Blvd (x = -9)
+    const lotMinX = -25.0;
+    const lotMaxX = -10.0;
+    const lotMinZ = -70.0;
+    const lotMaxZ = -48.0;
+    const lotCx = (lotMinX + lotMaxX) * 0.5;
+    const lotCz = (lotMinZ + lotMaxZ) * 0.5;
+    const lotW = lotMaxX - lotMinX;
+    const lotD = lotMaxZ - lotMinZ;
+    const padY = 0.025;
+
+    const pad = new THREE.Mesh(new THREE.BoxGeometry(lotW, 0.05, lotD), mats.lotAsphaltMat);
+    pad.position.set(lotCx, padY, lotCz);
+    pad.receiveShadow = !this.isSoftwareGl;
+    pad.userData = { editSlot: 'road', editTarget: 'asphalt' };
+    grp.add(pad);
+
+    const stripeMat = new THREE.MeshBasicMaterial({
+      map: this.parkingLotTex,
+      transparent: true,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2
+    });
+    const stripePlane = new THREE.Mesh(new THREE.PlaneGeometry(lotW - 1.2, lotD - 1.2), stripeMat);
+    stripePlane.rotation.x = -Math.PI / 2;
+    stripePlane.rotation.z = Math.PI;
+    stripePlane.position.set(lotCx, padY + 0.032, lotCz);
+    grp.add(stripePlane);
+
+    const warmPool = new THREE.Mesh(new THREE.PlaneGeometry(lotW * 0.92, lotD * 0.92), mats.amberPoolMat);
+    warmPool.rotation.x = -Math.PI / 2;
+    warmPool.position.set(lotCx, padY + 0.036, lotCz);
+    grp.add(warmPool);
+
+    // Concrete wheel stops along patio edge + 1 decoy car on far north stall leaving center stalls open
+    [-7.8, -3.9, 0, 3.9, 7.8].forEach((dz, idx) => {
+      const bumper = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.15, 1.75), mats.curbConcreteMat);
+      bumper.position.set(lotMinX + 1.35, padY + 0.075, lotCz + dz);
+      grp.add(bumper);
+
+      if (idx === 0) {
+        const carX = lotMinX + 3.9;
+        const carZ = lotCz + dz;
+        this.registerParkedCarSpot({
+          x: carX,
+          y: 0,
+          z: carZ,
+          yaw: -Math.PI / 2,
+          fallbackColor: 0x8b244e
+        });
+        this.addCityCollider(carX - 2.05, carX + 2.05, carZ - 0.96, carZ + 0.96, -0.5, 3.5);
+      }
+    });
+
+    // Neon Entrance Bollards flanking the driveway off Grand Ocean Blvd (x = -10)
+    [-lotD * 0.5 + 1.2, lotD * 0.5 - 1.2].forEach((dz) => {
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.18, 1.2, 8), mats.poleMat);
+      post.position.set(lotMaxX - 0.5, 0.6, lotCz + dz);
+      grp.add(post);
+      const neonTop = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.25, 8), mats.neonPinkMat);
+      neonTop.position.set(lotMaxX - 0.5, 1.25, lotCz + dz);
+      grp.add(neonTop);
+      this.addCityCollider(lotMaxX - 0.8, lotMaxX - 0.2, lotCz + dz - 0.3, lotCz + dz + 0.3);
+    });
+
+    const tag = this.createWorldTagSprite('KITSUNE NOODLES', 'Park Here to Eat With Iris (E)', '#ff9f43', 0.96);
+    tag.position.set(lotCx, 6.2, lotCz);
+    grp.add(tag);
+
+    root.add(grp);
+    this.registerStreamChunk(grp, -28, -59, 175);
+
+    this.stopZones.push({
+      kind: 'food_shop',
+      label: 'KITSUNE NOODLES — Mission Parking',
+      shopName: 'KITSUNE NOODLES',
+      minX: lotMinX,
+      maxX: lotMaxX + 0.5,
+      minZ: lotMinZ,
+      maxZ: lotMaxZ,
+      pumps: []
     });
   }
 
@@ -6289,169 +6494,6 @@ export class Driving3DModule {
     });
   }
 
-  buildSkywayOverpass(root, mats) {
-    const THREE = this.THREE;
-    const zCenter = -66;
-    const halfW = 6.5;
-    const xStart = -96;
-    const xEnd = 96;
-    const steps = 112;
-
-    const grp = new THREE.Group();
-    const deckAsphaltMat = new THREE.MeshStandardMaterial({
-      color: 0x151924,
-      roughnessMap: this.roadRoughnessTex || null,
-      bumpMap: this.roadBumpTex || null,
-      bumpScale: 0.024,
-      roughness: 0.92,
-      metalness: 0.02,
-      envMapIntensity: 0.1
-    });
-
-    const positions = new Float32Array((steps + 1) * 2 * 3);
-    const uvs = new Float32Array((steps + 1) * 2 * 2);
-    const soffitPos = new Float32Array((steps + 1) * 4 * 3);
-    const indices = [];
-    const soffitIdx = [];
-
-    for (let i = 0; i <= steps; i += 1) {
-      const t = i / steps;
-      const x = xStart + (xEnd - xStart) * t;
-      const y = this.calcSkywayY(x) + 0.015;
-
-      const vBase = i * 6;
-      positions[vBase] = x;
-      positions[vBase + 1] = y;
-      positions[vBase + 2] = zCenter - halfW;
-      positions[vBase + 3] = x;
-      positions[vBase + 4] = y;
-      positions[vBase + 5] = zCenter + halfW;
-
-      const uBase = i * 4;
-      uvs[uBase] = 0;
-      uvs[uBase + 1] = t * 14;
-      uvs[uBase + 2] = 1;
-      uvs[uBase + 3] = t * 14;
-
-      const sBase = i * 12;
-      const botY = Math.max(-0.2, y - 0.55);
-      soffitPos[sBase] = x;
-      soffitPos[sBase + 1] = y + 0.72;
-      soffitPos[sBase + 2] = zCenter - halfW - 0.35;
-      soffitPos[sBase + 3] = x;
-      soffitPos[sBase + 4] = botY;
-      soffitPos[sBase + 5] = zCenter - halfW - 0.35;
-      soffitPos[sBase + 6] = x;
-      soffitPos[sBase + 7] = y + 0.72;
-      soffitPos[sBase + 8] = zCenter + halfW + 0.35;
-      soffitPos[sBase + 9] = x;
-      soffitPos[sBase + 10] = botY;
-      soffitPos[sBase + 11] = zCenter + halfW + 0.35;
-
-      if (i < steps) {
-        const a = i * 2;
-        const b = a + 1;
-        const c = a + 2;
-        const d = a + 3;
-        indices.push(a, b, d, a, d, c);
-
-        const s0 = i * 4;
-        soffitIdx.push(s0, s0 + 4, s0 + 5, s0, s0 + 5, s0 + 1);
-        soffitIdx.push(s0 + 2, s0 + 3, s0 + 7, s0 + 2, s0 + 7, s0 + 6);
-        soffitIdx.push(s0 + 1, s0 + 5, s0 + 7, s0 + 1, s0 + 7, s0 + 3);
-      }
-    }
-
-    const deckGeo = new THREE.BufferGeometry();
-    deckGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    deckGeo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
-    deckGeo.setIndex(indices);
-    deckGeo.computeVertexNormals();
-    const deckMesh = new THREE.Mesh(deckGeo, deckAsphaltMat);
-    deckMesh.receiveShadow = !this.isSoftwareGl;
-    deckMesh.userData = { editSlot: 'road', editTarget: 'asphalt' };
-    grp.add(deckMesh);
-
-    const soffitGeo = new THREE.BufferGeometry();
-    soffitGeo.setAttribute('position', new THREE.BufferAttribute(soffitPos, 3));
-    soffitGeo.setIndex(soffitIdx);
-    soffitGeo.computeVertexNormals();
-    const soffitMesh = new THREE.Mesh(soffitGeo, mats.curbConcreteMat);
-    soffitMesh.castShadow = !this.isSoftwareGl;
-    soffitMesh.userData = { editSlot: 'road', editTarget: 'curb' };
-    grp.add(soffitMesh);
-
-    for (let i = 0; i < steps; i += 2) {
-      const xm = xStart + ((i + 0.5) / steps) * (xEnd - xStart);
-      const xmNext = xStart + ((i + 1.5) / steps) * (xEnd - xStart);
-      const ym = this.calcSkywayY(xm);
-      const ymNext = this.calcSkywayY(xmNext);
-      const slopeAng = Math.atan2(ymNext - ym, xmNext - xm);
-      const dashLen = Math.hypot(xmNext - xm, ymNext - ym);
-
-      if (i % 4 === 0) {
-        const centerDash = new THREE.Mesh(new THREE.BoxGeometry(dashLen * 0.72, 0.03, 0.24), mats.safetyYellowMat);
-        centerDash.position.set((xm + xmNext) * 0.5, (ym + ymNext) * 0.5 + 0.03, zCenter);
-        centerDash.rotation.z = slopeAng;
-        grp.add(centerDash);
-      }
-
-      [-1, 1].forEach((side) => {
-        const neonStrip = new THREE.Mesh(
-          new THREE.BoxGeometry(dashLen * 1.02, 0.14, 0.18),
-          side < 0 ? mats.neonCyanMat : mats.neonPinkMat
-        );
-        neonStrip.position.set((xm + xmNext) * 0.5, (ym + ymNext) * 0.5 + 0.76, zCenter + side * (halfW + 0.24));
-        neonStrip.rotation.z = slopeAng;
-        grp.add(neonStrip);
-      });
-    }
-
-    [-32, -14.5, 14.5, 32].forEach((px) => {
-      const py = this.calcSkywayY(px);
-      [-4.6, 4.6].forEach((pzOff) => {
-        const pier = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.78, py, 10), mats.curbConcreteMat);
-        pier.position.set(px, py * 0.5 - 0.15, zCenter + pzOff);
-        pier.castShadow = !this.isSoftwareGl;
-        pier.receiveShadow = !this.isSoftwareGl;
-        grp.add(pier);
-        this.addCityCollider(px - 0.85, px + 0.85, zCenter + pzOff - 0.85, zCenter + pzOff + 0.85, -0.5, py + 0.5);
-      });
-      const cap = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.65, halfW * 2.02), mats.trimMat);
-      cap.position.set(px, py - 0.65, zCenter);
-      cap.castShadow = !this.isSoftwareGl;
-      grp.add(cap);
-    });
-
-    const guardSegs = 12;
-    const guardSpan = (xEnd - xStart) / guardSegs;
-    for (let g = 0; g < guardSegs; g += 1) {
-      const gx0 = xStart + g * guardSpan;
-      const gx1 = gx0 + guardSpan;
-      const gyMin = Math.min(this.calcSkywayY(gx0), this.calcSkywayY(gx1)) - 0.4;
-      const gyMax = Math.max(this.calcSkywayY(gx0), this.calcSkywayY(gx1)) + 2.8;
-      this.addCityCollider(gx0, gx1, zCenter - halfW - 0.65, zCenter - halfW + 0.1, gyMin, gyMax);
-      this.addCityCollider(gx0, gx1, zCenter + halfW - 0.1, zCenter + halfW + 0.65, gyMin, gyMax);
-    }
-
-    [-30, 0, 30].forEach((lx) => {
-      const ly = this.calcSkywayY(lx);
-      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.14, 5.4, 8), mats.poleMat);
-      pole.position.set(lx, ly + 2.7, zCenter - halfW - 0.25);
-      grp.add(pole);
-      const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.18, 1.4), this.cityStreetBulbMat || mats.lampGlowMat);
-      lamp.position.set(lx, ly + 5.35, zCenter - halfW + 0.45);
-      grp.add(lamp);
-    });
-
-    const skywayTag = this.createWorldTagSprite('MIAMI SKYWAY OVERPASS', 'Elevated Express · 6.4m Span', '#52ecff', 1.05);
-    skywayTag.position.set(0, 12.2, zCenter);
-    grp.add(skywayTag);
-
-    root.add(grp);
-    this.registerStreamChunk(grp, 0, zCenter, 225);
-  }
-
   buildHighwayBridgeStructures(root, mats) {
     const THREE = this.THREE;
     if (!THREE || !Array.isArray(this.highwayBridgeCurves) || !this.highwayBridgeCurves.length) return;
@@ -6465,20 +6507,25 @@ export class Driving3DModule {
       const curve = b.curve;
       const halfW = b.width * 0.5;
       const totalLen = curve.getLength();
+      const startPt = curve.getPointAt(0);
+      const endPt = curve.getPointAt(1);
 
-      // 1. Reinforced Concrete T-Piers reaching down to countryside terrain + safety parapets
-      const pierCount = Math.max(5, Math.round(totalLen / 26));
+      // 1. Reinforced Concrete T-Piers reaching down to countryside terrain (never inside road intersections or merges)
+      const pierCount = Math.max(5, Math.round(totalLen / 28));
       for (let i = 1; i < pierCount; i += 1) {
         const u = i / pierCount;
+        if (u < 0.14 || u > 0.85) continue;
         const pt = curve.getPointAt(u);
+        if (Math.hypot(pt.x - startPt.x, pt.z - startPt.z) < 22.0) continue;
+        if (Math.hypot(pt.x - endPt.x, pt.z - endPt.z) < 26.0) continue;
         const tan = curve.getTangentAt(u);
         const yaw = Math.atan2(tan.x, tan.z);
         const terrainY = pt.x < -198
-          ? getCountrysideTerrainY(pt.x, pt.z, this.countryHighwayIndex)
+          ? getCountrysideTerrainY(pt.x, pt.z, this.countryHighwayIndex, this.highwayBridgeSamples)
           : 0;
         const deckBotY = pt.y - 0.5;
         const colH = deckBotY - terrainY;
-        if (colH > 1.25) {
+        if (colH > 1.7) {
           const pier = new THREE.Mesh(new THREE.BoxGeometry(1.4, colH + 0.8, 1.8), concreteMat);
           pier.position.set(pt.x, terrainY + (colH - 0.4) * 0.5, pt.z);
           pier.rotation.y = yaw;
@@ -6492,8 +6539,9 @@ export class Driving3DModule {
         }
       }
 
-      // 2. Concrete Bridge Parapet Walls, Steel Top Handrails & Colliders along both bridge shoulders
-      const segs = 36;
+      // 2. Concrete Bridge Parapet Walls, Steel Top Handrails & Colliders along elevated shoulders only
+      // (strictly trimmed clear of Ocean Drive T-junction & Countryside Highway merge apron!)
+      const segs = 44;
       for (let s = 0; s < segs; s += 1) {
         const u0 = s / segs;
         const u1 = (s + 1) / segs;
@@ -6502,6 +6550,10 @@ export class Driving3DModule {
         const midX = (p0.x + p1.x) * 0.5;
         const midY = (p0.y + p1.y) * 0.5;
         const midZ = (p0.z + p1.z) * 0.5;
+        const dStart = Math.hypot(midX - startPt.x, midZ - startPt.z);
+        const dEnd = Math.hypot(midX - endPt.x, midZ - endPt.z);
+        if (dStart < 17.5 || dEnd < 24.5) continue;
+
         const dx = p1.x - p0.x;
         const dz = p1.z - p0.z;
         const segLen = Math.hypot(dx, dz) || 1;
@@ -6511,31 +6563,29 @@ export class Driving3DModule {
         const rz = -dx / segLen;
 
         [-1, 1].forEach((side) => {
-          const wx = midX + side * rx * (halfW + 0.32);
-          const wz = midZ + side * rz * (halfW + 0.32);
+          const wx = midX + side * rx * (halfW + 0.34);
+          const wz = midZ + side * rz * (halfW + 0.34);
 
-          const parapet = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.92, segLen + 0.35), concreteMat);
+          const parapet = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.92, segLen + 0.25), concreteMat);
           parapet.position.set(wx, midY + 0.44, wz);
           parapet.rotation.order = 'YXZ';
           parapet.rotation.y = yaw;
           parapet.rotation.x = pitch;
           grp.add(parapet);
 
-          const rail = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.14, segLen + 0.35), archSteelMat);
+          const rail = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.14, segLen + 0.25), archSteelMat);
           rail.position.set(wx, midY + 1.04, wz);
           rail.rotation.order = 'YXZ';
           rail.rotation.y = yaw;
           rail.rotation.x = pitch;
           grp.add(rail);
 
-          if (s >= 2 && s <= segs - 3) {
-            const cHalf = Math.max(0.75, segLen * 0.48);
-            this.addCityCollider(wx - cHalf, wx + cHalf, wz - cHalf, wz + cHalf, midY - 0.8, midY + 2.8);
-          }
+          const cHalf = Math.max(0.75, segLen * 0.48);
+          this.addCityCollider(wx - cHalf, wx + cHalf, wz - cHalf, wz + cHalf, midY - 0.8, midY + 2.8);
         });
 
-        // Bridge road streetlamps along elevated span every 5 segments
-        if (s % 5 === 2) {
+        // Bridge road streetlamps along elevated span every 6 segments
+        if (s % 6 === 2 && dStart >= 22.0 && dEnd >= 28.0) {
           const lx = midX - rx * (halfW + 0.36);
           const lz = midZ - rz * (halfW + 0.36);
           const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.14, 6.2, 8), mats.poleMat);
@@ -6551,6 +6601,16 @@ export class Driving3DModule {
           lamp.position.set(lx + rx * 1.55, midY + 5.98, lz + rz * 1.55);
           lamp.rotation.y = yaw + Math.PI / 2;
           grp.add(lamp);
+
+          if (this.cityStreetPoolMat) {
+            const bridgePool = new THREE.Mesh(new THREE.PlaneGeometry(11.0, 12.5), this.cityStreetPoolMat);
+            bridgePool.rotation.x = -Math.PI / 2;
+            bridgePool.rotation.z = yaw;
+            bridgePool.position.set(midX - rx * 1.6, midY + 0.045, midZ - rz * 1.6);
+            bridgePool.userData = { noBatch: true };
+            grp.add(bridgePool);
+            this.cityStreetPoolMeshes.push(bridgePool);
+          }
         }
       }
 
@@ -6596,7 +6656,7 @@ export class Driving3DModule {
       }
 
       const midPt = curve.getPointAt(0.48);
-      const bridgeTag = this.createWorldTagSprite(b.label, 'Elevated Highway Viaduct · 7.6m', '#52ecff', 0.98);
+      const bridgeTag = this.createWorldTagSprite(b.label, 'Elevated Highway Viaduct · 7.2m', '#52ecff', 0.98);
       bridgeTag.position.set(midPt.x, midPt.y + 8.6, midPt.z);
       grp.add(bridgeTag);
 
@@ -6639,7 +6699,7 @@ export class Driving3DModule {
     const placedSpots = [];
     const addStreetLamp = (lx, lz, armDirX, armDirZ) => {
       if (nearIntersection(lx, lz)) return;
-      if (Math.abs(lz + 66) < 9.5 && Math.abs(lx) < 96) return;
+      if (lx > -14 && lx < -5 && lz > -73 && lz < -45) return;
       if (this.isNearCurvedRoad(lx, lz, 2.0)) return;
       for (let p = 0; p < placedSpots.length; p += 1) {
         if (Math.hypot(placedSpots[p].x - lx, placedSpots[p].z - lz) < 14.0) return;
@@ -6673,14 +6733,14 @@ export class Driving3DModule {
       housing.rotation.y = armYaw;
       targetGrp.add(housing);
 
-      const bulb = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.09, 0.88), bulbMat);
+      const bulb = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.11, 0.94), bulbMat);
       bulb.position.set(headX, poleH - 0.04, headZ);
       bulb.rotation.y = armYaw;
       targetGrp.add(bulb);
 
-      const pool = new THREE.Mesh(new THREE.PlaneGeometry(8.2, 10.6), poolMat);
+      const pool = new THREE.Mesh(new THREE.PlaneGeometry(12.2, 15.2), poolMat);
       pool.rotation.x = -Math.PI / 2;
-      pool.position.set(lx + armDirX * 3.0, 0.025, lz + armDirZ * 3.0);
+      pool.position.set(lx + armDirX * 3.4, 0.025, lz + armDirZ * 3.4);
       pool.userData = { noBatch: true };
       targetGrp.add(pool);
       this.cityStreetPoolMeshes.push(pool);
@@ -6734,14 +6794,17 @@ export class Driving3DModule {
 
     if (!this.isSoftwareGl) {
       [
-        [0, -135], [0, -35], [0, 65], [0, 150],
-        [-100, -35], [100, 35]
+        [0, -145], [0, -59], [0, 38], [0, 138],
+        [-100, -120], [-100, 40],
+        [100, -120], [100, 40],
+        [-150, 0], [150, 0],
+        [206, -55], [206, 60]
       ].forEach(([lx, lz]) => {
-        const pLight = new THREE.PointLight(0xffcf88, 12, 46, 1.45);
-        pLight.position.set(lx, 6.8, lz);
+        const pLight = new THREE.PointLight(0xffd699, 32, 78, 1.25);
+        pLight.position.set(lx, 7.2, lz);
         root.add(pLight);
         this.cityStreetPointLights.push(pLight);
-        this.registerStreamLight(pLight, lx, lz, 75);
+        this.registerStreamLight(pLight, lx, lz, 95);
       });
     }
   }
@@ -6750,13 +6813,13 @@ export class Driving3DModule {
     const isNight = !preset?.isDay;
     if (this.cityStreetBulbMat) {
       if (isNight) {
-        this.cityStreetBulbMat.color.setHex(0xffe2aa).multiplyScalar(1.85);
+        this.cityStreetBulbMat.color.setHex(0xffe6b0).multiplyScalar(2.85);
       } else {
         this.cityStreetBulbMat.color.setHex(0x464e62);
       }
     }
     if (this.cityStreetPoolMat) {
-      this.cityStreetPoolMat.opacity = isNight ? 0.14 : 0.0;
+      this.cityStreetPoolMat.opacity = isNight ? 0.42 : 0.0;
     }
     for (let i = 0; i < this.cityStreetPoolMeshes.length; i += 1) {
       if (this.cityStreetPoolMeshes[i]) {
@@ -6765,7 +6828,7 @@ export class Driving3DModule {
     }
     for (let i = 0; i < this.cityStreetPointLights.length; i += 1) {
       if (this.cityStreetPointLights[i]) {
-        this.cityStreetPointLights[i].intensity = isNight ? 12 : 0;
+        this.cityStreetPointLights[i].intensity = isNight ? 32 : 0;
       }
     }
   }
@@ -6786,17 +6849,18 @@ export class Driving3DModule {
       metalness: 0.65
     });
     const lampGlowMat = new THREE.MeshBasicMaterial({
-      color: new THREE.Color(0xffe2aa).multiplyScalar(1.72),
+      color: new THREE.Color(0xffe6b0).multiplyScalar(2.4),
       toneMapped: false
     });
     this.cityStreetBulbMat = new THREE.MeshBasicMaterial({
-      color: new THREE.Color(0xffe2aa).multiplyScalar(1.85),
+      color: new THREE.Color(0xffe6b0).multiplyScalar(2.85),
       toneMapped: false
     });
     this.cityStreetPoolMat = new THREE.MeshBasicMaterial({
       map: this.amberPoolTex,
       transparent: true,
-      opacity: 0.14,
+      opacity: 0.42,
+      blending: THREE.AdditiveBlending,
       depthWrite: false,
       polygonOffset: true,
       polygonOffsetFactor: -1
@@ -6829,7 +6893,22 @@ export class Driving3DModule {
       roughness: 0.44,
       metalness: 0.34
     });
-    const sidewalkMat = new THREE.MeshStandardMaterial({ color: 0x23283d, roughness: 0.72, metalness: 0.08 });
+    if (!this.miamiSidewalkPaverSet) {
+      this.miamiSidewalkPaverSet = createMiamiSidewalkPaverSet(THREE, this.maxAnisotropy || 4);
+    }
+    const sidewalkMat = new THREE.MeshStandardMaterial({
+      color: 0xd0c6b6,
+      map: this.miamiSidewalkPaverSet.map,
+      roughnessMap: this.miamiSidewalkPaverSet.roughnessMap,
+      bumpMap: this.miamiSidewalkPaverSet.bumpMap,
+      bumpScale: 0.032,
+      roughness: 0.74,
+      metalness: 0.05
+    });
+    const sidewalkTargetEntry = this.surfaceMaterials.get('road:sidewalk');
+    if (sidewalkTargetEntry && !sidewalkTargetEntry.materials.includes(sidewalkMat)) {
+      sidewalkTargetEntry.materials.push(sidewalkMat);
+    }
     const lotAsphaltMat = new THREE.MeshStandardMaterial({ color: 0x181b26, roughness: 0.92, metalness: 0.02, envMapIntensity: 0.12 });
     const curbConcreteMat = new THREE.MeshStandardMaterial({ color: 0x5c6782, roughness: 0.76, metalness: 0.08 });
     const safetyYellowMat = new THREE.MeshStandardMaterial({ color: 0xe6a62c, roughness: 0.45, metalness: 0.22 });
@@ -6950,7 +7029,7 @@ export class Driving3DModule {
 
     const root = new THREE.Group();
 
-    // 1. Miami Coastal Neon Archways over Grand Ocean Blvd (cleared of Skyway Overpass at z = -66)
+    // 1. Miami Coastal Neon Archways over Grand Ocean Blvd
     [-40, 55].forEach((gz, gIdx) => {
       const gantry = new THREE.Group();
       const pillarH = 8.2;
@@ -7009,6 +7088,7 @@ export class Driving3DModule {
           this.buildCitySlabAndBuildings(root, { minX: 10, maxX: 93, minZ: -93, maxZ: -76 }, mats, 'shops_plaza');
         } else if (key === '1:1') {
           this.buildOpenParkingLot(root, { minX: -48, maxX: -12, minZ: -42, maxZ: -10, label: 'Neon Plaza Parking Lot', stallSide: -1 }, mats);
+          this.buildKitsuneNoodlesPlaza(root, mats);
           this.buildOpenRoadsideBay(root, { minX: -76, maxX: -58, minZ: -93, maxZ: -89, label: 'Midtown Rest Bay', horizontal: true }, mats);
           this.buildCitySlabAndBuildings(root, { minX: -93, maxX: -53, minZ: -55, maxZ: -8 }, mats, 8);
           this.buildCitySlabAndBuildings(root, { minX: -93, maxX: -9, minZ: -93, maxZ: -76 }, mats, 'shops_plaza');
@@ -7100,10 +7180,10 @@ export class Driving3DModule {
     const blvdSouthPalms = new THREE.Group();
     [-168, -135, -32, 72, 135, 168].forEach((pz, i) => {
       const targetGrp = pz < 0 ? blvdNorthPalms : blvdSouthPalms;
-      if (!this.isNearCurvedRoad(-11.2, pz, 1.5)) {
+      if (!this.isOnAnyCityRoadOrLot(-11.2, pz, 1.5)) {
         targetGrp.add(this.buildDetailedPalmTree(-11.2, pz, mats, { scale: 1.0 + (i % 2) * 0.12, leanX: -0.26, leanZ: 0.12 }));
       }
-      if (!this.isNearCurvedRoad(11.2, pz, 1.5)) {
+      if (!this.isOnAnyCityRoadOrLot(11.2, pz, 1.5)) {
         targetGrp.add(this.buildDetailedPalmTree(11.2, pz, mats, { scale: 1.04 - (i % 2) * 0.1, leanX: 0.26, leanZ: -0.12 }));
       }
     });
@@ -7116,10 +7196,10 @@ export class Driving3DModule {
     const crossEastPalms = new THREE.Group();
     [-162, -130, -70, -32, 32, 70, 130, 162].forEach((px, i) => {
       const targetGrp = px < 0 ? crossWestPalms : crossEastPalms;
-      if (!this.isNearCurvedRoad(px, 110.2, 1.5)) {
+      if (!this.isOnAnyCityRoadOrLot(px, 110.2, 1.6)) {
         targetGrp.add(this.buildDetailedPalmTree(px, 110.2, mats, { scale: 1.05, leanX: 0.1, leanZ: 0.24 }));
       }
-      if (i % 2 === 0 && Math.abs(px - 30) > 10 && !this.isNearCurvedRoad(px, -110.2, 1.5)) {
+      if (i % 2 === 0 && Math.abs(px - 30) > 10 && !this.isOnAnyCityRoadOrLot(px, -110.2, 1.6)) {
         targetGrp.add(this.buildDetailedPalmTree(px, -110.2, mats, { scale: 0.96, leanX: -0.14, leanZ: -0.22 }));
       }
     });
@@ -7128,7 +7208,7 @@ export class Driving3DModule {
     this.registerStreamChunk(crossWestPalms, -98, 0, 195);
     this.registerStreamChunk(crossEastPalms, 98, 0, 195);
 
-    // Biscayne Bay Boardwalk Coastal Palms & Glowing Miami Bollards (skipping the 3 waterfront pier driveways)
+    // Biscayne Bay Boardwalk Coastal Palms & Glowing Miami Bollards (skipping piers & curved roads)
     const bayBoardwalkNorth = new THREE.Group();
     const bayBoardwalkSouth = new THREE.Group();
     for (let bz = -140; bz <= 140; bz += 28) {
@@ -7139,6 +7219,7 @@ export class Driving3DModule {
       if (inPier) continue;
       const t = (bz + 150) / 300;
       const shoreX = 211 + Math.sin(t * Math.PI) * 11.5;
+      if (this.isOnAnyCityRoadOrLot(shoreX, bz, 1.5)) continue;
       const targetGrp = bz < 0 ? bayBoardwalkNorth : bayBoardwalkSouth;
       targetGrp.add(this.buildDetailedPalmTree(shoreX, bz, mats, {
         scale: 1.08 + ((Math.abs(bz) / 28) % 2) * 0.12,
@@ -7185,8 +7266,7 @@ export class Driving3DModule {
       deckY: 5.6
     }, mats, landmarkAssets);
 
-    // 4. Elevated Miami Skyway Overpass, Highway Viaduct Bridges & City Night Streetlights
-    this.buildSkywayOverpass(root, mats);
+    // 4. Highway Viaduct Bridges & City Night Streetlights
     this.buildHighwayBridgeStructures(root, mats);
     this.buildCityStreetLights(root, mats);
 
@@ -7198,7 +7278,7 @@ export class Driving3DModule {
       this.countryHighwayIndex,
       mats,
       landmarkAssets,
-      getCountrysideTerrainY
+      (x, z, hwyIdx) => getCountrysideTerrainY(x, z, hwyIdx, this.highwayBridgeSamples)
     );
 
     // 6. 3D Cantilevered Traffic Lights at all 9 major city intersections
@@ -7208,7 +7288,15 @@ export class Driving3DModule {
     if (!this.countryTexPack) {
       this.countryTexPack = createCountrysideTextures(THREE, this.maxAnisotropy || 4);
     }
-    buildCountrysideLandscapeAndVegetation(this, root, this.countryHighwayIndex, mats, this.countryTexPack);
+    buildCountrysideLandscapeAndVegetation(
+      this,
+      root,
+      this.countryHighwayIndex,
+      mats,
+      this.countryTexPack,
+      this.bridgeMergePts,
+      this.highwayBridgeSamples
+    );
 
     const rootChildren = root.children.slice();
     for (let ci = 0; ci < rootChildren.length; ci += 1) {
@@ -7227,6 +7315,8 @@ export class Driving3DModule {
     Object.values(this.textureEdits).forEach((edit) => {
       if (edit?.slot === 'buildings' && edit.target !== 'towers') {
         this.applySurfaceEdit('buildings', edit.target, edit, { persist: false });
+      } else if (edit?.slot === 'road' && edit.target === 'sidewalk') {
+        this.applySurfaceEdit('road', 'sidewalk', edit, { persist: false });
       }
     });
   }
@@ -14325,22 +14415,23 @@ export class Driving3DModule {
         rawSegs.push([x1, z1, x2, z2]);
       }
     }
-    // Key connectors: Motel lot, Neon Plaza / Kitsune Noodles, Midnight Diner, CoreLite Gas, Elevated Interstate Bridges
+    // Key connectors: Motel lot, Neon Plaza, Kitsune Noodles Drive-In, Midnight Diner, CoreLite Gas, Interstate Bridges
     rawSegs.push([0, 34, 22, 30]);
     rawSegs.push([0, 0, 0, -18]);
-    rawSegs.push([0, -18, 0, -100]);
+    rawSegs.push([0, -18, 0, -59]);
+    rawSegs.push([0, -59, 0, -100]);
+    rawSegs.push([0, -59, -17.5, -59]);
     rawSegs.push([0, -18, -48, -18]);
     rawSegs.push([-48, 0, -48, -18]);
-    rawSegs.push([-48, -18, -63.3, -18]);
     rawSegs.push([0, 0, -48, 0]);
     rawSegs.push([-48, 0, -100, 0]);
     rawSegs.push([0, 34, 0, 72.5]);
     rawSegs.push([0, 72.5, 0, 100]);
     rawSegs.push([0, 72.5, 14, 72.5]);
-    rawSegs.push([-100, -195, -206, -242]);
-    rawSegs.push([-206, -242, -342, -172]);
-    rawSegs.push([-100, 195, -212, 236]);
-    rawSegs.push([-212, 236, -318, 202]);
+    rawSegs.push([-100, -195, -246, -252]);
+    rawSegs.push([-246, -252, -418, -221]);
+    rawSegs.push([-100, 195, -256, 260]);
+    rawSegs.push([-256, 260, -424, 253]);
 
     const nodes = [];
     const findOrAddNode = (nx, nz) => {
@@ -14526,10 +14617,10 @@ export class Driving3DModule {
 
     const wx = matchedZone
       ? (matchedZone.minX + matchedZone.maxX) * 0.5
-      : Number(this.mission.targetX ?? -63.3);
+      : Number(this.mission.targetX ?? -17.5);
     const wz = matchedZone
       ? (matchedZone.minZ + matchedZone.maxZ) * 0.5
-      : Number(this.mission.targetZ ?? -18.0);
+      : Number(this.mission.targetZ ?? -59.0);
 
     this.waypoint = {
       x: wx,
@@ -14661,9 +14752,10 @@ export class Driving3DModule {
       });
     });
 
-    // Neon Plaza Lot, Motel Lot, Sunken Stone Plazas & Construction Zone footprints
+    // Neon Plaza Lot, Kitsune Noodles Lot, Motel Lot, Sunken Stone Plazas & Construction Zone footprints
     ctx.fillStyle = '#1a2034';
     ctx.fillRect(ox - 48, oz - 42, 36, 32);
+    ctx.fillRect(ox - 25, oz - 70, 15, 22);
     ctx.fillRect(ox + 9, oz + 8, 43, 42);
     ctx.fillStyle = '#2d2218';
     ctx.fillRect(ox - 89, oz + 12, 30, 24);

@@ -14,7 +14,7 @@ export const SURFACE_TARGETS_BY_SLOT = {
   ],
   road: [
     { id: 'asphalt', label: 'Road Asphalt', defaultColor: '#ffffff', defaultRoughness: 0.94, defaultMetalness: 0.02 },
-    { id: 'sidewalk', label: 'Sidewalks', defaultColor: '#181c2b', defaultRoughness: 0.72, defaultMetalness: 0.08 },
+    { id: 'sidewalk', label: 'Sidewalks', defaultColor: '#cfc5b6', defaultRoughness: 0.72, defaultMetalness: 0.06 },
     { id: 'curb', label: 'Curbs', defaultColor: '#2c334a', defaultRoughness: 0.62, defaultMetalness: 0.15 },
     { id: 'shoulder', label: 'Outer Ground', defaultColor: '#090b14', defaultRoughness: 0.92, defaultMetalness: 0.05 }
   ],
@@ -500,6 +500,89 @@ export function generateProceduralPbrSet(THREE, patternId, { maxAnisotropy = 4, 
   bumpMap.wrapS = THREE.RepeatWrapping;
   bumpMap.wrapT = THREE.RepeatWrapping;
   bumpMap.repeat.set(repeatX, repeatY);
+  bumpMap.anisotropy = maxAnisotropy;
+
+  return { map, roughnessMap, bumpMap };
+}
+
+export function createMiamiSidewalkPaverSet(THREE, maxAnisotropy = 4) {
+  const size = 512;
+  const dataSize = 256;
+
+  const albedo = createCanvas(size);
+  const aCtx = albedo.getContext('2d');
+  const rough = createCanvas(dataSize);
+  const rCtx = rough.getContext('2d');
+  const bump = createCanvas(dataSize);
+  const bCtx = bump.getContext('2d');
+
+  // Warm Miami coral-limestone / terrazzo concrete base
+  aCtx.fillStyle = '#d4cab9';
+  aCtx.fillRect(0, 0, size, size);
+  rCtx.fillStyle = '#a8a8a8';
+  rCtx.fillRect(0, 0, dataSize, dataSize);
+  bCtx.fillStyle = '#888888';
+  bCtx.fillRect(0, 0, dataSize, dataSize);
+
+  const cols = 4;
+  const rows = 4;
+  const tw = size / cols;
+  const th = size / rows;
+  const dTw = dataSize / cols;
+  const dTh = dataSize / rows;
+  const tones = ['#d7cdbc', '#ccc1ae', '#dfd5c5', '#c7bcab'];
+
+  for (let r = 0; r < rows; r += 1) {
+    const rowShift = (r % 2) * (tw * 0.5);
+    const dShift = (r % 2) * (dTw * 0.5);
+    for (let c = -1; c <= cols; c += 1) {
+      const tx = c * tw + rowShift;
+      const ty = r * th;
+      aCtx.fillStyle = tones[(r * 3 + c + 4) % tones.length];
+      aCtx.fillRect(tx + 2, ty + 2, tw - 4, th - 4);
+
+      // Subtle dark mortar seam & beveled highlight
+      aCtx.strokeStyle = 'rgba(72, 68, 62, 0.45)';
+      aCtx.lineWidth = 3;
+      aCtx.strokeRect(tx + 1.5, ty + 1.5, tw - 3, th - 3);
+      aCtx.strokeStyle = 'rgba(255, 250, 240, 0.25)';
+      aCtx.lineWidth = 1.5;
+      aCtx.strokeRect(tx + 4, ty + 4, tw - 8, th - 8);
+
+      // Subtle Miami terrazzo turquoise/coral mineral flecks along outer pavers
+      if (r === 0 || r === rows - 1) {
+        aCtx.fillStyle = r === 0 ? 'rgba(64, 198, 190, 0.14)' : 'rgba(235, 134, 118, 0.12)';
+        aCtx.fillRect(tx + 3, ty + 3, tw - 6, th - 6);
+      }
+
+      const dTx = c * dTw + dShift;
+      const dTy = r * dTh;
+      bCtx.fillStyle = '#929292';
+      bCtx.fillRect(dTx + 2, dTy + 2, dTw - 4, dTh - 4);
+      bCtx.strokeStyle = '#404040';
+      bCtx.lineWidth = 2;
+      bCtx.strokeRect(dTx + 1, dTy + 1, dTw - 2, dTh - 2);
+    }
+  }
+
+  // Natural coquina/limestone pores & aggregate speckle
+  drawNoiseDots(aCtx, size, 3200, 'rgba(255, 248, 236, 0.22)', 'rgba(85, 76, 66, 0.14)', 2);
+  drawNoiseDots(rCtx, dataSize, 1600, '#c2c2c2', '#8e8e8e', 2);
+
+  const map = new THREE.CanvasTexture(albedo);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.wrapS = THREE.RepeatWrapping;
+  map.wrapT = THREE.RepeatWrapping;
+  map.anisotropy = maxAnisotropy;
+
+  const roughnessMap = new THREE.CanvasTexture(rough);
+  roughnessMap.wrapS = THREE.RepeatWrapping;
+  roughnessMap.wrapT = THREE.RepeatWrapping;
+  roughnessMap.anisotropy = maxAnisotropy;
+
+  const bumpMap = new THREE.CanvasTexture(bump);
+  bumpMap.wrapS = THREE.RepeatWrapping;
+  bumpMap.wrapT = THREE.RepeatWrapping;
   bumpMap.anisotropy = maxAnisotropy;
 
   return { map, roughnessMap, bumpMap };

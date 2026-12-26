@@ -512,6 +512,7 @@ export function createArchitectureAssetPack(THREE, maxAnisotropy = 4) {
     'BAYSIDE GRILL': { sub: 'SEAFOOD & PATIO', bg: '#091d28', border: '#48f0e4', subColor: '#ffd38a' },
     'BELLA NOTTE': { sub: 'TRATTORIA · PIZZA', bg: '#1f1014', border: '#ff8e52', subColor: '#ffe6cb' },
     'KITSUNE SUSHI': { sub: 'RAMEN · IZAKAYA', bg: '#170d1e', border: '#ff5888', subColor: '#ffd0df' },
+    'KITSUNE NOODLES': { sub: 'RAMEN · IZAKAYA · LATE NIGHT', bg: '#170a1c', border: '#ff52a8', subColor: '#ffd4e8' },
     'PALM CAFE': { sub: 'GELATO · BAKERY', bg: '#0d221e', border: '#66f2b2', subColor: '#fff1cc' },
     'SOL Y MAR': { sub: 'TACOS · COCKTAILS', bg: '#1f1210', border: '#ffad42', subColor: '#7ef7ec' },
     'MOONLIGHT MOTEL': { sub: 'VACANCY · ROOM 114', bg: '#180c24', border: '#ff54c8', subColor: '#66f6ff' },
@@ -1218,7 +1219,8 @@ export function buildRestaurantBuilding(THREE, moduleRef, root, opts, pack, mats
     depth = 11.0,
     style = 'bistro', // 'diner' | 'bistro'
     signText = 'BAYSIDE GRILL',
-    awningStyle = 'coral'
+    awningStyle = 'coral',
+    skipDefaultCurbZone = false
   } = opts;
 
   const grp = new THREE.Group();
@@ -1384,7 +1386,7 @@ export function buildRestaurantBuilding(THREE, moduleRef, root, opts, pack, mats
   const colCz = cz + Math.cos(rotY) * patCenterShift;
   moduleRef.addCityCollider(colCx - effW * 0.5, colCx + effW * 0.5, colCz - effD * 0.5, colCz + effD * 0.5);
 
-  if (Array.isArray(moduleRef.stopZones)) {
+  if (!skipDefaultCurbZone && Array.isArray(moduleRef.stopZones)) {
     const curbDist = fz + patioD + 3.4;
     const sx = cx + Math.sin(rotY) * curbDist;
     const sz = cz + Math.cos(rotY) * curbDist;

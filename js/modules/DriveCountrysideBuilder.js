@@ -230,7 +230,7 @@ export function getClosestHighwaySample(index, x, z) {
  * Continuous terrain height function shared identically between the rendered
  * 3D terrain mesh, foliage placement, and vehicle off-road suspension physics.
  */
-export function getCountrysideTerrainY(x, z, highwayIndex = null) {
+export function getCountrysideTerrainY(x, z, highwayIndex = null, bridgeSamples = null) {
   if (x >= -208.0) return -0.06;
 
   // Smooth transition from city ground (-0.06 at x = -208) into rolling valley
@@ -245,7 +245,9 @@ export function getCountrysideTerrainY(x, z, highwayIndex = null) {
   // Natural perimeter forested mountain/ridge framing (west & north/south edges)
   const westRidge = smoothstep(-588.0, -688.0, x) * (15.5 + Math.sin(z * 0.035) * 3.6);
   const nsRidge = smoothstep(262.0, 385.0, Math.abs(z)) * (11.5 + Math.cos(x * 0.03) * 2.8);
-  const cityBorderBerm = smoothstep(214.0, 268.0, Math.abs(z)) * smoothstep(-255.0, -216.0, x) * 5.2;
+  const nearBridgeZ = Math.abs(Math.abs(z) - 240.0) < 36.0 && x > -295.0;
+  const bermBridgeClear = nearBridgeZ ? smoothstep(14.0, 36.0, Math.abs(Math.abs(z) - 240.0)) : 1.0;
+  const cityBorderBerm = smoothstep(214.0, 268.0, Math.abs(z)) * smoothstep(-255.0, -216.0, x) * 5.2 * bermBridgeClear;
   hillY += westRidge + nsRidge + cityBorderBerm;
 
   // Flatten Oakwood Farmstead pasture plateau around (-452, 174)
@@ -284,6 +286,36 @@ export function getCountrysideTerrainY(x, z, highwayIndex = null) {
           : smoothstep(hwHalf + 13.5, hwHalf + 1.4, dist);
         const targetRoadBedY = sample.y - 0.10;
         y = y * (1 - gradeBlend) + targetRoadBedY * gradeBlend;
+      }
+    }
+  }
+
+  // Ensure terrain stays cleanly below elevated bridge spans and blends smoothly into bridge merge ramps
+  if (Array.isArray(bridgeSamples) && bridgeSamples.length > 0) {
+    let bestB = null;
+    let bestBSq = 22.0 * 22.0;
+    for (let i = 0; i < bridgeSamples.length; i += 1) {
+      const bs = bridgeSamples[i];
+      const dx = x - bs.x;
+      const dz = z - bs.z;
+      const dSq = dx * dx + dz * dz;
+      if (dSq < bestBSq) {
+        bestBSq = dSq;
+        bestB = bs;
+      }
+    }
+    if (bestB) {
+      const bDist = Math.sqrt(bestBSq);
+      const latBlend = bDist <= 9.0 ? 1.0 : smoothstep(22.0, 9.0, bDist);
+      if (bestB.u < 0.78) {
+        const underClearY = Math.max(-0.5, bestB.y - 2.15);
+        if (y > underClearY) {
+          y = y * (1 - latBlend) + underClearY * latBlend;
+        }
+      } else {
+        const rampMix = smoothstep(0.76, 0.92, bestB.u);
+        const rampTarget = (bestB.y - 0.12) * rampMix + Math.min(y, bestB.y - 1.4) * (1 - rampMix);
+        y = y * (1 - latBlend) + rampTarget * latBlend;
       }
     }
   }
@@ -617,9 +649,10 @@ function createJerseyBarrierGeo(THREE, curve, segments = 160) {
  * west edge (z = -100, 0, +100), with curved asphalt ribbons, Jersey barriers,
  * embankments, and Silver Creek Bridge piers.
  */
-export function buildCountrysideHighways(moduleRef, root, curbMat, texPack) {
+export function buildCountrysideHighways(moduleRef, root, curbMat, texPack, opts = {}) {
   const THREE = moduleRef.THREE;
-  const highwayIndex = createCountrysideHighwayIndex(THREE);
+  const highwayIndex = opts.highwayIndex || createCountrysideHighwayIndex(THREE);
+  const bridgeMergePts = Array.isArray(opts.bridgeMergePts) ? opts.bridgeMergePts : [];
 
   const highwayRoadMat = new THREE.MeshStandardMaterial({
     map: texPack.highwayAsphaltTex,
@@ -673,15 +706,16 @@ export function buildCountrysideHighways(moduleRef, root, curbMat, texPack) {
     emb.userData = { editSlot: 'road', editTarget: 'curb' };
     root.add(emb);
 
-    // Concrete Jersey median barriers — cleanly gapped at West City Gates and the (-516, 36) Y-merge
-    const totalPts = 120;
+    // Concrete Jersey median barriers — cleanly gapped at West City Gates, (-516, 36) Y-merge, AND highway bridge merges
+    const totalPts = 160;
     let currentRun = [];
     for (let i = 0; i <= totalPts; i += 1) {
       const t = i / totalPts;
       const pt = curve.getPointAt(t);
       const nearCityGate = pt.x > -226.0;
       const nearMerge = Math.hypot(pt.x - (-516), pt.z - 36) < 26.0;
-      if (nearCityGate || nearMerge || t < 0.05 || t > 0.95) {
+      const nearBridgeMerge = bridgeMergePts.some((m) => Math.hypot(pt.x - m.x, pt.z - m.z) < 30.0);
+      if (nearCityGate || nearMerge || nearBridgeMerge || t < 0.05 || t > 0.95) {
         if (currentRun.length > 6) addBarrierRun(currentRun);
         currentRun = [];
       } else {
@@ -691,6 +725,14 @@ export function buildCountrysideHighways(moduleRef, root, curbMat, texPack) {
     if (currentRun.length > 6) addBarrierRun(currentRun);
 
     moduleRef.registerCurvedRoadCorridor(spec.id, curve, spec.width, false);
+  });
+
+  bridgeMergePts.forEach((m) => {
+    const bMergeCap = new THREE.Mesh(new THREE.CircleGeometry(13.2, 32), junctionMat);
+    bMergeCap.rotation.x = -Math.PI / 2;
+    bMergeCap.position.set(m.x, (m.y ?? 2.6) + 0.018, m.z);
+    bMergeCap.userData = { editSlot: 'road', editTarget: 'asphalt' };
+    root.add(bMergeCap);
   });
 
   // Smooth flared Y-merge apron where North Highway joins Main Highway at (-516, 2.45, 36)
@@ -1000,8 +1042,19 @@ function buildScenicOverlook(THREE, moduleRef, root, cx, cz, baseY, mats) {
  * overhead highway gantries, guardrails, streetlights, Oakwood Farmstead,
  * Scenic Overlook, and instanced grass/trees/shrubs/boulders.
  */
-export function buildCountrysideLandscapeAndVegetation(moduleRef, root, highwayIndex, mats, texPack) {
+export function buildCountrysideLandscapeAndVegetation(moduleRef, root, highwayIndex, mats, texPack, bridgeMergePts = [], bridgeSamples = []) {
   const THREE = moduleRef.THREE;
+
+  const isNearAnyBridge = (x, z, radius = 15.0) => {
+    if (!Array.isArray(bridgeSamples) || !bridgeSamples.length) return false;
+    const rSq = radius * radius;
+    for (let i = 0; i < bridgeSamples.length; i += 1) {
+      const dx = x - bridgeSamples[i].x;
+      const dz = z - bridgeSamples[i].z;
+      if (dx * dx + dz * dz < rSq) return true;
+    }
+    return false;
+  };
 
   // 1. Streamed 3x3 Countryside Terrain Heightfield Tiles (x: -690..-208, z: -390..390)
   const minX = -690;
@@ -1045,7 +1098,7 @@ export function buildCountrysideLandscapeAndVegetation(moduleRef, root, highwayI
       for (let i = 0; i < posAttr.count; i += 1) {
         const vx = posAttr.getX(i);
         const vz = posAttr.getZ(i);
-        const vy = getCountrysideTerrainY(vx, vz, highwayIndex);
+        const vy = getCountrysideTerrainY(vx, vz, highwayIndex, bridgeSamples);
         posAttr.setY(i, vy);
 
         if (uvAttr) {
@@ -1053,10 +1106,10 @@ export function buildCountrysideLandscapeAndVegetation(moduleRef, root, highwayI
         }
 
         // Exact finite-difference surface normal so lighting is seamless across tile edges
-        const hL = getCountrysideTerrainY(vx - 0.5, vz, highwayIndex);
-        const hR = getCountrysideTerrainY(vx + 0.5, vz, highwayIndex);
-        const hD = getCountrysideTerrainY(vx, vz - 0.5, highwayIndex);
-        const hU = getCountrysideTerrainY(vx, vz + 0.5, highwayIndex);
+        const hL = getCountrysideTerrainY(vx - 0.5, vz, highwayIndex, bridgeSamples);
+        const hR = getCountrysideTerrainY(vx + 0.5, vz, highwayIndex, bridgeSamples);
+        const hD = getCountrysideTerrainY(vx, vz - 0.5, highwayIndex, bridgeSamples);
+        const hU = getCountrysideTerrainY(vx, vz + 0.5, highwayIndex, bridgeSamples);
         const nx = hL - hR;
         const ny = 1.0;
         const nz = hD - hU;
@@ -1129,7 +1182,7 @@ export function buildCountrysideLandscapeAndVegetation(moduleRef, root, highwayI
     buildOverheadHighwayGantry(THREE, moduleRef, root, pickSample(mainSamples, 0.72), texPack.signFarmTex, mats);
     buildOverheadHighwayGantry(THREE, moduleRef, root, pickSample(northSamples, 0.14), texPack.signNorthTex, mats);
 
-    // Instanced Highway Cobra-Head Streetlights along outer highway edges (clear of gates & Y-merge)
+    // Instanced Highway Cobra-Head Streetlights along outer highway edges (clear of gates, Y-merge & bridge merges)
     const isClearOfJunctions = (s, side) => {
       const off = side * (HIGHWAY_WIDTH * 0.5 + 1.0);
       const px = s.x + s.rx * off;
@@ -1137,19 +1190,21 @@ export function buildCountrysideLandscapeAndVegetation(moduleRef, root, highwayI
       if (px > -228.0) return false;
       if (Math.hypot(px - (-516), pz - 36) < 28.0) return false;
       if (Math.hypot(s.x - (-516), s.z - 36) < 28.0) return false;
+      if (bridgeMergePts.some((m) => Math.hypot(px - m.x, pz - m.z) < 32.0 || Math.hypot(s.x - m.x, s.z - m.z) < 32.0)) return false;
+      if (isNearAnyBridge(px, pz, 13.0)) return false;
       return true;
     };
 
     const lampSpots = [];
     mainSamples.forEach((s, i) => {
-      if (i > 4 && i < mainSamples.length - 4 && i % 16 === 0) {
-        const side = (i / 16) % 2 === 0 ? 1 : -1;
+      if (i > 4 && i < mainSamples.length - 4 && i % 15 === 0) {
+        const side = (i / 15) % 2 === 0 ? 1 : -1;
         if (isClearOfJunctions(s, side)) lampSpots.push({ s, side });
       }
     });
     northSamples.forEach((s, i) => {
-      if (i > 4 && i < northSamples.length - 5 && i % 18 === 0) {
-        const side = (i / 18) % 2 === 0 ? 1 : -1;
+      if (i > 4 && i < northSamples.length - 5 && i % 16 === 0) {
+        const side = (i / 16) % 2 === 0 ? 1 : -1;
         if (isClearOfJunctions(s, side)) lampSpots.push({ s, side });
       }
     });
@@ -1162,7 +1217,10 @@ export function buildCountrysideLandscapeAndVegetation(moduleRef, root, highwayI
 
       const lampPoleInst = new THREE.InstancedMesh(poleGeo, mats.poleMat, lampSpots.length);
       const lampArmInst = new THREE.InstancedMesh(armGeo, mats.poleMat, lampSpots.length);
-      const lampBulbInst = new THREE.InstancedMesh(bulbGeo, mats.lampGlowMat, lampSpots.length);
+      const lampBulbInst = new THREE.InstancedMesh(bulbGeo, moduleRef.cityStreetBulbMat || mats.lampGlowMat, lampSpots.length);
+      const hwyPoolGeo = new THREE.PlaneGeometry(11.0, 14.0);
+      hwyPoolGeo.rotateX(-Math.PI / 2);
+      const hwyPoolInst = new THREE.InstancedMesh(hwyPoolGeo, moduleRef.cityStreetPoolMat || mats.amberPoolMat, lampSpots.length);
       const dummy = new THREE.Object3D();
 
       lampSpots.forEach(({ s, side }, idx) => {
@@ -1186,15 +1244,26 @@ export function buildCountrysideLandscapeAndVegetation(moduleRef, root, highwayI
         dummy.updateMatrix();
         lampBulbInst.setMatrixAt(idx, dummy.matrix);
 
+        dummy.position.set(s.x + s.rx * side * 4.2, s.y + 0.04, s.z + s.rz * side * 4.2);
+        dummy.rotation.set(0, Math.atan2(s.tx, s.tz), 0);
+        dummy.updateMatrix();
+        hwyPoolInst.setMatrixAt(idx, dummy.matrix);
+
         moduleRef.addCityCollider(px - 0.35, px + 0.35, pz - 0.35, pz + 0.35, s.y - 1, s.y + 7);
       });
 
       lampPoleInst.computeBoundingSphere();
       lampArmInst.computeBoundingSphere();
       lampBulbInst.computeBoundingSphere();
+      hwyPoolInst.computeBoundingSphere();
+      hwyPoolInst.userData = { noBatch: true };
       root.add(lampPoleInst);
       root.add(lampArmInst);
       root.add(lampBulbInst);
+      root.add(hwyPoolInst);
+      if (Array.isArray(moduleRef.cityStreetPoolMeshes)) {
+        moduleRef.cityStreetPoolMeshes.push(hwyPoolInst);
+      }
     }
 
     // Steel W-Beam Outer Guardrail Posts along sweeping embankments (clear of Y-merge & city gates)
@@ -1288,8 +1357,9 @@ export function buildCountrysideLandscapeAndVegetation(moduleRef, root, highwayI
     const creekDist = Math.abs(gx - getSilverCreekCenterX(gz));
     if (creekDist < 8.5) continue;
     const hit = getClosestHighwaySample(highwayIndex, gx, gz);
-    if (hit && hit.dist < HIGHWAY_WIDTH * 0.5 + 1.4) continue;
-    if (typeof moduleRef.isNearCurvedRoad === 'function' && moduleRef.isNearCurvedRoad(gx, gz, 2.2)) continue;
+    if (hit && hit.dist < HIGHWAY_WIDTH * 0.5 + 3.2) continue;
+    if (isNearAnyBridge(gx, gz, 13.5)) continue;
+    if (typeof moduleRef.isNearCurvedRoad === 'function' && moduleRef.isNearCurvedRoad(gx, gz, 3.8)) continue;
     if (Math.hypot(gx - (-356), gz - 206) < 12.5) continue;
     if (Math.hypot(gx - (-452), gz - 174) < 14.0) continue;
 
@@ -1297,7 +1367,7 @@ export function buildCountrysideLandscapeAndVegetation(moduleRef, root, highwayI
     const clump = Math.sin(gx * 0.038) * Math.cos(gz * 0.042) + Math.sin((gx + gz) * 0.025);
     if (clump < -0.55 && (i % 3 !== 0)) continue;
 
-    const gy = getCountrysideTerrainY(gx, gz, highwayIndex);
+    const gy = getCountrysideTerrainY(gx, gz, highwayIndex, bridgeSamples);
     if (gy < -0.45) continue;
     grassPlacements.push({
       x: gx,
@@ -1423,8 +1493,9 @@ export function buildCountrysideLandscapeAndVegetation(moduleRef, root, highwayI
     const creekDist = Math.abs(tx - getSilverCreekCenterX(tz));
     if (creekDist < 10.5) return false;
     const hit = getClosestHighwaySample(highwayIndex, tx, tz);
-    if (hit && hit.dist < HIGHWAY_WIDTH * 0.5 + 4.8) return false;
-    if (typeof moduleRef.isNearCurvedRoad === 'function' && moduleRef.isNearCurvedRoad(tx, tz, 4.8)) return false;
+    if (hit && hit.dist < HIGHWAY_WIDTH * 0.5 + 5.8) return false;
+    if (isNearAnyBridge(tx, tz, 17.5)) return false;
+    if (typeof moduleRef.isNearCurvedRoad === 'function' && moduleRef.isNearCurvedRoad(tx, tz, 6.0)) return false;
     if (Math.hypot(tx - (-356), tz - 206) < 16.5) return false;
     if (Math.hypot(tx - (-452), tz - 174) < 28.0) return false;
     for (let k = 0; k < usedTrees.length; k += 1) {
@@ -1442,7 +1513,7 @@ export function buildCountrysideLandscapeAndVegetation(moduleRef, root, highwayI
     if (forestWave < -0.15 && (i % 4 !== 0)) continue;
     if (!canPlaceTree(tx, tz, 7.6)) continue;
 
-    const ty = getCountrysideTerrainY(tx, tz, highwayIndex);
+    const ty = getCountrysideTerrainY(tx, tz, highwayIndex, bridgeSamples);
     if (ty < -0.3) continue;
 
     usedTrees.push({ x: tx, z: tz });
@@ -1478,12 +1549,13 @@ export function buildCountrysideLandscapeAndVegetation(moduleRef, root, highwayI
     const creekDist = Math.abs(sx - getSilverCreekCenterX(sz));
     if (creekDist < 8.5) continue;
     const hit = getClosestHighwaySample(highwayIndex, sx, sz);
-    if (hit && hit.dist < HIGHWAY_WIDTH * 0.5 + 2.6) continue;
-    if (typeof moduleRef.isNearCurvedRoad === 'function' && moduleRef.isNearCurvedRoad(sx, sz, 2.8)) continue;
+    if (hit && hit.dist < HIGHWAY_WIDTH * 0.5 + 3.8) continue;
+    if (isNearAnyBridge(sx, sz, 14.5)) continue;
+    if (typeof moduleRef.isNearCurvedRoad === 'function' && moduleRef.isNearCurvedRoad(sx, sz, 4.2)) continue;
     if (Math.hypot(sx - (-356), sz - 206) < 13.5) continue;
     if (Math.hypot(sx - (-452), sz - 174) < 16.0) continue;
 
-    const sy = getCountrysideTerrainY(sx, sz, highwayIndex);
+    const sy = getCountrysideTerrainY(sx, sz, highwayIndex, bridgeSamples);
     if (sy < -0.5) continue;
     shrubPlacements.push({
       x: sx,
@@ -1503,12 +1575,13 @@ export function buildCountrysideLandscapeAndVegetation(moduleRef, root, highwayI
       ? getSilverCreekCenterX(rz) + ((i % 2 === 0 ? 1 : -1) * (8.5 + deterministicRand(i * 2.3) * 6.5))
       : (-235 - deterministicRand(i * 7.7) * 430);
     const hit = getClosestHighwaySample(highwayIndex, rx, rz);
-    if (hit && hit.dist < HIGHWAY_WIDTH * 0.5 + 3.4) continue;
-    if (typeof moduleRef.isNearCurvedRoad === 'function' && moduleRef.isNearCurvedRoad(rx, rz, 3.2)) continue;
+    if (hit && hit.dist < HIGHWAY_WIDTH * 0.5 + 4.4) continue;
+    if (isNearAnyBridge(rx, rz, 15.0)) continue;
+    if (typeof moduleRef.isNearCurvedRoad === 'function' && moduleRef.isNearCurvedRoad(rx, rz, 4.6)) continue;
     if (Math.hypot(rx - (-356), rz - 206) < 14) continue;
     if (Math.hypot(rx - (-452), rz - 174) < 18) continue;
 
-    const ryVal = getCountrysideTerrainY(rx, rz, highwayIndex);
+    const ryVal = getCountrysideTerrainY(rx, rz, highwayIndex, bridgeSamples);
     if (ryVal < -1.1) continue;
     const sc = 0.65 + deterministicRand(i * 3.7) * 1.15;
     rockPlacements.push({
