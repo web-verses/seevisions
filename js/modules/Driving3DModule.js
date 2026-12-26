@@ -44,6 +44,16 @@ import {
   buildElectricTransmissionCorridor
 } from './DriveCityLandmarksBuilder.js?v=2';
 import {
+  DISTRICT_INTERIOR_CONFIGS,
+  isEnterableInteriorKind,
+  getDistrictInteriorArt,
+  buildMansionGatedCommunity,
+  buildCityMallDistrict,
+  buildHospitalDistrict,
+  buildPoliceStationDistrict,
+  buildUniversityDistrict
+} from './DriveCityDistrictsBuilder.js?v=1';
+import {
   COUNTRYSIDE_MIN_X,
   COUNTRYSIDE_MAX_Z,
   createCountrysideHighwayIndex,
@@ -749,6 +759,7 @@ export class Driving3DModule {
     this._radioCarPos = { x: 0, y: 0.9, z: 0 };
     this._lastRadioUiKey = '';
     this.radioBarEls = [];
+    this.venueCooldowns = new Map();
 
     this.keys = { left: false, right: false, gas: false, brake: false, handbrake: false, boost: false, rev: false, refuel: false };
     this.touch = { left: false, right: false, gas: false, brake: false, handbrake: false, boost: false, rev: false, refuel: false };
@@ -4878,6 +4889,12 @@ export class Driving3DModule {
     if (Math.abs(z - 100) < 7.0 + margin && x >= -204 && x <= 214) return true;
     // Kitsune Noodles Flagship Drive-In Lot & entrance
     if (x >= -26.5 - margin && x <= -8.5 && z >= -71.5 - margin && z <= -46.5 + margin) return true;
+    // New Urban & Suburban District Driveways (Gated Mansion Entry, Mall, Hospital, Police, University)
+    if (x >= 138 - margin && x <= 160 + margin && z >= -155 && z <= -102 + margin) return true;
+    if (x >= 102 - margin && x <= 135 && z >= -64 - margin && z <= -38 + margin) return true;
+    if (x >= -135 && x <= -102 + margin && z >= 134 - margin && z <= 164 + margin) return true;
+    if (x >= 12 - margin && x <= 42 && z >= 112 - margin && z <= 156 + margin) return true;
+    if (x >= 102 - margin && x <= 129 && z >= 136 - margin && z <= 164 + margin) return true;
     // Waterfront pier driveways
     if (x >= 198 && ((z >= -148 && z <= -76) || (z >= -10 && z <= 56) || (z >= 84 && z <= 140))) return true;
     return this.isNearCurvedRoad(x, z, margin);
@@ -7854,11 +7871,11 @@ export class Driving3DModule {
           // Palm Ridge Residential Neighborhood (Northwest Suburb)
           this.buildCitySlabAndBuildings(root, { minX: cMinX, maxX: cMaxX, minZ: rMinZ, maxZ: rMaxZ }, mats, 'neighborhood_full');
         } else if (key === '0:3') {
-          // Coral Villas Residential Neighborhood (Southwest Coastal Suburb)
-          this.buildCitySlabAndBuildings(root, { minX: cMinX, maxX: cMaxX, minZ: rMinZ, maxZ: rMaxZ }, mats, 'neighborhood_full');
+          // Biscayne Medical Center Hospital Campus (Southwest City District)
+          buildHospitalDistrict(THREE, this, root, mats);
         } else if (key === '3:0') {
-          // Bayview Estates Residential Houses + Corner Waterfront Cafe
-          this.buildCitySlabAndBuildings(root, { minX: cMinX, maxX: cMaxX, minZ: rMinZ, maxZ: rMaxZ }, mats, 'neighborhood_full');
+          // Biscayne Crest Estates (Gated Mansion Suburb & Clubhouse)
+          buildMansionGatedCommunity(THREE, this, root, mats);
         } else if (key === '2:1') {
           this.buildOpenGasStation(root, { minX: 9, maxX: 49, minZ: -48, maxZ: -8, label: 'CoreLite 24H Fuels', kioskDir: 1 }, mats);
           this.buildOpenRoadsideBay(root, { minX: 60, maxX: 78, minZ: -12, maxZ: -8, label: 'Crosstown Pull-Off Bay', horizontal: true }, mats);
@@ -7928,7 +7945,8 @@ export class Driving3DModule {
           this.buildCitySlabAndBuildings(root, { minX: -188, maxX: -151, minZ: 8, maxZ: 93 }, mats, 'neighborhood_strip');
           this.buildCitySlabAndBuildings(root, { minX: -149, maxX: -107, minZ: 52, maxZ: 93 }, mats, 'corner_bistro_shops');
         } else if (key === '3:1') {
-          this.buildCitySlabAndBuildings(root, { minX: 108, maxX: 186, minZ: -93, maxZ: -12 }, mats, 18);
+          // CoreLite Galleria Downtown Shopping Mall + Atrium & Parking Plaza
+          buildCityMallDistrict(THREE, this, root, mats);
         } else if (key === '0:1') {
           // Roadside Utility Excavation Zone safely inside Block 0:1 away from all streets
           buildConstructionZone(THREE, this, root, {
@@ -7941,10 +7959,12 @@ export class Driving3DModule {
           }, mats, landmarkAssets);
           this.buildCitySlabAndBuildings(root, { minX: -136, maxX: -107, minZ: -93, maxZ: -14 }, mats, 'neighborhood_strip');
         } else if (key === '2:3') {
-          this.buildCitySlabAndBuildings(root, { minX: 10, maxX: 90, minZ: 108, maxZ: 144 }, mats, 'shops_plaza');
-          this.buildCitySlabAndBuildings(root, { minX: 10, maxX: 90, minZ: 152, maxZ: 188 }, mats, 'neighborhood_strip');
+          // Metro Police Precinct 04 + South Urban Townhouses
+          buildPoliceStationDistrict(THREE, this, root, mats);
+          this.buildCitySlabAndBuildings(root, { minX: 13, maxX: 90, minZ: 162, maxZ: 187 }, mats, 'neighborhood_strip');
         } else if (key === '3:3') {
-          this.buildCitySlabAndBuildings(root, { minX: 110, maxX: 186, minZ: 110, maxZ: 188 }, mats, 'neighborhood_strip');
+          // Coral Bay University Campus (Academic Halls, Clocktower & Quad)
+          buildUniversityDistrict(THREE, this, root, mats);
         } else {
           this.buildCitySlabAndBuildings(root, { minX: cMinX, maxX: cMaxX, minZ: rMinZ, maxZ: rMaxZ }, mats, rIdx * 4 + cIdx);
         }
@@ -11834,29 +11854,46 @@ export class Driving3DModule {
     this.lateralSpeed = 0;
     this.isParked = true;
 
-    const isFoodShop = this.insideZone?.kind === 'food_shop';
+    const kind = this.insideZone?.kind || 'gas_store';
+    const districtCfg = DISTRICT_INTERIOR_CONFIGS[kind];
+    const isFoodShop = kind === 'food_shop';
+
     if (this.interiorImgEl) {
-      this.interiorImgEl.src = isFoodShop ? FOOD_SHOP_INTERIOR_IMG_PATH : STORE_INTERIOR_IMG_PATH;
-      this.interiorImgEl.alt = isFoodShop
-        ? 'Neon Takeout Restaurant Interior'
-        : '24/7 Gas Station Convenience Store Interior';
+      if (districtCfg) {
+        this.interiorImgEl.src = getDistrictInteriorArt(kind);
+        this.interiorImgEl.alt = `${districtCfg.defaultTitle} Interior`;
+      } else {
+        this.interiorImgEl.src = isFoodShop ? FOOD_SHOP_INTERIOR_IMG_PATH : STORE_INTERIOR_IMG_PATH;
+        this.interiorImgEl.alt = isFoodShop
+          ? 'Neon Takeout Restaurant Interior'
+          : '24/7 Gas Station Convenience Store Interior';
+      }
     }
     if (this.interiorKickerEl) {
-      this.interiorKickerEl.textContent = isFoodShop ? 'Takeout & Night Kitchen' : '24/7 Convenience Store';
+      this.interiorKickerEl.textContent = districtCfg
+        ? districtCfg.kicker
+        : (isFoodShop ? 'Takeout & Night Kitchen' : '24/7 Convenience Store');
     }
     if (this.interiorTitleEl) {
-      this.interiorTitleEl.textContent = isFoodShop
-        ? (this.insideZone?.shopName || this.insideZone?.label || 'Night Takeout')
-        : (this.insideZone?.stationName || this.insideZone?.label || '24/7 Gas Station Store');
+      this.interiorTitleEl.textContent = districtCfg
+        ? (this.insideZone?.shopName || this.insideZone?.label || districtCfg.defaultTitle)
+        : (isFoodShop
+          ? (this.insideZone?.shopName || this.insideZone?.label || 'Night Takeout')
+          : (this.insideZone?.stationName || this.insideZone?.label || '24/7 Gas Station Store'));
     }
     if (this.interiorNoteEl) {
       this.interiorNoteEl.classList.remove('is-success', 'is-warn');
-      this.interiorNoteEl.textContent = isFoodShop
-        ? 'Fresh rice bowls, hot noodles & cold drinks — pick an item below.'
-        : 'Grab snacks & cold drinks for the road — your car is parked outside.';
+      this.interiorNoteEl.textContent = districtCfg
+        ? districtCfg.note
+        : (isFoodShop
+          ? 'Fresh rice bowls, hot noodles & cold drinks — pick an item below.'
+          : 'Grab snacks & cold drinks for the road — your car is parked outside.');
     }
 
-    this.renderInteriorMenu(isFoodShop ? FOOD_SHOP_SECTIONS : GAS_STATION_SECTIONS);
+    const sections = districtCfg
+      ? districtCfg.sections
+      : (isFoodShop ? FOOD_SHOP_SECTIONS : GAS_STATION_SECTIONS);
+    this.renderInteriorMenu(sections);
     this.syncInteriorStats();
     this.interiorOverlayEl.classList.remove('is-hidden');
     this.syncTouchControlsVisibility();
@@ -11882,8 +11919,8 @@ export class Driving3DModule {
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'driving-shop-item';
-        btn.dataset.price = String(item.price);
-        btn.disabled = this.cash < item.price;
+        btn.dataset.price = String(item.price || 0);
+        btn.disabled = (item.price || 0) > 0 && this.cash + 0.0001 < item.price;
 
         const head = document.createElement('div');
         head.className = 'driving-shop-item-head';
@@ -11894,17 +11931,23 @@ export class Driving3DModule {
 
         const priceEl = document.createElement('span');
         priceEl.className = 'driving-shop-item-price';
-        priceEl.textContent = this.formatCurrency(item.price);
+        priceEl.textContent = item.price > 0
+          ? this.formatCurrency(item.price)
+          : (item.reward > 0 ? `+${this.formatCurrency(item.reward)}` : 'FREE');
 
         head.appendChild(nameEl);
         head.appendChild(priceEl);
         btn.appendChild(head);
 
         const effects = [];
-        if (item.hunger > 0) effects.push(`+${item.hunger}% Hunger`);
-        else if (item.hunger < 0) effects.push(`${item.hunger}% Hunger`);
-        if (item.thirst > 0) effects.push(`+${item.thirst}% Thirst`);
-        else if (item.thirst < 0) effects.push(`${item.thirst}% Thirst`);
+        if (item.metaText) {
+          effects.push(item.metaText);
+        } else {
+          if (item.hunger > 0) effects.push(`+${item.hunger}% Hunger`);
+          else if (item.hunger < 0) effects.push(`${item.hunger}% Hunger`);
+          if (item.thirst > 0) effects.push(`+${item.thirst}% Thirst`);
+          else if (item.thirst < 0) effects.push(`${item.thirst}% Thirst`);
+        }
 
         const metaEl = document.createElement('span');
         metaEl.className = 'driving-shop-item-meta';
@@ -11924,34 +11967,87 @@ export class Driving3DModule {
 
   buyShopItem(item) {
     if (!item || !this.isInsideBuilding) return;
-    if (this.cash + 0.0001 < item.price) {
+    const price = Number(item.price || 0);
+    if (price > 0 && this.cash + 0.0001 < price) {
       if (this.interiorNoteEl) {
         this.interiorNoteEl.classList.remove('is-success');
         this.interiorNoteEl.classList.add('is-warn');
-        this.interiorNoteEl.textContent = `Not enough cash for ${item.name} (${this.formatCurrency(item.price)}).`;
+        this.interiorNoteEl.textContent = `Not enough cash for ${item.name} (${this.formatCurrency(price)}).`;
       }
       return;
     }
 
-    const helpsHunger = (item.hunger || 0) > 0 && this.hunger < 99.9;
-    const helpsThirst = (item.thirst || 0) > 0 && this.thirst < 99.9;
-    if (!helpsHunger && !helpsThirst) {
+    const now = performance.now();
+    if (item.cooldownSec && this.venueCooldowns) {
+      const readyAt = this.venueCooldowns.get(item.id) || 0;
+      if (now < readyAt) {
+        const waitSec = Math.ceil((readyAt - now) / 1000);
+        if (this.interiorNoteEl) {
+          this.interiorNoteEl.classList.remove('is-success');
+          this.interiorNoteEl.classList.add('is-warn');
+          this.interiorNoteEl.textContent = `${item.name} available again in ${waitSec}s.`;
+        }
+        return;
+      }
+    }
+
+    if (item.fillFuel && this.fuel >= 99.8) {
       if (this.interiorNoteEl) {
         this.interiorNoteEl.classList.remove('is-success');
         this.interiorNoteEl.classList.add('is-warn');
-        this.interiorNoteEl.textContent = (item.thirst || 0) > 0 && (item.hunger || 0) <= 0
-          ? 'Your thirst is already at 100%!'
-          : 'Your hunger & thirst are already full!';
+        this.interiorNoteEl.textContent = 'Your vehicle fuel tank is already full (100%)!';
       }
       return;
     }
 
-    this.saveWalletCash(this.cash - item.price, true);
-    this.phoneSystem?.recordTransaction?.(item.name || 'Store Purchase', -item.price);
-    this.hunger = Math.max(0, Math.min(100, this.hunger + (item.hunger || 0)));
-    this.thirst = Math.max(0, Math.min(100, this.thirst + (item.thirst || 0)));
+    if (item.fillVitals && this.hunger >= 99.9 && this.thirst >= 99.9) {
+      if (this.interiorNoteEl) {
+        this.interiorNoteEl.classList.remove('is-success');
+        this.interiorNoteEl.classList.add('is-warn');
+        this.interiorNoteEl.textContent = 'Your wellness vitals are already at 100%!';
+      }
+      return;
+    }
+
+    if (!item.isService && !item.fillVitals && !item.fillFuel && !(item.reward > 0)) {
+      const helpsHunger = (item.hunger || 0) > 0 && this.hunger < 99.9;
+      const helpsThirst = (item.thirst || 0) > 0 && this.thirst < 99.9;
+      if (!helpsHunger && !helpsThirst) {
+        if (this.interiorNoteEl) {
+          this.interiorNoteEl.classList.remove('is-success');
+          this.interiorNoteEl.classList.add('is-warn');
+          this.interiorNoteEl.textContent = (item.thirst || 0) > 0 && (item.hunger || 0) <= 0
+            ? 'Your thirst is already at 100%!'
+            : 'Your hunger & thirst are already full!';
+        }
+        return;
+      }
+    }
+
+    const reward = Number(item.reward || 0);
+    const netDelta = reward - price;
+    if (Math.abs(netDelta) > 0.001) {
+      this.saveWalletCash(this.cash + netDelta, true);
+      this.phoneSystem?.recordTransaction?.(item.name || 'City Service', netDelta);
+    }
+    if (item.cooldownSec && this.venueCooldowns) {
+      this.venueCooldowns.set(item.id, now + item.cooldownSec * 1000);
+    }
+
+    if (item.fillVitals) {
+      this.hunger = 100;
+      this.thirst = 100;
+    } else {
+      this.hunger = Math.max(0, Math.min(100, this.hunger + (item.hunger || 0)));
+      this.thirst = Math.max(0, Math.min(100, this.thirst + (item.thirst || 0)));
+    }
     this.saveVitals({ hunger: this.hunger, thirst: this.thirst }, true);
     this.lastSavedVitalsHash = `${Math.round(this.hunger)}:${Math.round(this.thirst)}`;
+
+    if (item.fillFuel) {
+      this.fuel = 100;
+      this.lowFuelWarned = false;
+    }
 
     const audio = this.context?.engine?.moduleManager?.getModule?.('audio');
     if (audio && typeof audio.playSfx === 'function') {
@@ -11960,15 +12056,25 @@ export class Driving3DModule {
 
     if (this.interiorMenuEl) {
       this.interiorMenuEl.querySelectorAll('.driving-shop-item').forEach((btn) => {
-        const price = Number(btn.dataset.price || 0);
-        btn.disabled = this.cash + 0.0001 < price;
+        const p = Number(btn.dataset.price || 0);
+        btn.disabled = p > 0 && this.cash + 0.0001 < p;
       });
     }
 
     if (this.interiorNoteEl) {
       this.interiorNoteEl.classList.remove('is-warn');
       this.interiorNoteEl.classList.add('is-success');
-      this.interiorNoteEl.textContent = `Enjoyed ${item.name} (-${this.formatCurrency(item.price)}) · Hunger ${Math.round(this.hunger)}% · Thirst ${Math.round(this.thirst)}%`;
+      if (reward > 0) {
+        this.interiorNoteEl.textContent = `${item.name} completed! (+${this.formatCurrency(netDelta)} deposited to Bank)`;
+      } else if (item.fillFuel) {
+        this.interiorNoteEl.textContent = `${item.name} complete (-${this.formatCurrency(price)}) · Tank topped to 100%!`;
+      } else if (item.fillVitals) {
+        this.interiorNoteEl.textContent = `${item.name} complete (-${this.formatCurrency(price)}) · Hunger 100% · Thirst 100%`;
+      } else if (item.isService) {
+        this.interiorNoteEl.textContent = `${item.name} complete (-${this.formatCurrency(price)}) · Logged to Phone Bank`;
+      } else {
+        this.interiorNoteEl.textContent = `Enjoyed ${item.name} (-${this.formatCurrency(price)}) · Hunger ${Math.round(this.hunger)}% · Thirst ${Math.round(this.thirst)}%`;
+      }
     }
 
     this.syncInteriorStats();
@@ -12266,10 +12372,7 @@ export class Driving3DModule {
       this.stopDrive({ navigateNext: !motelTarget, nextSceneOverride: motelTarget });
       return;
     }
-    if (
-      (this.nearbyZone?.kind === 'gas_store' || this.nearbyZone?.kind === 'food_shop') &&
-      canEnterSpeed
-    ) {
+    if (isEnterableInteriorKind(this.nearbyZone?.kind) && canEnterSpeed) {
       this.openStoreInterior(this.nearbyZone);
     }
   }
@@ -12442,9 +12545,7 @@ export class Driving3DModule {
       }
     } else if (e.code === 'KeyE') {
       if (
-        (this.nearbyZone?.kind === 'motel_lot' ||
-          this.nearbyZone?.kind === 'gas_store' ||
-          this.nearbyZone?.kind === 'food_shop') &&
+        (this.nearbyZone?.kind === 'motel_lot' || isEnterableInteriorKind(this.nearbyZone?.kind)) &&
         (this.isOnFoot || this.speed <= 2.6)
       ) {
         e.preventDefault();
@@ -12738,23 +12839,18 @@ export class Driving3DModule {
 
       // Square(2) -> Enter Building or Refuel parked vehicle at pump
       const squareDown = pressed(2);
+      const isBuildingNearby = (
+        this.nearbyZone?.kind === 'motel_lot' ||
+        isEnterableInteriorKind(this.nearbyZone?.kind)
+      );
       if (justPressed(2)) {
-        const atBuildingZone = (
-          this.nearbyZone?.kind === 'motel_lot' ||
-          this.nearbyZone?.kind === 'gas_store' ||
-          this.nearbyZone?.kind === 'food_shop'
-        );
-        if (atBuildingZone) {
+        if (isBuildingNearby) {
           this.triggerEnterBuildingAction();
         } else if (this.fuel <= 0.1 && !this.nearbyPump) {
           this.triggerRefuelAction();
         }
       }
-      this.gamepad.refuel = squareDown && !(
-        this.nearbyZone?.kind === 'motel_lot' ||
-        this.nearbyZone?.kind === 'gas_store' ||
-        this.nearbyZone?.kind === 'food_shop'
-      );
+      this.gamepad.refuel = squareDown && !isBuildingNearby;
 
       // L3(10) -> Get back in car
       if (justPressed(10)) {
@@ -12800,23 +12896,18 @@ export class Driving3DModule {
 
       // Square(2) -> Enter Building if stopped/on foot at zone, otherwise Refuel (hold/tap)
       const squareDown = pressed(2);
+      const atBuildingZone = (
+        this.nearbyZone?.kind === 'motel_lot' ||
+        isEnterableInteriorKind(this.nearbyZone?.kind)
+      ) && this.speed <= 2.6;
       if (justPressed(2)) {
-        const atBuildingZone = (
-          this.nearbyZone?.kind === 'motel_lot' ||
-          this.nearbyZone?.kind === 'gas_store' ||
-          this.nearbyZone?.kind === 'food_shop'
-        ) && this.speed <= 2.6;
         if (atBuildingZone) {
           this.triggerEnterBuildingAction();
         } else if (this.fuel <= 0.1 && !this.nearbyPump && this.speed <= 0.5) {
           this.triggerRefuelAction();
         }
       }
-      this.gamepad.refuel = squareDown && !((
-        this.nearbyZone?.kind === 'motel_lot' ||
-        this.nearbyZone?.kind === 'gas_store' ||
-        this.nearbyZone?.kind === 'food_shop'
-      ) && this.speed <= 2.6);
+      this.gamepad.refuel = squareDown && !atBuildingZone;
 
       // L3(10) -> Exit / Enter Vehicle
       if (justPressed(10)) {
@@ -13329,9 +13420,11 @@ export class Driving3DModule {
     const parkedInMotel = Boolean(this.nearbyZone?.kind === 'motel_lot' && (this.isOnFoot || this.speed <= 2.2));
     const parkedInGasStore = Boolean(this.nearbyZone?.kind === 'gas_store' && stopOk);
     const parkedInFoodShop = Boolean(this.nearbyZone?.kind === 'food_shop' && stopOk);
+    const districtCfg = DISTRICT_INTERIOR_CONFIGS[this.nearbyZone?.kind];
+    const parkedInDistrict = Boolean(districtCfg && stopOk);
     const parkedAtMissionTarget = Boolean(this.nearbyZone && this.isMissionTargetZone(this.nearbyZone) && stopOk);
 
-    const enterHidden = !parkedInMotel && !parkedInGasStore && !parkedInFoodShop;
+    const enterHidden = !parkedInMotel && !parkedInGasStore && !parkedInFoodShop && !parkedInDistrict;
     let enterText = 'Go Inside (E)';
     if (parkedAtMissionTarget) {
       enterText = 'Go Inside Restaurant (E)';
@@ -13341,6 +13434,8 @@ export class Driving3DModule {
       enterText = 'Enter 24/7 Store (E)';
     } else if (parkedInFoodShop) {
       enterText = 'Order Food (E)';
+    } else if (parkedInDistrict) {
+      enterText = districtCfg.enterPrompt || 'Go Inside (E)';
     }
     if (cache.enterHidden !== enterHidden || cache.enterText !== enterText) {
       cache.enterHidden = enterHidden;
@@ -13374,6 +13469,8 @@ export class Driving3DModule {
         badgeText = `${this.isOnFoot ? 'At' : 'Parked at'} ${this.nearbyZone.stationName || 'Store'} · Press [E] to buy snacks & drinks inside`;
       } else if (parkedInFoodShop) {
         badgeText = `${this.isOnFoot ? 'At' : 'Parked at'} ${this.nearbyZone.shopName || this.nearbyZone.label} · Press [E] or Order Food to eat inside`;
+      } else if (parkedInDistrict) {
+        badgeText = `${this.isOnFoot ? 'At' : 'Parked at'} ${this.nearbyZone.shopName || districtCfg.defaultTitle} · Press [E] to ${districtCfg.badgeAction}`;
       } else if (this.nearbyPump && (this.isOnFoot || this.speed <= 6.5)) {
         if (this.fuel >= 99.8) {
           badgeText = `Tank Full (100%) at ${this.nearbyZone?.label || 'Pump'} · Visit Store Parking for snacks & drinks`;
@@ -13396,6 +13493,8 @@ export class Driving3DModule {
         badgeText = `${this.nearbyZone.label} · Stop car or step out to buy snacks & drinks`;
       } else if (this.nearbyZone?.kind === 'food_shop') {
         badgeText = `${this.nearbyZone.label} · Stop car or step out to order takeout`;
+      } else if (districtCfg) {
+        badgeText = `${this.nearbyZone.label} · Stop car or step out and press [E] to go inside`;
       } else if (this.nearbyZone?.kind === 'motel_lot') {
         badgeText = 'Neon Moonlight Motel Lot · Stop inside to go back in';
       } else if (this.nearbyZone?.kind === 'customs_garage') {
@@ -13644,7 +13743,7 @@ export class Driving3DModule {
       }
 
       // Zone / Pump detection around on-foot position
-      const ZONE_PRIORITY = { motel_lot: 6, gas_store: 5, food_shop: 5, customs_garage: 4, gas: 2, lot: 1, bay: 1 };
+      const ZONE_PRIORITY = { motel_lot: 6, gas_store: 5, food_shop: 5, mall: 5, hospital: 5, police_station: 5, university: 5, mansion_estate: 5, customs_garage: 4, gas: 2, lot: 1, bay: 1 };
       let activeZone = null;
       let activePriority = -1;
       let nearbyPump = false;
@@ -13780,6 +13879,11 @@ export class Driving3DModule {
       motel_lot: 6,
       gas_store: 5,
       food_shop: 5,
+      mall: 5,
+      hospital: 5,
+      police_station: 5,
+      university: 5,
+      mansion_estate: 5,
       customs_garage: 4,
       gas: 2,
       lot: 1,
@@ -17564,6 +17668,30 @@ export class Driving3DModule {
       });
     });
 
+    // Gated Mansion Estates (3:0), Mall (3:1), Hospital (0:3), Police (2:3), University (3:3) footprints
+    ctx.fillStyle = '#0e241b';
+    ctx.fillRect(ox + 109, oz - 186, 78, 77);
+    ctx.fillStyle = '#242b3e';
+    ctx.fillRect(ox + 142, oz - 148, 14, 48);
+    ctx.beginPath();
+    ctx.arc(ox + 149, oz - 151, 12, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Mall (3:1)
+    ctx.fillStyle = '#241538';
+    ctx.fillRect(ox + 138, oz - 87, 47, 72);
+    // Hospital (0:3)
+    ctx.fillStyle = '#102836';
+    ctx.fillRect(ox - 184, oz + 120, 46, 58);
+    // Police Station (2:3 north)
+    ctx.fillStyle = '#132242';
+    ctx.fillRect(ox + 43, oz + 116, 46, 38);
+    // University (3:3)
+    ctx.fillStyle = '#15291d';
+    ctx.fillRect(ox + 109, oz + 113, 77, 73);
+    ctx.fillStyle = '#3b201c';
+    ctx.fillRect(ox + 154, oz + 120, 31, 60);
+
     // Neon Plaza Lot, Kitsune Noodles Lot, Motel Lot, Sunken Stone Plazas & Construction Zone footprints
     ctx.fillStyle = '#1a2034';
     ctx.fillRect(ox - 48, oz - 42, 36, 32);
@@ -17665,6 +17793,28 @@ export class Driving3DModule {
       } else if (z.kind === 'shipment_dock') {
         ctx.fillStyle = '#ffa63a';
         ctx.fillRect(cx - 4.2, cz - 4.2, 8.4, 8.4);
+      } else if (z.kind === 'mall') {
+        ctx.fillStyle = '#ff58d6';
+        ctx.fillRect(cx - 4.5, cz - 4.5, 9, 9);
+      } else if (z.kind === 'hospital') {
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(cx - 4.5, cz - 4.5, 9, 9);
+        ctx.fillStyle = '#ff3b52';
+        ctx.fillRect(cx - 1.3, cz - 3.6, 2.6, 7.2);
+        ctx.fillRect(cx - 3.6, cz - 1.3, 7.2, 2.6);
+      } else if (z.kind === 'police_station') {
+        ctx.fillStyle = '#4d9bff';
+        ctx.beginPath();
+        ctx.arc(cx, cz, 4.6, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (z.kind === 'university') {
+        ctx.fillStyle = '#f2b950';
+        ctx.fillRect(cx - 4.2, cz - 4.2, 8.4, 8.4);
+      } else if (z.kind === 'mansion_estate') {
+        ctx.fillStyle = '#5ef2d6';
+        ctx.beginPath();
+        ctx.arc(cx, cz, 4.5, 0, Math.PI * 2);
+        ctx.fill();
       }
     });
 

@@ -51,7 +51,7 @@ export class DriveFirstPersonArms {
     this.smoothedReachRight = 0;
     this.phoneBlend = 0;
     this.phoneGroup = null;
-    this._phoneAttachOffsetPos = new THREE.Vector3(0.014, 0.056, 0.024);
+    this._phoneAttachOffsetPos = new THREE.Vector3(-0.012, 0.082, 0.048);
     this._phoneAttachOffsetQuat = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, -Math.PI * 0.25));
     this._phoneWorldMat = new THREE.Matrix4();
     this._phoneOffsetMat = new THREE.Matrix4();
@@ -523,8 +523,8 @@ export class DriveFirstPersonArms {
     let ry = ryBase + (-0.135 - ryBase) * this.smoothedReachRight;
     let rz = rzBase + (0.450 - rzBase) * this.smoothedReachRight;
 
-    // Right hand raised holding the 3D smartphone naturally in front of viewer
-    const phoneWristX = 0.018;
+    // Right hand raised holding the 3D smartphone cleanly in front-left of palm
+    const phoneWristX = 0.032;
     const phoneWristY = -0.172 + breathY * 0.6;
     const phoneWristZ = 0.345;
     rx = rx + (phoneWristX - rx) * this.phoneBlend;
@@ -569,9 +569,9 @@ export class DriveFirstPersonArms {
 
     const curlL = 0.58 + strideNorm * 0.14;
     const curlRWalk = 0.58 + strideNorm * 0.14 + this.smoothedReachRight * 0.22;
-    const curlRPhone = 0.62;
+    const curlRPhone = 0.48;
     const curlR = curlRWalk + (curlRPhone - curlRWalk) * this.phoneBlend;
-    const thumbR = (0.46 + this.smoothedReachRight * 0.18) * (1 - this.phoneBlend) + 0.32 * this.phoneBlend;
+    const thumbR = (0.46 + this.smoothedReachRight * 0.18) * (1 - this.phoneBlend) + 0.26 * this.phoneBlend;
 
     this.smoothedCurlLeft += (curlL - this.smoothedCurlLeft) * dampAlpha(12, dt);
     this.smoothedCurlRight += (curlR - this.smoothedCurlRight) * dampAlpha(12, dt);
@@ -800,9 +800,9 @@ export class DriveFirstPersonArms {
     if (this.phoneBlend > 0.002) {
       const breathCarY = Math.sin(this.breathTime * 2.0) * 0.0025;
       this._phoneWristGoal.set(
-        eye.x + 0.048,
+        eye.x + 0.060,
         eye.y - 0.145 + breathCarY,
-        eye.z - 0.27
+        eye.z - 0.275
       );
       this._buildPhoneHandQuatLocal(this._phoneQuatGoal);
       this._gripRightW.lerp(this._phoneWristGoal, this.phoneBlend);
@@ -834,9 +834,9 @@ export class DriveFirstPersonArms {
       .addScaledVector(this._carFwd, -0.10 + this.phoneBlend * 0.06);
     this._solveArmIK(this.sides.right, this._gripRightW, this._qRightGoal, this._polePos, 0.78);
 
-    // Firm wrap around wheel rim (left) & phone grip (right when phone open)
-    const targetRightCurl = 0.86 + (0.62 - 0.86) * this.phoneBlend;
-    const targetRightThumb = 0.50 + (0.32 - 0.50) * this.phoneBlend;
+    // Firm wrap around wheel rim (left) & gentle phone cradle (right when phone open)
+    const targetRightCurl = 0.86 + (0.48 - 0.86) * this.phoneBlend;
+    const targetRightThumb = 0.50 + (0.26 - 0.50) * this.phoneBlend;
     this.smoothedCurlLeft += (0.86 - this.smoothedCurlLeft) * dampAlpha(18, dt);
     this.smoothedCurlRight += (targetRightCurl - this.smoothedCurlRight) * dampAlpha(18, dt);
     this._applyFingerCurl(this.sides.left, this.smoothedCurlLeft, 0.50);
