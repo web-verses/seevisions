@@ -23,6 +23,8 @@ import {
   createAaaSkyShaderMaterial
 } from './DriveTextureLibrary.js?v=38';
 import { DriveAudioSynth } from './DriveAudioSynth.js?v=32';
+import { DriveRadioSynth } from './DriveRadioSynth.js?v=1';
+import { DrivePhoneSystem } from './DrivePhoneSystem.js?v=1';
 import {
   createArchitectureAssetPack,
   buildNeighborhoodHouse,
@@ -731,6 +733,22 @@ export class Driving3DModule {
     this.smokeEmitAcc = 0;
     this._smokeHadActive = false;
     this.driveAudio = null;
+    this.driveRadio = null;
+    this.phoneSystem = null;
+    this.isPhoneOpen = false;
+    this.phoneCamBlend = 0;
+    this._phoneNavCooldown = 0;
+    this._phoneCamPos = null;
+    this._phoneScreenCenter = null;
+    this._phoneScreenNormal = null;
+    this._phoneScreenUp = null;
+    this._camUpScratch = null;
+    this._radioListenerPos = { x: 0, y: 1.5, z: 0 };
+    this._radioListenerFwd = { x: 0, y: 0, z: -1 };
+    this._radioListenerUp = { x: 0, y: 1, z: 0 };
+    this._radioCarPos = { x: 0, y: 0.9, z: 0 };
+    this._lastRadioUiKey = '';
+    this.radioBarEls = [];
 
     this.keys = { left: false, right: false, gas: false, brake: false, handbrake: false, boost: false, rev: false, refuel: false };
     this.touch = { left: false, right: false, gas: false, brake: false, handbrake: false, boost: false, rev: false, refuel: false };
@@ -768,7 +786,7 @@ export class Driving3DModule {
       );
     };
     this.boundMouseMove = (e) => {
-      if (!this.isActive || !this.isOnFoot || !this.isPointerLocked || this.swapDrawerOpen || this.isInsideBuilding) return;
+      if (!this.isActive || !this.isOnFoot || !this.isPointerLocked || this.swapDrawerOpen || this.isInsideBuilding || this.isPhoneOpen) return;
       this.playerYaw -= (e.movementX || 0) * 0.0022;
       this.playerPitch = Math.max(-1.22, Math.min(1.22, this.playerPitch - (e.movementY || 0) * 0.002));
     };
@@ -1314,6 +1332,14 @@ export class Driving3DModule {
     this.driveAudio = new DriveAudioSynth({
       isSoundEnabled: () => this.context?.engine?.settingsManager?.getAll?.()?.soundEnabled !== false
     });
+    this.driveRadio = new DriveRadioSynth({
+      isSoundEnabled: () => this.context?.engine?.settingsManager?.getAll?.()?.soundEnabled !== false,
+      getAudioContext: () => this.driveAudio?.ctx || null
+    });
+    this.isPhoneOpen = false;
+    this.phoneCamBlend = 0;
+    this._phoneNavCooldown = 0;
+    this._lastRadioUiKey = '';
     const initialAtmo = Math.max(
       0,
       AAA_SKY_PRESETS.findIndex((p) => p.id === config.atmosphere)
@@ -1410,6 +1436,9 @@ export class Driving3DModule {
     if (!this.THREE || !this.scene || !this.isActive || this.launchToken !== token) return;
     if (this.firstPersonArms) return;
     const arms = new DriveFirstPersonArms(this.THREE);
+    if (this.phoneSystem?.phoneGroup) {
+      arms.setPhoneGroup(this.phoneSystem.phoneGroup);
+    }
     this.firstPersonArms = arms;
     try {
       const loader = await this.ensureConfiguredGltfLoader();
@@ -1418,6 +1447,9 @@ export class Driving3DModule {
         return;
       }
       await arms.load(loader, this.scene, 'assets/rigged_arms.glb');
+      if (this.phoneSystem?.phoneGroup) {
+        arms.setPhoneGroup(this.phoneSystem.phoneGroup);
+      }
       if (!this.isActive || this.launchToken !== token || this.firstPersonArms !== arms) {
         arms.dispose();
       }
@@ -1440,8 +1472,12 @@ export class Driving3DModule {
       isInteriorCam,
       isInCustomsGarage: this.isInCustomsGarage,
       isInsideBuilding: this.isInsideBuilding,
+      isPhoneOpen: this.isPhoneOpen,
       idleOrbitBlend: this.idleOrbitBlend,
       camera: this.camera,
+      playerX: this.playerX,
+      playerY: this.playerY,
+      playerZ: this.playerZ,
       playerYaw: this.playerYaw,
       playerPitch: this.playerPitch,
       footSpeed: this.footSpeed,
@@ -1616,6 +1652,7 @@ export class Driving3DModule {
       try {
         const prewarmTargets = [
           this.firstPersonArms?.rigRoot,
+          this.phoneSystem?.phoneGroup,
           this.rainLines,
           this.underglowPoolMesh,
           this.underglowTubeMesh,
@@ -1669,6 +1706,14 @@ export class Driving3DModule {
     MultiplayerService.leaveDrive();
     this.resetInputs();
     this.unbindInputs();
+
+    this.isPhoneOpen = false;
+    this.phoneCamBlend = 0;
+
+    if (this.driveRadio) {
+      this.driveRadio.dispose();
+      this.driveRadio = null;
+    }
 
     if (this.driveAudio) {
       this.driveAudio.dispose();
@@ -1735,6 +1780,9 @@ export class Driving3DModule {
       <div class="driving-collapsed-bar is-hidden" id="driving-collapsed-bar">
         <button type="button" class="driving-hud-restore" id="btn-drive-show-hud">
           Show Bar (H)
+        </button>
+        <button type="button" class="driving-hud-restore" id="btn-drive-collapsed-phone">
+          Phone (P)
         </button>
         <button type="button" class="driving-hud-restore" id="btn-drive-collapsed-fullscreen" aria-pressed="false">
           Fullscreen
@@ -1990,6 +2038,21 @@ export class Driving3DModule {
               <span class="driving-cash-label">CASH</span>
               <span class="driving-cash-value" id="driving-cash-value">${this.formatCurrency(this.cash)}</span>
             </div>
+            <div class="driving-radio-widget" id="driving-radio-widget" title="Spatial Car Radio (M Power · N Station · B Bass Boost)">
+              <button type="button" class="driving-radio-step" id="btn-radio-prev" aria-label="Previous station">&lsaquo;</button>
+              <button type="button" class="driving-radio-power" id="btn-radio-toggle" aria-label="Toggle car radio">
+                <span class="driving-radio-freq" id="driving-radio-freq">94.7</span>
+                <span class="driving-radio-info">
+                  <span class="driving-radio-name" id="driving-radio-name">MIAMI 808</span>
+                  <span class="driving-radio-acoustics" id="driving-radio-acoustics">CABIN CLEAR</span>
+                </span>
+              </button>
+              <button type="button" class="driving-radio-step" id="btn-radio-next" aria-label="Next station">&rsaquo;</button>
+              <button type="button" class="driving-radio-bass is-active" id="btn-radio-bass" title="Subwoofer Bass Boost (B)">BASS+</button>
+              <div class="driving-radio-bars" id="driving-radio-bars" aria-hidden="true">
+                <span></span><span></span><span></span><span></span><span></span>
+              </div>
+            </div>
             <div class="driving-online-badge is-offline" id="driving-online-badge" title="Shared 3D Night Drive Server">
               <span class="driving-online-dot" aria-hidden="true"></span>
               <span id="driving-online-count">Connecting...</span>
@@ -2003,7 +2066,7 @@ export class Driving3DModule {
             <div class="driving-meta-block">
               <span class="driving-test-title">${title}</span>
               <span class="driving-controls-hint" id="driving-status-badge">
-                W/S drive &middot; W+S burnout/donut &middot; R rev &middot; Space drift &middot; F refuel
+                W/S drive &middot; P phone &middot; M/N/B car radio &middot; Space drift &middot; F refuel
               </span>
             </div>
           </div>
@@ -2014,6 +2077,10 @@ export class Driving3DModule {
             </button>
             <button type="button" class="driving-btn driving-btn-refuel is-hidden" id="btn-drive-refuel" title="Hold or tap to refuel beside a gas pump (F)">
               Refuel (F)
+            </button>
+            <button type="button" class="driving-btn driving-btn-phone" id="btn-drive-phone" title="Open 3D Smartphone (P / PS5 Touchpad)">
+              Phone (P)
+              <span class="driving-phone-badge is-hidden" id="driving-phone-badge"></span>
             </button>
             <button type="button" class="driving-btn driving-btn-upload" id="btn-drive-swap-toggle">
               3D Studio
@@ -2242,8 +2309,21 @@ export class Driving3DModule {
     this.fullscreenBtnEl = document.getElementById('btn-drive-fullscreen');
     this.collapsedControlsEl = document.getElementById('driving-collapsed-bar');
     this.collapsedFullscreenBtnEl = document.getElementById('btn-drive-collapsed-fullscreen');
+    this.collapsedPhoneBtnEl = document.getElementById('btn-drive-collapsed-phone');
     this.collapsedEnterBtnEl = document.getElementById('btn-drive-collapsed-enter');
     this.collapsedRefuelBtnEl = document.getElementById('btn-drive-collapsed-refuel');
+    this.phoneBtnEl = document.getElementById('btn-drive-phone');
+    this.phoneBadgeEl = document.getElementById('driving-phone-badge');
+    this.radioWidgetEl = document.getElementById('driving-radio-widget');
+    this.radioToggleBtnEl = document.getElementById('btn-radio-toggle');
+    this.radioPrevBtnEl = document.getElementById('btn-radio-prev');
+    this.radioNextBtnEl = document.getElementById('btn-radio-next');
+    this.radioBassBtnEl = document.getElementById('btn-radio-bass');
+    this.radioFreqEl = document.getElementById('driving-radio-freq');
+    this.radioNameEl = document.getElementById('driving-radio-name');
+    this.radioAcousticsEl = document.getElementById('driving-radio-acoustics');
+    const radioBarsWrap = document.getElementById('driving-radio-bars');
+    this.radioBarEls = radioBarsWrap ? Array.from(radioBarsWrap.querySelectorAll('span')) : [];
     this.fadeCurtainEl = document.getElementById('driving-fade-curtain');
     this.fadeLabelEl = document.getElementById('driving-fade-label');
     this.statusBadgeEl = document.getElementById('driving-status-badge');
@@ -2251,6 +2331,7 @@ export class Driving3DModule {
     this.onlineCountEl = document.getElementById('driving-online-count');
     this.gamepadBadgeEl = document.getElementById('driving-gamepad-badge');
     this.syncGamepadConnectionUI();
+    this.syncRadioHUD();
     this.meetDriverBtnEl = document.getElementById('btn-drive-meet');
     this.fileInputEl = document.getElementById('input-drive-glb');
     this.dropHintEl = document.getElementById('driving-drop-hint');
@@ -2348,6 +2429,51 @@ export class Driving3DModule {
       this.swapToggleBtnEl.addEventListener('click', () => {
         this.toggleSwapDrawer();
         this.swapToggleBtnEl.blur();
+      });
+    }
+    [this.phoneBtnEl, this.collapsedPhoneBtnEl].forEach((btn) => {
+      if (!btn) return;
+      btn.addEventListener('click', () => {
+        this.driveAudio?.unlock();
+        this.driveRadio?.unlock();
+        this.togglePhone();
+        btn.blur();
+      });
+    });
+    if (this.radioToggleBtnEl) {
+      this.radioToggleBtnEl.addEventListener('click', () => {
+        this.driveAudio?.unlock();
+        this.driveRadio?.toggle();
+        this.syncRadioHUD();
+        this.phoneSystem?.markDirty();
+        this.radioToggleBtnEl.blur();
+      });
+    }
+    if (this.radioPrevBtnEl) {
+      this.radioPrevBtnEl.addEventListener('click', () => {
+        this.driveAudio?.unlock();
+        this.driveRadio?.prevStation();
+        this.syncRadioHUD();
+        this.phoneSystem?.markDirty();
+        this.radioPrevBtnEl.blur();
+      });
+    }
+    if (this.radioNextBtnEl) {
+      this.radioNextBtnEl.addEventListener('click', () => {
+        this.driveAudio?.unlock();
+        this.driveRadio?.nextStation();
+        this.syncRadioHUD();
+        this.phoneSystem?.markDirty();
+        this.radioNextBtnEl.blur();
+      });
+    }
+    if (this.radioBassBtnEl) {
+      this.radioBassBtnEl.addEventListener('click', () => {
+        this.driveAudio?.unlock();
+        this.driveRadio?.toggleBassBoost();
+        this.syncRadioHUD();
+        this.phoneSystem?.markDirty();
+        this.radioBassBtnEl.blur();
       });
     }
     if (this.atmoBtnEl) {
@@ -2629,9 +2755,13 @@ export class Driving3DModule {
       this.canvasWrapEl.addEventListener('pointerdown', (e) => {
         this.stageEl?.focus({ preventScroll: true });
         this.driveAudio?.unlock();
+        this.driveRadio?.unlock();
         this.carIdleTime = 0;
         this._pointerDownPos.x = e.clientX;
         this._pointerDownPos.y = e.clientY;
+        if (this.isPhoneOpen) {
+          return;
+        }
         if (this.isInCustomsGarage) {
           this.customsOrbitDragging = true;
           this.customsAutoOrbit = false;
@@ -2644,6 +2774,12 @@ export class Driving3DModule {
         }
       });
       this.canvasWrapEl.addEventListener('pointermove', (e) => {
+        if (this.isPhoneOpen) {
+          const hitBtn = this.handlePhonePointer(e, 'move');
+          this.canvasWrapEl.style.cursor = hitBtn ? 'pointer' : 'default';
+          return;
+        }
+        this.canvasWrapEl.style.cursor = '';
         if (this.isInCustomsGarage && this.customsOrbitDragging) {
           const dx = e.clientX - this.customsDragLast.x;
           const dy = e.clientY - this.customsDragLast.y;
@@ -2669,6 +2805,12 @@ export class Driving3DModule {
         stopCustomsDrag();
         const dx = Math.abs(e.clientX - this._pointerDownPos.x);
         const dy = Math.abs(e.clientY - this._pointerDownPos.y);
+        if (this.isPhoneOpen) {
+          if (dx <= 10 && dy <= 10) {
+            this.handlePhonePointer(e, 'down');
+          }
+          return;
+        }
         if (dx <= 6 && dy <= 6 && this.swapDrawerOpen && !this.isInCustomsGarage) {
           this.handleViewportPick(e);
         } else if (
@@ -2691,6 +2833,11 @@ export class Driving3DModule {
       this.canvasWrapEl.addEventListener('pointercancel', stopCustomsDrag);
       this.canvasWrapEl.addEventListener('pointerleave', stopCustomsDrag);
       this.canvasWrapEl.addEventListener('wheel', (e) => {
+        if (this.isPhoneOpen) {
+          e.preventDefault();
+          this.phoneSystem?.handleScroll(e.deltaY * 0.65);
+          return;
+        }
         if (!this.isInCustomsGarage) return;
         e.preventDefault();
         this.customsOrbitRadius = Math.max(2.3, Math.min(7.8, this.customsOrbitRadius + Math.sign(e.deltaY) * 0.35));
@@ -3900,6 +4047,42 @@ export class Driving3DModule {
     this.resolveMissionWaypoint();
     this.buildMinimapStaticLayer();
     this.updateMissionAndGpsUI(true);
+
+    this._phoneCamPos = new THREE.Vector3();
+    this._phoneScreenCenter = new THREE.Vector3();
+    this._phoneScreenNormal = new THREE.Vector3();
+    this._phoneScreenUp = new THREE.Vector3();
+    this._camUpScratch = new THREE.Vector3(0, 1, 0);
+
+    this.phoneSystem = new DrivePhoneSystem(THREE, {
+      getCash: () => this.cash,
+      addCash: (amt) => {
+        this.saveWalletCash(this.cash + amt, true);
+        this.updateFuelAndStatusUI();
+      },
+      getRadioState: () => this.driveRadio?.getState() || null,
+      onRadioCommand: (cmd, arg) => {
+        this.driveAudio?.unlock();
+        this.driveRadio?.unlock();
+        if (cmd === 'toggle') this.driveRadio?.toggle();
+        else if (cmd === 'next') this.driveRadio?.nextStation();
+        else if (cmd === 'prev') this.driveRadio?.prevStation();
+        else if (cmd === 'bass') this.driveRadio?.toggleBassBoost();
+        else if (cmd === 'station') this.driveRadio?.setStationByIndex(arg);
+        this.syncRadioHUD();
+      },
+      onClosePhone: () => this.closePhone(),
+      onFeedback: (kind) => {
+        if (kind === 'tap') this.triggerGamepadRumble(0.16, 0.22, 48);
+        else if (kind === 'nav') this.triggerGamepadRumble(0.08, 0.08, 30);
+        else if (kind === 'back') this.triggerGamepadRumble(0.12, 0.14, 42);
+      },
+      getAudioContext: () => this.driveAudio?.ctx || this.driveRadio?.ctx || null
+    });
+    scene.add(this.phoneSystem.phoneGroup);
+    if (this.firstPersonArms) {
+      this.firstPersonArms.setPhoneGroup(this.phoneSystem.phoneGroup);
+    }
 
     const supportsFloatTarget = Boolean(
       !this.isSoftwareGl &&
@@ -11638,6 +11821,7 @@ export class Driving3DModule {
 
   openStoreInterior(zone) {
     if (!this.isActive || !this.interiorOverlayEl) return;
+    if (this.isPhoneOpen) this.closePhone();
     if (document.pointerLockElement && typeof document.exitPointerLock === 'function') {
       try { document.exitPointerLock(); } catch (_err) {}
     }
@@ -11763,6 +11947,7 @@ export class Driving3DModule {
     }
 
     this.saveWalletCash(this.cash - item.price, true);
+    this.phoneSystem?.recordTransaction?.(item.name || 'Store Purchase', -item.price);
     this.hunger = Math.max(0, Math.min(100, this.hunger + (item.hunger || 0)));
     this.thirst = Math.max(0, Math.min(100, this.thirst + (item.thirst || 0)));
     this.saveVitals({ hunger: this.hunger, thirst: this.thirst }, true);
@@ -11824,11 +12009,129 @@ export class Driving3DModule {
       this.footBtnEl.setAttribute('aria-pressed', String(this.isOnFoot));
     }
     if (this.crosshairEl) {
-      this.crosshairEl.classList.toggle('is-hidden', !this.isOnFoot);
+      this.crosshairEl.classList.toggle('is-hidden', !this.isOnFoot || this.isPhoneOpen);
     }
     if (this.camBtnEl) {
       this.camBtnEl.textContent = this.isOnFoot ? 'First Person' : CAMERA_LABELS[CAMERA_MODES[this.cameraModeIndex]];
       this.camBtnEl.classList.toggle('is-disabled', this.isOnFoot);
+    }
+  }
+
+  openPhone() {
+    if (!this.isActive || this.isInCustomsGarage || this.isInsideBuilding || this.isPhoneOpen) return;
+    this.driveAudio?.unlock();
+    this.driveRadio?.unlock();
+    if (this.swapDrawerOpen) {
+      this.toggleSwapDrawer();
+    }
+    if (document.pointerLockElement && typeof document.exitPointerLock === 'function') {
+      try { document.exitPointerLock(); } catch (_err) {}
+    }
+    this.isPointerLocked = false;
+    this.footDragging = false;
+    this.isPhoneOpen = true;
+    this.carIdleTime = 0;
+    this.idleOrbitBlend = 0;
+    this._phoneNavCooldown = 0;
+    this.phoneSystem?.onOpen?.();
+    this.syncFootModeUI();
+    this.syncPhoneHUDButton();
+    if (this.statusBadgeEl) {
+      this.statusBadgeEl.textContent = '3D Phone Open · Click screen or PS5 D-Pad/Cross · Circle/Esc/P to close';
+    }
+  }
+
+  closePhone() {
+    if (!this.isPhoneOpen) return;
+    this.isPhoneOpen = false;
+    if (this.canvasWrapEl) {
+      this.canvasWrapEl.style.cursor = '';
+    }
+    this.syncFootModeUI();
+    this.syncPhoneHUDButton();
+    this.updateFuelAndStatusUI();
+  }
+
+  togglePhone() {
+    if (this.isPhoneOpen) {
+      this.closePhone();
+    } else {
+      this.openPhone();
+    }
+  }
+
+  syncPhoneHUDButton() {
+    const unread = this.phoneSystem?.getUnreadCount?.() || 0;
+    [this.phoneBtnEl, this.collapsedPhoneBtnEl].forEach((btn) => {
+      if (!btn) return;
+      btn.classList.toggle('is-active', this.isPhoneOpen);
+      btn.setAttribute('aria-pressed', String(this.isPhoneOpen));
+    });
+    if (this.phoneBadgeEl) {
+      this.phoneBadgeEl.classList.toggle('is-hidden', unread <= 0);
+      this.phoneBadgeEl.textContent = unread > 0 ? String(unread) : '';
+    }
+  }
+
+  handlePhonePointer(e, type = 'move') {
+    if (
+      !this.isPhoneOpen ||
+      !this.phoneSystem?.screenMesh ||
+      !this.renderer ||
+      !this.camera ||
+      !this.raycaster ||
+      !this._pointerNdc
+    ) {
+      return false;
+    }
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    if (!rect.width || !rect.height) return false;
+    this._pointerNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+    this._pointerNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+    this.raycaster.setFromCamera(this._pointerNdc, this.camera);
+    const hits = this.raycaster.intersectObject(this.phoneSystem.screenMesh, false);
+    if (!hits.length || !hits[0].uv) {
+      if (type === 'move' && this.phoneSystem.hoverId) {
+        this.phoneSystem.handlePointerUV(-1, -1, 'move');
+      }
+      return false;
+    }
+    const { x: u, y: v } = hits[0].uv;
+    return this.phoneSystem.handlePointerUV(u, v, type);
+  }
+
+  syncRadioHUD() {
+    if (!this.radioWidgetEl) return;
+    const state = this.driveRadio?.getState?.() || {
+      enabled: true,
+      station: { freq: '94.7', name: 'MIAMI 808', accent: '#4be8ff' },
+      bassBoost: true,
+      acousticMode: this.isOnFoot ? 'OUTSIDE MUFFLED' : 'CABIN CLEAR'
+    };
+    const key = `${state.enabled}|${state.station?.freq}|${state.station?.name}|${state.bassBoost}|${state.acousticMode}`;
+    if (this._lastRadioUiKey !== key) {
+      this._lastRadioUiKey = key;
+      this.radioWidgetEl.classList.toggle('is-off', !state.enabled);
+      this.radioWidgetEl.style.setProperty('--radio-accent', state.station?.accent || '#4be8ff');
+      if (this.radioFreqEl) this.radioFreqEl.textContent = state.station?.freq || '94.7';
+      if (this.radioNameEl) this.radioNameEl.textContent = state.station?.name || 'MIAMI 808';
+      if (this.radioAcousticsEl) {
+        this.radioAcousticsEl.textContent = state.enabled ? (state.acousticMode || 'CABIN CLEAR') : 'RADIO OFF';
+      }
+      if (this.radioBassBtnEl) {
+        this.radioBassBtnEl.classList.toggle('is-active', Boolean(state.bassBoost && state.enabled));
+      }
+      if (this.radioToggleBtnEl) {
+        this.radioToggleBtnEl.setAttribute('aria-pressed', String(Boolean(state.enabled)));
+      }
+    }
+
+    if (this.radioBarEls?.length) {
+      const bars = this.driveRadio?.getVisualizerBars?.(this.radioBarEls.length) || [];
+      for (let i = 0; i < this.radioBarEls.length; i += 1) {
+        const val = bars[i] ?? 0.1;
+        this.radioBarEls[i].style.transform = `scaleY(${val.toFixed(3)})`;
+      }
     }
   }
 
@@ -12009,10 +12312,16 @@ export class Driving3DModule {
       return;
     }
     if (this.fuel <= 0.1 && (this.isOnFoot || this.speed <= 0.5) && !this.nearbyPump) {
+      let reserveSpent = 0;
       if (this.cash >= RESERVE_CAN_COST) {
+        reserveSpent = RESERVE_CAN_COST;
         this.saveWalletCash(this.cash - RESERVE_CAN_COST, true);
       } else if (this.cash > 0) {
+        reserveSpent = this.cash;
         this.saveWalletCash(0, true);
+      }
+      if (reserveSpent > 0.01) {
+        this.phoneSystem?.recordTransaction?.('Reserve Fuel Can', -reserveSpent);
       }
       this.fuel = 25;
       this.lowFuelWarned = false;
@@ -12028,6 +12337,7 @@ export class Driving3DModule {
   handleKeyDown(e) {
     if (!this.isActive) return;
     this.driveAudio?.unlock();
+    this.driveRadio?.unlock();
     this.carIdleTime = 0;
 
     if (this.isInCustomsGarage) {
@@ -12042,6 +12352,68 @@ export class Driving3DModule {
       if (e.code === 'KeyE' || e.code === 'Escape') {
         e.preventDefault();
         this.closeStoreInterior();
+      }
+      return;
+    }
+
+    if (e.code === 'KeyP') {
+      e.preventDefault();
+      if (!e.repeat) this.togglePhone();
+      return;
+    }
+    if (e.code === 'KeyM') {
+      e.preventDefault();
+      if (!e.repeat) {
+        this.driveRadio?.toggle();
+        this.syncRadioHUD();
+        this.phoneSystem?.markDirty();
+      }
+      return;
+    }
+    if (e.code === 'KeyN') {
+      e.preventDefault();
+      if (!e.repeat) {
+        this.driveRadio?.nextStation();
+        this.syncRadioHUD();
+        this.phoneSystem?.markDirty();
+      }
+      return;
+    }
+    if (e.code === 'KeyB') {
+      e.preventDefault();
+      if (!e.repeat) {
+        this.driveRadio?.toggleBassBoost();
+        this.syncRadioHUD();
+        this.phoneSystem?.markDirty();
+      }
+      return;
+    }
+
+    if (this.isPhoneOpen) {
+      if (e.code === 'Escape') {
+        e.preventDefault();
+        this.closePhone();
+      } else if (e.code === 'ArrowUp' || e.code === 'KeyW') {
+        e.preventDefault();
+        this.phoneSystem?.handleNav(0, -1);
+      } else if (e.code === 'ArrowDown' || e.code === 'KeyS') {
+        e.preventDefault();
+        this.phoneSystem?.handleNav(0, 1);
+      } else if (e.code === 'ArrowLeft' || e.code === 'KeyA') {
+        e.preventDefault();
+        this.phoneSystem?.handleNav(-1, 0);
+      } else if (e.code === 'ArrowRight' || e.code === 'KeyD') {
+        e.preventDefault();
+        this.phoneSystem?.handleNav(1, 0);
+      } else if (e.code === 'Enter' || e.code === 'Space') {
+        e.preventDefault();
+        if (!e.repeat) this.phoneSystem?.handleActivate();
+      } else if (e.code === 'Backspace') {
+        e.preventDefault();
+        if (!e.repeat) this.phoneSystem?.handleBack();
+      } else if (e.code === 'KeyH') {
+        e.preventDefault();
+        if (!e.repeat) this.phoneSystem?.handleHome();
       }
       return;
     }
@@ -12215,9 +12587,9 @@ export class Driving3DModule {
     const justPressed = (idx) => pressed(idx) && !prev[idx];
     const btnVal = (idx) => Math.max(0, Math.min(1, btns[idx]?.value ?? (btns[idx]?.pressed ? 1 : 0)));
 
-    // Unlock Web Audio on first DualSense button or trigger engagement
+    // Unlock Web Audio on first DualSense button or trigger engagement (including Touchpad 17)
     let anyEngaged = false;
-    for (let i = 0; i < Math.min(16, btns.length); i += 1) {
+    for (let i = 0; i < Math.min(20, btns.length); i += 1) {
       if (pressed(i) || btnVal(i) > 0.15) {
         anyEngaged = true;
         break;
@@ -12225,6 +12597,12 @@ export class Driving3DModule {
     }
     if (anyEngaged) {
       this.driveAudio?.unlock();
+      this.driveRadio?.unlock();
+    }
+
+    // PS5 DualSense Touchpad click (button 17) toggles 3D phone anywhere outside menus
+    if (!this.isInCustomsGarage && !this.isInsideBuilding && justPressed(17)) {
+      this.togglePhone();
     }
 
     // PS5 DualSense / Standard Gamepad single-press actions
@@ -12266,6 +12644,63 @@ export class Driving3DModule {
       this.gamepad.refuel = false;
       this.gamepad.lookX = 0;
       this.gamepad.lookY = 0;
+    } else if (this.isPhoneOpen) {
+      // Dedicated PS5 DualSense Phone OS Controls (movement paused while reading phone)
+      this.gamepad.steer = 0;
+      this.gamepad.gas = 0;
+      this.gamepad.brake = 0;
+      this.gamepad.walkX = 0;
+      this.gamepad.walkY = 0;
+      this.gamepad.handbrake = false;
+      this.gamepad.boost = false;
+      this.gamepad.refuel = false;
+      this.gamepad.rev = false;
+      this.gamepad.lookX = 0;
+      this.gamepad.lookY = 0;
+
+      if (justPressed(1)) {
+        this.phoneSystem?.handleBack();
+      } else if (justPressed(0)) {
+        this.phoneSystem?.handleActivate();
+      } else if (justPressed(3)) {
+        this.phoneSystem?.handleHome();
+      } else if (justPressed(2)) {
+        this.driveRadio?.nextStation();
+        this.syncRadioHUD();
+        this.phoneSystem?.markDirty();
+      } else if (justPressed(4)) {
+        this.phoneSystem?.handleScroll(-140);
+      } else if (justPressed(5)) {
+        this.phoneSystem?.handleScroll(140);
+      }
+
+      const ry = this.applyStickDeadzone(axes[3] || 0, 0.16, 1.25);
+      if (Math.abs(ry) > 0.04) {
+        this.phoneSystem?.handleScroll(ry * 420 * dt);
+      }
+
+      this._phoneNavCooldown = Math.max(0, (this._phoneNavCooldown || 0) - dt);
+      const stickX = axes[0] || 0;
+      const stickY = axes[1] || 0;
+      const navUp = justPressed(12) || (pressed(12) && this._phoneNavCooldown <= 0) || (stickY < -0.58 && this._phoneNavCooldown <= 0);
+      const navDown = justPressed(13) || (pressed(13) && this._phoneNavCooldown <= 0) || (stickY > 0.58 && this._phoneNavCooldown <= 0);
+      const navLeft = justPressed(14) || (pressed(14) && this._phoneNavCooldown <= 0) || (stickX < -0.58 && this._phoneNavCooldown <= 0);
+      const navRight = justPressed(15) || (pressed(15) && this._phoneNavCooldown <= 0) || (stickX > 0.58 && this._phoneNavCooldown <= 0);
+      const wasJustDpad = justPressed(12) || justPressed(13) || justPressed(14) || justPressed(15);
+
+      if (navUp) {
+        this.phoneSystem?.handleNav(0, -1);
+        this._phoneNavCooldown = wasJustDpad ? 0.22 : 0.16;
+      } else if (navDown) {
+        this.phoneSystem?.handleNav(0, 1);
+        this._phoneNavCooldown = wasJustDpad ? 0.22 : 0.16;
+      } else if (navLeft) {
+        this.phoneSystem?.handleNav(-1, 0);
+        this._phoneNavCooldown = wasJustDpad ? 0.22 : 0.16;
+      } else if (navRight) {
+        this.phoneSystem?.handleNav(1, 0);
+        this._phoneNavCooldown = wasJustDpad ? 0.22 : 0.16;
+      }
     } else if (this.isOnFoot) {
       // First-Person On-Foot Controls:
       // Left Stick ONLY moves forward/back (axes[1]) and strafes left/right (axes[0]).
@@ -12276,6 +12711,27 @@ export class Driving3DModule {
       this.gamepad.gas = 0;
       this.gamepad.brake = 0;
       this.gamepad.handbrake = false;
+
+      // D-Pad Up(12) -> Open 3D Phone; D-Pad Left(14)/Right(15)/Down(13) + L1(4) -> Car Radio
+      if (justPressed(12)) {
+        this.openPhone();
+      } else if (justPressed(13)) {
+        this.driveRadio?.toggle();
+        this.syncRadioHUD();
+        this.phoneSystem?.markDirty();
+      } else if (justPressed(14)) {
+        this.driveRadio?.prevStation();
+        this.syncRadioHUD();
+        this.phoneSystem?.markDirty();
+      } else if (justPressed(15)) {
+        this.driveRadio?.nextStation();
+        this.syncRadioHUD();
+        this.phoneSystem?.markDirty();
+      } else if (justPressed(4)) {
+        this.driveRadio?.toggleBassBoost();
+        this.syncRadioHUD();
+        this.phoneSystem?.markDirty();
+      }
 
       // Cross(0) -> Sprint while walking
       this.gamepad.boost = pressed(0);
@@ -12637,8 +13093,60 @@ export class Driving3DModule {
     this.updatePhysics(dt);
     this.updateRemotePlayers(dt);
     this.updateWorld(dt);
-    this.updateCamera(dt);
-    this.updateFirstPersonArms(dt);
+    if (this.isPhoneOpen || this.phoneCamBlend > 0.002) {
+      // Update arms & 3D phone transform BEFORE camera zoom so zero 1-frame screen jitter occurs
+      this.updateFirstPersonArms(dt);
+      this.updateCamera(dt);
+    } else {
+      this.updateCamera(dt);
+      this.updateFirstPersonArms(dt);
+    }
+
+    if (this.phoneSystem) {
+      this.phoneSystem.update(timestamp);
+      if ((Math.floor(timestamp / 250) !== this._lastPhoneBadgeTick)) {
+        this._lastPhoneBadgeTick = Math.floor(timestamp / 250);
+        const unread = this.phoneSystem.getUnreadCount();
+        if (this.phoneBadgeEl) {
+          this.phoneBadgeEl.classList.toggle('is-hidden', unread <= 0);
+          const nextTxt = unread > 0 ? String(unread) : '';
+          if (this.phoneBadgeEl.textContent !== nextTxt) this.phoneBadgeEl.textContent = nextTxt;
+        }
+      }
+    }
+
+    if (this.driveRadio) {
+      this.camera.updateMatrixWorld();
+      this._radioListenerPos.x = this.camera.position.x;
+      this._radioListenerPos.y = this.camera.position.y;
+      this._radioListenerPos.z = this.camera.position.z;
+      this.camera.getWorldDirection(this._vecA);
+      this._radioListenerFwd.x = this._vecA.x;
+      this._radioListenerFwd.y = this._vecA.y;
+      this._radioListenerFwd.z = this._vecA.z;
+      this._vecB.setFromMatrixColumn(this.camera.matrixWorld, 1).normalize();
+      this._radioListenerUp.x = this._vecB.x;
+      this._radioListenerUp.y = this._vecB.y;
+      this._radioListenerUp.z = this._vecB.z;
+      this._radioCarPos.x = this.carX;
+      this._radioCarPos.y = (this.carY || 0) + 0.92;
+      this._radioCarPos.z = this.carZ;
+
+      const camMode = CAMERA_MODES[this.cameraModeIndex];
+      this.driveRadio.updateSpatialAndAcoustics({
+        listenerPos: this._radioListenerPos,
+        listenerFwd: this._radioListenerFwd,
+        listenerUp: this._radioListenerUp,
+        carPos: this._radioCarPos,
+        isOnFoot: this.isOnFoot,
+        isInteriorCam: !this.isOnFoot && (camMode === 'interior' || this.phoneCamBlend > 0.25),
+        isHoodOrBumper: !this.isOnFoot && (camMode === 'hood' || camMode === 'bumper'),
+        isInsideBuilding: this.isInsideBuilding,
+        isInCustomsGarage: this.isInCustomsGarage
+      });
+      this.syncRadioHUD();
+    }
+
     this.syncDriveMultiplayer(timestamp);
 
     if (this.dofPass?.uniforms) {
@@ -12646,7 +13154,13 @@ export class Driving3DModule {
       const u = this.dofPass.uniforms;
       u.uNear.value = this.camera.near;
       u.uFar.value = this.camera.far;
-      if (this.isInCustomsGarage) {
+      if (this.phoneCamBlend > 0.35 && !this.isInCustomsGarage && !this.isInsideBuilding) {
+        u.uFocusDist.value = 0.25;
+        u.uFarStart.value = 0.85;
+        u.uFarEnd.value = 7.5;
+        u.uNearBlurScale.value = 0.0;
+        u.uMaxBlur.value = 1.9;
+      } else if (this.isInCustomsGarage) {
         u.uFocusDist.value = Math.max(2.5, this.customsOrbitRadius || 5.4);
         u.uFarStart.value = 18.0;
         u.uFarEnd.value = 52.0;
@@ -13196,14 +13710,26 @@ export class Driving3DModule {
         if (this.cash <= 0.005) {
           this.saveWalletCash(0, true);
           this.autoRefuelLatch = false;
+          if (this.sessionRefuelSpent > 0.01) {
+            this.phoneSystem?.recordTransaction?.('CoreLite Gas Pump', -this.sessionRefuelSpent);
+            this.sessionRefuelSpent = 0;
+          }
         } else if (prevFuel < 99.9 && this.fuel >= 99.9) {
           this.fuel = 100;
           this.autoRefuelLatch = false;
           this.saveWalletCash(this.cash, true);
+          if (this.sessionRefuelSpent > 0.01) {
+            this.phoneSystem?.recordTransaction?.('CoreLite Gas Pump', -this.sessionRefuelSpent);
+            this.sessionRefuelSpent = 0;
+          }
           this.context?.engine?.moduleManager?.getModule?.('audio')?.playSfx?.('choice');
         }
       } else if (this.sessionRefuelSpent > 0 && !wantRefuelFoot) {
         this.saveWalletCash(this.cash, true);
+        if (this.sessionRefuelSpent > 0.01) {
+          this.phoneSystem?.recordTransaction?.('CoreLite Gas Pump', -this.sessionRefuelSpent);
+        }
+        this.sessionRefuelSpent = 0;
       }
 
       if (!this.isInsideBuilding && !this.isInCustomsGarage) {
@@ -13375,10 +13901,18 @@ export class Driving3DModule {
       if (this.cash <= 0.005) {
         this.saveWalletCash(0, true);
         this.autoRefuelLatch = false;
+        if (this.sessionRefuelSpent > 0.01) {
+          this.phoneSystem?.recordTransaction?.('CoreLite Gas Pump', -this.sessionRefuelSpent);
+          this.sessionRefuelSpent = 0;
+        }
       } else if (prevFuel < 99.9 && this.fuel >= 99.9) {
         this.fuel = 100;
         this.autoRefuelLatch = false;
         this.saveWalletCash(this.cash, true);
+        if (this.sessionRefuelSpent > 0.01) {
+          this.phoneSystem?.recordTransaction?.('CoreLite Gas Pump', -this.sessionRefuelSpent);
+          this.sessionRefuelSpent = 0;
+        }
         const audio = this.context?.engine?.moduleManager?.getModule?.('audio');
         if (audio && typeof audio.playSfx === 'function') {
           audio.playSfx('choice');
@@ -13387,6 +13921,10 @@ export class Driving3DModule {
     } else {
       if (this.sessionRefuelSpent > 0 && !wantRefuel) {
         this.saveWalletCash(this.cash, true);
+        if (this.sessionRefuelSpent > 0.01) {
+          this.phoneSystem?.recordTransaction?.('CoreLite Gas Pump', -this.sessionRefuelSpent);
+        }
+        this.sessionRefuelSpent = 0;
       }
       const maxFwd = boost ? perf.maxBoostFwd : perf.maxFwd;
       const maxRev = -10.0;
@@ -14522,6 +15060,7 @@ export class Driving3DModule {
         eyeZ + fwdZ * cosPitch * 18.0
       );
       this.camera.lookAt(this._camLookPos);
+      this.applyPhoneZoomCamera(dt);
       if (this.skyDomeMesh) {
         this.skyDomeMesh.position.set(this.camera.position.x, 0, this.camera.position.z);
       }
@@ -14529,7 +15068,7 @@ export class Driving3DModule {
     }
 
     const mode = CAMERA_MODES[this.cameraModeIndex];
-    const idleActive = this.carIdleTime >= 10.0 && !this.isInsideBuilding && !this.swapDrawerOpen && !this.isInCustomsGarage;
+    const idleActive = this.carIdleTime >= 10.0 && !this.isInsideBuilding && !this.swapDrawerOpen && !this.isInCustomsGarage && !this.isPhoneOpen;
     if (idleActive) {
       if (this.idleOrbitBlend < 0.01) {
         this.idleOrbitAngle = Math.atan2(this.camera.position.x - this.carX, this.camera.position.z - this.carZ);
@@ -14543,14 +15082,16 @@ export class Driving3DModule {
       if (this.idleOrbitBlend < 0.002) this.idleOrbitBlend = 0;
     }
 
-    if (mode === 'interior') {
-      const wantCockpitHide = this.idleOrbitBlend < 0.14;
+    const phoneInCabin = !this.isOnFoot && !this.isInCustomsGarage && (this.isPhoneOpen || this.phoneCamBlend > 0.08);
+    if (mode === 'interior' || phoneInCabin) {
+      const wantCockpitHide = phoneInCabin || this.idleOrbitBlend < 0.14;
       if (this._cockpitGlassHidden !== wantCockpitHide) {
         this._cockpitGlassHidden = wantCockpitHide;
         this.syncInteriorCameraVisuals(wantCockpitHide);
       }
     } else if (this._cockpitGlassHidden) {
       this._cockpitGlassHidden = false;
+      this.syncInteriorCameraVisuals(false);
     }
 
     const perf = this.getAppliedPerformanceStats();
@@ -14752,11 +15293,67 @@ export class Driving3DModule {
       : (Math.max(-0.022, Math.min(0.022, -this.lateralSpeed * 0.0022)) + breathRoll + shakeRoll) * (1 - this.idleOrbitBlend);
     this.camRollSmoothed += (targetCamRoll - this.camRollSmoothed) * (1 - Math.exp(-9.0 * dt));
     if (Math.abs(this.camRollSmoothed) > 0.0001) {
-      this.camera.rotateZ(this.camRollSmoothed);
+      this.camera.rotateZ(this.camRollSmoothed * (1 - this.phoneCamBlend));
     }
+
+    this.applyPhoneZoomCamera(dt);
 
     if (this.skyDomeMesh) {
       this.skyDomeMesh.position.set(this.camera.position.x, 0, this.camera.position.z);
+    }
+  }
+
+  applyPhoneZoomCamera(dt) {
+    if (!this.camera || !this.phoneSystem) return;
+    const targetActive = Boolean(
+      this.isPhoneOpen &&
+      !this.isInCustomsGarage &&
+      !this.isInsideBuilding
+    );
+    const targetBlend = targetActive ? 1 : 0;
+    const rate = targetActive ? 9.5 : 11.0;
+    this.phoneCamBlend += (targetBlend - this.phoneCamBlend) * (1 - Math.exp(-rate * dt));
+    if (this.phoneCamBlend < 0.002 && !targetActive) {
+      this.phoneCamBlend = 0;
+      if (this.camera.up.y < 0.9999 || Math.abs(this.camera.up.x) > 0.0001 || Math.abs(this.camera.up.z) > 0.0001) {
+        this.camera.up.set(0, 1, 0);
+      }
+      return;
+    }
+
+    if (
+      this.phoneSystem.phoneGroup?.visible &&
+      this._phoneScreenCenter &&
+      this._phoneScreenNormal &&
+      this._phoneScreenUp &&
+      this._phoneCamPos &&
+      this._camUpScratch &&
+      this.phoneSystem.getScreenTransform(
+        this._phoneScreenCenter,
+        this._phoneScreenNormal,
+        this._phoneScreenUp
+      )
+    ) {
+      // Position zoomed camera squarely 24.2cm in front of the 3D phone screen
+      this._phoneCamPos
+        .copy(this._phoneScreenCenter)
+        .addScaledVector(this._phoneScreenNormal, 0.242);
+
+      const b = this.phoneCamBlend;
+      this.camera.position.lerp(this._phoneCamPos, b);
+      this._camLookPos.lerp(this._phoneScreenCenter, b);
+
+      this._camUpScratch.set(0, 1, 0).lerp(this._phoneScreenUp, b).normalize();
+      this.camera.up.copy(this._camUpScratch);
+
+      const targetPhoneFov = 44;
+      const nextFov = this.camera.fov + (targetPhoneFov - this.camera.fov) * b;
+      if (Math.abs(nextFov - this.camera.fov) > 0.02) {
+        this.camera.fov = nextFov;
+        this.camera.updateProjectionMatrix();
+      }
+
+      this.camera.lookAt(this._camLookPos);
     }
   }
 
@@ -14861,6 +15458,24 @@ export class Driving3DModule {
       this.firstPersonArms.dispose();
       this.firstPersonArms = null;
     }
+    if (this.phoneSystem) {
+      this.phoneSystem.dispose();
+      this.phoneSystem = null;
+    }
+    this.isPhoneOpen = false;
+    this.phoneCamBlend = 0;
+    this.phoneBtnEl = null;
+    this.phoneBadgeEl = null;
+    this.collapsedPhoneBtnEl = null;
+    this.radioWidgetEl = null;
+    this.radioToggleBtnEl = null;
+    this.radioPrevBtnEl = null;
+    this.radioNextBtnEl = null;
+    this.radioBassBtnEl = null;
+    this.radioFreqEl = null;
+    this.radioNameEl = null;
+    this.radioAcousticsEl = null;
+    this.radioBarEls = [];
 
     if (this._trafficShadowGeo) {
       this._trafficShadowGeo.dispose();
@@ -16002,6 +16617,7 @@ export class Driving3DModule {
 
   enterCustomsGarage() {
     if (!this.isActive || this.isInCustomsGarage || !this.customsBay) return;
+    if (this.isPhoneOpen) this.closePhone();
     this.isInCustomsGarage = true;
     this.isParked = true;
     this.forwardSpeed = 0;
@@ -16194,6 +16810,9 @@ export class Driving3DModule {
     const prevExhaust = this.customsAppliedState.perfUpgrades?.exhaust || 'stock';
     const nextCash = Math.max(0, this.cash - quote.total);
     this.saveWalletCash(nextCash, true);
+    if (quote.total > 0.01) {
+      this.phoneSystem?.recordTransaction?.('CoreLite Customs', -quote.total);
+    }
 
     const nextOwned = this.cloneCustomsState(this.customsAppliedState).ownedUpgrades;
     const draftPerf = this.customsDraftState.perfUpgrades || DEFAULT_PERF_UPGRADES;

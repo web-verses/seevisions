@@ -1,0 +1,1750 @@
+/* ==========================================================================
+   CORELITE 3D DRIVE — 3D SMARTPHONE MESH, INTERACTIVE CANVAS OS & CONTROLLER UI
+   Provides:
+   - Procedural multi-part 3D smartphone mesh (beveled titanium chassis, rear
+     triple-lens camera bump, side buttons, and high-DPI 540x1140 emissive screen)
+   - Interactive Phone OS rendered to THREE.CanvasTexture (SRGBColorSpace)
+   - Apps: Home, Bank (live cash + transactions), Messages (threads + replies),
+     Contacts (Call + Text), Settings (6 custom wallpapers + display/haptics),
+     and Car Radio Remote
+   - Unified input: 3D Raycaster UV (mouse/touch) AND PS5 DualSense / Keyboard
+   ========================================================================== */
+
+const PHONE_STORAGE_KEY = 'vespera_drive_phone_v1';
+const CANVAS_W = 540;
+const CANVAS_H = 1140;
+
+export const PHONE_WALLPAPERS = [
+  {
+    id: 'midnight_neon',
+    name: 'Midnight Neon',
+    bgTop: '#080b1f',
+    bgMid: '#1c103b',
+    bgBot: '#091a2e',
+    orbA: '#ff2ea6',
+    orbB: '#3ee8ff',
+    accent: '#4be8ff',
+    style: 'orbs'
+  },
+  {
+    id: 'synth_sunset',
+    name: 'Synthwave Sun',
+    bgTop: '#160726',
+    bgMid: '#5a1348',
+    bgBot: '#0d091e',
+    orbA: '#ff9a2e',
+    orbB: '#ff2e93',
+    accent: '#ff8a4c',
+    style: 'sungrid'
+  },
+  {
+    id: 'cyber_grid',
+    name: 'Cyber Grid',
+    bgTop: '#03121a',
+    bgMid: '#072233',
+    bgBot: '#020810',
+    orbA: '#00f5d4',
+    orbB: '#2b7fff',
+    accent: '#39ffdb',
+    style: 'grid'
+  },
+  {
+    id: 'emerald_abyss',
+    name: 'Emerald Pulse',
+    bgTop: '#041612',
+    bgMid: '#0a2f26',
+    bgBot: '#050c12',
+    orbA: '#38ffa8',
+    orbB: '#1289a7',
+    accent: '#5effb2',
+    style: 'waves'
+  },
+  {
+    id: 'crimson_carbon',
+    name: 'Crimson Carbon',
+    bgTop: '#17050c',
+    bgMid: '#2e0b19',
+    bgBot: '#0b080e',
+    orbA: '#ff3b6b',
+    orbB: '#ff944d',
+    accent: '#ff5277',
+    style: 'carbon'
+  },
+  {
+    id: 'obsidian_minimal',
+    name: 'Obsidian Silk',
+    bgTop: '#0b0d14',
+    bgMid: '#181c28',
+    bgBot: '#07090d',
+    orbA: '#8ea4ff',
+    orbB: '#4f5d75',
+    accent: '#9bb1ff',
+    style: 'minimal'
+  }
+];
+
+const DEFAULT_CONTACTS = [
+  {
+    id: 'iris',
+    name: 'Iris',
+    role: 'Room 114 · Partner',
+    phone: '(305) 555-0148',
+    color: '#ff49c1',
+    initials: 'IR',
+    status: 'Available tonight'
+  },
+  {
+    id: 'marcus',
+    name: 'Marcus @ Customs',
+    role: 'CoreLite Customs Lead Tech',
+    phone: '(305) 555-0192',
+    color: '#4be8ff',
+    initials: 'MC',
+    status: 'Bay open 24/7'
+  },
+  {
+    id: 'taleel',
+    name: 'Taleel',
+    role: 'Boulevard Crew',
+    phone: '(305) 555-0117',
+    color: '#5effb2',
+    initials: 'TL',
+    status: 'Cruising Downtown'
+  },
+  {
+    id: 'fuels',
+    name: '24H Fuels Dispatch',
+    role: 'Fuel & Mini-Mart',
+    phone: '(305) 555-0164',
+    color: '#ffba66',
+    initials: '24',
+    status: 'Open all night'
+  },
+  {
+    id: 'motel',
+    name: 'Moonlight Motel',
+    role: 'Front Desk · Lot B',
+    phone: '(305) 555-0109',
+    color: '#a38bff',
+    initials: 'MM',
+    status: 'Check-in active'
+  }
+];
+
+function createInitialThreads() {
+  return {
+    iris: {
+      contactId: 'iris',
+      unread: true,
+      messages: [
+        { from: 'them', text: 'Traffic cleared on Midnight Blvd. Grab food or swing by Room 114 when you are ready.', time: '11:18 PM' },
+        { from: 'me', text: 'Just took the BMW out for a spin. Sounds insane with the subs.', time: '11:24 PM' },
+        { from: 'them', text: 'Text me when you pull into the motel lot!', time: '11:26 PM' }
+      ],
+      replies: [
+        { label: 'On my way back soon', reply: 'Bet, parking lot lights are on. Drive safe.' },
+        { label: 'Stopping at Noodle Bar', reply: 'Grab me an extra spicy bowl if you stop!' },
+        { label: 'Check out the car audio', reply: 'Wait till I hear the 808s from the balcony haha.' }
+      ]
+    },
+    marcus: {
+      contactId: 'marcus',
+      unread: true,
+      messages: [
+        { from: 'them', text: 'Got fresh twin-turbo & anti-lag exhaust maps loaded at CoreLite Customs, 1 block north on Cross St.', time: '10:52 PM' }
+      ],
+      replies: [
+        { label: 'Rolling to the bay now', reply: 'Pull straight up to the bay door, sensor opens automatically.' },
+        { label: 'Need new rims & wrap', reply: 'We have full matte, chrome, and neon underglow kits ready.' }
+      ]
+    },
+    taleel: {
+      contactId: 'taleel',
+      unread: false,
+      messages: [
+        { from: 'them', text: 'Yo tune into 94.7 MIAMI 808 and crank the bass boost.', time: '10:30 PM' }
+      ],
+      replies: [
+        { label: 'Already bumping 94.7', reply: 'That sub hits stupid hard inside the cabin!' },
+        { label: 'Meet near the pier', reply: 'Heading down past the Ferris wheel shortly.' }
+      ]
+    },
+    fuels: {
+      contactId: 'fuels',
+      unread: false,
+      messages: [
+        { from: 'them', text: '93 Octane at $4.20/gal tonight. Step out or pull beside any pump and hold F.', time: '9:45 PM' }
+      ],
+      replies: [
+        { label: 'Thanks, tank is good', reply: 'Drive safe. Snacks inside 24/7.' }
+      ]
+    }
+  };
+}
+
+export class DrivePhoneSystem {
+  constructor(THREE, callbacks = {}) {
+    this.THREE = THREE;
+    this.getCash = callbacks.getCash || (() => 3500);
+    this.addCash = callbacks.addCash || (() => {});
+    this.getRadioState = callbacks.getRadioState || (() => null);
+    this.onRadioCommand = callbacks.onRadioCommand || (() => {});
+    this.onClosePhone = callbacks.onClosePhone || (() => {});
+    this.onFeedback = callbacks.onFeedback || (() => {});
+    this.getAudioContext = callbacks.getAudioContext || (() => null);
+
+    this.state = this._loadState();
+    this.screen = 'home'; // 'home' | 'bank' | 'messages' | 'thread' | 'contacts' | 'contact_detail' | 'call' | 'settings' | 'radio'
+    this.activeThreadId = 'iris';
+    this.activeContactId = 'iris';
+    this.scrollY = 0;
+    this.maxScrollY = 0;
+    this.focusedId = null;
+    this.hoverId = null;
+    this.inputMode = 'controller'; // 'controller' | 'pointer'
+    this.hitboxes = [];
+    this.pendingTimers = [];
+    this.lastRenderMs = 0;
+    this.dirty = true;
+    this.disposed = false;
+    this.callStartedAt = 0;
+
+    // 2D offscreen canvas + THREE texture
+    this.canvas = document.createElement('canvas');
+    this.canvas.width = CANVAS_W;
+    this.canvas.height = CANVAS_H;
+    this.ctx = this.canvas.getContext('2d');
+
+    this.screenTexture = new THREE.CanvasTexture(this.canvas);
+    this.screenTexture.colorSpace = THREE.SRGBColorSpace;
+    this.screenTexture.anisotropy = 8;
+    this.screenTexture.minFilter = THREE.LinearFilter;
+    this.screenTexture.magFilter = THREE.LinearFilter;
+
+    this.phoneGroup = null;
+    this.screenMesh = null;
+    this.screenMat = null;
+
+    this._vCenter = new THREE.Vector3();
+    this._vRight = new THREE.Vector3();
+    this._vUp = new THREE.Vector3();
+    this._vNormal = new THREE.Vector3();
+
+    this._build3DPhone();
+    this.render(true);
+  }
+
+  _loadState() {
+    try {
+      const raw = localStorage.getItem(PHONE_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        return {
+          wallpaperId: PHONE_WALLPAPERS.some((w) => w.id === parsed.wallpaperId)
+            ? parsed.wallpaperId
+            : PHONE_WALLPAPERS[0].id,
+          brightness: Number.isFinite(Number(parsed.brightness)) ? Number(parsed.brightness) : 1.0,
+          haptics: parsed.haptics !== undefined ? Boolean(parsed.haptics) : true,
+          transactions: Array.isArray(parsed.transactions) && parsed.transactions.length > 0
+            ? parsed.transactions.slice(0, 20)
+            : [
+                { id: 't0', label: 'Night Shift Deposit', amount: 450.0, time: '9:10 PM' },
+                { id: 't1', label: 'CoreLite 93 Octane', amount: -28.4, time: '10:15 PM' },
+                { id: 't2', label: 'Moonlight Ramen', amount: -16.5, time: '10:42 PM' }
+              ],
+          threads: parsed.threads && typeof parsed.threads === 'object'
+            ? parsed.threads
+            : createInitialThreads(),
+          lastBonusAt: Number(parsed.lastBonusAt) || 0
+        };
+      }
+    } catch (_err) {}
+    return {
+      wallpaperId: PHONE_WALLPAPERS[0].id,
+      brightness: 1.0,
+      haptics: true,
+      transactions: [
+        { id: 't0', label: 'Night Shift Deposit', amount: 450.0, time: '9:10 PM' },
+        { id: 't1', label: 'CoreLite 93 Octane', amount: -28.4, time: '10:15 PM' },
+        { id: 't2', label: 'Moonlight Ramen', amount: -16.5, time: '10:42 PM' }
+      ],
+      threads: createInitialThreads(),
+      lastBonusAt: 0
+    };
+  }
+
+  _saveState() {
+    try {
+      localStorage.setItem(PHONE_STORAGE_KEY, JSON.stringify(this.state));
+    } catch (_err) {}
+  }
+
+  _build3DPhone() {
+    const THREE = this.THREE;
+    const root = new THREE.Group();
+    root.name = 'CoreLiteSmartphone3D';
+    root.visible = false;
+
+    const w = 0.074;
+    const h = 0.154;
+    const r = 0.011;
+    const depth = 0.0082;
+
+    // Rounded chassis shape
+    const shape = new THREE.Shape();
+    const hw = w * 0.5;
+    const hh = h * 0.5;
+    shape.moveTo(-hw + r, -hh);
+    shape.lineTo(hw - r, -hh);
+    shape.quadraticCurveTo(hw, -hh, hw, -hh + r);
+    shape.lineTo(hw, hh - r);
+    shape.quadraticCurveTo(hw, hh, hw - r, hh);
+    shape.lineTo(-hw + r, hh);
+    shape.quadraticCurveTo(-hw, hh, -hw, hh - r);
+    shape.lineTo(-hw, -hh + r);
+    shape.quadraticCurveTo(-hw, -hh, -hw + r, -hh);
+
+    const chassisGeo = new THREE.ExtrudeGeometry(shape, {
+      depth: depth - 0.0016,
+      bevelEnabled: true,
+      bevelThickness: 0.0008,
+      bevelSize: 0.0008,
+      bevelSegments: 3,
+      curveSegments: 10
+    });
+    chassisGeo.center();
+
+    const frameMat = new THREE.MeshStandardMaterial({
+      color: 0x242936,
+      metalness: 0.88,
+      roughness: 0.24
+    });
+    const chassisMesh = new THREE.Mesh(chassisGeo, frameMat);
+    root.add(chassisMesh);
+
+    // Front glass bezel inset
+    const bezelShape = new THREE.Shape();
+    const bw = 0.0705;
+    const bh = 0.1505;
+    const br = 0.0095;
+    bezelShape.moveTo(-bw * 0.5 + br, -bh * 0.5);
+    bezelShape.lineTo(bw * 0.5 - br, -bh * 0.5);
+    bezelShape.quadraticCurveTo(bw * 0.5, -bh * 0.5, bw * 0.5, -bh * 0.5 + br);
+    bezelShape.lineTo(bw * 0.5, bh * 0.5 - br);
+    bezelShape.quadraticCurveTo(bw * 0.5, bh * 0.5, bw * 0.5 - br, bh * 0.5);
+    bezelShape.lineTo(-bw * 0.5 + br, bh * 0.5);
+    bezelShape.quadraticCurveTo(-bw * 0.5, bh * 0.5, -bw * 0.5, bh * 0.5 - br);
+    bezelShape.lineTo(-bw * 0.5, -bh * 0.5 + br);
+    bezelShape.quadraticCurveTo(-bw * 0.5, -bh * 0.5, -bw * 0.5 + br, -bh * 0.5);
+
+    const bezelMat = new THREE.MeshStandardMaterial({
+      color: 0x06070c,
+      metalness: 0.2,
+      roughness: 0.08
+    });
+    const bezelMesh = new THREE.Mesh(new THREE.ShapeGeometry(bezelShape, 8), bezelMat);
+    bezelMesh.position.z = depth * 0.5 + 0.00015;
+    root.add(bezelMesh);
+
+    // Interactive emissive screen surface (+Z front face)
+    const screenMat = new THREE.MeshStandardMaterial({
+      map: this.screenTexture,
+      emissiveMap: this.screenTexture,
+      emissive: new THREE.Color(0xffffff),
+      emissiveIntensity: this.state.brightness,
+      roughness: 0.14,
+      metalness: 0.04
+    });
+    this.screenMat = screenMat;
+
+    const screenGeo = new THREE.PlaneGeometry(0.0665, 0.1435);
+    const screenMesh = new THREE.Mesh(screenGeo, screenMat);
+    screenMesh.position.z = depth * 0.5 + 0.00045;
+    screenMesh.userData.isPhoneScreen = true;
+    root.add(screenMesh);
+    this.screenMesh = screenMesh;
+
+    // Rear frosted glass + camera island
+    const backMat = new THREE.MeshStandardMaterial({
+      color: 0x131722,
+      metalness: 0.45,
+      roughness: 0.32
+    });
+    const backGlass = new THREE.Mesh(new THREE.PlaneGeometry(0.066, 0.146), backMat);
+    backGlass.rotation.y = Math.PI;
+    backGlass.position.z = -depth * 0.5 - 0.00015;
+    root.add(backGlass);
+
+    const camBump = new THREE.Mesh(
+      new THREE.BoxGeometry(0.028, 0.030, 0.0024),
+      new THREE.MeshStandardMaterial({ color: 0x1a1e2b, metalness: 0.72, roughness: 0.22 })
+    );
+    camBump.position.set(0.017, 0.052, -depth * 0.5 - 0.0012);
+    root.add(camBump);
+
+    const lensMat = new THREE.MeshStandardMaterial({ color: 0x060a14, metalness: 0.9, roughness: 0.08 });
+    const ringMat = new THREE.MeshStandardMaterial({ color: 0x7b869e, metalness: 0.95, roughness: 0.18 });
+    [
+      [0.011, 0.058],
+      [0.011, 0.045],
+      [0.023, 0.0515]
+    ].forEach(([lx, ly]) => {
+      const ring = new THREE.Mesh(new THREE.CylinderGeometry(0.0048, 0.0048, 0.0014, 16), ringMat);
+      ring.rotation.x = Math.PI * 0.5;
+      ring.position.set(lx, ly, -depth * 0.5 - 0.0025);
+      root.add(ring);
+      const lens = new THREE.Mesh(new THREE.CylinderGeometry(0.0036, 0.0036, 0.0016, 16), lensMat);
+      lens.rotation.x = Math.PI * 0.5;
+      lens.position.set(lx, ly, -depth * 0.5 - 0.0026);
+      root.add(lens);
+    });
+
+    // Metallic side buttons
+    const powerBtn = new THREE.Mesh(new THREE.BoxGeometry(0.0014, 0.016, 0.0024), frameMat);
+    powerBtn.position.set(hw + 0.0005, 0.018, 0);
+    root.add(powerBtn);
+
+    const volUpBtn = new THREE.Mesh(new THREE.BoxGeometry(0.0014, 0.011, 0.0022), frameMat);
+    volUpBtn.position.set(-hw - 0.0005, 0.028, 0);
+    root.add(volUpBtn);
+
+    const volDnBtn = new THREE.Mesh(new THREE.BoxGeometry(0.0014, 0.011, 0.0022), frameMat);
+    volDnBtn.position.set(-hw - 0.0005, 0.012, 0);
+    root.add(volDnBtn);
+
+    this.phoneGroup = root;
+  }
+
+  getUnreadCount() {
+    return Object.values(this.state.threads || {}).filter((t) => t?.unread).length;
+  }
+
+  getWallpaper() {
+    return PHONE_WALLPAPERS.find((w) => w.id === this.state.wallpaperId) || PHONE_WALLPAPERS[0];
+  }
+
+  recordTransaction(label, amount) {
+    if (!Number.isFinite(Number(amount)) || Math.abs(amount) < 0.01) return;
+    const now = new Date();
+    const time = now.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    this.state.transactions.unshift({
+      id: `tx_${Date.now()}_${Math.floor(Math.random() * 999)}`,
+      label: String(label || 'Card Purchase').slice(0, 28),
+      amount: Math.round(Number(amount) * 100) / 100,
+      time
+    });
+    if (this.state.transactions.length > 24) {
+      this.state.transactions.length = 24;
+    }
+    this._saveState();
+    this.dirty = true;
+  }
+
+  markDirty() {
+    this.dirty = true;
+  }
+
+  onOpen() {
+    this.dirty = true;
+    this.inputMode = 'controller';
+    if (!this.focusedId) {
+      this.focusedId = this.screen === 'home' ? 'app_bank' : null;
+    }
+    this.render(true);
+  }
+
+  getScreenTransform(outCenter, outNormal, outUp) {
+    if (!this.screenMesh) return false;
+    this.screenMesh.updateMatrixWorld(true);
+    outCenter.set(0, 0, 0).applyMatrix4(this.screenMesh.matrixWorld);
+    outNormal.setFromMatrixColumn(this.screenMesh.matrixWorld, 2).normalize();
+    outUp.setFromMatrixColumn(this.screenMesh.matrixWorld, 1).normalize();
+    return true;
+  }
+
+  _playUiTone(type = 'tap') {
+    const ctx = typeof this.getAudioContext === 'function' ? this.getAudioContext() : null;
+    if (!ctx || ctx.state !== 'running') return;
+    try {
+      const now = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      if (type === 'back') {
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(520, now);
+        osc.frequency.exponentialRampToValueAtTime(340, now + 0.05);
+        g.gain.setValueAtTime(0.05, now);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
+      } else if (type === 'ring') {
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(660, now);
+        osc.frequency.setValueAtTime(880, now + 0.11);
+        g.gain.setValueAtTime(0.08, now);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+      } else if (type === 'notify') {
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(740, now);
+        osc.frequency.setValueAtTime(1040, now + 0.06);
+        g.gain.setValueAtTime(0.06, now);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+      } else {
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(780, now);
+        osc.frequency.exponentialRampToValueAtTime(520, now + 0.035);
+        g.gain.setValueAtTime(0.045, now);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 0.042);
+      }
+      osc.connect(g);
+      g.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.32);
+    } catch (_err) {}
+  }
+
+  _feedback(kind = 'tap') {
+    if (this.state.haptics) {
+      this.onFeedback(kind);
+    }
+    this._playUiTone(kind);
+  }
+
+  navigateTo(screen, opts = {}) {
+    this.screen = screen;
+    this.scrollY = 0;
+    if (opts.threadId) this.activeThreadId = opts.threadId;
+    if (opts.contactId) this.activeContactId = opts.contactId;
+    if (screen === 'call') {
+      this.callStartedAt = performance.now();
+      this._feedback('ring');
+    }
+    this.focusedId = null;
+    this.dirty = true;
+    this.render(true);
+    // Focus first item cleanly on new screen
+    if (this.hitboxes.length > 0) {
+      const firstPref = this.hitboxes.find((h) => h.id !== 'nav_back' && h.id !== 'nav_home') || this.hitboxes[0];
+      this.focusedId = firstPref.id;
+      this.render(true);
+    }
+  }
+
+  handleNav(dx, dy) {
+    this.inputMode = 'controller';
+    if (!this.hitboxes.length) {
+      this.render(true);
+    }
+    if (!this.hitboxes.length) return;
+
+    let current = this.hitboxes.find((h) => h.id === this.focusedId);
+    if (!current) {
+      current = this.hitboxes[0];
+      this.focusedId = current.id;
+      this._ensureHitboxVisible(current);
+      this.render(true);
+      return;
+    }
+
+    const cx = current.x + current.w * 0.5;
+    const cy = current.y + current.h * 0.5;
+    let best = null;
+    let bestScore = Infinity;
+
+    for (let i = 0; i < this.hitboxes.length; i += 1) {
+      const cand = this.hitboxes[i];
+      if (cand.id === current.id) continue;
+      const nx = cand.x + cand.w * 0.5;
+      const ny = cand.y + cand.h * 0.5;
+      const vx = nx - cx;
+      const vy = ny - cy;
+
+      if (dy !== 0) {
+        if (dy > 0 && vy <= 12) continue;
+        if (dy < 0 && vy >= -12) continue;
+        const score = Math.abs(vy) + Math.abs(vx) * 2.1;
+        if (score < bestScore) {
+          bestScore = score;
+          best = cand;
+        }
+      } else if (dx !== 0) {
+        if (dx > 0 && vx <= 12) continue;
+        if (dx < 0 && vx >= -12) continue;
+        const score = Math.abs(vx) + Math.abs(vy) * 2.4;
+        if (score < bestScore) {
+          bestScore = score;
+          best = cand;
+        }
+      }
+    }
+
+    // Fallback wrap along vertical list order if no direct directional hit
+    if (!best && dy !== 0) {
+      const curIdx = this.hitboxes.indexOf(current);
+      const nextIdx = (curIdx + (dy > 0 ? 1 : -1) + this.hitboxes.length) % this.hitboxes.length;
+      best = this.hitboxes[nextIdx];
+    }
+
+    if (best) {
+      this.focusedId = best.id;
+      this._ensureHitboxVisible(best);
+      this._feedback('nav');
+      this.render(true);
+    } else if (dy !== 0 && this.maxScrollY > 0) {
+      this.handleScroll(dy * 95);
+    }
+  }
+
+  _ensureHitboxVisible(hb) {
+    if (!hb || hb.fixed) return;
+    const viewTop = 164;
+    const viewBot = CANVAS_H - 125;
+    if (hb.y < viewTop) {
+      this.scrollY = Math.max(0, this.scrollY - (viewTop - hb.y + 18));
+    } else if (hb.y + hb.h > viewBot) {
+      this.scrollY = Math.min(this.maxScrollY, this.scrollY + (hb.y + hb.h - viewBot + 18));
+    }
+  }
+
+  handleActivate() {
+    this.inputMode = 'controller';
+    const target = this.hitboxes.find((h) => h.id === this.focusedId) || this.hitboxes[0];
+    if (target && typeof target.onActivate === 'function') {
+      this._feedback('tap');
+      target.onActivate();
+      this.render(true);
+      return true;
+    }
+    return false;
+  }
+
+  handleBack() {
+    this._feedback('back');
+    if (this.screen === 'home') {
+      this.onClosePhone();
+      return;
+    }
+    if (this.screen === 'thread') {
+      this.navigateTo('messages');
+    } else if (this.screen === 'contact_detail') {
+      this.navigateTo('contacts');
+    } else if (this.screen === 'call') {
+      this.navigateTo('contact_detail', { contactId: this.activeContactId });
+    } else {
+      this.navigateTo('home');
+    }
+  }
+
+  handleHome() {
+    this._feedback('tap');
+    if (this.screen === 'home') {
+      this.onClosePhone();
+    } else {
+      this.navigateTo('home');
+    }
+  }
+
+  handleScroll(deltaY) {
+    if (this.maxScrollY <= 0) return;
+    const next = Math.max(0, Math.min(this.maxScrollY, this.scrollY + deltaY));
+    if (Math.abs(next - this.scrollY) > 0.5) {
+      this.scrollY = next;
+      this.render(true);
+    }
+  }
+
+  handlePointerUV(u, v, type = 'move') {
+    const px = u * CANVAS_W;
+    const py = (1 - v) * CANVAS_H;
+    this.inputMode = 'pointer';
+
+    let hit = null;
+    for (let i = this.hitboxes.length - 1; i >= 0; i -= 1) {
+      const h = this.hitboxes[i];
+      if (px >= h.x && px <= h.x + h.w && py >= h.y && py <= h.y + h.h) {
+        hit = h;
+        break;
+      }
+    }
+
+    if (type === 'move') {
+      const nextHover = hit ? hit.id : null;
+      if (nextHover !== this.hoverId) {
+        this.hoverId = nextHover;
+        if (nextHover) this.focusedId = nextHover;
+        this.render(true);
+      }
+      return Boolean(hit);
+    }
+
+    if (type === 'down') {
+      if (hit && typeof hit.onActivate === 'function') {
+        this.focusedId = hit.id;
+        this.hoverId = hit.id;
+        this._feedback('tap');
+        hit.onActivate();
+        this.render(true);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  // --------------------------------------------------------------------------
+  // CANVAS OS RENDERING
+  // --------------------------------------------------------------------------
+  update(nowMs) {
+    if (this.disposed) return;
+    if (this.screen === 'call' || this.screen === 'radio' || this.dirty || nowMs - this.lastRenderMs > 900) {
+      this.render(false, nowMs);
+    }
+  }
+
+  render(force = false, nowMs = performance.now()) {
+    if (this.disposed || !this.ctx) return;
+    if (!force && !this.dirty && nowMs - this.lastRenderMs < 140) return;
+
+    this.lastRenderMs = nowMs;
+    this.dirty = false;
+    this.hitboxes = [];
+    this.maxScrollY = 0;
+
+    const ctx = this.ctx;
+    const wp = this.getWallpaper();
+
+    ctx.save();
+    this._drawWallpaper(ctx, wp, nowMs);
+
+    // Subtle frosted overlay for readability inside apps
+    if (this.screen !== 'home') {
+      ctx.fillStyle = 'rgba(7, 10, 20, 0.72)';
+      ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+    }
+
+    if (this.screen === 'home') {
+      this._renderHome(ctx, wp, nowMs);
+    } else if (this.screen === 'bank') {
+      this._renderBank(ctx, wp);
+    } else if (this.screen === 'messages') {
+      this._renderMessages(ctx, wp);
+    } else if (this.screen === 'thread') {
+      this._renderThread(ctx, wp);
+    } else if (this.screen === 'contacts') {
+      this._renderContacts(ctx, wp);
+    } else if (this.screen === 'contact_detail') {
+      this._renderContactDetail(ctx, wp);
+    } else if (this.screen === 'call') {
+      this._renderCall(ctx, wp, nowMs);
+    } else if (this.screen === 'settings') {
+      this._renderSettings(ctx, wp);
+    } else if (this.screen === 'radio') {
+      this._renderRadioApp(ctx, wp);
+    }
+
+    this._drawStatusBar(ctx, nowMs);
+    this._drawBottomNavBar(ctx, wp);
+    ctx.restore();
+
+    if (this.screenMat) {
+      this.screenMat.emissiveIntensity = this.state.brightness;
+    }
+    this.screenTexture.needsUpdate = true;
+  }
+
+  _roundRect(ctx, x, y, w, h, r) {
+    const rr = Math.min(r, w * 0.5, h * 0.5);
+    ctx.beginPath();
+    ctx.moveTo(x + rr, y);
+    ctx.arcTo(x + w, y, x + w, y + h, rr);
+    ctx.arcTo(x + w, y + h, x, y + h, rr);
+    ctx.arcTo(x, y + h, x, y, rr);
+    ctx.arcTo(x, y, x + w, y, rr);
+    ctx.closePath();
+  }
+
+  _registerHitbox(id, x, y, w, h, onActivate, fixed = false) {
+    this.hitboxes.push({ id, x, y, w, h, onActivate, fixed });
+  }
+
+  _drawFocusOutline(ctx, id, x, y, w, h, r = 20, accent = '#4be8ff') {
+    if (this.focusedId !== id && this.hoverId !== id) return;
+    ctx.save();
+    this._roundRect(ctx, x - 3, y - 3, w + 6, h + 6, r + 3);
+    ctx.strokeStyle = this.focusedId === id ? '#ffffff' : accent;
+    ctx.lineWidth = this.focusedId === id ? 4.5 : 3;
+    ctx.shadowColor = accent;
+    ctx.shadowBlur = 16;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  _drawWallpaper(ctx, wp, nowMs = 0) {
+    const grad = ctx.createLinearGradient(0, 0, CANVAS_W, CANVAS_H);
+    grad.addColorStop(0, wp.bgTop);
+    grad.addColorStop(0.5, wp.bgMid);
+    grad.addColorStop(1, wp.bgBot);
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+
+    if (wp.style === 'sungrid') {
+      const sunGrad = ctx.createLinearGradient(0, 190, 0, 510);
+      sunGrad.addColorStop(0, wp.orbA);
+      sunGrad.addColorStop(1, wp.orbB);
+      ctx.fillStyle = sunGrad;
+      ctx.beginPath();
+      ctx.arc(CANVAS_W * 0.5, 340, 145, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = wp.bgMid;
+      for (let s = 0; s < 6; s += 1) {
+        ctx.fillRect(120, 355 + s * 22, 300, 5 + s * 2.2);
+      }
+      ctx.strokeStyle = 'rgba(255, 86, 196, 0.35)';
+      ctx.lineWidth = 2;
+      for (let gy = 540; gy < CANVAS_H; gy += 48) {
+        ctx.beginPath();
+        ctx.moveTo(0, gy);
+        ctx.lineTo(CANVAS_W, gy);
+        ctx.stroke();
+      }
+      for (let gx = -260; gx <= 800; gx += 75) {
+        ctx.beginPath();
+        ctx.moveTo(CANVAS_W * 0.5, 520);
+        ctx.lineTo(gx, CANVAS_H);
+        ctx.stroke();
+      }
+    } else if (wp.style === 'grid') {
+      ctx.strokeStyle = 'rgba(57, 255, 219, 0.14)';
+      ctx.lineWidth = 1.5;
+      for (let x = 0; x < CANVAS_W; x += 45) {
+        ctx.beginPath();
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, CANVAS_H);
+        ctx.stroke();
+      }
+      for (let y = 0; y < CANVAS_H; y += 45) {
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(CANVAS_W, y);
+        ctx.stroke();
+      }
+      const g1 = ctx.createRadialGradient(270, 320, 20, 270, 320, 300);
+      g1.addColorStop(0, 'rgba(0, 245, 212, 0.38)');
+      g1.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = g1;
+      ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+    } else if (wp.style === 'waves') {
+      ctx.save();
+      for (let w = 0; w < 5; w += 1) {
+        ctx.beginPath();
+        const baseY = 260 + w * 145;
+        ctx.moveTo(0, baseY);
+        for (let x = 0; x <= CANVAS_W; x += 30) {
+          ctx.lineTo(x, baseY + Math.sin(x * 0.015 + w * 1.1) * 42);
+        }
+        ctx.lineTo(CANVAS_W, CANVAS_H);
+        ctx.lineTo(0, CANVAS_H);
+        ctx.closePath();
+        ctx.fillStyle = w % 2 === 0 ? 'rgba(94, 255, 178, 0.11)' : 'rgba(18, 137, 167, 0.15)';
+        ctx.fill();
+      }
+      ctx.restore();
+    } else if (wp.style === 'carbon') {
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.035)';
+      for (let y = 0; y < CANVAS_H; y += 22) {
+        for (let x = (y % 44 === 0 ? 0 : 11); x < CANVAS_W; x += 22) {
+          ctx.fillRect(x, y, 9, 9);
+        }
+      }
+      const g = ctx.createRadialGradient(420, 240, 20, 420, 240, 340);
+      g.addColorStop(0, 'rgba(255, 59, 107, 0.36)');
+      g.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+    } else {
+      const t = (nowMs || 0) * 0.0005;
+      const gA = ctx.createRadialGradient(140 + Math.sin(t) * 20, 280, 15, 140, 280, 280);
+      gA.addColorStop(0, `${wp.orbA}88`);
+      gA.addColorStop(1, `${wp.orbA}00`);
+      ctx.fillStyle = gA;
+      ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+
+      const gB = ctx.createRadialGradient(410, 740 + Math.cos(t) * 20, 20, 410, 740, 300);
+      gB.addColorStop(0, `${wp.orbB}77`);
+      gB.addColorStop(1, `${wp.orbB}00`);
+      ctx.fillStyle = gB;
+      ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+    }
+  }
+
+  _drawStatusBar(ctx) {
+    ctx.save();
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.36)';
+    ctx.fillRect(0, 0, CANVAS_W, 64);
+
+    // Dynamic island pill
+    this._roundRect(ctx, 194, 14, 152, 34, 17);
+    ctx.fillStyle = '#040509';
+    ctx.fill();
+
+    const now = new Date();
+    const timeStr = now.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    ctx.fillStyle = '#f5f7ff';
+    ctx.font = '700 22px Inter, system-ui, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(timeStr, 28, 34);
+
+    // 5G + Battery
+    ctx.textAlign = 'right';
+    ctx.font = '700 18px Inter, system-ui, sans-serif';
+    ctx.fillStyle = '#bcefff';
+    ctx.fillText('5G', 452, 34);
+
+    ctx.strokeStyle = '#d8e4f5';
+    ctx.lineWidth = 2.2;
+    this._roundRect(ctx, 468, 22, 42, 22, 5);
+    ctx.stroke();
+    ctx.fillStyle = '#5effb2';
+    this._roundRect(ctx, 472, 26, 31, 14, 3);
+    ctx.fill();
+    ctx.fillStyle = '#d8e4f5';
+    ctx.fillRect(512, 28, 4, 10);
+    ctx.restore();
+  }
+
+  _drawAppHeader(ctx, title, subtitle, wp) {
+    ctx.save();
+    ctx.fillStyle = 'rgba(10, 14, 28, 0.92)';
+    ctx.fillRect(0, 64, CANVAS_W, 92);
+    ctx.strokeStyle = 'rgba(255,255,255,0.08)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(0, 156);
+    ctx.lineTo(CANVAS_W, 156);
+    ctx.stroke();
+
+    // Back button
+    const bx = 22;
+    const by = 82;
+    const bw = 96;
+    const bh = 54;
+    this._roundRect(ctx, bx, by, bw, bh, 16);
+    ctx.fillStyle = 'rgba(255,255,255,0.1)';
+    ctx.fill();
+    ctx.fillStyle = wp.accent;
+    ctx.font = '700 22px Inter, system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('< Back', bx + bw * 0.5, by + bh * 0.5);
+    this._drawFocusOutline(ctx, 'nav_back', bx, by, bw, bh, 16, wp.accent);
+    this._registerHitbox('nav_back', bx, by, bw, bh, () => this.handleBack(), true);
+
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '700 29px Inter, system-ui, sans-serif';
+    ctx.fillText(title, CANVAS_W * 0.5 + 16, 102);
+
+    if (subtitle) {
+      ctx.fillStyle = wp.accent;
+      ctx.font = '600 17px Inter, system-ui, sans-serif';
+      ctx.fillText(subtitle, CANVAS_W * 0.5 + 16, 134);
+    }
+    ctx.restore();
+  }
+
+  _drawBottomNavBar(ctx, wp) {
+    ctx.save();
+    ctx.fillStyle = 'rgba(6, 9, 18, 0.92)';
+    ctx.fillRect(0, CANVAS_H - 116, CANVAS_W, 116);
+    ctx.strokeStyle = 'rgba(255,255,255,0.09)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(0, CANVAS_H - 116);
+    ctx.lineTo(CANVAS_W, CANVAS_H - 116);
+    ctx.stroke();
+
+    const buttons = [
+      { id: 'nav_home', label: 'Home', x: 26, w: 152, action: () => this.handleHome() },
+      { id: 'nav_close', label: 'Put Away', x: 194, w: 152, action: () => this.onClosePhone() },
+      { id: 'nav_radio_quick', label: 'Radio', x: 362, w: 152, action: () => this.navigateTo('radio') }
+    ];
+
+    buttons.forEach((b) => {
+      const y = CANVAS_H - 96;
+      const h = 56;
+      this._roundRect(ctx, b.x, y, b.w, h, 18);
+      ctx.fillStyle = b.id === 'nav_close' ? 'rgba(255, 65, 128, 0.22)' : 'rgba(255,255,255,0.08)';
+      ctx.fill();
+      ctx.fillStyle = b.id === 'nav_close' ? '#ff94bd' : '#eaf2ff';
+      ctx.font = '700 20px Inter, system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(b.label, b.x + b.w * 0.5, y + h * 0.5);
+      this._drawFocusOutline(ctx, b.id, b.x, y, b.w, h, 18, wp.accent);
+      this._registerHitbox(b.id, b.x, y, b.w, h, b.action, true);
+    });
+
+    ctx.fillStyle = 'rgba(205, 218, 240, 0.62)';
+    ctx.font = '600 15px Inter, system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('PS5: D-Pad/Stick Move  ·  X Select  ·  O Back/Close', CANVAS_W * 0.5, CANVAS_H - 20);
+    ctx.restore();
+  }
+
+  _renderHome(ctx, wp) {
+    const cash = Number(this.getCash() || 0);
+    const radio = this.getRadioState();
+    const unread = this.getUnreadCount();
+
+    // Top Clock & Cash Glance Card
+    this._roundRect(ctx, 28, 92, CANVAS_W - 56, 178, 30);
+    ctx.fillStyle = 'rgba(10, 14, 28, 0.62)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.16)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    ctx.fillStyle = wp.accent;
+    ctx.font = '700 18px Inter, system-ui, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText('CORELITE MOBILE OS', 54, 130);
+
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '800 50px Inter, system-ui, sans-serif';
+    ctx.fillText(`$${cash.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, 54, 192);
+
+    ctx.fillStyle = 'rgba(215, 228, 250, 0.8)';
+    ctx.font = '600 19px Inter, system-ui, sans-serif';
+    const rText = radio?.enabled && radio?.station
+      ? `FM ${radio.station.freq} · ${radio.station.name}`
+      : 'Car Radio: Off';
+    ctx.fillText(rText, 54, 238);
+
+    // App Grid
+    const apps = [
+      { id: 'app_bank', label: 'Bank', sub: 'Balance & Pay', bg: '#0c7c59', glyph: '$', onTap: () => this.navigateTo('bank') },
+      { id: 'app_messages', label: 'Messages', sub: unread > 0 ? `${unread} Unread` : 'Inbox', bg: '#1677ff', glyph: 'MSG', badge: unread, onTap: () => this.navigateTo('messages') },
+      { id: 'app_contacts', label: 'Contacts', sub: `${DEFAULT_CONTACTS.length} Saved`, bg: '#5a43e8', glyph: 'TEL', onTap: () => this.navigateTo('contacts') },
+      { id: 'app_settings', label: 'Settings', sub: 'Wallpaper', bg: '#3e475c', glyph: 'SET', onTap: () => this.navigateTo('settings') },
+      { id: 'app_radio', label: 'Car Audio', sub: radio?.enabled ? radio.station?.freq : 'Off', bg: '#b81d78', glyph: 'FM', onTap: () => this.navigateTo('radio') },
+      { id: 'app_wallpaper_next', label: 'Quick Look', sub: wp.name, bg: '#1a2744', glyph: 'IMG', onTap: () => this.navigateTo('settings') }
+    ];
+
+    const colW = 228;
+    const rowH = 198;
+    const startX = 32;
+    const startY = 304;
+    const gapX = 20;
+    const gapY = 22;
+
+    apps.forEach((app, idx) => {
+      const col = idx % 2;
+      const row = Math.floor(idx / 2);
+      const x = startX + col * (colW + gapX);
+      const y = startY + row * (rowH + gapY);
+
+      this._roundRect(ctx, x, y, colW, rowH, 28);
+      ctx.fillStyle = 'rgba(11, 15, 29, 0.72)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255,255,255,0.14)';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      // Icon square
+      const ix = x + 22;
+      const iy = y + 22;
+      this._roundRect(ctx, ix, iy, 82, 82, 22);
+      ctx.fillStyle = app.bg;
+      ctx.fill();
+
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '800 28px Inter, system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(app.glyph, ix + 41, iy + 42);
+
+      if (app.badge > 0) {
+        ctx.beginPath();
+        ctx.arc(ix + 78, iy + 8, 17, 0, Math.PI * 2);
+        ctx.fillStyle = '#ff3868';
+        ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '800 18px Inter, system-ui, sans-serif';
+        ctx.fillText(String(app.badge), ix + 78, iy + 9);
+      }
+
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '700 25px Inter, system-ui, sans-serif';
+      ctx.fillText(app.label, x + 22, y + 136);
+
+      ctx.fillStyle = 'rgba(202, 220, 245, 0.76)';
+      ctx.font = '600 18px Inter, system-ui, sans-serif';
+      ctx.fillText(app.sub, x + 22, y + 168);
+
+      this._drawFocusOutline(ctx, app.id, x, y, colW, rowH, 28, wp.accent);
+      this._registerHitbox(app.id, x, y, colW, rowH, app.onTap, true);
+    });
+  }
+
+  _renderBank(ctx, wp) {
+    const cash = Number(this.getCash() || 0);
+    this._drawAppHeader(ctx, 'CoreLite Bank', 'Checking · **** 8842', wp);
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 158, CANVAS_W, CANVAS_H - 274);
+    ctx.clip();
+
+    const sy = this.scrollY;
+    let cy = 180 - sy;
+
+    // Virtual Black Card
+    const cardGrad = ctx.createLinearGradient(28, cy, CANVAS_W - 28, cy + 210);
+    cardGrad.addColorStop(0, '#102938');
+    cardGrad.addColorStop(0.55, '#0b1826');
+    cardGrad.addColorStop(1, '#1f1035');
+    this._roundRect(ctx, 28, cy, CANVAS_W - 56, 204, 26);
+    ctx.fillStyle = cardGrad;
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(94, 255, 178, 0.45)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    ctx.fillStyle = '#5effb2';
+    ctx.font = '700 17px Inter, system-ui, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText('AVAILABLE BALANCE', 56, cy + 44);
+
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '800 48px Inter, system-ui, sans-serif';
+    ctx.fillText(`$${cash.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, 56, cy + 106);
+
+    ctx.fillStyle = 'rgba(220, 234, 250, 0.78)';
+    ctx.font = '600 19px Inter, system-ui, sans-serif';
+    ctx.fillText('CORELITE BLACK DEBIT · MIAMI NIGHTS', 56, cy + 166);
+    cy += 224;
+
+    // Claim Night Courier Payout button
+    const cooldownLeft = Math.max(0, Math.ceil((45000 - (Date.now() - this.state.lastBonusAt)) / 1000));
+    const ready = cooldownLeft <= 0;
+    this._roundRect(ctx, 28, cy, CANVAS_W - 56, 76, 20);
+    ctx.fillStyle = ready ? 'rgba(22, 118, 82, 0.92)' : 'rgba(255,255,255,0.08)';
+    ctx.fill();
+    ctx.fillStyle = ready ? '#ffffff' : 'rgba(200,215,235,0.65)';
+    ctx.font = '700 22px Inter, system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(
+      ready ? 'Claim Night Courier Bonus (+$250.00)' : `Next Courier Payout Ready in ${cooldownLeft}s`,
+      CANVAS_W * 0.5,
+      cy + 40
+    );
+    this._drawFocusOutline(ctx, 'bank_bonus', 28, cy, CANVAS_W - 56, 76, 20, '#5effb2');
+    this._registerHitbox('bank_bonus', 28, cy, CANVAS_W - 56, 76, () => {
+      const rem = 45000 - (Date.now() - this.state.lastBonusAt);
+      if (rem > 0) return;
+      this.state.lastBonusAt = Date.now();
+      this.addCash(250);
+      this.recordTransaction('Night Courier Payout', 250);
+      this._playUiTone('notify');
+      this.dirty = true;
+    });
+    cy += 98;
+
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#c8daf5';
+    ctx.font = '700 20px Inter, system-ui, sans-serif';
+    ctx.fillText('RECENT TRANSACTIONS', 32, cy + 16);
+    cy += 38;
+
+    const list = this.state.transactions || [];
+    list.forEach((tx, idx) => {
+      const ty = cy + idx * 88;
+      this._roundRect(ctx, 28, ty, CANVAS_W - 56, 76, 18);
+      ctx.fillStyle = 'rgba(20, 27, 46, 0.88)';
+      ctx.fill();
+
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '700 22px Inter, system-ui, sans-serif';
+      ctx.textAlign = 'left';
+      ctx.fillText(tx.label, 48, ty + 29);
+
+      ctx.fillStyle = 'rgba(186, 202, 226, 0.68)';
+      ctx.font = '500 17px Inter, system-ui, sans-serif';
+      ctx.fillText(tx.time || 'Tonight', 48, ty + 55);
+
+      const pos = tx.amount >= 0;
+      ctx.textAlign = 'right';
+      ctx.fillStyle = pos ? '#5effb2' : '#ff8a9c';
+      ctx.font = '800 23px Inter, system-ui, sans-serif';
+      ctx.fillText(`${pos ? '+' : '-'}$${Math.abs(tx.amount).toFixed(2)}`, CANVAS_W - 48, ty + 40);
+    });
+
+    const totalH = (cy + sy) + list.length * 88 + 20;
+    this.maxScrollY = Math.max(0, totalH - (CANVAS_H - 124));
+    ctx.restore();
+  }
+
+  _renderMessages(ctx, wp) {
+    this._drawAppHeader(ctx, 'Messages', `${this.getUnreadCount()} Unread Threads`, wp);
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 158, CANVAS_W, CANVAS_H - 274);
+    ctx.clip();
+
+    const entries = Object.values(this.state.threads || {});
+    let cy = 180 - this.scrollY;
+
+    entries.forEach((thread) => {
+      const contact = DEFAULT_CONTACTS.find((c) => c.id === thread.contactId) || DEFAULT_CONTACTS[0];
+      const lastMsg = thread.messages[thread.messages.length - 1];
+      const rowH = 132;
+
+      this._roundRect(ctx, 26, cy, CANVAS_W - 52, rowH, 24);
+      ctx.fillStyle = thread.unread ? 'rgba(24, 42, 74, 0.92)' : 'rgba(17, 22, 38, 0.88)';
+      ctx.fill();
+      ctx.strokeStyle = thread.unread ? `${wp.accent}88` : 'rgba(255,255,255,0.08)';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      // Avatar circle
+      ctx.beginPath();
+      ctx.arc(76, cy + 66, 32, 0, Math.PI * 2);
+      ctx.fillStyle = contact.color;
+      ctx.fill();
+      ctx.fillStyle = '#080b14';
+      ctx.font = '800 22px Inter, system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(contact.initials, 76, cy + 67);
+
+      if (thread.unread) {
+        ctx.beginPath();
+        ctx.arc(CANVAS_W - 52, cy + 36, 9, 0, Math.PI * 2);
+        ctx.fillStyle = wp.accent;
+        ctx.fill();
+      }
+
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '700 24px Inter, system-ui, sans-serif';
+      ctx.fillText(contact.name, 124, cy + 38);
+
+      ctx.fillStyle = 'rgba(205, 220, 245, 0.72)';
+      ctx.font = '500 18px Inter, system-ui, sans-serif';
+      const preview = (lastMsg?.text || '').slice(0, 34) + ((lastMsg?.text?.length || 0) > 34 ? '...' : '');
+      ctx.fillText(preview, 124, cy + 74);
+
+      ctx.fillStyle = 'rgba(170, 188, 218, 0.56)';
+      ctx.font = '600 16px Inter, system-ui, sans-serif';
+      ctx.fillText(lastMsg?.time || '', 124, cy + 104);
+
+      const id = `thread_${contact.id}`;
+      this._drawFocusOutline(ctx, id, 26, cy, CANVAS_W - 52, rowH, 24, wp.accent);
+      this._registerHitbox(id, 26, cy, CANVAS_W - 52, rowH, () => {
+        thread.unread = false;
+        this._saveState();
+        this.navigateTo('thread', { threadId: contact.id });
+      });
+
+      cy += rowH + 16;
+    });
+
+    this.maxScrollY = Math.max(0, (cy + this.scrollY) - (CANVAS_H - 124));
+    ctx.restore();
+  }
+
+  _wrapText(ctx, text, maxW) {
+    const words = String(text || '').split(' ');
+    const lines = [];
+    let line = '';
+    for (let i = 0; i < words.length; i += 1) {
+      const test = line ? `${line} ${words[i]}` : words[i];
+      if (ctx.measureText(test).width > maxW && line) {
+        lines.push(line);
+        line = words[i];
+      } else {
+        line = test;
+      }
+    }
+    if (line) lines.push(line);
+    return lines;
+  }
+
+  _renderThread(ctx, wp) {
+    const thread = this.state.threads[this.activeThreadId] || Object.values(this.state.threads)[0];
+    if (!thread) {
+      this.navigateTo('messages');
+      return;
+    }
+    thread.unread = false;
+    const contact = DEFAULT_CONTACTS.find((c) => c.id === thread.contactId) || DEFAULT_CONTACTS[0];
+    this._drawAppHeader(ctx, contact.name, contact.role, wp);
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 158, CANVAS_W, CANVAS_H - 274);
+    ctx.clip();
+
+    let cy = 182 - this.scrollY;
+    ctx.font = '500 20px Inter, system-ui, sans-serif';
+
+    thread.messages.forEach((m) => {
+      const isMe = m.from === 'me';
+      const lines = this._wrapText(ctx, m.text, 340);
+      const bh = 38 + lines.length * 28;
+      const bw = 376;
+      const bx = isMe ? CANVAS_W - 28 - bw : 28;
+
+      this._roundRect(ctx, bx, cy, bw, bh, 22);
+      ctx.fillStyle = isMe ? '#175ce6' : 'rgba(28, 35, 58, 0.94)';
+      ctx.fill();
+
+      ctx.fillStyle = '#ffffff';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'top';
+      lines.forEach((ln, li) => {
+        ctx.fillText(ln, bx + 20, cy + 16 + li * 28);
+      });
+
+      cy += bh + 16;
+    });
+
+    // Quick reply section
+    cy += 10;
+    ctx.fillStyle = wp.accent;
+    ctx.font = '700 17px Inter, system-ui, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('QUICK REPLY', 30, cy + 12);
+    cy += 32;
+
+    (thread.replies || []).forEach((rep, idx) => {
+      const bh = 64;
+      this._roundRect(ctx, 28, cy, CANVAS_W - 56, bh, 18);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.1)';
+      ctx.fill();
+      ctx.strokeStyle = `${wp.accent}88`;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '700 20px Inter, system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(rep.label, CANVAS_W * 0.5, cy + bh * 0.5);
+
+      const id = `reply_${idx}`;
+      this._drawFocusOutline(ctx, id, 28, cy, CANVAS_W - 56, bh, 18, wp.accent);
+      this._registerHitbox(id, 28, cy, CANVAS_W - 56, bh, () => {
+        const now = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+        thread.messages.push({ from: 'me', text: rep.label, time: now });
+        this._saveState();
+        this.dirty = true;
+        const timer = window.setTimeout(() => {
+          if (this.disposed) return;
+          const rNow = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+          thread.messages.push({ from: 'them', text: rep.reply, time: rNow });
+          if (this.screen !== 'thread' || this.activeThreadId !== thread.contactId) {
+            thread.unread = true;
+          }
+          this._saveState();
+          this._playUiTone('notify');
+          this.dirty = true;
+          this.render(true);
+        }, 1100);
+        this.pendingTimers.push(timer);
+      });
+
+      cy += bh + 12;
+    });
+
+    this.maxScrollY = Math.max(0, (cy + this.scrollY) - (CANVAS_H - 124));
+    ctx.restore();
+  }
+
+  _renderContacts(ctx, wp) {
+    this._drawAppHeader(ctx, 'Contacts', `${DEFAULT_CONTACTS.length} Boulevard Contacts`, wp);
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 158, CANVAS_W, CANVAS_H - 274);
+    ctx.clip();
+
+    let cy = 180 - this.scrollY;
+    DEFAULT_CONTACTS.forEach((c) => {
+      const h = 116;
+      this._roundRect(ctx, 26, cy, CANVAS_W - 52, h, 22);
+      ctx.fillStyle = 'rgba(18, 24, 42, 0.9)';
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.arc(76, cy + 58, 30, 0, Math.PI * 2);
+      ctx.fillStyle = c.color;
+      ctx.fill();
+
+      ctx.fillStyle = '#070a12';
+      ctx.font = '800 22px Inter, system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(c.initials, 76, cy + 59);
+
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '700 24px Inter, system-ui, sans-serif';
+      ctx.fillText(c.name, 124, cy + 38);
+
+      ctx.fillStyle = 'rgba(205, 220, 245, 0.72)';
+      ctx.font = '600 18px Inter, system-ui, sans-serif';
+      ctx.fillText(`${c.role} · ${c.phone}`, 124, cy + 74);
+
+      const id = `contact_${c.id}`;
+      this._drawFocusOutline(ctx, id, 26, cy, CANVAS_W - 52, h, 22, wp.accent);
+      this._registerHitbox(id, 26, cy, CANVAS_W - 52, h, () => {
+        this.navigateTo('contact_detail', { contactId: c.id });
+      });
+
+      cy += h + 14;
+    });
+
+    this.maxScrollY = Math.max(0, (cy + this.scrollY) - (CANVAS_H - 124));
+    ctx.restore();
+  }
+
+  _renderContactDetail(ctx, wp) {
+    const c = DEFAULT_CONTACTS.find((item) => item.id === this.activeContactId) || DEFAULT_CONTACTS[0];
+    this._drawAppHeader(ctx, c.name, c.role, wp);
+
+    ctx.save();
+    // Large avatar
+    ctx.beginPath();
+    ctx.arc(CANVAS_W * 0.5, 286, 68, 0, Math.PI * 2);
+    ctx.fillStyle = c.color;
+    ctx.fill();
+    ctx.fillStyle = '#070a12';
+    ctx.font = '800 44px Inter, system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(c.initials, CANVAS_W * 0.5, 288);
+
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '800 34px Inter, system-ui, sans-serif';
+    ctx.fillText(c.name, CANVAS_W * 0.5, 392);
+
+    ctx.fillStyle = wp.accent;
+    ctx.font = '600 21px Inter, system-ui, sans-serif';
+    ctx.fillText(c.phone, CANVAS_W * 0.5, 434);
+
+    ctx.fillStyle = 'rgba(205, 220, 245, 0.72)';
+    ctx.font = '500 19px Inter, system-ui, sans-serif';
+    ctx.fillText(`Status: ${c.status}`, CANVAS_W * 0.5, 470);
+
+    // Call Button
+    this._roundRect(ctx, 36, 530, CANVAS_W - 72, 86, 22);
+    ctx.fillStyle = '#118a5d';
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '700 26px Inter, system-ui, sans-serif';
+    ctx.fillText(`Call ${c.name}`, CANVAS_W * 0.5, 574);
+    this._drawFocusOutline(ctx, 'btn_call', 36, 530, CANVAS_W - 72, 86, 22, '#5effb2');
+    this._registerHitbox('btn_call', 36, 530, CANVAS_W - 72, 86, () => {
+      this.navigateTo('call', { contactId: c.id });
+    });
+
+    // Message Button
+    const hasThread = Boolean(this.state.threads[c.id]);
+    this._roundRect(ctx, 36, 638, CANVAS_W - 72, 86, 22);
+    ctx.fillStyle = '#1666d8';
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText('Send Message', CANVAS_W * 0.5, 682);
+    this._drawFocusOutline(ctx, 'btn_text', 36, 638, CANVAS_W - 72, 86, 22, wp.accent);
+    this._registerHitbox('btn_text', 36, 638, CANVAS_W - 72, 86, () => {
+      if (!hasThread) {
+        this.state.threads[c.id] = {
+          contactId: c.id,
+          unread: false,
+          messages: [{ from: 'them', text: `${c.name}: Hey, what's up?`, time: 'Now' }],
+          replies: [
+            { label: 'Just checking in', reply: 'All good over here. Stay safe out there!' },
+            { label: 'Need anything?', reply: 'Come swing by whenever you are free.' }
+          ]
+        };
+        this._saveState();
+      }
+      this.navigateTo('thread', { threadId: c.id });
+    });
+
+    ctx.restore();
+  }
+
+  _renderCall(ctx, wp, nowMs) {
+    const c = DEFAULT_CONTACTS.find((item) => item.id === this.activeContactId) || DEFAULT_CONTACTS[0];
+    const elapsedSec = Math.max(0, Math.floor((nowMs - this.callStartedAt) / 1000));
+    const ringing = elapsedSec < 3;
+    const pulse = 0.5 + 0.5 * Math.sin(nowMs * 0.008);
+
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+
+    ctx.beginPath();
+    ctx.arc(CANVAS_W * 0.5, 340, 92 + pulse * 14, 0, Math.PI * 2);
+    ctx.fillStyle = `${c.color}33`;
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.arc(CANVAS_W * 0.5, 340, 74, 0, Math.PI * 2);
+    ctx.fillStyle = c.color;
+    ctx.fill();
+    ctx.fillStyle = '#080b14';
+    ctx.font = '800 46px Inter, system-ui, sans-serif';
+    ctx.fillText(c.initials, CANVAS_W * 0.5, 342);
+
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '800 38px Inter, system-ui, sans-serif';
+    ctx.fillText(c.name, CANVAS_W * 0.5, 470);
+
+    ctx.fillStyle = wp.accent;
+    ctx.font = '600 24px Inter, system-ui, sans-serif';
+    const secs = Math.max(0, elapsedSec - 3);
+    const mm = String(Math.floor(secs / 60)).padStart(2, '0');
+    const ss = String(secs % 60).padStart(2, '0');
+    ctx.fillText(ringing ? 'Calling via Car Bluetooth...' : `Connected · ${mm}:${ss}`, CANVAS_W * 0.5, 518);
+
+    // Hang up button
+    this._roundRect(ctx, 110, 760, CANVAS_W - 220, 88, 44);
+    ctx.fillStyle = '#e02850';
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '800 26px Inter, system-ui, sans-serif';
+    ctx.fillText('End Call', CANVAS_W * 0.5, 804);
+    this._drawFocusOutline(ctx, 'btn_hangup', 110, 760, CANVAS_W - 220, 88, 44, '#ff6c8d');
+    this._registerHitbox('btn_hangup', 110, 760, CANVAS_W - 220, 88, () => {
+      this.navigateTo('contact_detail', { contactId: c.id });
+    });
+    ctx.restore();
+  }
+
+  _renderSettings(ctx, wp) {
+    this._drawAppHeader(ctx, 'Settings', 'Wallpapers & Display', wp);
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 158, CANVAS_W, CANVAS_H - 274);
+    ctx.clip();
+
+    let cy = 180 - this.scrollY;
+    ctx.textAlign = 'left';
+    ctx.fillStyle = wp.accent;
+    ctx.font = '700 19px Inter, system-ui, sans-serif';
+    ctx.fillText('SELECT WALLPAPER', 30, cy + 12);
+    cy += 34;
+
+    const cardW = 152;
+    const cardH = 196;
+    const gap = 14;
+    const startX = 28;
+
+    PHONE_WALLPAPERS.forEach((item, idx) => {
+      const col = idx % 3;
+      const row = Math.floor(idx / 3);
+      const x = startX + col * (cardW + gap);
+      const y = cy + row * (cardH + gap);
+      const selected = this.state.wallpaperId === item.id;
+
+      // Mini wallpaper gradient preview
+      this._roundRect(ctx, x, y, cardW, cardH, 20);
+      const g = ctx.createLinearGradient(x, y, x + cardW, y + cardH);
+      g.addColorStop(0, item.bgTop);
+      g.addColorStop(0.5, item.bgMid);
+      g.addColorStop(1, item.orbA);
+      ctx.fillStyle = g;
+      ctx.fill();
+
+      ctx.strokeStyle = selected ? '#ffffff' : 'rgba(255,255,255,0.22)';
+      ctx.lineWidth = selected ? 4 : 1.5;
+      ctx.stroke();
+
+      // Label bar at bottom of swatch
+      ctx.fillStyle = 'rgba(6, 8, 16, 0.78)';
+      ctx.fillRect(x + 4, y + cardH - 46, cardW - 8, 40);
+
+      ctx.fillStyle = selected ? '#5effb2' : '#ffffff';
+      ctx.font = '700 15px Inter, system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(item.name, x + cardW * 0.5, y + cardH - 26);
+
+      if (selected) {
+        ctx.fillStyle = '#5effb2';
+        ctx.beginPath();
+        ctx.arc(x + cardW - 22, y + 22, 13, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#07120d';
+        ctx.font = '800 16px Inter, system-ui, sans-serif';
+        ctx.fillText('✓', x + cardW - 22, y + 23);
+      }
+
+      const id = `wp_${item.id}`;
+      this._drawFocusOutline(ctx, id, x, y, cardW, cardH, 20, item.accent);
+      this._registerHitbox(id, x, y, cardW, cardH, () => {
+        this.state.wallpaperId = item.id;
+        this._saveState();
+        this.dirty = true;
+      });
+    });
+
+    cy += 2 * (cardH + gap) + 22;
+
+    // Brightness toggle
+    const bLabel = this.state.brightness > 1.1 ? 'Bright (120%)' : (this.state.brightness < 0.85 ? 'Night Dim (75%)' : 'Standard (100%)');
+    this._roundRect(ctx, 28, cy, CANVAS_W - 56, 76, 20);
+    ctx.fillStyle = 'rgba(18, 24, 42, 0.92)';
+    ctx.fill();
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '700 22px Inter, system-ui, sans-serif';
+    ctx.fillText('Screen Brightness', 48, cy + 39);
+    ctx.textAlign = 'right';
+    ctx.fillStyle = wp.accent;
+    ctx.fillText(bLabel, CANVAS_W - 48, cy + 39);
+    this._drawFocusOutline(ctx, 'set_bright', 28, cy, CANVAS_W - 56, 76, 20, wp.accent);
+    this._registerHitbox('set_bright', 28, cy, CANVAS_W - 56, 76, () => {
+      this.state.brightness = this.state.brightness < 0.9 ? 1.0 : (this.state.brightness < 1.1 ? 1.2 : 0.75);
+      this._saveState();
+      this.dirty = true;
+    });
+    cy += 92;
+
+    // PS5 Haptics toggle
+    this._roundRect(ctx, 28, cy, CANVAS_W - 56, 76, 20);
+    ctx.fillStyle = 'rgba(18, 24, 42, 0.92)';
+    ctx.fill();
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText('DualSense Haptics & UI Tones', 48, cy + 39);
+    ctx.textAlign = 'right';
+    ctx.fillStyle = this.state.haptics ? '#5effb2' : '#ff7b93';
+    ctx.fillText(this.state.haptics ? 'ON' : 'OFF', CANVAS_W - 48, cy + 39);
+    this._drawFocusOutline(ctx, 'set_haptics', 28, cy, CANVAS_W - 56, 76, 20, wp.accent);
+    this._registerHitbox('set_haptics', 28, cy, CANVAS_W - 56, 76, () => {
+      this.state.haptics = !this.state.haptics;
+      this._saveState();
+      this.dirty = true;
+    });
+    cy += 96;
+
+    this.maxScrollY = Math.max(0, (cy + this.scrollY) - (CANVAS_H - 124));
+    ctx.restore();
+  }
+
+  _renderRadioApp(ctx, wp) {
+    const r = this.getRadioState() || {
+      enabled: false,
+      stationIndex: 0,
+      bassBoost: true,
+      acousticMode: 'CABIN CLEAR'
+    };
+    this._drawAppHeader(ctx, 'Car Audio', r.acousticMode || 'Bluetooth Link', wp);
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 158, CANVAS_W, CANVAS_H - 274);
+    ctx.clip();
+
+    let cy = 180 - this.scrollY;
+
+    // Power + Bass Boost row
+    const btnW = (CANVAS_W - 72) * 0.5;
+    this._roundRect(ctx, 28, cy, btnW, 82, 20);
+    ctx.fillStyle = r.enabled ? '#127d58' : 'rgba(255,255,255,0.09)';
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '700 22px Inter, system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(r.enabled ? 'Radio: ON' : 'Radio: OFF', 28 + btnW * 0.5, cy + 41);
+    this._drawFocusOutline(ctx, 'rad_power', 28, cy, btnW, 82, 20, '#5effb2');
+    this._registerHitbox('rad_power', 28, cy, btnW, 82, () => {
+      this.onRadioCommand('toggle');
+      this.dirty = true;
+    });
+
+    const bx = 44 + btnW;
+    this._roundRect(ctx, bx, cy, btnW, 82, 20);
+    ctx.fillStyle = r.bassBoost ? '#9c1b6c' : 'rgba(255,255,255,0.09)';
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(r.bassBoost ? 'Sub Bass: +BOOST' : 'Sub Bass: Normal', bx + btnW * 0.5, cy + 41);
+    this._drawFocusOutline(ctx, 'rad_bass', bx, cy, btnW, 82, 20, '#ff49c1');
+    this._registerHitbox('rad_bass', bx, cy, btnW, 82, () => {
+      this.onRadioCommand('bass');
+      this.dirty = true;
+    });
+    cy += 104;
+
+    const stations = [
+      { freq: '88.5', name: 'NIGHTWAVE FM', genre: 'Synthwave', accent: '#ff49c1' },
+      { freq: '94.7', name: 'MIAMI 808', genre: 'Midnight Bass', accent: '#4be8ff' },
+      { freq: '101.3', name: 'NEON CLUB', genre: 'Night House', accent: '#63ffb8' },
+      { freq: '106.9', name: 'LO-FI RAIN', genre: 'Chill Midnight', accent: '#ffba66' }
+    ];
+
+    stations.forEach((st, idx) => {
+      const active = r.stationIndex === idx && r.enabled;
+      const sh = 104;
+      this._roundRect(ctx, 28, cy, CANVAS_W - 56, sh, 20);
+      ctx.fillStyle = active ? 'rgba(24, 44, 72, 0.94)' : 'rgba(18, 24, 42, 0.88)';
+      ctx.fill();
+      ctx.strokeStyle = active ? st.accent : 'rgba(255,255,255,0.08)';
+      ctx.lineWidth = active ? 3 : 1.5;
+      ctx.stroke();
+
+      ctx.textAlign = 'left';
+      ctx.fillStyle = st.accent;
+      ctx.font = '800 28px Inter, system-ui, sans-serif';
+      ctx.fillText(st.freq, 50, cy + 38);
+
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '700 23px Inter, system-ui, sans-serif';
+      ctx.fillText(st.name, 148, cy + 38);
+
+      ctx.fillStyle = 'rgba(205, 220, 245, 0.72)';
+      ctx.font = '500 18px Inter, system-ui, sans-serif';
+      ctx.fillText(st.genre, 148, cy + 72);
+
+      const id = `rad_st_${idx}`;
+      this._drawFocusOutline(ctx, id, 28, cy, CANVAS_W - 56, sh, 20, st.accent);
+      this._registerHitbox(id, 28, cy, CANVAS_W - 56, sh, () => {
+        this.onRadioCommand('station', idx);
+        this.dirty = true;
+      });
+      cy += sh + 14;
+    });
+
+    this.maxScrollY = Math.max(0, (cy + this.scrollY) - (CANVAS_H - 124));
+    ctx.restore();
+  }
+
+  dispose() {
+    this.disposed = true;
+    this.pendingTimers.forEach((id) => clearTimeout(id));
+    this.pendingTimers = [];
+    if (this.phoneGroup?.parent) {
+      this.phoneGroup.parent.remove(this.phoneGroup);
+    }
+    this.phoneGroup?.traverse?.((obj) => {
+      if (obj.geometry) obj.geometry.dispose();
+      if (obj.material) {
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        mats.forEach((m) => m?.dispose?.());
+      }
+    });
+    if (this.screenTexture) {
+      this.screenTexture.dispose();
+      this.screenTexture = null;
+    }
+    this.phoneGroup = null;
+    this.screenMesh = null;
+    this.screenMat = null;
+  }
+}

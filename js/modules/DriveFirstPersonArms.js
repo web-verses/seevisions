@@ -49,6 +49,18 @@ export class DriveFirstPersonArms {
     this.smoothedCurlRight = 0.56;
     this.smoothedReachLeft = 0;
     this.smoothedReachRight = 0;
+    this.phoneBlend = 0;
+    this.phoneGroup = null;
+    this._phoneAttachOffsetPos = new THREE.Vector3(0.014, 0.056, 0.024);
+    this._phoneAttachOffsetQuat = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, -Math.PI * 0.25));
+    this._phoneWorldMat = new THREE.Matrix4();
+    this._phoneOffsetMat = new THREE.Matrix4();
+    this._anchorMat = new THREE.Matrix4();
+    this._anchorPos = new THREE.Vector3();
+    this._anchorQuat = new THREE.Quaternion();
+    this._anchorEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+    this._phoneWristGoal = new THREE.Vector3();
+    this._phoneQuatGoal = new THREE.Quaternion();
 
     // Cached steering wheel rim metrics (keyed by steering wheel Object3D)
     this._wheelMetricCache = new WeakMap();
@@ -329,9 +341,16 @@ export class DriveFirstPersonArms {
     sideRig.anatToLowerRestQuat.copy(anatWorldRest).invert().multiply(lowerWorldRest);
   }
 
+  setPhoneGroup(phoneGroup) {
+    this.phoneGroup = phoneGroup || null;
+  }
+
   hide() {
     if (this.rigRoot) {
       this.rigRoot.visible = false;
+    }
+    if (this.phoneGroup) {
+      this.phoneGroup.visible = false;
     }
     this.currentMode = 'none';
     this.hasInitializedTargets = false;
@@ -345,12 +364,24 @@ export class DriveFirstPersonArms {
       isInteriorCam,
       isInCustomsGarage,
       isInsideBuilding,
+      isPhoneOpen = false,
       idleOrbitBlend = 0,
       camera
     } = state;
 
+    const phoneActive = Boolean(isPhoneOpen && !isInCustomsGarage && !isInsideBuilding);
+    const phoneTarget = phoneActive ? 1 : 0;
+    this.phoneBlend += (phoneTarget - this.phoneBlend) * dampAlpha(12, dt);
+    if (this.phoneBlend < 0.002 && !phoneActive) this.phoneBlend = 0;
+    if (this.phoneBlend > 0.998 && phoneActive) this.phoneBlend = 1;
+
     const showFoot = Boolean(isOnFoot && !isInCustomsGarage && !isInsideBuilding);
-    const showInterior = Boolean(!isOnFoot && isInteriorCam && !isInCustomsGarage && !isInsideBuilding && idleOrbitBlend < 0.14);
+    const showInterior = Boolean(
+      !isOnFoot &&
+      !isInCustomsGarage &&
+      !isInsideBuilding &&
+      (isPhoneOpen || this.phoneBlend > 0.02 || (isInteriorCam && idleOrbitBlend < 0.14))
+    );
 
     if (!showFoot && !showInterior) {
       this.hide();
@@ -380,6 +411,33 @@ export class DriveFirstPersonArms {
     } else {
       this.hide();
     }
+
+    this._syncPhoneAttachment();
+  }
+
+  _syncPhoneAttachment() {
+    if (!this.phoneGroup) return;
+    const visible = Boolean(this.rigRoot?.visible && this.sides.right?.hand && this.phoneBlend > 0.02);
+    this.phoneGroup.visible = visible;
+    if (!visible) return;
+
+    const rightSide = this.sides.right;
+    rightSide.hand.updateMatrixWorld(true);
+    rightSide.hand.getWorldPosition(this._v1);
+    rightSide.hand.getWorldQuaternion(this._q1);
+    // Anatomical hand basis in world space
+    this._q2.multiplyQuaternions(this._q1, rightSide.handAnatQuat);
+
+    // Position and orient phone cleanly in the right palm cradle
+    this._v2.copy(this._phoneAttachOffsetPos).applyQuaternion(this._q2).add(this._v1);
+    this._q3.multiplyQuaternions(this._q2, this._phoneAttachOffsetQuat);
+
+    // Smooth pop-in scale when raising/lowering the phone
+    const scaleAmt = Math.max(0.05, Math.min(1, this.phoneBlend * 1.15));
+    this.phoneGroup.position.copy(this._v2);
+    this.phoneGroup.quaternion.copy(this._q3);
+    this.phoneGroup.scale.setScalar(scaleAmt);
+    this.phoneGroup.updateMatrixWorld(true);
   }
 
   // --------------------------------------------------------------------------
@@ -388,6 +446,9 @@ export class DriveFirstPersonArms {
   _updateFirstPersonFoot(dt, state) {
     const {
       camera,
+      playerX = 0,
+      playerY = 0,
+      playerZ = 0,
       playerYaw = 0,
       playerPitch = 0,
       footSpeed = 0,
@@ -395,68 +456,90 @@ export class DriveFirstPersonArms {
       isRefueling = false
     } = state;
 
-    camera.updateMatrixWorld(true);
-    this._camPos.setFromMatrixPosition(camera.matrixWorld);
-    this._camRight.setFromMatrixColumn(camera.matrixWorld, 0).normalize();
-    this._camUp.setFromMatrixColumn(camera.matrixWorld, 1).normalize();
-    // Camera looks down -Z in its local frame
-    this._camFwd.setFromMatrixColumn(camera.matrixWorld, 2).multiplyScalar(-1).normalize();
+    // Anchor arms to the stable player head pose (independent of zoomed-in phone camera)
+    if (this.phoneBlend > 0.002) {
+      this._anchorPos.set(playerX, playerY + 1.66, playerZ);
+      this._anchorEuler.set(playerPitch, playerYaw, 0, 'YXZ');
+      this._anchorQuat.setFromEuler(this._anchorEuler);
+      this._anchorMat.compose(this._anchorPos, this._anchorQuat, this._v6.set(1, 1, 1));
+    } else {
+      camera.updateMatrixWorld(true);
+      this._anchorMat.copy(camera.matrixWorld);
+      this._anchorPos.setFromMatrixPosition(this._anchorMat);
+      camera.getWorldQuaternion(this._anchorQuat);
+    }
 
-    // Subtle crisp camera-look inertia (tight & responsive, never rubbery/floppy)
+    this._camPos.copy(this._anchorPos);
+    this._camRight.setFromMatrixColumn(this._anchorMat, 0).normalize();
+    this._camUp.setFromMatrixColumn(this._anchorMat, 1).normalize();
+    // Forward is -Z in anchor frame
+    this._camFwd.setFromMatrixColumn(this._anchorMat, 2).multiplyScalar(-1).normalize();
+
+    // Subtle crisp camera-look inertia (damped down while reading phone)
     let dYaw = playerYaw - this.prevYaw;
     dYaw = Math.atan2(Math.sin(dYaw), Math.cos(dYaw));
     const dPitch = playerPitch - this.prevPitch;
     this.prevYaw = playerYaw;
     this.prevPitch = playerPitch;
 
-    const targetSwayYaw = Math.max(-0.045, Math.min(0.045, -dYaw * 0.25));
-    const targetSwayPitch = Math.max(-0.035, Math.min(0.035, -dPitch * 0.22));
+    const swayScale = 1 - this.phoneBlend * 0.85;
+    const targetSwayYaw = Math.max(-0.045, Math.min(0.045, -dYaw * 0.25)) * swayScale;
+    const targetSwayPitch = Math.max(-0.035, Math.min(0.035, -dPitch * 0.22)) * swayScale;
     const swayAlpha = dampAlpha(18, dt);
     this.swayYaw += (targetSwayYaw - this.swayYaw) * swayAlpha;
     this.swayPitch += (targetSwayPitch - this.swayPitch) * swayAlpha;
 
-    // Position shoulder root cleanly below & slightly behind camera eye
-    const strideNorm = Math.min(1.25, footSpeed / 5.4);
-    const breathY = Math.sin(this.breathTime * 2.0) * 0.004;
-    const breathZ = Math.cos(this.breathTime * 2.0) * 0.003;
+    const strideNorm = Math.min(1.25, footSpeed / 5.4) * (1 - this.phoneBlend * 0.9);
+    const breathY = Math.sin(this.breathTime * 2.0) * 0.0032;
+    const breathZ = Math.cos(this.breathTime * 2.0) * 0.0024;
 
     this.rigRoot.position.copy(this._camPos)
       .addScaledVector(this._camUp, -0.235 + breathY + this.swayPitch * 0.14)
       .addScaledVector(this._camFwd, -0.075 + breathZ)
       .addScaledVector(this._camRight, this.swayYaw * 0.18);
 
-    this.rigRoot.quaternion.copy(camera.quaternion);
+    this.rigRoot.quaternion.copy(this._anchorQuat);
     this.rigRoot.updateMatrixWorld(true);
 
     this._resetClavicles();
 
-    // Natural low-peripheral FPS ready posture (+X right, +Y up, -Z forward)
     const swingL = Math.sin(footBobPhase) * strideNorm;
     const swingR = -swingL;
     const liftL = Math.max(0, Math.cos(footBobPhase)) * 0.026 * strideNorm;
     const liftR = Math.max(0, -Math.cos(footBobPhase)) * 0.026 * strideNorm;
     const runRaise = Math.min(1, strideNorm) * 0.028;
-    const refuelBlendTarget = isRefueling ? 1 : 0;
+    const refuelBlendTarget = isRefueling && this.phoneBlend < 0.2 ? 1 : 0;
     this.smoothedReachRight += (refuelBlendTarget - this.smoothedReachRight) * dampAlpha(10, dt);
 
     const lx = -0.228 + this.swayYaw * 0.16 + Math.max(0, swingL) * 0.014;
-    const ly = -0.305 + runRaise + liftL + breathY + this.swayPitch * 0.14;
-    const lz = 0.345 + swingL * 0.092;
+    const ly = -0.305 + runRaise + liftL + breathY + this.swayPitch * 0.14 - this.phoneBlend * 0.04;
+    const lz = 0.345 + swingL * 0.092 - this.phoneBlend * 0.04;
 
     const rxBase = 0.228 + this.swayYaw * 0.16 - Math.max(0, swingR) * 0.014;
     const ryBase = -0.305 + runRaise + liftR + breathY + this.swayPitch * 0.14;
     const rzBase = 0.345 + swingR * 0.092;
 
-    const rx = rxBase + (0.145 - rxBase) * this.smoothedReachRight;
-    const ry = ryBase + (-0.135 - ryBase) * this.smoothedReachRight;
-    const rz = rzBase + (0.450 - rzBase) * this.smoothedReachRight;
+    let rx = rxBase + (0.145 - rxBase) * this.smoothedReachRight;
+    let ry = ryBase + (-0.135 - ryBase) * this.smoothedReachRight;
+    let rz = rzBase + (0.450 - rzBase) * this.smoothedReachRight;
+
+    // Right hand raised holding the 3D smartphone naturally in front of viewer
+    const phoneWristX = 0.018;
+    const phoneWristY = -0.172 + breathY * 0.6;
+    const phoneWristZ = 0.345;
+    rx = rx + (phoneWristX - rx) * this.phoneBlend;
+    ry = ry + (phoneWristY - ry) * this.phoneBlend;
+    rz = rz + (phoneWristZ - rz) * this.phoneBlend;
 
     this._v1.set(lx, ly, -lz);
     this._v2.set(rx, ry, -rz);
 
-    // Firm anatomical hand-ready orientations aligned with forearm line (ZERO wrist droop/flop)
     this._buildFootHandQuatLocal(-1, 0, this._qLeftGoal);
     this._buildFootHandQuatLocal(1, this.smoothedReachRight, this._qRightGoal);
+    if (this.phoneBlend > 0.002) {
+      this._buildPhoneHandQuatLocal(this._phoneQuatGoal);
+      this._qRightGoal.slerp(this._phoneQuatGoal, this.phoneBlend);
+    }
 
     const posAlpha = this.hasInitializedTargets ? dampAlpha(22, dt) : 1;
     const rotAlpha = this.hasInitializedTargets ? dampAlpha(20, dt) : 1;
@@ -466,13 +549,12 @@ export class DriveFirstPersonArms {
     this.rightTargetQuat.slerp(this._qRightGoal, rotAlpha);
     this.hasInitializedTargets = true;
 
-    camera.getWorldQuaternion(this._q3);
-    this._v1.copy(this.leftTargetPos).applyMatrix4(camera.matrixWorld);
-    this._v2.copy(this.rightTargetPos).applyMatrix4(camera.matrixWorld);
+    this._q3.copy(this._anchorQuat);
+    this._v1.copy(this.leftTargetPos).applyMatrix4(this._anchorMat);
+    this._v2.copy(this.rightTargetPos).applyMatrix4(this._anchorMat);
     this._qLeftGoal.multiplyQuaternions(this._q3, this.leftTargetQuat);
     this._qRightGoal.multiplyQuaternions(this._q3, this.rightTargetQuat);
 
-    // Natural athletic elbow poles (slightly wider than shoulders, gentle forearm slope)
     this._polePos.copy(this.rigRoot.position)
       .addScaledVector(this._camRight, -0.32)
       .addScaledVector(this._camUp, -0.40)
@@ -480,20 +562,35 @@ export class DriveFirstPersonArms {
     this._solveArmIK(this.sides.left, this._v1, this._qLeftGoal, this._polePos, 0.84);
 
     this._polePos.copy(this.rigRoot.position)
-      .addScaledVector(this._camRight, 0.32)
-      .addScaledVector(this._camUp, -0.40)
-      .addScaledVector(this._camFwd, -0.24);
+      .addScaledVector(this._camRight, 0.30 - this.phoneBlend * 0.08)
+      .addScaledVector(this._camUp, -0.40 + this.phoneBlend * 0.04)
+      .addScaledVector(this._camFwd, -0.24 + this.phoneBlend * 0.08);
     this._solveArmIK(this.sides.right, this._v2, this._qRightGoal, this._polePos, 0.84);
 
-    // Natural relaxed fist/carry curl (no flat floppy fingers)
     const curlL = 0.58 + strideNorm * 0.14;
-    const curlR = 0.58 + strideNorm * 0.14 + this.smoothedReachRight * 0.22;
+    const curlRWalk = 0.58 + strideNorm * 0.14 + this.smoothedReachRight * 0.22;
+    const curlRPhone = 0.62;
+    const curlR = curlRWalk + (curlRPhone - curlRWalk) * this.phoneBlend;
+    const thumbR = (0.46 + this.smoothedReachRight * 0.18) * (1 - this.phoneBlend) + 0.32 * this.phoneBlend;
+
     this.smoothedCurlLeft += (curlL - this.smoothedCurlLeft) * dampAlpha(12, dt);
     this.smoothedCurlRight += (curlR - this.smoothedCurlRight) * dampAlpha(12, dt);
     this._applyFingerCurl(this.sides.left, this.smoothedCurlLeft, 0.46);
-    this._applyFingerCurl(this.sides.right, this.smoothedCurlRight, 0.46 + this.smoothedReachRight * 0.18);
+    this._applyFingerCurl(this.sides.right, this.smoothedCurlRight, thumbR);
 
     this.rigRoot.updateMatrixWorld(true);
+  }
+
+  _buildPhoneHandQuatLocal(outQuat) {
+    // Fingers (+Y_hand) reach diagonally up-left across the back of the phone;
+    // Palm (+Z_hand) faces toward the viewer (+Z_cam); Thumb (+X_hand = Y x Z) rests along right edge.
+    this._handY.set(-0.71, 0.69, -0.10).normalize();
+    this._handZ.set(0.05, 0.08, 0.995);
+    this._handZ.addScaledVector(this._handY, -this._handY.dot(this._handZ)).normalize();
+    this._handX.crossVectors(this._handY, this._handZ).normalize();
+    this._handZ.crossVectors(this._handX, this._handY).normalize();
+    this._mat4.makeBasis(this._handX, this._handY, this._handZ);
+    outQuat.setFromRotationMatrix(this._mat4);
   }
 
   _buildFootHandQuatLocal(sideSign, reachVal, outQuat) {
@@ -699,6 +796,19 @@ export class DriveFirstPersonArms {
     this._qLeftGoal.premultiply(this._q2);
     this._qRightGoal.premultiply(this._q2);
 
+    // When checking phone in car, keep left hand on wheel and raise right hand holding phone in front of driver
+    if (this.phoneBlend > 0.002) {
+      const breathCarY = Math.sin(this.breathTime * 2.0) * 0.0025;
+      this._phoneWristGoal.set(
+        eye.x + 0.048,
+        eye.y - 0.145 + breathCarY,
+        eye.z - 0.27
+      );
+      this._buildPhoneHandQuatLocal(this._phoneQuatGoal);
+      this._gripRightW.lerp(this._phoneWristGoal, this.phoneBlend);
+      this._qRightGoal.slerp(this._phoneQuatGoal, this.phoneBlend);
+    }
+
     const targetAlpha = this.hasInitializedTargets ? dampAlpha(44, dt) : 1;
     this.leftTargetPos.lerp(this._gripLeftW, targetAlpha);
     this.rightTargetPos.lerp(this._gripRightW, targetAlpha);
@@ -719,16 +829,18 @@ export class DriveFirstPersonArms {
     this._solveArmIK(this.sides.left, this._gripLeftW, this._qLeftGoal, this._polePos, 0.78);
 
     this._polePos.copy(this.rigRoot.position)
-      .addScaledVector(this._carRight, 0.32 + latLean * 0.8)
-      .addScaledVector(this._carUp, -0.30)
-      .addScaledVector(this._carFwd, -0.10);
+      .addScaledVector(this._carRight, (0.32 - this.phoneBlend * 0.08) + latLean * 0.8)
+      .addScaledVector(this._carUp, -0.30 + this.phoneBlend * 0.04)
+      .addScaledVector(this._carFwd, -0.10 + this.phoneBlend * 0.06);
     this._solveArmIK(this.sides.right, this._gripRightW, this._qRightGoal, this._polePos, 0.78);
 
-    // Firm, natural wrap around the steering wheel rim
+    // Firm wrap around wheel rim (left) & phone grip (right when phone open)
+    const targetRightCurl = 0.86 + (0.62 - 0.86) * this.phoneBlend;
+    const targetRightThumb = 0.50 + (0.32 - 0.50) * this.phoneBlend;
     this.smoothedCurlLeft += (0.86 - this.smoothedCurlLeft) * dampAlpha(18, dt);
-    this.smoothedCurlRight += (0.86 - this.smoothedCurlRight) * dampAlpha(18, dt);
+    this.smoothedCurlRight += (targetRightCurl - this.smoothedCurlRight) * dampAlpha(18, dt);
     this._applyFingerCurl(this.sides.left, this.smoothedCurlLeft, 0.50);
-    this._applyFingerCurl(this.sides.right, this.smoothedCurlRight, 0.50);
+    this._applyFingerCurl(this.sides.right, this.smoothedCurlRight, targetRightThumb);
 
     this.rigRoot.updateMatrixWorld(true);
   }
