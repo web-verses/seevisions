@@ -388,8 +388,8 @@ export function computePerformanceStats(perf = {}) {
   const brk = findItem('brakes', perf.brakes);
 
   const accelMult = 1 + (eng?.accelBonus || 0) + (exh?.accelBonus || 0);
-  const maxFwd = 36 + (eng?.topSpeedBonus || 0) + (exh?.topSpeedBonus || 0);
-  const maxBoostFwd = maxFwd + 10 + (turb?.boostSpeedBonus || 0);
+  const maxFwd = 23.5 + (eng?.topSpeedBonus || 0) + (exh?.topSpeedBonus || 0);
+  const maxBoostFwd = maxFwd + 5.5 + (turb?.boostSpeedBonus || 0);
   const boostAccelMult = accelMult * (1 + (turb?.boostAccelBonus || 0));
   const gripMult = 1 + (susp?.gripBonus || 0);
   const steerMult = 1 + (susp?.steerBonus || 0);

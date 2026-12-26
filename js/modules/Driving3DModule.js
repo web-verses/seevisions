@@ -255,6 +255,8 @@ export class Driving3DModule {
     this.swapDrawerEl = null;
     this.speedEl = null;
     this.camBtnEl = null;
+    this.footBtnEl = null;
+    this.crosshairEl = null;
     this.paintBtnEl = null;
     this.atmoBtnEl = null;
     this.swapToggleBtnEl = null;
@@ -320,6 +322,7 @@ export class Driving3DModule {
     this.maxAnisotropy = 4;
     this.lightingRefs = { hemi: null, moonKey: null, pinkRim: null, cyanRim: null };
     this.roadTexture = null;
+    this.intersectionRoadTex = null;
     this.roadRoughnessTex = null;
     this.roadBumpTex = null;
     this.shadowTex = null;
@@ -417,6 +420,23 @@ export class Driving3DModule {
     this.cameraModeIndex = 0;
     this.shakeTimer = 0;
     this.flashCooldown = 0;
+    this.isOnFoot = false;
+    this.playerX = 3.5;
+    this.playerY = 0;
+    this.playerZ = 34;
+    this.playerYaw = 0;
+    this.playerPitch = 0;
+    this.footSpeed = 0;
+    this.footVelX = 0;
+    this.footVelZ = 0;
+    this.footBobPhase = 0;
+    this.footDragging = false;
+    this.footDragLast = { x: 0, y: 0 };
+    this.isPointerLocked = false;
+    this.carIdleTime = 0;
+    this.idleOrbitBlend = 0;
+    this.idleOrbitAngle = 0;
+    this.idleBreathPhase = 0;
     this.fuel = 100;
     this.cash = DEFAULT_STARTING_CASH;
     this.cashUiText = '';
@@ -571,7 +591,7 @@ export class Driving3DModule {
     this.lastGpsSolveX = Infinity;
     this.lastGpsSolveZ = Infinity;
     this.lastMissionDistText = '';
-    this.baseControlsHint = 'W/S drive · Space drift · F refuel · C camera · Park at Gas/Food Shops (E)';
+    this.baseControlsHint = 'W/S drive · Space drift · G exit/enter car · F refuel · C camera · Park at Shops (E)';
 
     // Open-world scenery, colliders, tire smoke, traffic fleet & parked cars
     this.roadSegments = [];
@@ -647,6 +667,17 @@ export class Driving3DModule {
     this.boundFullscreenChange = () => this.handleFullscreenChange();
     this.boundGamepadConnected = () => this.syncGamepadConnectionUI();
     this.boundGamepadDisconnected = () => this.syncGamepadConnectionUI();
+    this.boundPointerLockChange = () => {
+      const el = this.renderer?.domElement;
+      this.isPointerLocked = Boolean(
+        el && (document.pointerLockElement === el || document.webkitPointerLockElement === el)
+      );
+    };
+    this.boundMouseMove = (e) => {
+      if (!this.isActive || !this.isOnFoot || !this.isPointerLocked || this.swapDrawerOpen || this.isInsideBuilding) return;
+      this.playerYaw -= (e.movementX || 0) * 0.0022;
+      this.playerPitch = Math.max(-1.22, Math.min(1.22, this.playerPitch - (e.movementY || 0) * 0.002));
+    };
     this.boundTick = (ts) => this.tick(ts);
   }
 
@@ -1061,6 +1092,22 @@ export class Driving3DModule {
     this.speed = 0;
     this.shakeTimer = 0;
     this.flashCooldown = 0;
+    this.isOnFoot = false;
+    this.playerX = 3.5;
+    this.playerY = 0;
+    this.playerZ = 34;
+    this.playerYaw = 0;
+    this.playerPitch = 0;
+    this.footSpeed = 0;
+    this.footVelX = 0;
+    this.footVelZ = 0;
+    this.footBobPhase = 0;
+    this.footDragging = false;
+    this.isPointerLocked = false;
+    this.carIdleTime = 0;
+    this.idleOrbitBlend = 0;
+    this.idleOrbitAngle = 0;
+    this.idleBreathPhase = 0;
     this.fuel = this.loadFuelLevel(config);
     const savedVitals = this.loadVitals();
     this.hunger = savedVitals.hunger;
@@ -1399,9 +1446,9 @@ export class Driving3DModule {
     if (this.isActive && this.launchToken === token && this.statusBadgeEl) {
       const totalModels = restoredCount + bundledCount;
       if (totalModels > 0 || restoredTextures > 0) {
-        this.baseControlsHint = `Loaded ${totalModels} .GLB · W/S drive · Space drift · CoreLite Customs 1 block N on Cross St`;
+        this.baseControlsHint = `Loaded ${totalModels} .GLB · W/S drive · G exit car · Space drift · CoreLite Customs 1 block N on Cross St`;
       } else {
-        this.baseControlsHint = 'W/S drive · Space drift · F refuel · CoreLite Customs 1 block N on Cross St';
+        this.baseControlsHint = 'W/S drive · G exit car · Space drift · F refuel · CoreLite Customs 1 block N on Cross St';
       }
       this.statusBadgeEl.textContent = this.baseControlsHint;
     }
@@ -1414,6 +1461,12 @@ export class Driving3DModule {
     const nextSceneId = nextSceneOverride || (navigateNext ? this.activeConfig?.nextScene : null);
     this.launchToken += 1;
     this.isActive = false;
+    this.isOnFoot = false;
+    this.footDragging = false;
+    this.isPointerLocked = false;
+    if (document.pointerLockElement && typeof document.exitPointerLock === 'function') {
+      try { document.exitPointerLock(); } catch (_err) {}
+    }
     this.isInsideBuilding = false;
     this.isInCustomsGarage = false;
     this.insideZone = null;
@@ -1471,6 +1524,7 @@ export class Driving3DModule {
 
     this.stageEl.innerHTML = `
       <div class="driving-canvas-wrap" id="driving-canvas-wrap"></div>
+      <div class="driving-fp-crosshair is-hidden" id="driving-fp-crosshair" aria-hidden="true"></div>
       <div class="driving-fade-curtain" id="driving-fade-curtain" aria-hidden="true">
         <div class="driving-fade-loader">
           <span class="driving-fade-spinner" aria-hidden="true"></span>
@@ -1763,6 +1817,9 @@ export class Driving3DModule {
             <button type="button" class="driving-btn" id="btn-drive-camera" title="Switch Camera (C)">
               ${CAMERA_LABELS[CAMERA_MODES[this.cameraModeIndex]]}
             </button>
+            <button type="button" class="driving-btn" id="btn-drive-foot" title="Exit or Get Back in Vehicle (G)">
+              Exit Car (G)
+            </button>
             <button type="button" class="driving-btn" id="btn-drive-paint" title="Cycle BMW Paint">
               Paint: ${PAINT_FINISHES[this.paintIndex].name}
             </button>
@@ -1968,6 +2025,8 @@ export class Driving3DModule {
       });
     }
     this.camBtnEl = document.getElementById('btn-drive-camera');
+    this.footBtnEl = document.getElementById('btn-drive-foot');
+    this.crosshairEl = document.getElementById('driving-fp-crosshair');
     this.paintBtnEl = document.getElementById('btn-drive-paint');
     this.atmoBtnEl = document.getElementById('btn-drive-atmosphere');
     this.swapToggleBtnEl = document.getElementById('btn-drive-swap-toggle');
@@ -2086,6 +2145,12 @@ export class Driving3DModule {
       this.camBtnEl.addEventListener('click', () => {
         this.cycleCameraMode();
         this.camBtnEl.blur();
+      });
+    }
+    if (this.footBtnEl) {
+      this.footBtnEl.addEventListener('click', () => {
+        this.toggleOnFootMode();
+        this.footBtnEl.blur();
       });
     }
     if (this.paintBtnEl) {
@@ -2341,6 +2406,7 @@ export class Driving3DModule {
       this.canvasWrapEl.addEventListener('pointerdown', (e) => {
         this.stageEl?.focus({ preventScroll: true });
         this.driveAudio?.unlock();
+        this.carIdleTime = 0;
         this._pointerDownPos.x = e.clientX;
         this._pointerDownPos.y = e.clientY;
         if (this.isInCustomsGarage) {
@@ -2348,20 +2414,33 @@ export class Driving3DModule {
           this.customsAutoOrbit = false;
           this.customsDragLast.x = e.clientX;
           this.customsDragLast.y = e.clientY;
+        } else if (this.isOnFoot && !this.swapDrawerOpen && !this.isInsideBuilding) {
+          this.footDragging = true;
+          this.footDragLast.x = e.clientX;
+          this.footDragLast.y = e.clientY;
         }
       });
       this.canvasWrapEl.addEventListener('pointermove', (e) => {
-        if (!this.isInCustomsGarage || !this.customsOrbitDragging) return;
-        const dx = e.clientX - this.customsDragLast.x;
-        const dy = e.clientY - this.customsDragLast.y;
-        this.customsDragLast.x = e.clientX;
-        this.customsDragLast.y = e.clientY;
-        this.customsOrbitYaw -= dx * 0.0085;
-        this.customsOrbitPitch = Math.max(0.06, Math.min(1.18, this.customsOrbitPitch + dy * 0.0065));
-        this.syncCustomsCameraButtons();
+        if (this.isInCustomsGarage && this.customsOrbitDragging) {
+          const dx = e.clientX - this.customsDragLast.x;
+          const dy = e.clientY - this.customsDragLast.y;
+          this.customsDragLast.x = e.clientX;
+          this.customsDragLast.y = e.clientY;
+          this.customsOrbitYaw -= dx * 0.0085;
+          this.customsOrbitPitch = Math.max(0.06, Math.min(1.18, this.customsOrbitPitch + dy * 0.0065));
+          this.syncCustomsCameraButtons();
+        } else if (this.isOnFoot && this.footDragging && !this.isPointerLocked && !this.swapDrawerOpen && !this.isInsideBuilding) {
+          const dx = e.clientX - this.footDragLast.x;
+          const dy = e.clientY - this.footDragLast.y;
+          this.footDragLast.x = e.clientX;
+          this.footDragLast.y = e.clientY;
+          this.playerYaw -= dx * 0.0046;
+          this.playerPitch = Math.max(-1.22, Math.min(1.22, this.playerPitch - dy * 0.004));
+        }
       });
       const stopCustomsDrag = () => {
         this.customsOrbitDragging = false;
+        this.footDragging = false;
       };
       this.canvasWrapEl.addEventListener('pointerup', (e) => {
         stopCustomsDrag();
@@ -2369,6 +2448,21 @@ export class Driving3DModule {
         const dy = Math.abs(e.clientY - this._pointerDownPos.y);
         if (dx <= 6 && dy <= 6 && this.swapDrawerOpen && !this.isInCustomsGarage) {
           this.handleViewportPick(e);
+        } else if (
+          dx <= 6 &&
+          dy <= 6 &&
+          this.isOnFoot &&
+          !this.isPointerLocked &&
+          !this.swapDrawerOpen &&
+          !this.isInsideBuilding &&
+          this.renderer?.domElement?.requestPointerLock
+        ) {
+          try {
+            const p = this.renderer.domElement.requestPointerLock();
+            if (p && typeof p.catch === 'function') p.catch(() => {});
+          } catch (_err) {
+            // Pointer lock may be blocked in sandboxed frames; drag look works seamlessly
+          }
         }
       });
       this.canvasWrapEl.addEventListener('pointercancel', stopCustomsDrag);
@@ -2781,6 +2875,29 @@ export class Driving3DModule {
     tex.wrapS = THREE.ClampToEdgeWrapping;
     tex.wrapT = THREE.RepeatWrapping;
     tex.repeat.set(1, 2);
+    tex.anisotropy = maxAnisotropy;
+    return tex;
+  }
+
+  createIntersectionAsphaltTexture(maxAnisotropy) {
+    const THREE = this.THREE;
+    const canvas = document.createElement('canvas');
+    canvas.width = 256;
+    canvas.height = 256;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#10131e';
+    ctx.fillRect(0, 0, 256, 256);
+    for (let i = 0; i < 2200; i += 1) {
+      const x = (i * 97) % 256;
+      const y = (i * 193) % 256;
+      ctx.fillStyle = i % 3 === 0 ? 'rgba(48, 58, 86, 0.24)' : 'rgba(5, 7, 12, 0.4)';
+      ctx.fillRect(x, y, 2, 2);
+    }
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(2, 2);
     tex.anisotropy = maxAnisotropy;
     return tex;
   }
@@ -3381,6 +3498,7 @@ export class Driving3DModule {
     const maxAnisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy() || 1);
     this.maxAnisotropy = maxAnisotropy;
     this.roadTexture = this.createRoadAsphaltTexture(maxAnisotropy);
+    this.intersectionRoadTex = this.createIntersectionAsphaltTexture(maxAnisotropy);
     const { roughnessTex, bumpTex } = this.createRoadRoughnessAndBump(maxAnisotropy);
     this.roadRoughnessTex = roughnessTex;
     this.roadBumpTex = bumpTex;
@@ -3799,11 +3917,11 @@ export class Driving3DModule {
     });
     const spireMat = new THREE.MeshStandardMaterial({ color: 0x7c8aa8, roughness: 0.35, metalness: 0.72 });
 
-    // Moderate Mid-Rise Outer Horizon Skyline Backdrop (single tier, no mega-skyscrapers)
-    const ringOffsets = [-156, -104, -52, 0, 52, 104, 156];
+    // Moderate Mid-Rise Outer Horizon Skyline Backdrop (spaced clear of both West Interstate bridges)
+    const ringOffsets = [-62, -14, 34, 82, 130, 174];
     const sides = [
-      { axis: 'z', val: -260, rotY: 0, nZ: 1, nX: 0 },
-      { axis: 'z', val: 260, rotY: Math.PI, nZ: -1, nX: 0 }
+      { axis: 'z', val: -258, rotY: 0, nZ: 1, nX: 0 },
+      { axis: 'z', val: 258, rotY: Math.PI, nZ: -1, nX: 0 }
     ];
     sides.forEach((s, sIdx) => {
       const sideGrp = new THREE.Group();
@@ -4227,10 +4345,11 @@ export class Driving3DModule {
     });
 
     const intersectionMat = new THREE.MeshStandardMaterial({
-      color: 0x11141c,
+      color: 0xffffff,
+      map: this.intersectionRoadTex || null,
       roughnessMap: this.roadRoughnessTex,
       bumpMap: this.roadBumpTex,
-      bumpScale: 0.028,
+      bumpScale: 0.026,
       roughness: 0.94,
       metalness: 0.02,
       envMapIntensity: 0.1,
@@ -4324,7 +4443,7 @@ export class Driving3DModule {
     avenues.forEach((av) => {
       const road = new THREE.Mesh(this.createRoadStripGeo(av.w, 392), roadMat);
       road.rotation.x = -Math.PI / 2;
-      road.position.set(av.x, 0.002, 0);
+      road.position.set(av.x, 0.004, 0);
       road.receiveShadow = !this.isSoftwareGl;
       road.userData = { editSlot: 'road', editTarget: 'asphalt' };
       root.add(road);
@@ -4337,42 +4456,42 @@ export class Driving3DModule {
       road.rotation.order = 'YXZ';
       road.rotation.y = Math.PI / 2;
       road.rotation.x = -Math.PI / 2;
-      road.position.set(cx, 0.005, st.z);
+      road.position.set(cx, 0.006, st.z);
       road.receiveShadow = !this.isSoftwareGl;
       road.userData = { editSlot: 'road', editTarget: 'asphalt' };
       root.add(road);
     });
 
-    // 2. Smooth Continuous Outer Coastal Parkway & Ocean Drive Bayfront Loop (y=0 anchors at every T-junction)
+    // 2. Smooth Level Outer Coastal Parkway & Ocean Drive Bayfront Loop
     const oceanCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(-148, 0.75, -195),
+      new THREE.Vector3(-148, 0, -195),
       new THREE.Vector3(-100, 0, -195),
       new THREE.Vector3(0, 0, -195),
       new THREE.Vector3(100, 0, -195),
-      new THREE.Vector3(148, 0.75, -195),
-      new THREE.Vector3(183, 1.35, -187),
+      new THREE.Vector3(148, 0, -195),
+      new THREE.Vector3(184, 0, -187),
       new THREE.Vector3(199, 0, -152),
       new THREE.Vector3(207, 0, -100),
       new THREE.Vector3(214, 0, 0),
       new THREE.Vector3(207, 0, 100),
       new THREE.Vector3(199, 0, 152),
-      new THREE.Vector3(183, 1.35, 187),
-      new THREE.Vector3(148, 0.75, 195),
+      new THREE.Vector3(184, 0, 187),
+      new THREE.Vector3(148, 0, 195),
       new THREE.Vector3(100, 0, 195),
       new THREE.Vector3(0, 0, 195),
       new THREE.Vector3(-100, 0, 195),
-      new THREE.Vector3(-148, 0.75, 195),
-      new THREE.Vector3(-184, 1.05, 187),
-      new THREE.Vector3(-195, 0.4, 152),
+      new THREE.Vector3(-148, 0, 195),
+      new THREE.Vector3(-184, 0, 187),
+      new THREE.Vector3(-195, 0, 152),
       new THREE.Vector3(-195, 0, 100),
       new THREE.Vector3(-195, 0, 0),
       new THREE.Vector3(-195, 0, -100),
-      new THREE.Vector3(-195, 0.4, -152),
-      new THREE.Vector3(-184, 1.05, -187)
-    ], true, 'centripetal', 0.28);
+      new THREE.Vector3(-195, 0, -152),
+      new THREE.Vector3(-184, 0, -187)
+    ], true, 'centripetal', 0.35);
 
     const oceanLoopMesh = new THREE.Mesh(this.createCurvedRoadRibbonGeo(oceanCurve, 15.0, 440), roadMat);
-    oceanLoopMesh.position.y = 0.008;
+    oceanLoopMesh.position.y = 0.007;
     oceanLoopMesh.receiveShadow = !this.isSoftwareGl;
     oceanLoopMesh.userData = { editSlot: 'road', editTarget: 'asphalt' };
     root.add(oceanLoopMesh);
@@ -4381,104 +4500,7 @@ export class Driving3DModule {
     root.add(oceanEmbankment);
     this.registerCurvedRoadCorridor('ocean_drive', oceanCurve, 15.0, true);
 
-    // 3. Interior Sweeping Curved Boulevards with smooth flush T-junction transitions
-    const interiorCurves = [
-      {
-        id: 'palm_bay_crescent',
-        width: 13.5,
-        segments: 108,
-        pts: [
-          [-100, 0, 56],
-          [-92, 0.15, 53],
-          [-74, 1.5, 32],
-          [-53, 0.15, 8],
-          [-48, 0, 0]
-        ]
-      },
-      {
-        id: 'sunset_causeway_curve',
-        width: 13.5,
-        segments: 118,
-        pts: [
-          [100, 0, -56],
-          [112, 0.15, -56],
-          [150, 2.0, -40],
-          [190, 0.2, -20],
-          [213.5, 0, -18]
-        ]
-      },
-      {
-        id: 'coral_gables_curve',
-        width: 13.5,
-        segments: 104,
-        pts: [
-          [-195, 0, -54],
-          [-184, 0.15, -53],
-          [-156, 1.5, -34],
-          [-145, 0.15, -8],
-          [-144, 0, 0]
-        ]
-      },
-      {
-        id: 'south_beach_marina_sweep',
-        width: 13.5,
-        segments: 176,
-        pts: [
-          [0, 0, 148],
-          [14, 0.15, 148],
-          [46, 1.4, 142],
-          [78, 0.9, 122],
-          [100, 0, 108],
-          [126, 0.9, 124],
-          [164, 1.4, 146],
-          [188, 0.15, 147],
-          [200, 0, 147]
-        ]
-      }
-    ];
-
-    interiorCurves.forEach((spec) => {
-      const curve = new THREE.CatmullRomCurve3(
-        spec.pts.map(([px, py, pz]) => new THREE.Vector3(px, py, pz)),
-        false,
-        'centripetal',
-        0.4
-      );
-      const ribbon = new THREE.Mesh(
-        this.createCurvedRoadRibbonGeo(curve, spec.width, spec.segments),
-        roadMat
-      );
-      ribbon.position.y = 0.009;
-      ribbon.receiveShadow = !this.isSoftwareGl;
-      ribbon.userData = { editSlot: 'road', editTarget: 'asphalt' };
-      root.add(ribbon);
-
-      const emb = new THREE.Mesh(
-        this.createCurvedEmbankmentGeo(curve, spec.width, spec.segments),
-        curbMat
-      );
-      emb.userData = { editSlot: 'road', editTarget: 'curb' };
-      root.add(emb);
-
-      this.registerCurvedRoadCorridor(spec.id, curve, spec.width, false);
-
-      // Smooth rounded junction caps at both ends & midpoint crossings
-      [spec.pts[0], spec.pts[spec.pts.length - 1]].forEach(([jx, , jz]) => {
-        const jCap = new THREE.Mesh(new THREE.CircleGeometry(spec.width * 0.58, 32), intersectionMat);
-        jCap.rotation.x = -Math.PI / 2;
-        jCap.position.set(jx, 0.011, jz);
-        jCap.userData = { editSlot: 'road', editTarget: 'asphalt' };
-        root.add(jCap);
-      });
-    });
-
-    // Mid-sweep junction cap where South Beach Marina Sweep crosses x = 100
-    const marinaMidCap = new THREE.Mesh(new THREE.CircleGeometry(8.8, 32), intersectionMat);
-    marinaMidCap.rotation.x = -Math.PI / 2;
-    marinaMidCap.position.set(100, 0.012, 108);
-    root.add(marinaMidCap);
-
-    // 4. Signalized Intersections + Crosswalks + White Stop Bars
+    // 3. Signalized Intersections + Crosswalks + White Stop Bars
     const crosswalkMat = new THREE.MeshBasicMaterial({
       map: this.crosswalkTex,
       transparent: true,
@@ -4498,11 +4520,11 @@ export class Driving3DModule {
     avenues.forEach((av) => {
       streets.forEach((st) => {
         const cap = new THREE.Mesh(
-          new THREE.PlaneGeometry(av.w + 0.8, st.w + 0.8),
+          new THREE.PlaneGeometry(av.w + 0.4, st.w + 0.4),
           intersectionMat
         );
         cap.rotation.x = -Math.PI / 2;
-        cap.position.set(av.x, 0.012, st.z);
+        cap.position.set(av.x, 0.008, st.z);
         cap.receiveShadow = !this.isSoftwareGl;
         cap.userData = { editSlot: 'road', editTarget: 'asphalt' };
         root.add(cap);
@@ -4536,15 +4558,15 @@ export class Driving3DModule {
 
     // T-Junction caps where interior grid meets outer Coastal Ocean Drive loop & West Highway Gates
     const outerTJunctions = [
-      [-100, -195, 9.6], [0, -195, 10.6], [100, -195, 9.6],
-      [-100, 195, 9.6], [0, 195, 10.6], [100, 195, 9.6],
-      [-195, -100, 11.4], [-195, 0, 11.6], [-195, 100, 11.4],
-      [207, -100, 9.6], [214, 0, 10.2], [207, 100, 9.6]
+      [-100, -195, 7.6], [0, -195, 9.2], [100, -195, 7.6],
+      [-100, 195, 7.6], [0, 195, 9.2], [100, 195, 7.6],
+      [-195, -100, 7.8], [-195, 0, 8.6], [-195, 100, 7.8],
+      [207, -100, 7.8], [214, 0, 8.6], [207, 100, 7.8]
     ];
     outerTJunctions.forEach(([jx, jz, rad]) => {
       const cap = new THREE.Mesh(new THREE.CircleGeometry(rad, 32), intersectionMat);
       cap.rotation.x = -Math.PI / 2;
-      cap.position.set(jx, 0.012, jz);
+      cap.position.set(jx, 0.009, jz);
       cap.userData = { editSlot: 'road', editTarget: 'asphalt' };
       root.add(cap);
     });
@@ -4665,10 +4687,10 @@ export class Driving3DModule {
         segments: 148,
         pts: [
           [-100, northStartPt.y, -195],
-          [-100, northStartPt.y, -212],
-          [-114, 2.2, -238],
-          [-168, 6.2, -252],
-          [-246, 7.2, -252],
+          [-100, northStartPt.y, -206],
+          [-112, 1.9, -234],
+          [-164, 5.9, -252],
+          [-246, 7.1, -252],
           [-322, 4.8, -238],
           [preMergeX, mergePt.y + 0.62, preMergeZ],
           [mergePt.x, mergePt.y + 0.02, mergePt.z]
@@ -4691,10 +4713,10 @@ export class Driving3DModule {
         segments: 148,
         pts: [
           [-100, southStartPt.y, 195],
-          [-100, southStartPt.y, 212],
-          [-118, 2.3, 240],
-          [-178, 6.2, 258],
-          [-256, 7.2, 260],
+          [-100, southStartPt.y, 206],
+          [-114, 1.9, 236],
+          [-174, 5.9, 258],
+          [-256, 7.1, 260],
           [-334, 4.6, 254],
           [preMergeX, mergePt.y + 0.62, preMergeZ],
           [mergePt.x, mergePt.y + 0.02, mergePt.z]
@@ -4919,10 +4941,10 @@ export class Driving3DModule {
       arr.push(dummy.matrix.clone());
     };
 
-    // 1. Straight Avenues (North-South)
+    // 1. Straight Avenues (North-South, stopped cleanly clear of outer Ocean Drive perimeter)
     avenues.forEach((av) => {
       const laneOff = av.w >= 17 ? 3.9 : 3.2;
-      for (let z = -186; z <= 186; z += 8) {
+      for (let z = -182; z <= 182; z += 8) {
         if (isInGridIntersection(av.x, z)) continue;
         pushStud(amberXforms, av.x, 0.025, z, 0, 0);
         if (Math.abs(z) % 16 === 0) {
@@ -4932,10 +4954,12 @@ export class Driving3DModule {
       }
     });
 
-    // 2. Crosstown Streets (East-West)
+    // 2. Crosstown Streets (East-West, stopped cleanly clear of outer Ocean Drive perimeter)
     streets.forEach((st) => {
       const laneOff = st.w >= 15.5 ? 3.6 : 3.0;
-      for (let x = st.minX + 8; x <= st.maxX - 8; x += 8) {
+      const startX = Math.max(-182, st.minX + 8);
+      const endX = Math.min(194, st.maxX - 8);
+      for (let x = startX; x <= endX; x += 8) {
         if (isInGridIntersection(x, st.z)) continue;
         pushStud(amberXforms, x, 0.027, st.z, Math.PI * 0.5, 0);
         if (Math.abs(Math.round(x)) % 16 === 0) {
@@ -7095,10 +7119,10 @@ export class Driving3DModule {
         } else if (key === '1:2') {
           this.buildOpenRoadsideBay(root, { minX: -13, maxX: -9, minZ: 16, maxZ: 34, label: 'South Blvd Rest Bay', horizontal: false }, mats);
           this.buildCitySlabAndBuildings(root, { minX: -39, maxX: -14, minZ: 54, maxZ: 90 }, mats, 'park');
-          // Active High-Rise Construction Zone (tower crane + steel frame + safety mesh)
+          // Active High-Rise Construction Zone safely inside Block 1:2 away from all roads
           buildConstructionZone(THREE, this, root, {
             cx: -74,
-            cz: 24,
+            cz: 28,
             width: 30,
             depth: 24,
             variant: 'highrise',
@@ -7150,13 +7174,12 @@ export class Driving3DModule {
           this.buildCitySlabAndBuildings(root, { minX: -188, maxX: -151, minZ: 8, maxZ: 93 }, mats, 'neighborhood_strip');
           this.buildCitySlabAndBuildings(root, { minX: -149, maxX: -107, minZ: 52, maxZ: 93 }, mats, 'corner_bistro_shops');
         } else if (key === '3:1') {
-          // Carved cleanly north of Sunset Causeway S-curve: Mid-rises + Shops
-          this.buildCitySlabAndBuildings(root, { minX: 108, maxX: 186, minZ: -93, maxZ: -64 }, mats, 18);
+          this.buildCitySlabAndBuildings(root, { minX: 108, maxX: 186, minZ: -93, maxZ: -12 }, mats, 18);
         } else if (key === '0:1') {
-          // Roadside Utility Excavation Zone + Eastside neighborhood cottages
+          // Roadside Utility Excavation Zone safely inside Block 0:1 away from all streets
           buildConstructionZone(THREE, this, root, {
-            cx: -170,
-            cz: -77,
+            cx: -168,
+            cz: -74,
             width: 28,
             depth: 24,
             variant: 'excavation',
@@ -7164,11 +7187,10 @@ export class Driving3DModule {
           }, mats, landmarkAssets);
           this.buildCitySlabAndBuildings(root, { minX: -136, maxX: -107, minZ: -93, maxZ: -14 }, mats, 'neighborhood_strip');
         } else if (key === '2:3') {
-          // Carved cleanly north and south of South Beach Marina Sweep
-          this.buildCitySlabAndBuildings(root, { minX: 10, maxX: 60, minZ: 108, maxZ: 132 }, mats, 'shops_plaza');
-          this.buildCitySlabAndBuildings(root, { minX: 10, maxX: 90, minZ: 162, maxZ: 188 }, mats, 'neighborhood_strip');
+          this.buildCitySlabAndBuildings(root, { minX: 10, maxX: 90, minZ: 108, maxZ: 144 }, mats, 'shops_plaza');
+          this.buildCitySlabAndBuildings(root, { minX: 10, maxX: 90, minZ: 152, maxZ: 188 }, mats, 'neighborhood_strip');
         } else if (key === '3:3') {
-          this.buildCitySlabAndBuildings(root, { minX: 110, maxX: 186, minZ: 160, maxZ: 188 }, mats, 'neighborhood_strip');
+          this.buildCitySlabAndBuildings(root, { minX: 110, maxX: 186, minZ: 110, maxZ: 188 }, mats, 'neighborhood_strip');
         } else {
           this.buildCitySlabAndBuildings(root, { minX: cMinX, maxX: cMaxX, minZ: rMinZ, maxZ: rMaxZ }, mats, rIdx * 4 + cIdx);
         }
@@ -7248,21 +7270,21 @@ export class Driving3DModule {
     buildFerryDockArea(THREE, this, root, mats, landmarkAssets);
     this.ferrisWheelAnim = buildRainbowFerrisWheelArea(THREE, this, root, mats, landmarkAssets);
 
-    // 3c. Elevated Pedestrian Skybridges with Individual Stepped Staircases over City Boulevards
+    // 3c. Elevated Pedestrian Skybridges with Individual Stepped Staircases centered cleanly on sidewalks
     buildElevatedSkybridgeWithStairs(THREE, this, root, {
       cx: 0,
       cz: 82,
       axis: 'x',
-      span: 26.0,
-      deckWidth: 3.6,
+      span: 20.0,
+      deckWidth: 3.4,
       deckY: 5.6
     }, mats, landmarkAssets);
     buildElevatedSkybridgeWithStairs(THREE, this, root, {
-      cx: -128,
+      cx: -147.5,
       cz: 100,
       axis: 'z',
-      span: 24.0,
-      deckWidth: 3.4,
+      span: 16.6,
+      deckWidth: 3.2,
       deckY: 5.6
     }, mats, landmarkAssets);
 
@@ -7899,44 +7921,45 @@ export class Driving3DModule {
 
   getTrafficSpawnSpecs() {
     return [
-      // Grand Ocean Blvd (X = 0, Z-axis — right-hand lanes)
-      { routeType: 'linear', axis: 'z', laneCoord: -5.5, pos: -58, dir: 1, speed: 19 },
-      { routeType: 'linear', axis: 'z', laneCoord: -2.2, pos: -140, dir: 1, speed: 22 },
-      { routeType: 'linear', axis: 'z', laneCoord: 2.2, pos: -74, dir: -1, speed: 17 },
-      { routeType: 'linear', axis: 'z', laneCoord: 5.5, pos: 72, dir: -1, speed: 16 },
-      // East & West Avenues (X = ±100, Z-axis — right-hand lanes)
-      { routeType: 'linear', axis: 'z', laneCoord: -103.5, pos: -90, dir: 1, speed: 18 },
-      { routeType: 'linear', axis: 'z', laneCoord: -96.5, pos: 82, dir: -1, speed: 17 },
-      { routeType: 'linear', axis: 'z', laneCoord: 96.5, pos: -65, dir: 1, speed: 19 },
-      { routeType: 'linear', axis: 'z', laneCoord: 103.5, pos: 112, dir: -1, speed: 17 },
-      // Main Cross Street (Z = 0, X-axis — right-hand lanes)
-      { routeType: 'linear', axis: 'x', laneCoord: 4.0, pos: -88, dir: 1, speed: 18 },
-      { routeType: 'linear', axis: 'x', laneCoord: -4.0, pos: 74, dir: -1, speed: 18 },
-      // North & South Cross Streets (Z = ±100, X-axis — right-hand lanes)
-      { routeType: 'linear', axis: 'x', laneCoord: -96.5, pos: 52, dir: 1, speed: 17 },
-      { routeType: 'linear', axis: 'x', laneCoord: -103.5, pos: -115, dir: -1, speed: 19 },
-      { routeType: 'linear', axis: 'x', laneCoord: 103.5, pos: -46, dir: 1, speed: 18 },
-      { routeType: 'linear', axis: 'x', laneCoord: 96.5, pos: 98, dir: -1, speed: 18 },
-      // Coastal Ocean Drive Closed Parkway Loop (Curved AI Traffic)
-      { routeType: 'curve', curveId: 'ocean_drive', sFrac: 0.08, dir: 1, laneOffset: 3.5, speed: 20 },
-      { routeType: 'curve', curveId: 'ocean_drive', sFrac: 0.36, dir: 1, laneOffset: 3.5, speed: 21 },
-      { routeType: 'curve', curveId: 'ocean_drive', sFrac: 0.68, dir: 1, laneOffset: 3.5, speed: 19 },
-      { routeType: 'curve', curveId: 'ocean_drive', sFrac: 0.22, dir: -1, laneOffset: -3.5, speed: 20 },
-      { routeType: 'curve', curveId: 'ocean_drive', sFrac: 0.54, dir: -1, laneOffset: -3.5, speed: 22 },
-      { routeType: 'curve', curveId: 'ocean_drive', sFrac: 0.86, dir: -1, laneOffset: -3.5, speed: 19 },
-      // Countryside 4-Lane Interstate Highway Fast Cruising Traffic
-      { routeType: 'curve', curveId: 'country_highway_loop', sFrac: 0.12, dir: 1, laneOffset: 5.2, speed: 28 },
-      { routeType: 'curve', curveId: 'country_highway_loop', sFrac: 0.38, dir: 1, laneOffset: 5.2, speed: 30 },
-      { routeType: 'curve', curveId: 'country_highway_loop', sFrac: 0.65, dir: 1, laneOffset: 5.2, speed: 27 },
-      { routeType: 'curve', curveId: 'country_highway_loop', sFrac: 0.25, dir: -1, laneOffset: -5.2, speed: 29 },
-      { routeType: 'curve', curveId: 'country_highway_loop', sFrac: 0.52, dir: -1, laneOffset: -5.2, speed: 31 },
-      { routeType: 'curve', curveId: 'country_highway_loop', sFrac: 0.82, dir: -1, laneOffset: -5.2, speed: 28 },
-      { routeType: 'curve', curveId: 'country_highway_north', sFrac: 0.28, dir: 1, laneOffset: 5.2, speed: 27 },
-      { routeType: 'curve', curveId: 'country_highway_north', sFrac: 0.66, dir: -1, laneOffset: -5.2, speed: 29 }
+      // Grand Ocean Blvd (X = 0, Z-axis — varied urban speeds)
+      { routeType: 'linear', axis: 'z', laneCoord: -5.5, pos: -58, dir: 1, speed: 15.0, roadHalfW: 7.4 },
+      { routeType: 'linear', axis: 'z', laneCoord: -2.2, pos: -140, dir: 1, speed: 23.5, roadHalfW: 7.4 },
+      { routeType: 'linear', axis: 'z', laneCoord: 2.2, pos: -74, dir: -1, speed: 21.0, roadHalfW: 7.4 },
+      { routeType: 'linear', axis: 'z', laneCoord: 5.5, pos: 72, dir: -1, speed: 13.5, roadHalfW: 7.4 },
+      // East & West Avenues (X = ±100, Z-axis — varied speeds)
+      { routeType: 'linear', axis: 'z', laneCoord: -103.5, pos: -90, dir: 1, speed: 14.0, roadHalfW: 6.3 },
+      { routeType: 'linear', axis: 'z', laneCoord: -96.5, pos: 82, dir: -1, speed: 20.5, roadHalfW: 6.3 },
+      { routeType: 'linear', axis: 'z', laneCoord: 96.5, pos: -65, dir: 1, speed: 22.0, roadHalfW: 6.3 },
+      { routeType: 'linear', axis: 'z', laneCoord: 103.5, pos: 112, dir: -1, speed: 12.5, roadHalfW: 6.3 },
+      // Main Cross Street (Z = 0, X-axis — varied speeds)
+      { routeType: 'linear', axis: 'x', laneCoord: 4.0, pos: -88, dir: 1, speed: 14.5, roadHalfW: 7.4 },
+      { routeType: 'linear', axis: 'x', laneCoord: -4.0, pos: 74, dir: -1, speed: 22.5, roadHalfW: 7.4 },
+      // North & South Cross Streets (Z = ±100, X-axis — varied speeds)
+      { routeType: 'linear', axis: 'x', laneCoord: -96.5, pos: 52, dir: 1, speed: 13.0, roadHalfW: 6.3 },
+      { routeType: 'linear', axis: 'x', laneCoord: -103.5, pos: -115, dir: -1, speed: 21.5, roadHalfW: 6.3 },
+      { routeType: 'linear', axis: 'x', laneCoord: 103.5, pos: -46, dir: 1, speed: 20.0, roadHalfW: 6.3 },
+      { routeType: 'linear', axis: 'x', laneCoord: 96.5, pos: 98, dir: -1, speed: 14.0, roadHalfW: 6.3 },
+      // Coastal Ocean Drive Closed Parkway Loop
+      { routeType: 'curve', curveId: 'ocean_drive', sFrac: 0.08, dir: 1, laneOffset: 3.5, speed: 16.0, roadHalfW: 6.4 },
+      { routeType: 'curve', curveId: 'ocean_drive', sFrac: 0.36, dir: 1, laneOffset: 3.5, speed: 24.5, roadHalfW: 6.4 },
+      { routeType: 'curve', curveId: 'ocean_drive', sFrac: 0.68, dir: 1, laneOffset: 3.5, speed: 19.5, roadHalfW: 6.4 },
+      { routeType: 'curve', curveId: 'ocean_drive', sFrac: 0.22, dir: -1, laneOffset: -3.5, speed: 15.5, roadHalfW: 6.4 },
+      { routeType: 'curve', curveId: 'ocean_drive', sFrac: 0.54, dir: -1, laneOffset: -3.5, speed: 25.0, roadHalfW: 6.4 },
+      { routeType: 'curve', curveId: 'ocean_drive', sFrac: 0.86, dir: -1, laneOffset: -3.5, speed: 20.5, roadHalfW: 6.4 },
+      // Countryside 4-Lane Interstate Highway (wide pace spread from cruisers to fast cars)
+      { routeType: 'curve', curveId: 'country_highway_loop', sFrac: 0.12, dir: 1, laneOffset: 5.2, speed: 23.0, roadHalfW: 8.6 },
+      { routeType: 'curve', curveId: 'country_highway_loop', sFrac: 0.38, dir: 1, laneOffset: 5.2, speed: 34.0, roadHalfW: 8.6 },
+      { routeType: 'curve', curveId: 'country_highway_loop', sFrac: 0.65, dir: 1, laneOffset: 5.2, speed: 27.5, roadHalfW: 8.6 },
+      { routeType: 'curve', curveId: 'country_highway_loop', sFrac: 0.25, dir: -1, laneOffset: -5.2, speed: 22.0, roadHalfW: 8.6 },
+      { routeType: 'curve', curveId: 'country_highway_loop', sFrac: 0.52, dir: -1, laneOffset: -5.2, speed: 33.0, roadHalfW: 8.6 },
+      { routeType: 'curve', curveId: 'country_highway_loop', sFrac: 0.82, dir: -1, laneOffset: -5.2, speed: 28.0, roadHalfW: 8.6 },
+      { routeType: 'curve', curveId: 'country_highway_north', sFrac: 0.28, dir: 1, laneOffset: 5.2, speed: 24.5, roadHalfW: 8.6 },
+      { routeType: 'curve', curveId: 'country_highway_north', sFrac: 0.66, dir: -1, laneOffset: -5.2, speed: 32.5, roadHalfW: 8.6 }
     ];
   }
 
   computeTrafficPose(tc) {
+    const latOffset = tc.avoidOffset || 0;
     if (tc.routeType === 'curve' && tc.curveRef) {
       const len = tc.curveLength || 1;
       const u = (((tc.s % len) + len) % len) / len;
@@ -7952,9 +7975,11 @@ export class Driving3DModule {
       const rightZ = nTx;
       const fwdX = nTx * tc.dir;
       const fwdZ = nTz * tc.dir;
-      tc.x = pt.x + rightX * tc.laneOffset;
+      const carRightX = -fwdZ;
+      const carRightZ = fwdX;
+      tc.x = pt.x + rightX * tc.laneOffset + carRightX * latOffset;
       tc.y = pt.y || 0;
-      tc.z = pt.z + rightZ * tc.laneOffset;
+      tc.z = pt.z + rightZ * tc.laneOffset + carRightZ * latOffset;
       tc.fwdX = fwdX;
       tc.fwdZ = fwdZ;
       tc.yaw = Math.atan2(-fwdX, -fwdZ);
@@ -7965,16 +7990,16 @@ export class Driving3DModule {
     tc.y = 0;
     tc.pitch = 0;
     if (tc.axis === 'z') {
-      tc.x = tc.laneCoord;
-      tc.z = tc.pos;
       tc.fwdX = 0;
       tc.fwdZ = tc.dir;
+      tc.x = tc.laneCoord + (-tc.fwdZ) * latOffset;
+      tc.z = tc.pos;
       tc.yaw = tc.dir > 0 ? Math.PI : 0;
     } else {
-      tc.x = tc.pos;
-      tc.z = tc.laneCoord;
       tc.fwdX = tc.dir;
       tc.fwdZ = 0;
+      tc.x = tc.pos;
+      tc.z = tc.laneCoord + tc.fwdX * latOffset;
       tc.yaw = tc.dir > 0 ? -Math.PI / 2 : Math.PI / 2;
     }
   }
@@ -7985,6 +8010,8 @@ export class Driving3DModule {
       : null;
     const curveLength = curveRec ? curveRec.totalLength : 0;
     const cfg = opts && typeof opts === 'object' && !opts.isMaterial ? opts : {};
+    const roadCenterCoord = curveRec ? 0 : Math.round((sp.laneCoord || 0) / 100) * 100;
+    const roadHalfW = sp.roadHalfW || (curveRec ? 6.4 : (roadCenterCoord === 0 ? 7.4 : 6.3));
     const tc = {
       mesh,
       routeType: curveRec ? 'curve' : 'linear',
@@ -7995,11 +8022,19 @@ export class Driving3DModule {
       laneOffset: sp.laneOffset || 0,
       axis: sp.axis || 'z',
       laneCoord: sp.laneCoord || 0,
+      roadCenterCoord,
+      roadHalfW,
       pos: sp.pos || 0,
       dir: sp.dir || 1,
       cruiseSpeed: sp.speed,
       currentSpeed: sp.speed,
       speed: sp.speed,
+      avoidOffset: 0,
+      targetAvoidOffset: 0,
+      avoidYaw: 0,
+      blockedByPlayerTime: 0,
+      blockedByTrafficTime: 0,
+      passClearTimer: 0,
       extraRotY,
       tailIdleMat: cfg.tailIdleMat || null,
       tailBrakeMat: cfg.tailBrakeMat || null,
@@ -10437,6 +10472,11 @@ export class Driving3DModule {
 
   openStoreInterior(zone) {
     if (!this.isActive || !this.interiorOverlayEl) return;
+    if (document.pointerLockElement && typeof document.exitPointerLock === 'function') {
+      try { document.exitPointerLock(); } catch (_err) {}
+    }
+    this.isPointerLocked = false;
+    this.footDragging = false;
     this.isInsideBuilding = true;
     this.insideZone = zone || this.nearbyZone;
     this.resetInputs();
@@ -10609,24 +10649,155 @@ export class Driving3DModule {
     return haystack.includes(needle);
   }
 
+  syncFootModeUI() {
+    if (this.footBtnEl) {
+      this.footBtnEl.textContent = this.isOnFoot ? 'Get in Car (G)' : 'Exit Car (G)';
+      this.footBtnEl.classList.toggle('is-active', this.isOnFoot);
+      this.footBtnEl.setAttribute('aria-pressed', String(this.isOnFoot));
+    }
+    if (this.crosshairEl) {
+      this.crosshairEl.classList.toggle('is-hidden', !this.isOnFoot);
+    }
+    if (this.camBtnEl) {
+      this.camBtnEl.textContent = this.isOnFoot ? 'First Person' : CAMERA_LABELS[CAMERA_MODES[this.cameraModeIndex]];
+      this.camBtnEl.classList.toggle('is-disabled', this.isOnFoot);
+    }
+  }
+
+  toggleOnFootMode() {
+    if (!this.isActive || this.isInCustomsGarage || this.isInsideBuilding) return;
+    this.carIdleTime = 0;
+    if (this.isOnFoot) {
+      this.enterCarFromFoot();
+    } else {
+      this.exitCarOnFoot();
+    }
+  }
+
+  exitCarOnFoot() {
+    if (!this.isActive || this.isOnFoot || this.isInCustomsGarage || this.isInsideBuilding) return;
+    if (this.speed > 4.5) {
+      if (this.statusBadgeEl) {
+        this.statusBadgeEl.textContent = 'Slow down below 10 MPH before stepping out of the car.';
+      }
+      return;
+    }
+
+    this.forwardSpeed = 0;
+    this.lateralSpeed = 0;
+    this.speed = 0;
+    this.gearMode = 'P';
+    this.isParked = true;
+    this.isRefueling = false;
+    this.autoRefuelLatch = false;
+    this.idleOrbitBlend = 0;
+
+    const sinY = Math.sin(this.carYaw);
+    const cosY = Math.cos(this.carYaw);
+    const fwdX = -sinY;
+    const fwdZ = -cosY;
+    const rightX = cosY;
+    const rightZ = -sinY;
+
+    // Prefer driver door (-right), then passenger (+right), then behind/ahead
+    const sideCandidates = [
+      { rx: -2.05, fx: -0.1 },
+      { rx: 2.05, fx: -0.1 },
+      { rx: 0, fx: -3.1 },
+      { rx: 0, fx: 3.1 }
+    ];
+    let spawnX = this.carX - rightX * 2.05;
+    let spawnZ = this.carZ - rightZ * 2.05;
+    const cy = this.carY || 0;
+
+    for (let s = 0; s < sideCandidates.length; s += 1) {
+      const cand = sideCandidates[s];
+      const cx = this.carX + rightX * cand.rx + fwdX * cand.fx;
+      const cz = this.carZ + rightZ * cand.rx + fwdZ * cand.fx;
+      let blocked = false;
+      for (let i = 0; i < this.cityColliders.length; i += 1) {
+        const box = this.cityColliders[i];
+        if ((cy + 1.7) < box.minY || (cy - 0.3) > box.maxY) continue;
+        if (cx >= box.minX - 0.45 && cx <= box.maxX + 0.45 && cz >= box.minZ - 0.45 && cz <= box.maxZ + 0.45) {
+          blocked = true;
+          break;
+        }
+      }
+      if (!blocked) {
+        spawnX = cx;
+        spawnZ = cz;
+        break;
+      }
+    }
+
+    this.isOnFoot = true;
+    this.playerX = spawnX;
+    this.playerZ = spawnZ;
+    this.playerY = this.sampleElevationAt(spawnX, spawnZ, cy);
+    this.playerYaw = this.carYaw;
+    this.playerPitch = 0;
+    this.footSpeed = 0;
+    this.footVelX = 0;
+    this.footVelZ = 0;
+    this.footBobPhase = 0;
+    this.footDragging = false;
+    this.syncInteriorCameraVisuals(false);
+    this.syncFootModeUI();
+    this.updateFuelAndStatusUI();
+  }
+
+  enterCarFromFoot() {
+    if (!this.isActive || !this.isOnFoot) return;
+    const distToCar = Math.hypot(this.playerX - this.carX, this.playerZ - this.carZ);
+    const dy = Math.abs((this.playerY || 0) - (this.carY || 0));
+    if (distToCar > 5.0 || dy > 2.8) {
+      if (this.statusBadgeEl) {
+        this.statusBadgeEl.textContent = `Walk closer to your parked car (${Math.round(distToCar)}m away) and press [G] to get in.`;
+      }
+      return;
+    }
+
+    if (document.pointerLockElement && typeof document.exitPointerLock === 'function') {
+      try { document.exitPointerLock(); } catch (_err) {}
+    }
+    this.isPointerLocked = false;
+    this.footDragging = false;
+    this.isOnFoot = false;
+    this.footSpeed = 0;
+    this.footVelX = 0;
+    this.footVelZ = 0;
+    this.carIdleTime = 0;
+    this.idleOrbitBlend = 0;
+    this.syncInteriorCameraVisuals(CAMERA_MODES[this.cameraModeIndex] === 'interior');
+    this.syncFootModeUI();
+    this.updateFuelAndStatusUI();
+  }
+
   triggerEnterBuildingAction() {
     if (!this.isActive) return;
     if (this.isInsideBuilding) {
       this.closeStoreInterior();
       return;
     }
-    if (this.nearbyZone && this.isMissionTargetZone(this.nearbyZone) && this.speed <= 2.6 && this.mission?.arriveScene) {
+    const canEnterSpeed = this.isOnFoot || this.speed <= 2.6;
+    if (this.nearbyZone && this.isMissionTargetZone(this.nearbyZone) && canEnterSpeed && this.mission?.arriveScene) {
+      if (document.pointerLockElement && typeof document.exitPointerLock === 'function') {
+        try { document.exitPointerLock(); } catch (_err) {}
+      }
       this.stopDrive({ nextSceneOverride: this.mission.arriveScene });
       return;
     }
-    if (this.nearbyZone?.kind === 'motel_lot' && this.speed <= 2.2) {
+    if (this.nearbyZone?.kind === 'motel_lot' && (this.isOnFoot || this.speed <= 2.2)) {
       const motelTarget = this.mission?.abandonScene || null;
+      if (document.pointerLockElement && typeof document.exitPointerLock === 'function') {
+        try { document.exitPointerLock(); } catch (_err) {}
+      }
       this.stopDrive({ navigateNext: !motelTarget, nextSceneOverride: motelTarget });
       return;
     }
     if (
       (this.nearbyZone?.kind === 'gas_store' || this.nearbyZone?.kind === 'food_shop') &&
-      this.speed <= 2.6
+      canEnterSpeed
     ) {
       this.openStoreInterior(this.nearbyZone);
     }
@@ -10634,7 +10805,7 @@ export class Driving3DModule {
 
   handleMotelReturnClick() {
     if (!this.isActive) return;
-    if (this.nearbyZone?.kind === 'motel_lot' && this.speed <= 2.2) {
+    if (this.nearbyZone?.kind === 'motel_lot' && (this.isOnFoot || this.speed <= 2.2)) {
       const motelTarget = this.mission?.abandonScene || null;
       this.stopDrive({ navigateNext: !motelTarget, nextSceneOverride: motelTarget });
       return;
@@ -10645,16 +10816,19 @@ export class Driving3DModule {
       }
       return;
     }
+    const refX = this.isOnFoot ? this.playerX : this.carX;
+    const refZ = this.isOnFoot ? this.playerZ : this.carZ;
     const dist = this.motelLocation
-      ? Math.max(1, Math.round(Math.hypot(this.motelLocation.x - this.carX, this.motelLocation.z - this.carZ)))
+      ? Math.max(1, Math.round(Math.hypot(this.motelLocation.x - refX, this.motelLocation.z - refZ)))
       : 0;
     if (this.statusBadgeEl) {
-      this.statusBadgeEl.textContent = `Drive into the Neon Moonlight Motel parking lot (${dist}m) and stop your car to go back inside!`;
+      this.statusBadgeEl.textContent = `Head into the Neon Moonlight Motel parking lot (${dist}m) to go back inside!`;
     }
   }
 
   triggerRefuelAction() {
-    if (this.nearbyPump && this.speed <= 6.5 && this.fuel < 99.9) {
+    const canStationRefuel = this.nearbyPump && (this.isOnFoot || this.speed <= 6.5) && this.fuel < 99.9;
+    if (canStationRefuel) {
       if (this.cash <= 0.005) {
         if (this.statusBadgeEl) {
           this.statusBadgeEl.textContent = `Out of cash (${this.formatCurrency(0)}) — cannot pay for fuel.`;
@@ -10666,7 +10840,7 @@ export class Driving3DModule {
       this.isParked = true;
       return;
     }
-    if (this.fuel <= 0.1 && this.speed <= 0.5 && !this.nearbyPump) {
+    if (this.fuel <= 0.1 && (this.isOnFoot || this.speed <= 0.5) && !this.nearbyPump) {
       if (this.cash >= RESERVE_CAN_COST) {
         this.saveWalletCash(this.cash - RESERVE_CAN_COST, true);
       } else if (this.cash > 0) {
@@ -10686,6 +10860,7 @@ export class Driving3DModule {
   handleKeyDown(e) {
     if (!this.isActive) return;
     this.driveAudio?.unlock();
+    this.carIdleTime = 0;
 
     if (this.isInCustomsGarage) {
       if (e.code === 'KeyE' || e.code === 'Escape') {
@@ -10720,25 +10895,32 @@ export class Driving3DModule {
       this.keys.handbrake = true;
     } else if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
       this.keys.boost = true;
+    } else if (e.code === 'KeyG') {
+      e.preventDefault();
+      if (!e.repeat) {
+        this.toggleOnFootMode();
+      }
     } else if (e.code === 'KeyE') {
       if (
         (this.nearbyZone?.kind === 'motel_lot' ||
           this.nearbyZone?.kind === 'gas_store' ||
           this.nearbyZone?.kind === 'food_shop') &&
-        this.speed <= 2.6
+        (this.isOnFoot || this.speed <= 2.6)
       ) {
         e.preventDefault();
         this.triggerEnterBuildingAction();
       }
     } else if (e.code === 'KeyF') {
       e.preventDefault();
-      if (!this.keys.refuel && this.fuel <= 0.1 && !this.nearbyPump && this.speed <= 0.5) {
+      if (!this.keys.refuel && this.fuel <= 0.1 && !this.nearbyPump && (this.isOnFoot || this.speed <= 0.5)) {
         this.triggerRefuelAction();
       }
       this.keys.refuel = true;
     } else if (e.code === 'KeyC') {
       e.preventDefault();
-      this.cycleCameraMode();
+      if (!this.isOnFoot) {
+        this.cycleCameraMode();
+      }
     } else if (e.code === 'KeyH') {
       e.preventDefault();
       this.toggleHudDock();
@@ -10926,17 +11108,17 @@ export class Driving3DModule {
       // Circle(1) or R1(5) -> Handbrake / Drift
       this.gamepad.handbrake = pressed(1) || pressed(5);
 
-      // Square(2) -> Enter Building if parked at zone, otherwise Refuel (hold/tap)
+      // Square(2) -> Enter Building if stopped/on foot at zone, otherwise Refuel (hold/tap)
       const squareDown = pressed(2);
       if (justPressed(2)) {
         const atBuildingZone = (
           this.nearbyZone?.kind === 'motel_lot' ||
           this.nearbyZone?.kind === 'gas_store' ||
           this.nearbyZone?.kind === 'food_shop'
-        ) && this.speed <= 2.6;
+        ) && (this.isOnFoot || this.speed <= 2.6);
         if (atBuildingZone) {
           this.triggerEnterBuildingAction();
-        } else if (this.fuel <= 0.1 && !this.nearbyPump && this.speed <= 0.5) {
+        } else if (this.fuel <= 0.1 && !this.nearbyPump && (this.isOnFoot || this.speed <= 0.5)) {
           this.triggerRefuelAction();
         }
       }
@@ -10944,18 +11126,24 @@ export class Driving3DModule {
         this.nearbyZone?.kind === 'motel_lot' ||
         this.nearbyZone?.kind === 'gas_store' ||
         this.nearbyZone?.kind === 'food_shop'
-      ) && this.speed <= 2.6);
+      ) && (this.isOnFoot || this.speed <= 2.6));
 
+      // L3(10) -> Exit / Enter Vehicle
+      if (justPressed(10)) {
+        this.toggleOnFootMode();
+      }
       // Triangle(3) -> Cycle Camera Mode
-      if (justPressed(3)) {
+      if (justPressed(3) && !this.isOnFoot) {
         this.cycleCameraMode();
       }
       // L1(4) -> Cycle Car Paint
       if (justPressed(4)) {
+        this.carIdleTime = 0;
         this.cyclePaintFinish();
       }
       // Create/Share(8) -> Cycle Sky / Weather
       if (justPressed(8)) {
+        this.carIdleTime = 0;
         this.cycleAtmosphere();
       }
       // Options(9) -> Toggle Bottom HUD Dock
@@ -11000,7 +11188,11 @@ export class Driving3DModule {
     window.addEventListener('gamepaddisconnected', this.boundGamepadDisconnected);
     document.addEventListener('fullscreenchange', this.boundFullscreenChange);
     document.addEventListener('webkitfullscreenchange', this.boundFullscreenChange);
+    document.addEventListener('pointerlockchange', this.boundPointerLockChange);
+    document.addEventListener('webkitpointerlockchange', this.boundPointerLockChange);
+    window.addEventListener('mousemove', this.boundMouseMove);
     this.syncGamepadConnectionUI();
+    this.syncFootModeUI();
   }
 
   unbindInputs() {
@@ -11011,6 +11203,9 @@ export class Driving3DModule {
     window.removeEventListener('gamepaddisconnected', this.boundGamepadDisconnected);
     document.removeEventListener('fullscreenchange', this.boundFullscreenChange);
     document.removeEventListener('webkitfullscreenchange', this.boundFullscreenChange);
+    document.removeEventListener('pointerlockchange', this.boundPointerLockChange);
+    document.removeEventListener('webkitpointerlockchange', this.boundPointerLockChange);
+    window.removeEventListener('mousemove', this.boundMouseMove);
   }
 
   handleResize() {
@@ -11036,6 +11231,8 @@ export class Driving3DModule {
   }
 
   cycleCameraMode() {
+    if (this.isOnFoot) return;
+    this.carIdleTime = 0;
     this.cameraModeIndex = (this.cameraModeIndex + 1) % CAMERA_MODES.length;
     const nextMode = CAMERA_MODES[this.cameraModeIndex];
     if (this.camBtnEl) {
@@ -11265,12 +11462,13 @@ export class Driving3DModule {
   }
 
   updateFuelAndStatusUI() {
+    const activeGear = this.isOnFoot ? (this.footSpeed > 5.8 ? 'RUN' : 'WALK') : this.gearMode;
     if (this.gearEl) {
-      if (this.gearEl.textContent !== this.gearMode) {
-        this.gearEl.textContent = this.gearMode;
+      if (this.gearEl.textContent !== activeGear) {
+        this.gearEl.textContent = activeGear;
       }
-      this.gearEl.classList.toggle('is-park', this.gearMode === 'P');
-      this.gearEl.classList.toggle('is-reverse', this.gearMode === 'R');
+      this.gearEl.classList.toggle('is-park', activeGear === 'P' || activeGear === 'WALK');
+      this.gearEl.classList.toggle('is-reverse', activeGear === 'R');
     }
 
     const hRound = Math.max(0, Math.min(100, Math.round(this.hunger)));
@@ -11327,10 +11525,11 @@ export class Driving3DModule {
 
     const missingGallons = Math.max(0, ((100 - this.fuel) / 100) * FUEL_TANK_GALLONS);
     const fullFillCost = missingGallons * FUEL_PRICE_PER_GALLON;
+    const stopOk = this.isOnFoot || this.speed <= 2.6;
 
     if (this.refuelBtnEl) {
-      const canRefuelPump = this.nearbyPump && this.speed <= 6.5 && this.fuel < 99.8;
-      const canRescue = this.fuel <= 0.1 && this.speed <= 0.5 && !this.nearbyPump;
+      const canRefuelPump = this.nearbyPump && (this.isOnFoot || this.speed <= 6.5) && this.fuel < 99.8;
+      const canRescue = this.fuel <= 0.1 && (this.isOnFoot || this.speed <= 0.5) && !this.nearbyPump;
       this.refuelBtnEl.classList.toggle('is-hidden', !canRefuelPump && !canRescue);
       this.refuelBtnEl.classList.toggle('is-active', this.isRefueling);
       if (canRescue) {
@@ -11347,10 +11546,10 @@ export class Driving3DModule {
       }
     }
 
-    const parkedInMotel = Boolean(this.nearbyZone?.kind === 'motel_lot' && this.speed <= 2.2);
-    const parkedInGasStore = Boolean(this.nearbyZone?.kind === 'gas_store' && this.speed <= 2.6);
-    const parkedInFoodShop = Boolean(this.nearbyZone?.kind === 'food_shop' && this.speed <= 2.6);
-    const parkedAtMissionTarget = Boolean(this.nearbyZone && this.isMissionTargetZone(this.nearbyZone) && this.speed <= 2.6);
+    const parkedInMotel = Boolean(this.nearbyZone?.kind === 'motel_lot' && (this.isOnFoot || this.speed <= 2.2));
+    const parkedInGasStore = Boolean(this.nearbyZone?.kind === 'gas_store' && stopOk);
+    const parkedInFoodShop = Boolean(this.nearbyZone?.kind === 'food_shop' && stopOk);
+    const parkedAtMissionTarget = Boolean(this.nearbyZone && this.isMissionTargetZone(this.nearbyZone) && stopOk);
 
     if (this.enterPlaceBtnEl) {
       this.enterPlaceBtnEl.classList.toggle('is-hidden', !parkedInMotel && !parkedInGasStore && !parkedInFoodShop);
@@ -11370,37 +11569,43 @@ export class Driving3DModule {
       this.exitBtnEl.classList.toggle('is-ready', parkedInMotel);
     }
 
+    const distToCar = this.isOnFoot ? Math.round(Math.hypot(this.playerX - this.carX, this.playerZ - this.carZ)) : 0;
+
     if (this.statusBadgeEl && !this.swapDrawerOpen) {
       if (this.isRefueling) {
         this.statusBadgeEl.textContent = `Pumping gas (${rounded}%) · Spent ${this.formatCurrency(this.sessionRefuelSpent)} at $${FUEL_PRICE_PER_GALLON.toFixed(2)}/gal`;
       } else if (parkedAtMissionTarget) {
         this.statusBadgeEl.textContent = `Arrived at ${this.nearbyZone.shopName || 'Restaurant'} · Press [E] or click Go Inside Restaurant`;
       } else if (parkedInMotel) {
-        this.statusBadgeEl.textContent = 'Parked at Neon Moonlight Motel · Press [E] or Enter Motel to go back inside';
+        this.statusBadgeEl.textContent = `${this.isOnFoot ? 'At' : 'Parked at'} Neon Moonlight Motel · Press [E] or Enter Motel to go back inside`;
       } else if (parkedInGasStore) {
-        this.statusBadgeEl.textContent = `Parked at ${this.nearbyZone.stationName || 'Store'} · Press [E] to buy snacks & drinks inside`;
+        this.statusBadgeEl.textContent = `${this.isOnFoot ? 'At' : 'Parked at'} ${this.nearbyZone.stationName || 'Store'} · Press [E] to buy snacks & drinks inside`;
       } else if (parkedInFoodShop) {
-        this.statusBadgeEl.textContent = `Parked at ${this.nearbyZone.shopName || this.nearbyZone.label} · Press [E] or Order Food to eat inside`;
-      } else if (this.nearbyPump && this.speed <= 6.5) {
+        this.statusBadgeEl.textContent = `${this.isOnFoot ? 'At' : 'Parked at'} ${this.nearbyZone.shopName || this.nearbyZone.label} · Press [E] or Order Food to eat inside`;
+      } else if (this.nearbyPump && (this.isOnFoot || this.speed <= 6.5)) {
         if (this.fuel >= 99.8) {
-          this.statusBadgeEl.textContent = `Tank Full (100%) at ${this.nearbyZone?.label || 'Pump'} · Pull into Store Parking for snacks & drinks`;
+          this.statusBadgeEl.textContent = `Tank Full (100%) at ${this.nearbyZone?.label || 'Pump'} · Visit Store Parking for snacks & drinks`;
         } else if (this.cash <= 0.005) {
           this.statusBadgeEl.textContent = `Out of cash ($0.00) · Tank at ${rounded}%`;
         } else {
           this.statusBadgeEl.textContent = `Beside Pump ($${FUEL_PRICE_PER_GALLON.toFixed(2)}/gal · Fill ~${this.formatCurrency(fullFillCost)}) — Hold or Tap [F] / Refuel`;
         }
+      } else if (this.isOnFoot) {
+        this.statusBadgeEl.textContent = distToCar <= 5
+          ? 'On Foot · WASD Walk · Shift Run · Drag/Click Look · Press [G] to Get in Car'
+          : `On Foot · Car parked ${distToCar}m away · Walk back & press [G] to drive`;
       } else if (this.fuel <= 0.1) {
         this.statusBadgeEl.textContent = 'Out of fuel! Click Reserve Can or pull beside a Gas Pump.';
       } else if (this.isParked && this.nearbyZone) {
-        this.statusBadgeEl.textContent = `Parked in ${this.nearbyZone.label} · Hold W to pull out or S to reverse`;
+        this.statusBadgeEl.textContent = `Parked in ${this.nearbyZone.label} · W drive · [G] exit car on foot`;
       } else if (this.isParked) {
-        this.statusBadgeEl.textContent = 'Parked · Hold W / Gas to drive or S to reverse';
+        this.statusBadgeEl.textContent = 'Parked · W drive · S reverse · [G] exit car on foot';
       } else if (this.nearbyZone?.kind === 'gas_store') {
-        this.statusBadgeEl.textContent = `${this.nearbyZone.label} · Stop car to buy snacks & drinks inside`;
+        this.statusBadgeEl.textContent = `${this.nearbyZone.label} · Stop car or step out to buy snacks & drinks`;
       } else if (this.nearbyZone?.kind === 'food_shop') {
-        this.statusBadgeEl.textContent = `${this.nearbyZone.label} · Stop car to enter & order takeout`;
+        this.statusBadgeEl.textContent = `${this.nearbyZone.label} · Stop car or step out to order takeout`;
       } else if (this.nearbyZone?.kind === 'motel_lot') {
-        this.statusBadgeEl.textContent = 'Neon Moonlight Motel Lot · Pull into a stall and stop to go back inside';
+        this.statusBadgeEl.textContent = 'Neon Moonlight Motel Lot · Stop inside to go back in';
       } else if (this.nearbyZone?.kind === 'customs_garage') {
         this.statusBadgeEl.textContent = 'CoreLite Customs — Drive inside the automatic bay door to customize';
       } else if (this.nearbyZone) {
@@ -11479,6 +11684,265 @@ export class Driving3DModule {
       if (this.carZ > this.customsBay.apronMinZ || Math.abs(this.carX - this.customsBay.portalX) > 7.5) {
         this.customsNeedsExitClearance = false;
       }
+    }
+
+    if (this.isOnFoot) {
+      this.carIdleTime = 0;
+      this.idleOrbitBlend = 0;
+      this.forwardSpeed = 0;
+      this.lateralSpeed = 0;
+      this.speed = 0;
+      this.isParked = true;
+      this.steerInput = 0;
+      this.steerAngle = 0;
+
+      // Keep parked car taillights calm
+      if (this.bmwTailMat) this.bmwTailMat.emissiveIntensity = 1.1;
+      if (this.bmwReverseMat) this.bmwReverseMat.emissiveIntensity = 0.0;
+      if (this.taillightGlowLight) this.taillightGlowLight.intensity = 0.65;
+
+      // Controller right stick look when on foot
+      const lookX = this.gamepad?.lookX || 0;
+      const lookY = this.gamepad?.lookY || 0;
+      if (Math.abs(lookX) > 0.01) this.playerYaw -= lookX * 2.25 * dt;
+      if (Math.abs(lookY) > 0.01) {
+        this.playerPitch = Math.max(-1.22, Math.min(1.22, this.playerPitch - lookY * 1.55 * dt));
+      }
+
+      const fwdInput = Math.max((this.keys.gas || this.touch.gas) ? 1 : 0, this.gamepad?.gas || 0);
+      const backInput = Math.max((this.keys.brake || this.touch.brake) ? 1 : 0, this.gamepad?.brake || 0);
+      const rightInput = ((this.keys.right || this.touch.right) ? 1 : 0) - ((this.keys.left || this.touch.left) ? 1 : 0);
+      const strafeRaw = Math.max(-1, Math.min(1, rightInput - (this.gamepad?.steer || 0)));
+      const fwdRaw = fwdInput - backInput;
+      const moveLen = Math.hypot(fwdRaw, strafeRaw);
+      const running = Boolean(this.keys.boost || this.touch.boost || this.gamepad?.boost) && moveLen > 0.05;
+      const targetWalkSpeed = running ? 8.4 : 4.6;
+
+      const pySin = Math.sin(this.playerYaw);
+      const pyCos = Math.cos(this.playerYaw);
+      const pFwdX = -pySin;
+      const pFwdZ = -pyCos;
+      const pRightX = pyCos;
+      const pRightZ = -pySin;
+
+      let targetVx = 0;
+      let targetVz = 0;
+      if (moveLen > 0.04) {
+        const nf = fwdRaw / Math.max(1, moveLen);
+        const ns = strafeRaw / Math.max(1, moveLen);
+        targetVx = (pFwdX * nf + pRightX * ns) * targetWalkSpeed;
+        targetVz = (pFwdZ * nf + pRightZ * ns) * targetWalkSpeed;
+      }
+
+      const velBlend = 1 - Math.exp(-(moveLen > 0.04 ? 14.0 : 12.0) * dt);
+      this.footVelX += (targetVx - this.footVelX) * velBlend;
+      this.footVelZ += (targetVz - this.footVelZ) * velBlend;
+      this.footSpeed = Math.hypot(this.footVelX, this.footVelZ);
+      if (this.footSpeed > 0.15) {
+        this.footBobPhase += dt * (running ? 13.2 : 8.8) * Math.min(1.2, this.footSpeed / targetWalkSpeed);
+      }
+
+      this.playerX += this.footVelX * dt;
+      this.playerZ += this.footVelZ * dt;
+
+      // World boundaries
+      const inCountry = this.playerX < -218.0;
+      const minWX = COUNTRYSIDE_MIN_X;
+      let maxWX = CITY_HALF_EXTENT;
+      if (Math.abs(this.playerZ) > CITY_HALF_EXTENT) maxWX = -220.0;
+      else if (this.playerZ >= -147.0 && this.playerZ <= -77.0) maxWX = 281.0;
+      else if (this.playerZ >= -9.0 && this.playerZ <= 55.0) maxWX = 277.0;
+      else if (this.playerZ >= 83.0 && this.playerZ <= 139.0) maxWX = 275.0;
+      const maxWZ = inCountry ? COUNTRYSIDE_MAX_Z : CITY_HALF_EXTENT;
+      this.playerX = Math.max(minWX, Math.min(maxWX, this.playerX));
+      this.playerZ = Math.max(-maxWZ, Math.min(maxWZ, this.playerZ));
+
+      // Collisions against buildings/props
+      const footRadius = 0.42;
+      const footRadiusSq = footRadius * footRadius;
+      const customsDoorOpen = (this.customsDoorOpenRatio ?? 0) > 0.55;
+      for (let i = 0; i < this.cityColliders.length; i += 1) {
+        const box = this.cityColliders[i];
+        if (box.isCustomsDoor && customsDoorOpen) continue;
+        if ((this.playerY + 1.65) < box.minY || (this.playerY - 0.15) > box.maxY) continue;
+        if (
+          this.playerX + 1.0 < box.minX || this.playerX - 1.0 > box.maxX ||
+          this.playerZ + 1.0 < box.minZ || this.playerZ - 1.0 > box.maxZ
+        ) {
+          continue;
+        }
+        const cx = Math.max(box.minX, Math.min(box.maxX, this.playerX));
+        const cz = Math.max(box.minZ, Math.min(box.maxZ, this.playerZ));
+        const dx = this.playerX - cx;
+        const dz = this.playerZ - cz;
+        const dSq = dx * dx + dz * dz;
+        if (dSq < footRadiusSq) {
+          if (dSq > 0.00001) {
+            const d = Math.sqrt(dSq);
+            const push = footRadius - d;
+            this.playerX += (dx / d) * push;
+            this.playerZ += (dz / d) * push;
+          } else {
+            this.playerX += footRadius;
+          }
+        }
+      }
+
+      // Solid capsule collision against own parked car
+      if (Math.abs((this.playerY || 0) - (this.carY || 0)) <= 2.2) {
+        const cfX = -Math.sin(this.carYaw);
+        const cfZ = -Math.cos(this.carYaw);
+        const cSpine = [1.15, 0, -1.15];
+        const minCarDist = 1.24;
+        const minCarDistSq = minCarDist * minCarDist;
+        for (let ci = 0; ci < cSpine.length; ci += 1) {
+          const sx = this.carX + cfX * cSpine[ci];
+          const sz = this.carZ + cfZ * cSpine[ci];
+          const dx = this.playerX - sx;
+          const dz = this.playerZ - sz;
+          const dSq = dx * dx + dz * dz;
+          if (dSq < minCarDistSq && dSq > 0.00001) {
+            const d = Math.sqrt(dSq);
+            const push = minCarDist - d;
+            this.playerX += (dx / d) * push;
+            this.playerZ += (dz / d) * push;
+          }
+        }
+      }
+
+      // Solid collision against passing AI traffic cars
+      for (let i = 0; i < this.trafficCars.length; i += 1) {
+        const tc = this.trafficCars[i];
+        if (Math.abs((tc.y || 0) - (this.playerY || 0)) > 2.2) continue;
+        const bdx = this.playerX - tc.x;
+        const bdz = this.playerZ - tc.z;
+        if (bdx * bdx + bdz * bdz > 25) continue;
+        const tSpine = [1.15, 0, -1.15];
+        const minTrafficDist = 1.32;
+        const minTrafficDistSq = minTrafficDist * minTrafficDist;
+        for (let ti = 0; ti < tSpine.length; ti += 1) {
+          const sx = tc.x + tc.fwdX * tSpine[ti];
+          const sz = tc.z + tc.fwdZ * tSpine[ti];
+          const dx = this.playerX - sx;
+          const dz = this.playerZ - sz;
+          const dSq = dx * dx + dz * dz;
+          if (dSq < minTrafficDistSq && dSq > 0.00001) {
+            const d = Math.sqrt(dSq);
+            const push = minTrafficDist - d;
+            this.playerX += (dx / d) * push;
+            this.playerZ += (dz / d) * push;
+            tc.hitTimer = Math.max(tc.hitTimer || 0, 1.1);
+            tc.currentSpeed = Math.min(tc.currentSpeed, 2.0);
+          }
+        }
+      }
+
+      // Zone / Pump detection around on-foot position
+      const ZONE_PRIORITY = { motel_lot: 6, gas_store: 5, food_shop: 5, customs_garage: 4, gas: 2, lot: 1, bay: 1 };
+      let activeZone = null;
+      let activePriority = -1;
+      let nearbyPump = false;
+      let pumpStationZone = null;
+      for (let i = 0; i < this.stopZones.length; i += 1) {
+        const zone = this.stopZones[i];
+        const inY = this.playerY >= (zone.minY ?? -2.5) && this.playerY <= (zone.maxY ?? 4.0);
+        if (zone.kind === 'gas' && zone.pumps && inY) {
+          for (let p = 0; p < zone.pumps.length; p += 1) {
+            const pump = zone.pumps[p];
+            if (Math.hypot(this.playerX - pump.x, this.playerZ - pump.z) <= 5.2 && Math.hypot(this.carX - pump.x, this.carZ - pump.z) <= 18.0) {
+              nearbyPump = true;
+              pumpStationZone = zone;
+              break;
+            }
+          }
+        }
+        if (inY && this.playerX >= zone.minX && this.playerX <= zone.maxX && this.playerZ >= zone.minZ && this.playerZ <= zone.maxZ) {
+          const prio = ZONE_PRIORITY[zone.kind] || 0;
+          if (prio > activePriority) {
+            activeZone = zone;
+            activePriority = prio;
+          }
+        }
+      }
+      if (!activeZone && pumpStationZone) activeZone = pumpStationZone;
+      this.nearbyZone = activeZone;
+      this.nearbyPump = nearbyPump;
+
+      const fGroundY = this.sampleElevationAt(this.playerX, this.playerZ, this.playerY);
+      let targetFootY = fGroundY;
+      if (Math.abs(fGroundY) <= 0.04 && !activeZone) {
+        for (let i = 0; i < this.curbAreas.length; i += 1) {
+          const c = this.curbAreas[i];
+          if (this.playerX >= c.minX && this.playerX <= c.maxX && this.playerZ >= c.minZ && this.playerZ <= c.maxZ) {
+            targetFootY = c.y;
+            break;
+          }
+        }
+      }
+      this.playerY += (targetFootY - this.playerY) * Math.min(1, 18 * dt);
+
+      // On-foot pump refueling for nearby parked car
+      const wantRefuelFoot = this.keys.refuel || this.touch.refuel || Boolean(this.gamepad?.refuel) || this.autoRefuelLatch;
+      if (!nearbyPump || this.fuel >= 99.9 || this.cash <= 0.005) {
+        this.autoRefuelLatch = false;
+      }
+      const canRefuelFoot = Boolean(nearbyPump && this.fuel < 99.9 && this.cash > 0.005 && wantRefuelFoot);
+      if (canRefuelFoot && !this.isRefueling) this.sessionRefuelSpent = 0;
+      this.isRefueling = canRefuelFoot;
+      if (canRefuelFoot) {
+        const prevFuel = this.fuel;
+        const maxFuelRoom = Math.max(0, 100 - this.fuel);
+        const maxAffordPct = (this.cash / (FUEL_TANK_GALLONS * FUEL_PRICE_PER_GALLON)) * 100;
+        const deltaPct = Math.min(24 * dt, maxFuelRoom, maxAffordPct);
+        if (deltaPct > 0.0001) {
+          const cost = (deltaPct / 100) * FUEL_TANK_GALLONS * FUEL_PRICE_PER_GALLON;
+          this.fuel = Math.min(100, this.fuel + deltaPct);
+          this.cash = Math.max(0, this.cash - cost);
+          this.sessionRefuelSpent += cost;
+          this.lowFuelWarned = false;
+        }
+        if (this.cash <= 0.005) {
+          this.saveWalletCash(0, true);
+          this.autoRefuelLatch = false;
+        } else if (prevFuel < 99.9 && this.fuel >= 99.9) {
+          this.fuel = 100;
+          this.autoRefuelLatch = false;
+          this.saveWalletCash(this.cash, true);
+          this.context?.engine?.moduleManager?.getModule?.('audio')?.playSfx?.('choice');
+        }
+      } else if (this.sessionRefuelSpent > 0 && !wantRefuelFoot) {
+        this.saveWalletCash(this.cash, true);
+      }
+
+      if (!this.isInsideBuilding && !this.isInCustomsGarage) {
+        const hDrain = this.footSpeed > 0.4 ? (running ? 0.055 : 0.025) : 0.005;
+        const tDrain = this.footSpeed > 0.4 ? (running ? 0.088 : 0.042) : 0.009;
+        this.hunger = Math.max(0, this.hunger - hDrain * dt);
+        this.thirst = Math.max(0, this.thirst - tDrain * dt);
+      }
+
+      const footPerf = this.getAppliedPerformanceStats();
+      this.driveAudio?.update({
+        speed: 0,
+        throttle: false,
+        boost: false,
+        isReverse: false,
+        slip: 0,
+        isRefueling: this.isRefueling,
+        outOfFuel: false,
+        exhaustLevel: footPerf.exhaustLevel,
+        turboLevel: footPerf.turboLevel,
+        maxSpeedRef: footPerf.maxFwd
+      });
+      this.updateBackfireVfx(dt);
+      this.updateUnderglowVfx(dt);
+      if (this.speedEl) {
+        this.speedEl.textContent = String(Math.round(this.footSpeed * 2.237));
+      }
+      this.updateFuelAndStatusUI();
+      if (this.shakeTimer > 0) this.shakeTimer = Math.max(0, this.shakeTimer - dt);
+      if (this.flashCooldown > 0) this.flashCooldown = Math.max(0, this.flashCooldown - dt);
+      return;
     }
 
     const steerLeft = this.keys.left || this.touch.left;
@@ -11588,7 +12052,7 @@ export class Driving3DModule {
     }
     this.isRefueling = canRefuelNow;
 
-    // 2. Longitudinal acceleration, braking, reversing & paid tank-dependent refueling
+    // 2. Longitudinal acceleration, progressive torque curve, braking & paid refueling
     const perf = this.getAppliedPerformanceStats();
     let isBrakingLights = handbrake;
     if (canRefuelNow) {
@@ -11628,10 +12092,10 @@ export class Driving3DModule {
         this.saveWalletCash(this.cash, true);
       }
       const maxFwd = boost ? perf.maxBoostFwd : perf.maxFwd;
-      const maxRev = -13.5;
+      const maxRev = -10.0;
 
       if (handbrake) {
-        const decel = 30 * perf.brakeMult * dt;
+        const decel = 27.5 * perf.brakeMult * dt;
         if (Math.abs(this.forwardSpeed) <= decel) this.forwardSpeed = 0;
         else this.forwardSpeed -= Math.sign(this.forwardSpeed) * decel;
       }
@@ -11641,24 +12105,28 @@ export class Driving3DModule {
         const throttleAmt = boost ? 1 : gasLevel;
         if (this.forwardSpeed < -0.5) {
           isBrakingLights = true;
-          this.forwardSpeed = Math.min(0, this.forwardSpeed + 34 * perf.brakeMult * throttleAmt * dt);
+          this.forwardSpeed = Math.min(0, this.forwardSpeed + 30 * perf.brakeMult * throttleAmt * dt);
         } else {
           this.isParked = false;
           this.hasMovedFromSpawn = true;
-          const accel = boost ? (24 * perf.boostAccelMult) : (14.8 * perf.accelMult * throttleAmt);
+          const speedFrac = Math.min(1, Math.max(0, this.forwardSpeed / Math.max(1, maxFwd)));
+          const torqueCurve = 1.18 - 0.64 * Math.pow(speedFrac, 1.35);
+          const accel = boost
+            ? (14.6 * perf.boostAccelMult * (1.12 - 0.52 * Math.pow(speedFrac, 1.35)))
+            : (9.8 * perf.accelMult * throttleAmt * torqueCurve);
           this.forwardSpeed = Math.min(maxFwd, this.forwardSpeed + accel * dt);
         }
       } else if (brake) {
         isBrakingLights = true;
         if (this.forwardSpeed > 0.45) {
-          this.forwardSpeed = Math.max(0, this.forwardSpeed - 32 * perf.brakeMult * brakeLevel * dt);
+          this.forwardSpeed = Math.max(0, this.forwardSpeed - 28 * perf.brakeMult * brakeLevel * dt);
           this.reverseHoldTimer = 0;
         } else if (this.fuel > 0) {
           this.reverseHoldTimer += dt;
           if (this.reverseHoldTimer >= 0.14 || this.forwardSpeed < -0.2) {
             this.isParked = false;
             this.hasMovedFromSpawn = true;
-            this.forwardSpeed = Math.max(maxRev, this.forwardSpeed - 12.5 * perf.accelMult * brakeLevel * dt);
+            this.forwardSpeed = Math.max(maxRev, this.forwardSpeed - 9.4 * perf.accelMult * brakeLevel * dt);
           } else {
             this.forwardSpeed = 0;
           }
@@ -11667,8 +12135,9 @@ export class Driving3DModule {
         }
       } else {
         this.reverseHoldTimer = 0;
-        const drag = (activeZone ? 9.5 : 3.2) * dt;
-        if (Math.abs(this.forwardSpeed) <= drag) {
+        const absV = Math.abs(this.forwardSpeed);
+        const drag = ((activeZone ? 7.5 : 2.1) + 0.0085 * absV * absV) * dt;
+        if (absV <= drag) {
           this.forwardSpeed = 0;
           this.isParked = true;
         } else {
@@ -11692,15 +12161,31 @@ export class Driving3DModule {
     else if (this.isParked && this.speed <= 0.35) this.gearMode = 'P';
     else this.gearMode = 'D';
 
-    // 3. True Ackermann steering + drift physics (enhanced by Tires & Suspension upgrades)
+    // 3. Responsive sporty-arcadey Ackermann steering + controlled drift physics
     const rawKeySteer = (steerLeft ? 1 : 0) - (steerRight ? 1 : 0);
     const rawSteer = Math.max(-1, Math.min(1, rawKeySteer + (this.gamepad?.steer || 0)));
-    const steerBlend = 1 - Math.exp(-(7.2 * perf.steerMult) * dt);
+
+    const isDriverIdle =
+      this.speed < 0.22 &&
+      !gas &&
+      !brake &&
+      !handbrake &&
+      !boost &&
+      Math.abs(rawSteer) < 0.05 &&
+      Math.abs(this.gamepad?.lookX || 0) < 0.05 &&
+      Math.abs(this.gamepad?.lookY || 0) < 0.05 &&
+      !this.swapDrawerOpen &&
+      !this.isInsideBuilding &&
+      !this.isInCustomsGarage &&
+      !this.isRefueling;
+    this.carIdleTime = isDriverIdle ? (this.carIdleTime + dt) : 0;
+
+    const steerBlend = 1 - Math.exp(-(8.2 * perf.steerMult) * dt);
     this.steerInput += (rawSteer - this.steerInput) * steerBlend;
-    const speedFactor = Math.max(0.42, 1 - Math.min(1, this.speed / Math.max(44, perf.maxFwd + 8)) * 0.52);
-    const maxSteerAngle = 0.52 * speedFactor;
+    const speedFactor = Math.max(0.46, 1 - Math.min(1, this.speed / Math.max(36, perf.maxFwd + 8)) * 0.48);
+    const maxSteerAngle = 0.56 * speedFactor;
     const targetSteerAngle = this.steerInput * maxSteerAngle;
-    this.steerAngle += (targetSteerAngle - this.steerAngle) * (1 - Math.exp(-(8.5 * perf.steerMult) * dt));
+    this.steerAngle += (targetSteerAngle - this.steerAngle) * (1 - Math.exp(-(9.6 * perf.steerMult) * dt));
 
     const wheelbase = 2.68;
     const prevLat = this.lateralSpeed;
@@ -11708,14 +12193,14 @@ export class Driving3DModule {
     if (Math.abs(this.forwardSpeed) > 0.12) {
       yawRate = (this.forwardSpeed / wheelbase) * Math.tan(this.steerAngle);
       if (handbrake && this.forwardSpeed > 4) {
-        yawRate *= 1.42;
+        yawRate *= 1.48;
       }
       this.carYaw += yawRate * dt;
     }
 
-    // Induce centrifugal lateral slip when cornering fast or handbrake drifting
-    const gripDecay = handbrake ? 2.1 : (8.2 * perf.gripMult);
-    this.lateralSpeed += yawRate * this.forwardSpeed * 0.24 * dt * (handbrake ? 1.85 : (0.72 / perf.gripMult));
+    // Balanced centrifugal lateral slip for snappy grip in normal corners + playful oversteer on handbrake
+    const gripDecay = handbrake ? 2.2 : (8.8 * perf.gripMult);
+    this.lateralSpeed += yawRate * this.forwardSpeed * 0.26 * dt * (handbrake ? 1.88 : (0.68 / perf.gripMult));
     this.lateralSpeed *= Math.exp(-gripDecay * dt);
     if (Math.abs(this.forwardSpeed) < 0.2 && Math.abs(this.lateralSpeed) < 0.05) {
       this.lateralSpeed = 0;
@@ -12083,11 +12568,11 @@ export class Driving3DModule {
       this.renderMinimap();
     }
 
-    // Keep texel-snapped directional shadow frustum centered around the player anywhere in city & countryside
+    // Keep texel-snapped directional shadow frustum centered around active player position
+    const focusX = this.isOnFoot ? this.playerX : this.carX;
+    const focusY = this.isOnFoot ? this.playerY : this.carY;
+    const focusZ = this.isOnFoot ? this.playerZ : this.carZ;
     if (this.lightingRefs.moonKey && this.lightingRefs.moonKey.target) {
-      const focusX = this.carX;
-      const focusY = this.carY;
-      const focusZ = this.carZ;
       const shadowRes = this.lightingRefs.moonKey.shadow?.mapSize?.x || 1024;
       const texelSize = 52 / shadowRes;
       const snapX = Math.round(focusX / texelSize) * texelSize;
@@ -12098,11 +12583,11 @@ export class Driving3DModule {
 
     // Animate CoreLite Customs automatic sectional bay door
     if (this.customsBay) {
-      const distToBay = Math.hypot(this.carX - this.customsBay.portalX, this.carZ - this.customsBay.portalZ);
+      const distToBay = Math.hypot(focusX - this.customsBay.portalX, focusZ - this.customsBay.portalZ);
       const wantOpen =
         this.isInCustomsGarage ||
         this.customsNeedsExitClearance ||
-        (Math.abs(this.carY) < 2.2 && distToBay < 22.0);
+        (Math.abs(focusY) < 2.2 && distToBay < 22.0);
       const targetRatio = wantOpen ? 1 : 0;
       const doorRate = wantOpen ? 3.0 : 2.1;
       const blend = 1 - Math.exp(-doorRate * dt);
@@ -12145,8 +12630,8 @@ export class Driving3DModule {
         tc.whooshCooldown = Math.max(0, tc.whooshCooldown - dt);
       }
 
-      const preDx = tc.x - this.carX;
-      const preDz = tc.z - this.carZ;
+      const preDx = tc.x - focusX;
+      const preDz = tc.z - focusZ;
       const preDistSq = preDx * preDx + preDz * preDz;
 
       const stepDt = dt;
@@ -12154,6 +12639,7 @@ export class Driving3DModule {
       if (!tc.mesh.visible) tc.mesh.visible = true;
 
       let targetSpeed = tc.hitTimer > 0.35 ? 0 : tc.cruiseSpeed;
+      let stoppedBySignal = false;
 
       // 1. Obey Traffic Lights at all 9 interior intersections
       if (tc.routeType === 'linear') {
@@ -12169,14 +12655,16 @@ export class Driving3DModule {
             if (signalState === 'red' || (signalState === 'yellow' && distToStop > 5.0)) {
               const capped = distToStop <= 0.8 ? 0 : Math.max(0, (distToStop - 0.6) * 1.1);
               if (capped < targetSpeed) targetSpeed = capped;
+              if (distToStop < 14.0) stoppedBySignal = true;
             }
           }
         }
       }
 
-      // 2. Yield / Queue behind slower or stopped traffic in the same lane & elevation (throttled past 95m)
+      // 2. Yield / Queue & detect slower or stopped AI traffic ahead in current path
       const rightX = -tc.fwdZ;
       const rightZ = tc.fwdX;
+      let slowAiAhead = false;
       if (preDistSq <= 9025 || ((this._worldFrame + i) & 1) === 0) {
         for (let j = 0; j < this.trafficCars.length; j += 1) {
           if (i === j) continue;
@@ -12191,6 +12679,9 @@ export class Driving3DModule {
           const latDist = Math.abs(odx * rightX + odz * rightZ);
           const dirAlign = other.fwdX * tc.fwdX + other.fwdZ * tc.fwdZ;
           if (latDist < 2.15 && dirAlign > 0.55) {
+            if (!stoppedBySignal && fwdDist < 14.0 && (other.currentSpeed < tc.cruiseSpeed * 0.78 || tc.cruiseSpeed - other.cruiseSpeed > 2.4)) {
+              slowAiAhead = true;
+            }
             if (fwdDist < 4.7) {
               targetSpeed = 0;
               const pushBack = (4.7 - fwdDist) * 0.45;
@@ -12210,18 +12701,147 @@ export class Driving3DModule {
         }
       }
 
-      // 3. Yield to player vehicle stopped or cruising directly in front in same lane & elevation
+      // 3. Yield to stationary/slow player vehicle directly ahead in current path
       const pdx = this.carX - tc.x;
       const pdz = this.carZ - tc.z;
       const sameElevation = Math.abs((tc.y || 0) - (this.carY || 0)) < 2.4;
       const pFwd = pdx * tc.fwdX + pdz * tc.fwdZ;
-      if (sameElevation && pFwd > 0 && pFwd < 13.5) {
-        const pLat = Math.abs(pdx * rightX + pdz * rightZ);
-        if (pLat < 2.2) {
-          const pGapSpeed = pFwd < 6.0 ? 0 : (pFwd - 5.8) * 1.85;
-          if (pGapSpeed < targetSpeed) targetSpeed = pGapSpeed;
+      const pLatSigned = pdx * rightX + pdz * rightZ;
+      const pLat = Math.abs(pLatSigned);
+      let idlePlayerAhead = false;
+      if (sameElevation && !this.isInCustomsGarage && pFwd > 0 && pFwd < 13.8 && pLat < 2.2) {
+        const pGapSpeed = pFwd < 6.0 ? 0 : (pFwd - 5.8) * 1.85;
+        if (pGapSpeed < targetSpeed) targetSpeed = pGapSpeed;
+        if (!stoppedBySignal && this.speed < 2.4 && pFwd < 12.8) {
+          idlePlayerAhead = true;
         }
       }
+
+      // Also track stationary pedestrian on foot directly ahead
+      if (this.isOnFoot && Math.abs((tc.y || 0) - (this.playerY || 0)) < 2.2) {
+        const fdx = this.playerX - tc.x;
+        const fdz = this.playerZ - tc.z;
+        const fFwd = fdx * tc.fwdX + fdz * tc.fwdZ;
+        const fLat = Math.abs(fdx * rightX + fdz * rightZ);
+        if (fFwd > 0 && fFwd < 10.5 && fLat < 1.6) {
+          const pedStop = fFwd < 4.8 ? 0 : (fFwd - 4.5) * 1.7;
+          if (pedStop < targetSpeed) targetSpeed = pedStop;
+        }
+      }
+
+      // 4. Smart Overtake Decision: go around stopped/idle player car OR slower AI ahead when corridor is safe
+      if (!stoppedBySignal && tc.hitTimer <= 0.1) {
+        tc.blockedByPlayerTime = idlePlayerAhead ? (tc.blockedByPlayerTime + dt) : Math.max(0, tc.blockedByPlayerTime - dt * 1.8);
+        tc.blockedByTrafficTime = slowAiAhead ? (tc.blockedByTrafficTime + dt) : Math.max(0, tc.blockedByTrafficTime - dt * 1.8);
+      } else {
+        tc.blockedByPlayerTime = 0;
+        tc.blockedByTrafficTime = 0;
+      }
+
+      if (Math.abs(tc.targetAvoidOffset) < 0.05) {
+        const wantPassPlayer = tc.blockedByPlayerTime >= 1.55;
+        const wantPassAi = tc.blockedByTrafficTime >= 1.25;
+        if (wantPassPlayer || wantPassAi) {
+          const candidates = [-3.3, 3.3, -2.7, 2.7];
+          const maxAllowedEdge = (tc.roadHalfW || 6.4) - (wantPassPlayer ? 0.65 : 1.25);
+          for (let ci = 0; ci < candidates.length; ci += 1) {
+            const candOff = candidates[ci];
+            const candShiftX = tc.x + rightX * (candOff - tc.avoidOffset);
+            const candShiftZ = tc.z + rightZ * (candOff - tc.avoidOffset);
+
+            let inRoadBounds = true;
+            if (tc.routeType === 'curve') {
+              const totalLatFromCenter = tc.laneOffset + tc.dir * candOff;
+              if (Math.abs(totalLatFromCenter) > maxAllowedEdge) inRoadBounds = false;
+            } else {
+              const coordVal = tc.axis === 'z' ? candShiftX : candShiftZ;
+              if (Math.abs(coordVal - tc.roadCenterCoord) > maxAllowedEdge) inRoadBounds = false;
+            }
+            if (!inRoadBounds) continue;
+
+            // Ensure no other AI vehicle or player car occupies that passing lane corridor
+            let passBlocked = false;
+            if (sameElevation && !this.isInCustomsGarage) {
+              const cpDx = this.carX - candShiftX;
+              const cpDz = this.carZ - candShiftZ;
+              const cpFwd = cpDx * tc.fwdX + cpDz * tc.fwdZ;
+              const cpLat = Math.abs(cpDx * rightX + cpDz * rightZ);
+              if (cpFwd > -5.5 && cpFwd < 15.0 && cpLat < 2.25) passBlocked = true;
+            }
+            if (!passBlocked) {
+              for (let j = 0; j < this.trafficCars.length; j += 1) {
+                if (i === j) continue;
+                const other = this.trafficCars[j];
+                if (Math.abs((other.y || 0) - (tc.y || 0)) > 2.4) continue;
+                const coDx = other.x - candShiftX;
+                const coDz = other.z - candShiftZ;
+                if (coDx * coDx + coDz * coDz > 400) continue;
+                const coFwd = coDx * tc.fwdX + coDz * tc.fwdZ;
+                const coLat = Math.abs(coDx * rightX + coDz * rightZ);
+                if (coFwd > -8.0 && coFwd < 19.0 && coLat < 2.35) {
+                  passBlocked = true;
+                  break;
+                }
+              }
+            }
+            if (!passBlocked) {
+              tc.targetAvoidOffset = candOff;
+              tc.passClearTimer = 0;
+              tc.blockedByPlayerTime = 0;
+              tc.blockedByTrafficTime = 0;
+              break;
+            }
+          }
+        }
+      } else {
+        // Hold passing lane while beside/just past the overtaken obstacle in original lane
+        const origLaneX = tc.x - rightX * tc.avoidOffset;
+        const origLaneZ = tc.z - rightZ * tc.avoidOffset;
+        let origLaneOccupied = false;
+        if (sameElevation && !this.isInCustomsGarage) {
+          const opDx = this.carX - origLaneX;
+          const opDz = this.carZ - origLaneZ;
+          const opFwd = opDx * tc.fwdX + opDz * tc.fwdZ;
+          const opLat = Math.abs(opDx * rightX + opDz * rightZ);
+          if (opFwd > -7.5 && opFwd < 15.0 && opLat < 2.35) origLaneOccupied = true;
+        }
+        if (!origLaneOccupied) {
+          for (let j = 0; j < this.trafficCars.length; j += 1) {
+            if (i === j) continue;
+            const other = this.trafficCars[j];
+            if (Math.abs((other.y || 0) - (tc.y || 0)) > 2.4) continue;
+            const ooDx = other.x - origLaneX;
+            const ooDz = other.z - origLaneZ;
+            if (ooDx * ooDx + ooDz * ooDz > 324) continue;
+            const ooFwd = ooDx * tc.fwdX + ooDz * tc.fwdZ;
+            const ooLat = Math.abs(ooDx * rightX + ooDz * rightZ);
+            if (ooFwd > -7.5 && ooFwd < 14.5 && ooLat < 2.25) {
+              origLaneOccupied = true;
+              break;
+            }
+          }
+        }
+        if (origLaneOccupied) {
+          tc.passClearTimer = 0;
+        } else {
+          tc.passClearTimer += dt;
+          if (tc.passClearTimer >= 0.75) {
+            tc.targetAvoidOffset = 0;
+            tc.passClearTimer = 0;
+          }
+        }
+      }
+
+      const prevAvoid = tc.avoidOffset || 0;
+      const avoidDiff = (tc.targetAvoidOffset || 0) - prevAvoid;
+      const maxShiftStep = Math.max(0.9, Math.min(4.2, 1.5 + tc.currentSpeed * 0.14)) * stepDt;
+      if (Math.abs(avoidDiff) <= maxShiftStep) {
+        tc.avoidOffset = tc.targetAvoidOffset || 0;
+      } else {
+        tc.avoidOffset = prevAvoid + Math.sign(avoidDiff) * maxShiftStep;
+      }
+      const targetAvoidYaw = Math.max(-0.22, Math.min(0.22, -(tc.avoidOffset - prevAvoid) / Math.max(0.01, stepDt) * 0.055));
+      tc.avoidYaw += (targetAvoidYaw - tc.avoidYaw) * (1 - Math.exp(-8.5 * dt));
 
       const accelRate = targetSpeed < tc.currentSpeed ? 18.0 : 9.2;
       if (tc.currentSpeed < targetSpeed) {
@@ -12244,7 +12864,7 @@ export class Driving3DModule {
       this.computeTrafficPose(tc);
       tc.mesh.position.set(tc.x, tc.y || 0, tc.z);
       tc.mesh.rotation.order = 'YXZ';
-      tc.mesh.rotation.y = tc.yaw + (tc.extraRotY || 0);
+      tc.mesh.rotation.y = tc.yaw + (tc.avoidYaw || 0) + (tc.extraRotY || 0);
       tc.mesh.rotation.x = tc.pitch || 0;
 
       if (tc.tailMeshes && tc.tailIdleMat && tc.tailBrakeMat) {
@@ -12258,8 +12878,8 @@ export class Driving3DModule {
         }
       }
 
-      const dx = tc.x - this.carX;
-      const dz = tc.z - this.carZ;
+      const dx = tc.x - focusX;
+      const dz = tc.z - focusZ;
       const distSq = dx * dx + dz * dz;
 
       // Stereo Doppler whoosh when passing close to moving traffic
@@ -12267,10 +12887,14 @@ export class Driving3DModule {
         const dist = Math.sqrt(distSq);
         const tcVx = tc.fwdX * tc.currentSpeed;
         const tcVz = tc.fwdZ * tc.currentSpeed;
-        const relSpeed = Math.hypot(tcVx - carVelX, tcVz - carVelZ);
+        const relVx = this.isOnFoot ? this.footVelX : carVelX;
+        const relVz = this.isOnFoot ? this.footVelZ : carVelZ;
+        const relRightX = this.isOnFoot ? Math.cos(this.playerYaw) : carRightX;
+        const relRightZ = this.isOnFoot ? -Math.sin(this.playerYaw) : carRightZ;
+        const relSpeed = Math.hypot(tcVx - relVx, tcVz - relVz);
         if (relSpeed > 9.5) {
           const invDist = 1 / dist;
-          const pan = Math.max(-0.95, Math.min(0.95, (dx * carRightX + dz * carRightZ) * invDist));
+          const pan = Math.max(-0.95, Math.min(0.95, (dx * relRightX + dz * relRightZ) * invDist));
           const proximity = Math.max(0, 1 - dist / 10);
           const intensity = Math.max(0.22, Math.min(1.0, (relSpeed / 40) * (0.45 + proximity * 0.75)));
           this.driveAudio?.playTrafficWhoosh(pan, intensity);
@@ -12330,7 +12954,7 @@ export class Driving3DModule {
 
     const presetRain = Boolean(AAA_SKY_PRESETS[this.atmosphereIndex]?.rain);
     if (this.rainLines) {
-      this.rainLines.visible = presetRain && (this.carY || 0) > -1.8;
+      this.rainLines.visible = presetRain && (focusY || 0) > -1.8;
     }
     if (this.rainLines && this.rainLines.visible && this.rainPositions) {
       const pos = this.rainPositions;
@@ -12344,12 +12968,12 @@ export class Driving3DModule {
         pos[idx + 4] -= rainFall;
         pos[idx + 5] += 1.6 * dt;
 
-        const dx = pos[idx] - this.carX;
-        const dz = pos[idx + 2] - this.carZ;
+        const dx = pos[idx] - focusX;
+        const dz = pos[idx + 2] - focusZ;
         if (pos[idx + 1] < 0 || Math.abs(dx) > halfSpanX || Math.abs(dz) > halfSpanZ) {
-          const rx = this.carX + (Math.random() - 0.5) * halfSpanX * 2;
+          const rx = focusX + (Math.random() - 0.5) * halfSpanX * 2;
           const ry = 10 + Math.random() * 6;
-          const rz = this.carZ + (Math.random() - 0.5) * halfSpanZ * 2;
+          const rz = focusZ + (Math.random() - 0.5) * halfSpanZ * 2;
           pos[idx] = rx;
           pos[idx + 1] = ry;
           pos[idx + 2] = rz;
@@ -12451,7 +13075,66 @@ export class Driving3DModule {
       return;
     }
 
+    if (this.isOnFoot) {
+      const running = Boolean(this.keys.boost || this.touch.boost || this.gamepad?.boost) && this.footSpeed > 5.0;
+      const targetFootFov = running ? 70 : 66;
+      if (Math.abs(targetFootFov - this.camera.fov) > 0.05) {
+        this.camera.fov += (targetFootFov - this.camera.fov) * (1 - Math.exp(-7.0 * dt));
+        this.camera.updateProjectionMatrix();
+      }
+      const strideAmp = Math.min(1, this.footSpeed / 6.0);
+      const bobY = Math.sin(this.footBobPhase) * 0.052 * strideAmp;
+      const swayX = Math.cos(this.footBobPhase * 0.5) * 0.024 * strideAmp;
+      const pSin = Math.sin(this.playerYaw);
+      const pCos = Math.cos(this.playerYaw);
+      const fwdX = -pSin;
+      const fwdZ = -pCos;
+      const rightX = pCos;
+      const rightZ = -pSin;
+      const cosPitch = Math.cos(this.playerPitch);
+      const sinPitch = Math.sin(this.playerPitch);
+      const eyeX = this.playerX + rightX * swayX;
+      const eyeY = (this.playerY || 0) + 1.66 + bobY;
+      const eyeZ = this.playerZ + rightZ * swayX;
+
+      this.camera.position.set(eyeX, eyeY, eyeZ);
+      this._camLookPos.set(
+        eyeX + fwdX * cosPitch * 18.0,
+        eyeY + sinPitch * 18.0,
+        eyeZ + fwdZ * cosPitch * 18.0
+      );
+      this.camera.lookAt(this._camLookPos);
+      if (this.skyDomeMesh) {
+        this.skyDomeMesh.position.set(this.camera.position.x, 0, this.camera.position.z);
+      }
+      return;
+    }
+
     const mode = CAMERA_MODES[this.cameraModeIndex];
+    const idleActive = this.carIdleTime >= 10.0 && !this.isInsideBuilding && !this.swapDrawerOpen && !this.isInCustomsGarage;
+    if (idleActive) {
+      if (this.idleOrbitBlend < 0.01) {
+        this.idleOrbitAngle = Math.atan2(this.camera.position.x - this.carX, this.camera.position.z - this.carZ);
+        this.idleBreathPhase = 0;
+      }
+      this.idleOrbitBlend += (1 - this.idleOrbitBlend) * (1 - Math.exp(-0.95 * dt));
+      this.idleOrbitAngle += dt * 0.21;
+      this.idleBreathPhase += dt;
+    } else if (this.idleOrbitBlend > 0.001) {
+      this.idleOrbitBlend *= Math.exp(-5.8 * dt);
+      if (this.idleOrbitBlend < 0.002) this.idleOrbitBlend = 0;
+    }
+
+    if (mode === 'interior') {
+      const wantCockpitHide = this.idleOrbitBlend < 0.14;
+      if (this._cockpitGlassHidden !== wantCockpitHide) {
+        this._cockpitGlassHidden = wantCockpitHide;
+        this.syncInteriorCameraVisuals(wantCockpitHide);
+      }
+    } else if (this._cockpitGlassHidden) {
+      this._cockpitGlassHidden = false;
+    }
+
     const speedRatio = Math.max(0, Math.min(1, (this.speed - 6) / 38));
     const revRatio = this.forwardSpeed < -0.2
       ? Math.max(0, Math.min(1, (-this.forwardSpeed - 0.2) / 13.3))
@@ -12465,12 +13148,12 @@ export class Driving3DModule {
     const inwardAmt = Math.max(brakingInward, revBrakingInward);
     let targetFov;
     if (mode === 'interior') {
-      targetFov = 60;
+      targetFov = 60 - 6 * this.idleOrbitBlend;
     } else {
       const activeRatio = Math.max(speedRatio, revRatio * 0.5);
-      targetFov = 58 + activeRatio * 3.2 - inwardAmt * 1.0;
+      targetFov = (58 + activeRatio * 3.2 - inwardAmt * 1.0) * (1 - this.idleOrbitBlend) + 54 * this.idleOrbitBlend;
     }
-    const fovBlend = mode === 'interior' ? 1 : (1 - Math.exp(-4.2 * dt));
+    const fovBlend = mode === 'interior' && this.idleOrbitBlend < 0.01 ? 1 : (1 - Math.exp(-4.2 * dt));
     if (Math.abs(targetFov - this.camera.fov) > 0.06) {
       this.camera.fov += (targetFov - this.camera.fov) * fovBlend;
       this.camera.updateProjectionMatrix();
@@ -12584,9 +13267,23 @@ export class Driving3DModule {
       this._vecA.y += (Math.random() - 0.5) * 0.11;
     }
 
-    if (mode === 'chase') {
-      const posBlend = 1 - Math.exp(-7.2 * dt);
-      const lookBlend = 1 - Math.exp(-10.5 * dt);
+    if (this.idleOrbitBlend > 0.005) {
+      const orbitR = 5.95 + Math.sin(this.idleBreathPhase * 0.55) * 0.48;
+      const orbitH = cy + 1.92 + Math.sin(this.idleBreathPhase * 0.42 + 0.9) * 0.24;
+      const lookH = cy + 0.78 + Math.sin(this.idleBreathPhase * 0.42) * 0.08;
+      this._camLocalA.set(
+        this.carX + Math.sin(this.idleOrbitAngle) * orbitR,
+        orbitH,
+        this.carZ + Math.cos(this.idleOrbitAngle) * orbitR
+      );
+      this._camLocalB.set(this.carX, lookH, this.carZ);
+      this._vecA.lerp(this._camLocalA, this.idleOrbitBlend);
+      this._vecB.lerp(this._camLocalB, this.idleOrbitBlend);
+    }
+
+    if (mode === 'chase' || this.idleOrbitBlend > 0.005) {
+      const posBlend = 1 - Math.exp(-(this.idleOrbitBlend > 0.15 ? 4.8 : 7.2) * dt);
+      const lookBlend = 1 - Math.exp(-(this.idleOrbitBlend > 0.15 ? 5.6 : 10.5) * dt);
       if (this._camLookPos.lengthSq() < 0.0001) {
         this._camLookPos.copy(this._vecB);
       } else {
@@ -12610,6 +13307,7 @@ export class Driving3DModule {
     const sharedTexSet = keepSharedTextures
       ? new Set([
           this.roadTexture,
+          this.intersectionRoadTex,
           this.roadRoughnessTex,
           this.roadBumpTex,
           this.shadowTex,
@@ -12738,6 +13436,7 @@ export class Driving3DModule {
 
     [
       'roadTexture',
+      'intersectionRoadTex',
       'roadRoughnessTex',
       'roadBumpTex',
       'shadowTex',
@@ -12806,6 +13505,8 @@ export class Driving3DModule {
     this.minimapCtx = null;
     this.minimapStaticCanvas = null;
     this.minimapModeTagEl = null;
+    this.footBtnEl = null;
+    this.crosshairEl = null;
     this.missionCardEl = null;
     this.missionTitleEl = null;
     this.missionObjectiveEl = null;
@@ -14758,8 +15459,8 @@ export class Driving3DModule {
     ctx.fillRect(ox - 25, oz - 70, 15, 22);
     ctx.fillRect(ox + 9, oz + 8, 43, 42);
     ctx.fillStyle = '#2d2218';
-    ctx.fillRect(ox - 89, oz + 12, 30, 24);
-    ctx.fillRect(ox - 184, oz - 89, 28, 24);
+    ctx.fillRect(ox - 89, oz + 16, 30, 24);
+    ctx.fillRect(ox - 182, oz - 86, 28, 24);
     // Sunken Stone Plazas (Midtown 1:2 & Civic 1:3)
     ctx.fillStyle = '#222b3d';
     ctx.strokeStyle = '#5f6f8f';
@@ -14860,12 +15561,14 @@ export class Driving3DModule {
   }
 
   updateMissionAndGpsUI(forceSolve = false) {
+    const activeX = this.isOnFoot ? this.playerX : this.carX;
+    const activeZ = this.isOnFoot ? this.playerZ : this.carZ;
     if (this.waypoint) {
-      const movedSinceSolve = Math.hypot(this.carX - this.lastGpsSolveX, this.carZ - this.lastGpsSolveZ);
+      const movedSinceSolve = Math.hypot(activeX - this.lastGpsSolveX, activeZ - this.lastGpsSolveZ);
       if (forceSolve || movedSinceSolve > 4.5) {
-        this.lastGpsSolveX = this.carX;
-        this.lastGpsSolveZ = this.carZ;
-        this.gpsRoute = this.solveGpsRoute(this.carX, this.carZ, this.waypoint.x, this.waypoint.z);
+        this.lastGpsSolveX = activeX;
+        this.lastGpsSolveZ = activeZ;
+        this.gpsRoute = this.solveGpsRoute(activeX, activeZ, this.waypoint.x, this.waypoint.z);
       }
     }
 
@@ -14879,28 +15582,33 @@ export class Driving3DModule {
     if (this.missionTitleEl && this.missionTitleEl.textContent !== (this.mission.title || 'MISSION')) {
       this.missionTitleEl.textContent = this.mission.title || 'MISSION';
     }
-    const dist = Math.max(0, Math.round(Math.hypot(this.waypoint.x - this.carX, this.waypoint.z - this.carZ)));
+    const dist = Math.max(0, Math.round(Math.hypot(this.waypoint.x - activeX, this.waypoint.z - activeZ)));
     const atTarget = Boolean(this.nearbyZone && this.isMissionTargetZone(this.nearbyZone));
-    const distText = atTarget ? (this.speed <= 2.6 ? 'ARRIVED' : 'STOP HERE') : `${dist} m`;
+    const arrivedNow = atTarget && (this.isOnFoot || this.speed <= 2.6);
+    const distText = atTarget ? (arrivedNow ? 'ARRIVED' : 'STOP HERE') : `${dist} m`;
     if (this.missionDistEl && this.lastMissionDistText !== distText) {
       this.lastMissionDistText = distText;
       this.missionDistEl.textContent = distText;
     }
     if (this.missionObjectiveEl) {
       const objText = atTarget
-        ? (this.speed <= 2.6 ? 'Press [E] to go inside with Iris' : 'Slow down & park at Kitsune Noodles')
+        ? (arrivedNow ? 'Press [E] to go inside with Iris' : 'Slow down & park at Kitsune Noodles')
         : (this.mission.objective || `Drive to ${this.waypoint.label}`);
       if (this.missionObjectiveEl.textContent !== objText) {
         this.missionObjectiveEl.textContent = objText;
       }
     }
-    this.missionCardEl.classList.toggle('is-arrived', atTarget && this.speed <= 2.6);
+    this.missionCardEl.classList.toggle('is-arrived', arrivedNow);
   }
 
   renderMinimap() {
     const ctx = this.minimapCtx;
     const canvas = this.minimapCanvas;
     if (!ctx || !canvas || !this.minimapStaticCanvas) return;
+
+    const activeX = this.isOnFoot ? this.playerX : this.carX;
+    const activeZ = this.isOnFoot ? this.playerZ : this.carZ;
+    const activeYaw = this.isOnFoot ? this.playerYaw : this.carYaw;
 
     const W = canvas.width;
     const H = canvas.height;
@@ -14946,17 +15654,29 @@ export class Driving3DModule {
         ctx.stroke();
       }
 
+      if (this.isOnFoot) {
+        ctx.save();
+        ctx.translate(this.carX, this.carZ);
+        ctx.rotate(-this.carYaw);
+        ctx.fillStyle = '#f2b950';
+        ctx.strokeStyle = '#07101d';
+        ctx.lineWidth = 2;
+        ctx.fillRect(-5.5, -9, 11, 18);
+        ctx.strokeRect(-5.5, -9, 11, 18);
+        ctx.restore();
+      }
+
       // Player heading arrow
       ctx.save();
-      ctx.translate(this.carX, this.carZ);
-      ctx.rotate(-this.carYaw);
+      ctx.translate(activeX, activeZ);
+      ctx.rotate(-activeYaw);
       ctx.beginPath();
       ctx.moveTo(0, -11);
       ctx.lineTo(8, 9);
       ctx.lineTo(0, 4.5);
       ctx.lineTo(-8, 9);
       ctx.closePath();
-      ctx.fillStyle = '#52ecff';
+      ctx.fillStyle = this.isOnFoot ? '#ffffff' : '#52ecff';
       ctx.strokeStyle = '#07101d';
       ctx.lineWidth = 2;
       ctx.fill();
@@ -14970,9 +15690,9 @@ export class Driving3DModule {
 
       ctx.save();
       ctx.translate(anchorX, anchorY);
-      ctx.rotate(this.carYaw);
+      ctx.rotate(activeYaw);
       ctx.scale(zoom, zoom);
-      ctx.translate(-this.carX, -this.carZ);
+      ctx.translate(-activeX, -activeZ);
 
       ctx.drawImage(this.minimapStaticCanvas, -290, -290);
 
@@ -14993,6 +15713,18 @@ export class Driving3DModule {
         ctx.stroke();
       }
 
+      if (this.isOnFoot) {
+        ctx.save();
+        ctx.translate(this.carX, this.carZ);
+        ctx.rotate(-this.carYaw);
+        ctx.fillStyle = '#f2b950';
+        ctx.strokeStyle = '#07101d';
+        ctx.lineWidth = 1.5;
+        ctx.fillRect(-3.8, -6.4, 7.6, 12.8);
+        ctx.strokeRect(-3.8, -6.4, 7.6, 12.8);
+        ctx.restore();
+      }
+
       // Waypoint marker inside world transform
       if (this.waypoint) {
         ctx.fillStyle = '#ff3ecf';
@@ -15007,10 +15739,10 @@ export class Driving3DModule {
 
       // If waypoint is off-radar, draw directional edge indicator along minimap perimeter
       if (this.waypoint) {
-        const dx = this.waypoint.x - this.carX;
-        const dz = this.waypoint.z - this.carZ;
-        const cosY = Math.cos(this.carYaw);
-        const sinY = Math.sin(this.carYaw);
+        const dx = this.waypoint.x - activeX;
+        const dz = this.waypoint.z - activeZ;
+        const cosY = Math.cos(activeYaw);
+        const sinY = Math.sin(activeYaw);
         const sx = (dx * cosY - dz * sinY) * zoom;
         const sy = (dx * sinY + dz * cosY) * zoom;
         const px = anchorX + sx;
@@ -15050,7 +15782,7 @@ export class Driving3DModule {
       ctx.lineTo(0, 5);
       ctx.lineTo(-10, 10);
       ctx.closePath();
-      ctx.fillStyle = '#52ecff';
+      ctx.fillStyle = this.isOnFoot ? '#ffffff' : '#52ecff';
       ctx.strokeStyle = '#07101d';
       ctx.lineWidth = 2.4;
       ctx.fill();
@@ -15058,7 +15790,7 @@ export class Driving3DModule {
       ctx.restore();
 
       // North compass blip on circular arc
-      const nAng = this.carYaw - Math.PI * 0.5;
+      const nAng = activeYaw - Math.PI * 0.5;
       const nr = Math.min(W, H) * 0.43;
       const nx = W * 0.5 + Math.cos(nAng) * nr;
       const ny = H * 0.5 + Math.sin(nAng) * nr;

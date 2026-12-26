@@ -4355,6 +4355,25 @@ body[data-font-size='large'] .choice-btn {
   }
 }
 
+/* First-person on-foot reticle */
+.driving-fp-crosshair {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 6px;
+  height: 6px;
+  margin: -3px 0 0 -3px;
+  border-radius: 50%;
+  background: rgba(238, 246, 255, 0.85);
+  box-shadow: 0 0 0 2px rgba(8, 12, 22, 0.55), 0 0 8px rgba(82, 236, 255, 0.45);
+  pointer-events: none;
+  z-index: 12;
+}
+
+.driving-fp-crosshair.is-hidden {
+  display: none;
+}
+
 /* 15. Reduced Motion Accessibility */
 @media (prefers-reduced-motion: reduce) {
   *,

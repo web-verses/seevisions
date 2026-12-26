@@ -1505,11 +1505,15 @@ export function buildElevatedSkybridgeWithStairs(THREE, moduleRef, root, opts, m
     });
 
     // Register colliders safely around pier & stair base outside the roadbed
-    const wx0 = axis === 'x' ? cx + pierX - 0.6 : cx - 2.6;
-    const wx1 = axis === 'x' ? cx + stairX + side * 3.2 : cx + 6.8;
-    const wz0 = axis === 'x' ? cz - 2.2 : cz + pierX - 0.6;
-    const wz1 = axis === 'x' ? cz + 7.2 : cz + stairX + side * 3.2;
-    moduleRef.addCityCollider(wx0, wx1, wz0, wz1);
+    const lx0 = side > 0 ? pierX - 0.6 : stairX - 3.2;
+    const lx1 = side > 0 ? stairX + 3.2 : pierX + 0.6;
+    const lz0 = -2.2;
+    const lz1 = 7.2;
+    if (axis === 'x') {
+      moduleRef.addCityCollider(cx + lx0, cx + lx1, cz + lz0, cz + lz1);
+    } else {
+      moduleRef.addCityCollider(cx + lz0, cx + lz1, cz - lx1, cz - lx0);
+    }
   });
 
   root.add(grp);
@@ -1889,12 +1893,12 @@ export function buildElectricTransmissionCorridor(THREE, moduleRef, root, highwa
   const grp = new THREE.Group();
 
   const towerCoords = [
-    [-228, 252, 0.15],
+    [-226, 294, 0.15],
     [-230, 168, 0.18],
     [-256, 52, 0.12],
     [-268, -52, -0.14],
     [-248, -158, 0.16],
-    [-256, -264, 0.08]
+    [-252, -292, 0.08]
   ];
 
   const towerTopPoints = [];
