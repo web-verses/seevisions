@@ -1036,6 +1036,7 @@ export function buildCustomsGarageLocation(moduleRef, root, mats) {
   );
   turntableGlowRing.rotation.x = Math.PI / 2;
   turntableGlowRing.position.set(parkX, 0.095, parkZ);
+  turntableGlowRing.userData = { noBatch: true };
   grp.add(turntableGlowRing);
 
   const turntableInnerRing = new THREE.Mesh(
@@ -1245,6 +1246,7 @@ export function buildCustomsGarageLocation(moduleRef, root, mats) {
   const doorPanels = [];
   for (let i = 0; i < panelCount; i += 1) {
     const pGrp = new THREE.Group();
+    pGrp.userData = { noBatch: true };
     const slab = new THREE.Mesh(new THREE.BoxGeometry(doorW - 0.1, panelH - 0.04, 0.16), doorPanelMat);
     pGrp.add(slab);
 
@@ -1358,9 +1360,6 @@ export function buildCustomsGarageLocation(moduleRef, root, mats) {
       showcaseKeyLight.intensity = active ? 3.2 : 1.5;
       rimAccentLight.intensity = active ? 2.8 : 1.4;
       showcaseSpot.intensity = active ? 18.0 : 0;
-      if (!isSoft) {
-        showcaseSpot.castShadow = Boolean(active);
-      }
       turntableGlowRing.material.emissiveIntensity = active ? 2.1 : 1.25;
     }
   };

@@ -53,7 +53,7 @@ import {
   generateLiveryCanvasTexture,
   attachLivreaShaderHook,
   buildCustomsGarageLocation
-} from './DriveCustomsBuilder.js?v=3';
+} from './DriveCustomsBuilder.js?v=4';
 import { MultiplayerService } from '../services/MultiplayerService.js?v=32';
 import { AccountService } from '../services/AccountService.js?v=30';
 
@@ -174,16 +174,18 @@ const FOOD_SHOP_SECTIONS = [
 function mergeSimpleGeos(THREE, geometries) {
   let totalVerts = 0;
   let totalIdx = 0;
+  let includeUv = true;
   for (let g = 0; g < geometries.length; g += 1) {
     const geo = geometries[g];
     const pos = geo?.attributes?.position;
     if (!pos) continue;
     totalVerts += pos.count;
     totalIdx += geo.index ? geo.index.count : pos.count;
+    if (!geo.attributes.uv) includeUv = false;
   }
   const positions = new Float32Array(totalVerts * 3);
   const normals = new Float32Array(totalVerts * 3);
-  const uvs = new Float32Array(totalVerts * 2);
+  const uvs = includeUv ? new Float32Array(totalVerts * 2) : null;
   const indices = new Uint32Array(totalIdx);
   let vOff = 0;
   let iOff = 0;
@@ -193,10 +195,10 @@ function mergeSimpleGeos(THREE, geometries) {
     if (!pos) continue;
     if (!geo.attributes.normal) geo.computeVertexNormals();
     const norm = geo.attributes.normal;
-    const uv = geo.attributes.uv;
+    const uv = includeUv ? geo.attributes.uv : null;
     positions.set(pos.array, vOff * 3);
     if (norm) normals.set(norm.array, vOff * 3);
-    if (uv) uvs.set(uv.array, vOff * 2);
+    if (uv && uvs) uvs.set(uv.array, vOff * 2);
     if (geo.index) {
       const idxArr = geo.index.array;
       for (let k = 0; k < idxArr.length; k += 1) {
@@ -214,8 +216,9 @@ function mergeSimpleGeos(THREE, geometries) {
   const merged = new THREE.BufferGeometry();
   merged.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   merged.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
-  merged.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  if (uvs) merged.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
   merged.setIndex(new THREE.BufferAttribute(indices, 1));
+  merged.computeBoundingSphere();
   return merged;
 }
 
@@ -274,10 +277,14 @@ export class Driving3DModule {
     this.renderer = null;
     this.composer = null;
     this.bloomPass = null;
-    this.bokehPass = null;
     this.cinematicPass = null;
-    this._dofHiddenObjs = [];
     this._cinematicTime = 0;
+    this._lastVitalsStorageMs = 0;
+    this._lastFuelStorageMs = 0;
+    this._lastMinimapDrawMs = 0;
+    this._hungerFillKey = -1;
+    this._thirstFillKey = -1;
+    this._fuelFillKey = -1;
     this._surfacePersistTimer = null;
     this._skyPersistTimer = null;
     this.taillightGlowLight = null;
@@ -716,10 +723,14 @@ export class Driving3DModule {
         sm.saveProgress();
       }
     }
-    try {
-      localStorage.setItem(VITALS_STORAGE_KEY, JSON.stringify(clean));
-    } catch (_err) {
-      // Ignore storage access errors
+    const nowMs = performance.now();
+    if (persistStory || nowMs - (this._lastVitalsStorageMs || 0) >= 5000) {
+      this._lastVitalsStorageMs = nowMs;
+      try {
+        localStorage.setItem(VITALS_STORAGE_KEY, JSON.stringify(clean));
+      } catch (_err) {
+        // Ignore storage access errors
+      }
     }
     return clean;
   }
@@ -761,10 +772,14 @@ export class Driving3DModule {
         sm.saveProgress();
       }
     }
-    try {
-      localStorage.setItem(FUEL_STORAGE_KEY, String(clean));
-    } catch (_err) {
-      // Ignore storage access errors
+    const nowMs = performance.now();
+    if (persistStory || nowMs - (this._lastFuelStorageMs || 0) >= 5000) {
+      this._lastFuelStorageMs = nowMs;
+      try {
+        localStorage.setItem(FUEL_STORAGE_KEY, String(clean));
+      } catch (_err) {
+        // Ignore storage access errors
+      }
     }
     return clean;
   }
@@ -928,11 +943,10 @@ export class Driving3DModule {
 
   async ensurePostProcessing() {
     if (this.postProcessing) return this.postProcessing;
-    const [composerMod, renderMod, bloomMod, bokehMod, shaderMod, outputMod] = await Promise.all([
+    const [composerMod, renderMod, bloomMod, shaderMod, outputMod] = await Promise.all([
       this.importAddon('postprocessing/EffectComposer.js'),
       this.importAddon('postprocessing/RenderPass.js'),
       this.importAddon('postprocessing/UnrealBloomPass.js'),
-      this.importAddon('postprocessing/BokehPass.js'),
       this.importAddon('postprocessing/ShaderPass.js'),
       this.importAddon('postprocessing/OutputPass.js')
     ]);
@@ -940,7 +954,6 @@ export class Driving3DModule {
       EffectComposer: composerMod.EffectComposer,
       RenderPass: renderMod.RenderPass,
       UnrealBloomPass: bloomMod.UnrealBloomPass,
-      BokehPass: bokehMod.BokehPass,
       ShaderPass: shaderMod.ShaderPass,
       OutputPass: outputMod.OutputPass
     };
@@ -1350,6 +1363,7 @@ export class Driving3DModule {
   stopDrive({ navigateNext = false, nextSceneOverride = null } = {}) {
     this.saveWalletCash(this.cash, true);
     this.saveFuelLevel(this.fuel, true);
+    this.saveVitals({ hunger: this.hunger, thirst: this.thirst }, true);
     const nextSceneId = nextSceneOverride || (navigateNext ? this.activeConfig?.nextScene : null);
     this.launchToken += 1;
     this.isActive = false;
@@ -1898,6 +1912,7 @@ export class Driving3DModule {
         if (this.minimapModeTagEl) {
           this.minimapModeTagEl.textContent = this.minimapOverview ? 'CITY MAP' : 'GPS';
         }
+        this._lastMinimapDrawMs = 0;
         this.renderMinimap();
         minimapToggleBtn.blur();
       });
@@ -3277,7 +3292,7 @@ export class Driving3DModule {
         failIfMajorPerformanceCaveat: false
       });
     }
-    renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 1.5));
     renderer.setSize(width, height);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -3366,41 +3381,6 @@ export class Driving3DModule {
         );
         composer.addPass(bloomPass);
 
-        const bokehPass = new pp.BokehPass(scene, camera, {
-          focus: 6.5,
-          aperture: 0.000028,
-          maxblur: 0.0036
-        });
-        const origBokehRender = bokehPass.render.bind(bokehPass);
-        bokehPass.render = (ren, writeBuf, readBuf, deltaTime, maskActive) => {
-          const hidden = this._dofHiddenObjs || [];
-          hidden.length = 0;
-          scene.traverse((obj) => {
-            if (!obj.visible) return;
-            if (obj === this.skyDomeMesh || obj.isSprite || obj.isPoints || obj.isLineSegments) {
-              obj.visible = false;
-              hidden.push(obj);
-              return;
-            }
-            if (obj.isMesh && obj.material) {
-              const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-              if (mats.some((m) => m && m.transparent && m.depthWrite === false)) {
-                obj.visible = false;
-                hidden.push(obj);
-              }
-            }
-          });
-          try {
-            origBokehRender(ren, writeBuf, readBuf, deltaTime, maskActive);
-          } finally {
-            for (let hi = 0; hi < hidden.length; hi += 1) {
-              hidden[hi].visible = true;
-            }
-            hidden.length = 0;
-          }
-        };
-        composer.addPass(bokehPass);
-
         const CinematicGradeShader = {
           uniforms: {
             tDiffuse: { value: null },
@@ -3470,13 +3450,11 @@ export class Driving3DModule {
 
         this.composer = composer;
         this.bloomPass = bloomPass;
-        this.bokehPass = bokehPass;
         this.cinematicPass = cinematicPass;
       } catch (ppErr) {
         console.warn('Cinematic post-processing skipped; falling back to direct render:', ppErr);
         this.composer = null;
         this.bloomPass = null;
-        this.bokehPass = null;
         this.cinematicPass = null;
       }
     }
@@ -3492,8 +3470,7 @@ export class Driving3DModule {
     moonKey.target.position.set(this.carX, 0, this.carZ);
     this.scene.add(moonKey.target);
     if (!this.isSoftwareGl) {
-      const maxTexSize = this.renderer?.capabilities?.maxTextureSize || 1024;
-      const shadowRes = maxTexSize >= 2048 ? 2048 : 1024;
+      const shadowRes = 1024;
       moonKey.castShadow = true;
       moonKey.shadow.mapSize.set(shadowRes, shadowRes);
       moonKey.shadow.camera.near = 2;
@@ -3502,7 +3479,7 @@ export class Driving3DModule {
       moonKey.shadow.camera.right = 26;
       moonKey.shadow.camera.top = 26;
       moonKey.shadow.camera.bottom = -26;
-      moonKey.shadow.radius = 2.6;
+      moonKey.shadow.radius = 2.0;
       moonKey.shadow.bias = -0.00025;
       moonKey.shadow.normalBias = 0.028;
     }
@@ -3699,6 +3676,7 @@ export class Driving3DModule {
           });
         }
       });
+      this.batchStaticGroup(sideGrp);
       this.scene.add(sideGrp);
       this.registerStreamChunk(sideGrp, 15, s.val, 440, { isHorizon: true });
     });
@@ -3734,6 +3712,7 @@ export class Driving3DModule {
         eastBayGrp.add(win);
       }
     });
+    this.batchStaticGroup(eastBayGrp);
     this.scene.add(eastBayGrp);
     this.registerStreamChunk(eastBayGrp, 312, -13, 440, { isHorizon: true });
   }
@@ -4463,6 +4442,7 @@ export class Driving3DModule {
     }
     this.countryHighwayIndex = buildCountrysideHighways(this, root, curbMat, this.countryTexPack);
 
+    this.batchStaticGroup(root);
     this.scene.add(root);
     this.roadSegments.push(root);
 
@@ -4499,6 +4479,101 @@ export class Driving3DModule {
     for (let i = 0; i < this.streamLights.length; i += 1) {
       this.streamLights[i].light.visible = !this.isSoftwareGl;
     }
+  }
+
+  batchStaticGroup(groupRoot) {
+    const THREE = this.THREE;
+    if (!THREE || !groupRoot) return;
+    groupRoot.updateMatrixWorld(true);
+    const invRoot = new THREE.Matrix4().copy(groupRoot.matrixWorld).invert();
+    const relMat = new THREE.Matrix4();
+    const buckets = new Map();
+
+    const isEligible = (mesh) => {
+      if (!mesh || !mesh.isMesh || mesh.isInstancedMesh) return false;
+      if (!mesh.visible || mesh.userData?.noBatch) return false;
+      let anc = mesh.parent;
+      while (anc && anc !== groupRoot) {
+        if (!anc.visible || anc.userData?.noBatch) return false;
+        anc = anc.parent;
+      }
+      const mat = mesh.material;
+      if (!mat || Array.isArray(mat) || mat.isShaderMaterial) return false;
+      if (mat === this.bayWaterMat || mat === this.creekWaterMat) return false;
+      const geo = mesh.geometry;
+      const pos = geo?.attributes?.position;
+      if (!pos || pos.isInterleavedBufferAttribute || pos.itemSize !== 3) return false;
+      if (geo.attributes.color) return false;
+      const uv = geo.attributes.uv;
+      if (uv && (uv.isInterleavedBufferAttribute || uv.itemSize !== 2)) return false;
+      relMat.multiplyMatrices(invRoot, mesh.matrixWorld);
+      if (relMat.determinant() <= 0.0001) return false;
+      return true;
+    };
+
+    const collect = (node) => {
+      if (!node || !node.visible || node.userData?.noBatch) return;
+      if (node.isMesh && isEligible(node)) {
+        const mat = node.material;
+        const editSlot = node.userData?.editSlot || '';
+        const editTarget = node.userData?.editTarget || '';
+        const hasUv = Boolean(node.geometry?.attributes?.uv) ? 1 : 0;
+        const key = `${mat.uuid}|${node.castShadow ? 1 : 0}|${node.receiveShadow ? 1 : 0}|${editSlot}|${editTarget}|${hasUv}`;
+        let bucket = buckets.get(key);
+        if (!bucket) {
+          bucket = {
+            mat,
+            castShadow: Boolean(node.castShadow),
+            receiveShadow: Boolean(node.receiveShadow),
+            editSlot,
+            editTarget,
+            meshes: []
+          };
+          buckets.set(key, bucket);
+        }
+        bucket.meshes.push(node);
+      }
+      const children = node.children;
+      if (children && children.length) {
+        for (let i = 0; i < children.length; i += 1) {
+          collect(children[i]);
+        }
+      }
+    };
+
+    collect(groupRoot);
+
+    buckets.forEach((bucket) => {
+      if (bucket.meshes.length < 2) return;
+      const bakedGeos = [];
+      for (let i = 0; i < bucket.meshes.length; i += 1) {
+        const m = bucket.meshes[i];
+        relMat.multiplyMatrices(invRoot, m.matrixWorld);
+        const cloned = m.geometry.clone();
+        cloned.applyMatrix4(relMat);
+        if (!cloned.attributes.normal) {
+          cloned.computeVertexNormals();
+        }
+        bakedGeos.push(cloned);
+      }
+      const mergedGeo = mergeSimpleGeos(THREE, bakedGeos);
+      for (let i = 0; i < bakedGeos.length; i += 1) {
+        bakedGeos[i].dispose();
+      }
+      const batchedMesh = new THREE.Mesh(mergedGeo, bucket.mat);
+      batchedMesh.castShadow = bucket.castShadow;
+      batchedMesh.receiveShadow = bucket.receiveShadow;
+      if (bucket.editSlot && bucket.editTarget) {
+        batchedMesh.userData = { editSlot: bucket.editSlot, editTarget: bucket.editTarget };
+      }
+      groupRoot.add(batchedMesh);
+
+      for (let i = 0; i < bucket.meshes.length; i += 1) {
+        const oldMesh = bucket.meshes[i];
+        if (oldMesh.parent) oldMesh.parent.remove(oldMesh);
+        oldMesh.geometry?.dispose?.();
+      }
+    });
   }
 
   clearSideScenery() {
@@ -6579,6 +6654,14 @@ export class Driving3DModule {
       this.countryTexPack = createCountrysideTextures(THREE, this.maxAnisotropy || 4);
     }
     buildCountrysideLandscapeAndVegetation(this, root, this.countryHighwayIndex, mats, this.countryTexPack);
+
+    const rootChildren = root.children.slice();
+    for (let ci = 0; ci < rootChildren.length; ci += 1) {
+      const ch = rootChildren[ci];
+      if (ch && ch.isGroup) {
+        this.batchStaticGroup(ch);
+      }
+    }
 
     this.scene.add(root);
     this.sideProps.push(root);
@@ -10049,9 +10132,6 @@ export class Driving3DModule {
     if (this.bloomPass) {
       this.bloomPass.setSize(width, height);
     }
-    if (this.bokehPass) {
-      this.bokehPass.setSize(width, height);
-    }
     if (this.cinematicPass?.setSize) {
       this.cinematicPass.setSize(width, height);
     }
@@ -10186,7 +10266,6 @@ export class Driving3DModule {
         console.warn('Composer render failed, falling back to direct render:', err);
         this.composer = null;
         this.bloomPass = null;
-        this.bokehPass = null;
         this.cinematicPass = null;
       }
     }
@@ -10270,8 +10349,10 @@ export class Driving3DModule {
       this.hungerUiRounded = hRound;
       this.hungerValEl.textContent = `${hRound}%`;
     }
-    if (this.hungerFillEl) {
-      this.hungerFillEl.style.transform = `scaleX(${Math.max(0, Math.min(1, this.hunger / 100)).toFixed(4)})`;
+    const hFillKey = Math.round(Math.max(0, Math.min(1, this.hunger / 100)) * 400);
+    if (this.hungerFillEl && this._hungerFillKey !== hFillKey) {
+      this._hungerFillKey = hFillKey;
+      this.hungerFillEl.style.transform = `scaleX(${(hFillKey / 400).toFixed(4)})`;
     }
     if (this.hungerRowEl) {
       this.hungerRowEl.classList.toggle('is-low', this.hunger <= 25);
@@ -10282,8 +10363,10 @@ export class Driving3DModule {
       this.thirstUiRounded = tRound;
       this.thirstValEl.textContent = `${tRound}%`;
     }
-    if (this.thirstFillEl) {
-      this.thirstFillEl.style.transform = `scaleX(${Math.max(0, Math.min(1, this.thirst / 100)).toFixed(4)})`;
+    const tFillKey = Math.round(Math.max(0, Math.min(1, this.thirst / 100)) * 400);
+    if (this.thirstFillEl && this._thirstFillKey !== tFillKey) {
+      this._thirstFillKey = tFillKey;
+      this.thirstFillEl.style.transform = `scaleX(${(tFillKey / 400).toFixed(4)})`;
     }
     if (this.thirstRowEl) {
       this.thirstRowEl.classList.toggle('is-low', this.thirst <= 25);
@@ -10294,9 +10377,10 @@ export class Driving3DModule {
       this.fuelUiRounded = rounded;
       this.fuelEl.textContent = `${rounded}%`;
     }
-    if (this.fuelFillEl) {
-      const ratio = Math.max(0, Math.min(1, this.fuel / 100));
-      this.fuelFillEl.style.transform = `scaleX(${ratio.toFixed(4)})`;
+    const fuelFillKey = Math.round(Math.max(0, Math.min(1, this.fuel / 100)) * 400);
+    if (this.fuelFillEl && this._fuelFillKey !== fuelFillKey) {
+      this._fuelFillKey = fuelFillKey;
+      this.fuelFillEl.style.transform = `scaleX(${(fuelFillKey / 400).toFixed(4)})`;
     }
     if (this.fuelReadoutEl) {
       this.fuelReadoutEl.classList.toggle('is-low', this.fuel <= 20);
@@ -10892,7 +10976,11 @@ export class Driving3DModule {
       }
     }
     this.updateMissionAndGpsUI(false);
-    this.renderMinimap();
+    const nowMinimapMs = performance.now();
+    if (nowMinimapMs - (this._lastMinimapDrawMs || 0) >= 52) {
+      this._lastMinimapDrawMs = nowMinimapMs;
+      this.renderMinimap();
+    }
 
     // Keep texel-snapped directional shadow frustum centered around the player anywhere in city & countryside
     if (this.lightingRefs.moonKey && this.lightingRefs.moonKey.target) {
@@ -11064,17 +11152,6 @@ export class Driving3DModule {
       const dx = tc.x - this.carX;
       const dz = tc.z - this.carZ;
       const distSq = dx * dx + dz * dz;
-
-      // Toggle traffic castShadow only within 45m (distSq < 2025)
-      if (tc.shadowMeshes && tc.shadowMeshes.length > 0) {
-        const wantShadows = !this.isSoftwareGl && !this.isInCustomsGarage && distSq < 2025;
-        if (wantShadows !== tc._shadowsOn) {
-          tc._shadowsOn = wantShadows;
-          for (let sm = 0; sm < tc.shadowMeshes.length; sm += 1) {
-            tc.shadowMeshes[sm].castShadow = wantShadows;
-          }
-        }
-      }
 
       // Stereo Doppler whoosh when passing close to moving traffic
       if (tc.whooshCooldown <= 0 && sameElevation && distSq < 90.25 && distSq > 1.44) {
@@ -11261,15 +11338,6 @@ export class Driving3DModule {
       if (this.skyDomeMesh) {
         this.skyDomeMesh.position.set(this.camera.position.x, 0, this.camera.position.z);
       }
-      if (this.bokehPass?.uniforms) {
-        const focusDist = Math.max(2.0, this.camera.position.distanceTo(this._camLookPos));
-        const dofBlend = 1 - Math.exp(-8.0 * dt);
-        this.bokehPass.uniforms.focus.value += (focusDist - this.bokehPass.uniforms.focus.value) * dofBlend;
-        const targetAp = this.customsCamPreset === 'rim' ? 0.000046 : 0.000038;
-        const targetMax = this.customsCamPreset === 'rim' ? 0.0048 : 0.0042;
-        this.bokehPass.uniforms.aperture.value += (targetAp - this.bokehPass.uniforms.aperture.value) * dofBlend;
-        this.bokehPass.uniforms.maxblur.value += (targetMax - this.bokehPass.uniforms.maxblur.value) * dofBlend;
-      }
       return;
     }
 
@@ -11296,7 +11364,7 @@ export class Driving3DModule {
       targetFov = 58 + activeRatio * 10 - inwardAmt * 1.6;
     }
     const fovBlend = 1 - Math.exp(-4.2 * dt);
-    if (Math.abs(targetFov - this.camera.fov) > 0.02) {
+    if (Math.abs(targetFov - this.camera.fov) > 0.06) {
       this.camera.fov += (targetFov - this.camera.fov) * fovBlend;
       this.camera.updateProjectionMatrix();
     }
@@ -11397,25 +11465,6 @@ export class Driving3DModule {
 
     if (this.skyDomeMesh) {
       this.skyDomeMesh.position.set(this.camera.position.x, 0, this.camera.position.z);
-    }
-    if (this.bokehPass?.uniforms) {
-      let targetFocus = 18.0;
-      let targetAp = 0.000014;
-      let targetMax = 0.0024;
-      if (mode === 'interior') {
-        targetFocus = 24.0;
-        targetAp = 0.000006;
-        targetMax = 0.0012;
-      } else if (mode === 'chase') {
-        this._vecA.set(this.carX, cy + 0.65, this.carZ);
-        targetFocus = Math.max(4.5, this.camera.position.distanceTo(this._vecA));
-        targetAp = 0.000028 + speedRatio * 0.000010;
-        targetMax = 0.0034 + speedRatio * 0.0010;
-      }
-      const dofBlend = 1 - Math.exp(-8.0 * dt);
-      this.bokehPass.uniforms.focus.value += (targetFocus - this.bokehPass.uniforms.focus.value) * dofBlend;
-      this.bokehPass.uniforms.aperture.value += (targetAp - this.bokehPass.uniforms.aperture.value) * dofBlend;
-      this.bokehPass.uniforms.maxblur.value += (targetMax - this.bokehPass.uniforms.maxblur.value) * dofBlend;
     }
   }
 
@@ -11536,7 +11585,6 @@ export class Driving3DModule {
       this.composer.dispose();
       this.composer = null;
       this.bloomPass = null;
-      this.bokehPass = null;
       this.cinematicPass = null;
     }
     this.taillightGlowLight = null;
@@ -13615,7 +13663,7 @@ export class Driving3DModule {
   updateMissionAndGpsUI(forceSolve = false) {
     if (this.waypoint) {
       const movedSinceSolve = Math.hypot(this.carX - this.lastGpsSolveX, this.carZ - this.lastGpsSolveZ);
-      if (forceSolve || movedSinceSolve > 3.0) {
+      if (forceSolve || movedSinceSolve > 4.5) {
         this.lastGpsSolveX = this.carX;
         this.lastGpsSolveZ = this.carZ;
         this.gpsRoute = this.solveGpsRoute(this.carX, this.carZ, this.waypoint.x, this.waypoint.z);
