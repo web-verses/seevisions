@@ -2998,6 +2998,16 @@ body[data-font-size='large'] .choice-btn {
   display: none;
 }
 
+.driving-slot-scale-slider {
+  width: 84px;
+  min-width: 72px;
+  flex: 0 0 auto;
+}
+
+.driving-slot-scale-slider.is-hidden {
+  display: none;
+}
+
 .driving-preset-row {
   display: flex;
   flex-wrap: wrap;

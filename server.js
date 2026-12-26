@@ -1,4 +1,5 @@
 import express from 'express';
+import fs from 'node:fs/promises';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -46,6 +47,61 @@ app.get('/firebase-applet-config.json', (_req, res) => {
 
 app.get('/favicon.ico', (_req, res) => {
   res.status(204).end();
+});
+
+const BUILTIN_BUILDING_CATALOG = {
+  'miami_style_condominium.glb': {
+    id: 'builtin-build-1',
+    label: 'Build 1 — Miami Condo',
+    order: 1
+  },
+  'the_vizcayne_miami.glb': {
+    id: 'builtin-build-2',
+    label: 'Build 2 — Vizcayne Miami',
+    order: 2
+  }
+};
+
+function formatDiscoveredBuildingLabel(fileName) {
+  const stem = String(fileName || '')
+    .replace(/\.(glb|gltf)$/i, '')
+    .replace(/[_-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!stem) return 'Custom Build';
+  return stem.replace(/\b\w/g, (ch) => ch.toUpperCase());
+}
+
+app.get('/api/drive/building-assets', async (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    const assetsDir = path.join(__dirname, 'assets');
+    const entries = await fs.readdir(assetsDir, { withFileTypes: true });
+    const buildings = [];
+    entries.forEach((entry) => {
+      if (!entry.isFile()) return;
+      const name = entry.name;
+      if (!/\.(glb|gltf)$/i.test(name)) return;
+      const builtin = BUILTIN_BUILDING_CATALOG[name];
+      if (!builtin && !/build/i.test(name)) return;
+      const slug = name.replace(/[^a-zA-Z0-9_-]/g, '_').toLowerCase();
+      buildings.push({
+        id: builtin?.id || `asset-build-${slug}`,
+        fileName: name,
+        label: builtin?.label || formatDiscoveredBuildingLabel(name),
+        url: `assets/${encodeURIComponent(name)}`,
+        order: builtin?.order || 100
+      });
+    });
+    buildings.sort((a, b) => {
+      if (a.order !== b.order) return a.order - b.order;
+      return a.fileName.localeCompare(b.fileName, undefined, { numeric: true, sensitivity: 'base' });
+    });
+    res.json({ ok: true, buildings });
+  } catch (err) {
+    console.error('Failed scanning assets directory for buildings:', err);
+    res.status(500).json({ ok: false, buildings: [] });
+  }
 });
 
 // ============================================================================
