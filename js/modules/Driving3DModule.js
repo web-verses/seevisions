@@ -69,6 +69,7 @@ import {
 } from './DriveCustomsBuilder.js?v=5';
 import { MultiplayerService } from '../services/MultiplayerService.js?v=33';
 import { AccountService } from '../services/AccountService.js?v=31';
+import { DriveFirstPersonArms } from './DriveFirstPersonArms.js?v=1';
 
 const THREE_JSDELIVR_BASE = 'https://cdn.jsdelivr.net/npm/three@0.188.0';
 const THREE_ESMSH_BASE = 'https://esm.sh/three@0.188.0';
@@ -426,6 +427,7 @@ export class Driving3DModule {
     this.interiorCockpitGroup = null;
     this.interiorSteerWheel = null;
     this.customSteerWheelObj = null;
+    this.firstPersonArms = null;
     this._interiorEyeOffset = { x: -0.19, y: 1.14, z: 0.05 };
     this._interiorGlassCache = [];
     this.carSlopePitch = 0;
@@ -1185,6 +1187,7 @@ export class Driving3DModule {
     this.interiorCockpitGroup = null;
     this.interiorSteerWheel = null;
     this.customSteerWheelObj = null;
+    this.firstPersonArms = null;
     this._interiorEyeOffset = { x: -0.19, y: 1.14, z: 0.05 };
     this._interiorGlassCache = [];
     this.carSlopePitch = 0;
@@ -1332,6 +1335,7 @@ export class Driving3DModule {
     this.updatePhysics(0.016);
     this.updateWorld(0.016);
     this.updateCamera(0.016);
+    this.updateFirstPersonArms(0.016);
     this.renderFrame();
     this.scheduleNextFrame();
 
@@ -1345,7 +1349,58 @@ export class Driving3DModule {
     });
   }
 
+  async initFirstPersonArms(token) {
+    if (!this.THREE || !this.scene || !this.isActive || this.launchToken !== token) return;
+    if (this.firstPersonArms) return;
+    const arms = new DriveFirstPersonArms(this.THREE);
+    this.firstPersonArms = arms;
+    try {
+      const loader = await this.ensureConfiguredGltfLoader();
+      if (!this.isActive || this.launchToken !== token || this.firstPersonArms !== arms) {
+        arms.dispose();
+        return;
+      }
+      await arms.load(loader, this.scene, 'assets/rigged_arms.glb');
+      if (!this.isActive || this.launchToken !== token || this.firstPersonArms !== arms) {
+        arms.dispose();
+      }
+    } catch (err) {
+      console.warn('First-person arms load failed:', err);
+    }
+  }
+
+  updateFirstPersonArms(dt) {
+    if (!this.firstPersonArms) return;
+    const mode = CAMERA_MODES[this.cameraModeIndex];
+    const isInteriorCam = mode === 'interior';
+    const showProceduralCockpit = Boolean(this.interiorCockpitGroup?.visible);
+    const steerWheelObj = this.customSteerWheelObj && !showProceduralCockpit
+      ? this.customSteerWheelObj
+      : (showProceduralCockpit ? this.interiorSteerWheel : null);
+
+    this.firstPersonArms.update(dt, {
+      isOnFoot: this.isOnFoot,
+      isInteriorCam,
+      isInCustomsGarage: this.isInCustomsGarage,
+      isInsideBuilding: this.isInsideBuilding,
+      idleOrbitBlend: this.idleOrbitBlend,
+      camera: this.camera,
+      playerYaw: this.playerYaw,
+      playerPitch: this.playerPitch,
+      footSpeed: this.footSpeed,
+      footBobPhase: this.footBobPhase,
+      isRefueling: this.isRefueling,
+      carBodyGroup: this.carBodyGroup,
+      steerWheelObj,
+      interiorEyeOffset: this._interiorEyeOffset,
+      forwardSpeed: this.forwardSpeed,
+      lateralSpeed: this.lateralSpeed,
+      steerAngle: this.steerAngle
+    });
+  }
+
   async restoreSavedAndConfiguredModels(config = {}, token) {
+    const armsLoadPromise = this.initFirstPersonArms(token);
     const [savedModels, savedTrafficPool, savedTextures, savedSky] = await Promise.all([
       DriveGarageStore.getAllModels(),
       DriveGarageStore.getTrafficPool(),
@@ -1498,6 +1553,8 @@ export class Driving3DModule {
 
     this.refreshSwapUI();
     this.updateWorldStreaming(true);
+    await armsLoadPromise;
+    if (!this.isActive || this.launchToken !== token) return;
     if (!this.isSoftwareGl && this.renderer && this.scene && this.camera) {
       try {
         this.renderer.compile(this.scene, this.camera);
@@ -12275,6 +12332,7 @@ export class Driving3DModule {
     this.updateRemotePlayers(dt);
     this.updateWorld(dt);
     this.updateCamera(dt);
+    this.updateFirstPersonArms(dt);
     this.syncDriveMultiplayer(timestamp);
 
     if (this.dofPass?.uniforms) {
@@ -14290,6 +14348,10 @@ export class Driving3DModule {
     if (this.scene) {
       this.disposeObject3D(this.scene, false);
     }
+    if (this.firstPersonArms) {
+      this.firstPersonArms.dispose();
+      this.firstPersonArms = null;
+    }
 
     if (this._trafficShadowGeo) {
       this._trafficShadowGeo.dispose();
@@ -14432,6 +14494,7 @@ export class Driving3DModule {
     this.interiorCockpitGroup = null;
     this.interiorSteerWheel = null;
     this.customSteerWheelObj = null;
+    this.firstPersonArms = null;
     this._interiorGlassCache = [];
     this.customWheelMeshes = [];
     this.bmwPaintMat = null;
