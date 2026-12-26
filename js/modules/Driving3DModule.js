@@ -54,6 +54,11 @@ import {
   buildUniversityDistrict
 } from './DriveCityDistrictsBuilder.js?v=1';
 import {
+  buildLowIncomeHoodDistrict,
+  buildHomelessEncampments,
+  buildCityBusStops
+} from './DriveHoodAndTransitBuilder.js?v=1';
+import {
   COUNTRYSIDE_MIN_X,
   COUNTRYSIDE_MAX_Z,
   createCountrysideHighwayIndex,
@@ -512,8 +517,8 @@ export class Driving3DModule {
     this.isRevving = false;
     this.prevForwardSpeed = 0;
     this.longAccelSmoothed = 0;
-    this.camDistSmoothed = 4.55;
-    this.camHeightSmoothed = 1.88;
+    this.camDistSmoothed = 5.75;
+    this.camHeightSmoothed = 1.98;
     this.camBreathPhase = 0;
     this.camRollSmoothed = 0;
     this.cameraModeIndex = 0;
@@ -7868,8 +7873,8 @@ export class Driving3DModule {
         const key = `${cIdx}:${rIdx}`;
 
         if (key === '0:0') {
-          // Palm Ridge Residential Neighborhood (Northwest Suburb)
-          this.buildCitySlabAndBuildings(root, { minX: cMinX, maxX: cMaxX, minZ: rMinZ, maxZ: rMaxZ }, mats, 'neighborhood_full');
+          // Westside Flats Low-Income Hood (2-block district spanning 0:0 Projects + 0:1 Shotgun Homes & Dirt Lot)
+          buildLowIncomeHoodDistrict(THREE, this, root, mats);
         } else if (key === '0:3') {
           // Biscayne Medical Center Hospital Campus (Southwest City District)
           buildHospitalDistrict(THREE, this, root, mats);
@@ -7948,7 +7953,7 @@ export class Driving3DModule {
           // CoreLite Galleria Downtown Shopping Mall + Atrium & Parking Plaza
           buildCityMallDistrict(THREE, this, root, mats);
         } else if (key === '0:1') {
-          // Roadside Utility Excavation Zone safely inside Block 0:1 away from all streets
+          // Roadside Utility Excavation Zone inside Lower Westside Hood (Block 0:1)
           buildConstructionZone(THREE, this, root, {
             cx: -168,
             cz: -74,
@@ -7957,7 +7962,6 @@ export class Driving3DModule {
             variant: 'excavation',
             label: 'Water Main & Utility Work'
           }, mats, landmarkAssets);
-          this.buildCitySlabAndBuildings(root, { minX: -136, maxX: -107, minZ: -93, maxZ: -14 }, mats, 'neighborhood_strip');
         } else if (key === '2:3') {
           // Metro Police Precinct 04 + South Urban Townhouses
           buildPoliceStationDistrict(THREE, this, root, mats);
@@ -8062,9 +8066,11 @@ export class Driving3DModule {
       deckY: 5.6
     }, mats, landmarkAssets);
 
-    // 4. Highway Viaduct Bridges & City Night Streetlights
+    // 4. Highway Viaduct Bridges, City Night Streetlights, Encampments & Metro Bus Stops
     this.buildHighwayBridgeStructures(root, mats);
     this.buildCityStreetLights(root, mats);
+    buildHomelessEncampments(THREE, this, root, mats);
+    buildCityBusStops(THREE, this, root, mats);
 
     // 5. High-Voltage Electric Transmission Tower Corridor along West Highway Rim
     buildElectricTransmissionCorridor(
@@ -15212,25 +15218,25 @@ export class Driving3DModule {
       : 0;
     const inwardAmt = Math.max(brakingInward, revBrakingInward);
 
-    // Fast, aggressive longitudinal acceleration tracking for visceral FOV punch & braking snap-in
+    // Smooth, unhurried longitudinal acceleration tracking so FOV breathes gently without jerky snaps
     const rawLongAccel = (this.forwardSpeed - this.prevForwardSpeed) / Math.max(0.006, dt);
     this.prevForwardSpeed = this.forwardSpeed;
-    this.longAccelSmoothed += (rawLongAccel - this.longAccelSmoothed) * (1 - Math.exp(-15.0 * dt));
-    const accelFovKick = Math.max(-7.5, Math.min(13.0, this.longAccelSmoothed * 0.72));
+    this.longAccelSmoothed += (rawLongAccel - this.longAccelSmoothed) * (1 - Math.exp(-4.2 * dt));
+    const accelFovKick = Math.max(-2.2, Math.min(4.0, this.longAccelSmoothed * 0.24));
 
     let targetFov;
     if (mode === 'interior') {
-      const intSpeedKick = speedRatio * 7.5 + (boostingNow ? 3.5 : 0) + Math.max(-3.0, Math.min(4.5, accelFovKick * 0.35));
-      targetFov = (59 + intSpeedKick) * (1 - this.idleOrbitBlend) + 54 * this.idleOrbitBlend;
+      const intSpeedKick = speedRatio * 6.0 + (boostingNow ? 2.8 : 0) + Math.max(-2.0, Math.min(3.2, accelFovKick * 0.55));
+      targetFov = (59 + intSpeedKick) * (1 - this.idleOrbitBlend) + 55 * this.idleOrbitBlend;
     } else {
-      const activeRatio = Math.max(speedRatio, revRatio * 0.45);
-      const extSpeedFov = 56 + Math.pow(activeRatio, 0.85) * 16.5 + (boostingNow && this.forwardSpeed > 1 ? 6.5 : 0) + accelFovKick - inwardAmt * 4.2;
-      targetFov = Math.max(49, Math.min(86, extSpeedFov)) * (1 - this.idleOrbitBlend) + 54 * this.idleOrbitBlend;
+      const activeRatio = Math.max(speedRatio, revRatio * 0.4);
+      const extSpeedFov = 57 + Math.pow(activeRatio, 1.05) * 9.0 + (boostingNow && this.forwardSpeed > 1 ? 3.0 : 0) + accelFovKick - inwardAmt * 2.0;
+      targetFov = Math.max(53, Math.min(71, extSpeedFov)) * (1 - this.idleOrbitBlend) + 55 * this.idleOrbitBlend;
     }
     const fovExpanding = targetFov >= this.camera.fov;
-    const fovRate = mode === 'interior' && this.idleOrbitBlend < 0.01 ? 14.0 : (fovExpanding ? 15.0 : 18.5);
+    const fovRate = mode === 'interior' && this.idleOrbitBlend < 0.01 ? 6.5 : (fovExpanding ? 2.8 : 3.4);
     const fovBlend = 1 - Math.exp(-fovRate * dt);
-    if (Math.abs(targetFov - this.camera.fov) > 0.04) {
+    if (Math.abs(targetFov - this.camera.fov) > 0.03) {
       this.camera.fov += (targetFov - this.camera.fov) * fovBlend;
       this.camera.updateProjectionMatrix();
     }
@@ -15320,11 +15326,11 @@ export class Driving3DModule {
       this._vecA.copy(this._camLocalA).applyMatrix4(this.playerCar.matrixWorld);
       this._vecB.copy(this._camLocalB).applyMatrix4(this.playerCar.matrixWorld);
     } else if (mode === 'chase') {
-      // Car-relative tight chase distance: stays close at high speeds (ZERO world-space lerp trailing lag!)
-      const targetChaseDist = 4.62 - speedRatio * 0.34 - (boostingNow && this.forwardSpeed > 2 ? 0.16 : 0) - inwardAmt * 0.18 + Math.min(0.18, Math.max(-0.22, -this.longAccelSmoothed * 0.012));
-      const targetChaseH = 1.72 - speedRatio * 0.10 - this.camLookPitchOffset * 1.9;
-      this.camDistSmoothed += (targetChaseDist - this.camDistSmoothed) * (1 - Math.exp(-10.5 * dt));
-      this.camHeightSmoothed += (targetChaseH - this.camHeightSmoothed) * (1 - Math.exp(-9.5 * dt));
+      // Roomy, calm third-person chase framing pulled farther behind the car
+      const targetChaseDist = 5.75 + speedRatio * 0.45 + (boostingNow && this.forwardSpeed > 2 ? 0.22 : 0) - inwardAmt * 0.16 + Math.min(0.14, Math.max(-0.14, -this.longAccelSmoothed * 0.008));
+      const targetChaseH = 1.98 + speedRatio * 0.04 - this.camLookPitchOffset * 1.9;
+      this.camDistSmoothed += (targetChaseDist - this.camDistSmoothed) * (1 - Math.exp(-4.8 * dt));
+      this.camHeightSmoothed += (targetChaseH - this.camHeightSmoothed) * (1 - Math.exp(-4.5 * dt));
 
       this._vecA.set(
         this.carX - fwdX * this.camDistSmoothed + rightX * (breathX + shakeX),
@@ -15333,7 +15339,7 @@ export class Driving3DModule {
       );
       this._vecB.set(
         this.carX + fwdX * 9.5,
-        0.74 + cy + this.camLookPitchOffset * 2.2 + breathY * 0.45,
+        0.86 + cy + this.camLookPitchOffset * 2.2 + breathY * 0.45,
         this.carZ + fwdZ * 9.5
       );
     } else if (mode === 'bumper') {
@@ -16801,13 +16807,13 @@ export class Driving3DModule {
       if (this.camera) {
         const fwdX = -Math.sin(this.carYaw);
         const fwdZ = -Math.cos(this.carYaw);
-        this.camera.fov = 56;
+        this.camera.fov = 57;
         this.camera.updateProjectionMatrix();
-        this.camDistSmoothed = 4.62;
-        this.camHeightSmoothed = 1.72;
-        this.camera.position.set(this.carX - fwdX * 4.62, 1.72 + this.carY, this.carZ - fwdZ * 4.62);
-        this._camLookPos?.set(this.carX + fwdX * 9.5, 0.74 + this.carY, this.carZ + fwdZ * 9.5);
-        this.camera.lookAt(this.carX + fwdX * 9.5, 0.74 + this.carY, this.carZ + fwdZ * 9.5);
+        this.camDistSmoothed = 5.75;
+        this.camHeightSmoothed = 1.98;
+        this.camera.position.set(this.carX - fwdX * 5.75, 1.98 + this.carY, this.carZ - fwdZ * 5.75);
+        this._camLookPos?.set(this.carX + fwdX * 9.5, 0.86 + this.carY, this.carZ + fwdZ * 9.5);
+        this.camera.lookAt(this.carX + fwdX * 9.5, 0.86 + this.carY, this.carZ + fwdZ * 9.5);
       }
     }
     this.syncInteriorCameraVisuals(CAMERA_MODES[this.cameraModeIndex] === 'interior');
@@ -17668,6 +17674,13 @@ export class Driving3DModule {
       });
     });
 
+    // Westside Flats Low-Income Hood (0:0 & 0:1) & Vacant Encampment Lot
+    ctx.fillStyle = '#241c17';
+    ctx.fillRect(ox - 188, oz - 188, 81, 81);
+    ctx.fillRect(ox - 145, oz - 93, 38, 85);
+    ctx.fillStyle = '#2d2319';
+    ctx.fillRect(ox - 188, oz - 60, 43, 52);
+
     // Gated Mansion Estates (3:0), Mall (3:1), Hospital (0:3), Police (2:3), University (3:3) footprints
     ctx.fillStyle = '#0e241b';
     ctx.fillRect(ox + 109, oz - 186, 78, 77);
@@ -17817,6 +17830,14 @@ export class Driving3DModule {
         ctx.fill();
       }
     });
+
+    // Metro Bus Stop markers along avenues
+    if (Array.isArray(this._cityBusStops)) {
+      ctx.fillStyle = '#4de8ff';
+      this._cityBusStops.forEach((bs) => {
+        ctx.fillRect(ox + bs.x - 1.6, oz + bs.z - 1.6, 3.2, 3.2);
+      });
+    }
 
     this.minimapStaticCanvas = c;
   }
