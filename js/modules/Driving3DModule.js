@@ -28,7 +28,17 @@ import {
   buildShopBuilding,
   buildRestaurantBuilding,
   buildDetailedMidriseTower
-} from './DriveArchitectureBuilder.js?v=2';
+} from './DriveArchitectureBuilder.js?v=3';
+import {
+  createCityLandmarkAssets,
+  buildRealisticSkyscraper,
+  buildConstructionZone,
+  buildShipmentDockArea,
+  buildFerryDockArea,
+  buildRainbowFerrisWheelArea,
+  buildElevatedSkybridgeWithStairs,
+  buildElevatedCivicTerrace
+} from './DriveCityLandmarksBuilder.js?v=1';
 import {
   COUNTRYSIDE_MIN_X,
   COUNTRYSIDE_MAX_Z,
@@ -3424,11 +3434,11 @@ export class Driving3DModule {
             uTexelSize: { value: new THREE.Vector2(1 / effW, 1 / effH) },
             uNear: { value: camera.near },
             uFar: { value: camera.far },
-            uFocusDist: { value: 7.5 },
-            uFarStart: { value: 22.0 },
-            uFarEnd: { value: 115.0 },
-            uNearBlurScale: { value: 0.16 },
-            uMaxBlur: { value: 5.2 },
+            uFocusDist: { value: 8.0 },
+            uFarStart: { value: 85.0 },
+            uFarEnd: { value: 280.0 },
+            uNearBlurScale: { value: 0.04 },
+            uMaxBlur: { value: 1.65 },
             uDofEnabled: { value: 1.0 }
           },
           vertexShader: /* glsl */`
@@ -3506,9 +3516,9 @@ export class Driving3DModule {
               }
 
               vec3 blurred = accum / totalW;
-              // Soft atmospheric depth softening for very distant background objects
-              float farMix = smoothstep(uFarStart * 1.35, uFarEnd * 1.15, centerDist) * 0.24;
-              blurred = mix(blurred, blurred * vec3(0.94, 0.96, 1.04), farMix);
+              // Very gentle atmospheric depth softening on distant skyline horizon
+              float farMix = smoothstep(uFarStart * 1.4, uFarEnd * 1.15, centerDist) * 0.06;
+              blurred = mix(blurred, blurred * vec3(0.96, 0.98, 1.02), farMix);
 
               gl_FragColor = vec4(max(blurred, vec3(0.0)), centerCol.a);
             }
@@ -3777,109 +3787,123 @@ export class Driving3DModule {
     });
     const spireMat = new THREE.MeshStandardMaterial({ color: 0x7c8aa8, roughness: 0.35, metalness: 0.72 });
 
-    // North & South Urban Miami Skyline Backdrop (east of x = -175 so West Countryside & Highway stay open)
-    const ringOffsets = [-150, -95, -40, 15, 70, 125, 180];
+    // North & South Dense High-Rise Miami Skyline Backdrop (2 staggered depth tiers)
+    const ringOffsets = [-178, -148, -118, -90, -62, -34, -6, 22, 50, 78, 106, 134, 162, 190];
     const sides = [
-      { axis: 'z', val: -252, rotY: 0, nZ: 1, nX: 0 },
-      { axis: 'z', val: 252, rotY: Math.PI, nZ: -1, nX: 0 }
+      { axis: 'z', val: -248, rotY: 0, nZ: 1, nX: 0 },
+      { axis: 'z', val: 248, rotY: Math.PI, nZ: -1, nX: 0 }
     ];
     sides.forEach((s, sIdx) => {
       const sideGrp = new THREE.Group();
-      ringOffsets.forEach((coord, idx) => {
-        const bw = 18 + ((idx + sIdx) % 3) * 5;
-        const bh = 34 + ((idx * 17 + sIdx * 13) % 44);
-        const shift = ((idx % 2) * 14);
-        const tx = s.axis === 'z' ? coord : s.val - s.nX * shift;
-        const tz = s.axis === 'x' ? coord : s.val - s.nZ * shift;
+      for (let tier = 0; tier < 2; tier += 1) {
+        ringOffsets.forEach((coord, idx) => {
+          const bw = 18 + ((idx + sIdx + tier) % 3) * 5;
+          const baseMinH = tier === 0 ? 54 : 82;
+          const bh = baseMinH + ((idx * 23 + sIdx * 17 + tier * 29) % 58);
+          const shift = ((idx % 2) * 12) + tier * 36;
+          const tx = (s.axis === 'z' ? coord : s.val - s.nX * shift) + tier * 13;
+          const tz = s.axis === 'x' ? coord : s.val - s.nZ * shift;
 
-        const bMesh = new THREE.Mesh(new THREE.BoxGeometry(bw, bh, 16), this.towerWallMat);
-        bMesh.position.set(tx, bh * 0.5 - 1, tz);
-        bMesh.rotation.y = s.rotY;
-        bMesh.userData = { editSlot: 'buildings', editTarget: 'towers' };
-        sideGrp.add(bMesh);
+          const bMesh = new THREE.Mesh(new THREE.BoxGeometry(bw, bh, 17), this.towerWallMat);
+          bMesh.position.set(tx, bh * 0.5 - 1, tz);
+          bMesh.rotation.y = s.rotY;
+          bMesh.userData = { editSlot: 'buildings', editTarget: 'towers' };
+          sideGrp.add(bMesh);
 
-        // Two-tier Art Deco stepped setback crown + spire
-        const tier1H = bh * 0.16;
-        const crown = new THREE.Mesh(new THREE.BoxGeometry(bw * 0.64, tier1H, 11.5), this.towerWallMat);
-        crown.position.set(tx, bh + tier1H * 0.5 - 1, tz);
-        crown.rotation.y = s.rotY;
-        sideGrp.add(crown);
+          // Multi-tier stepped architectural setback crown + spire
+          const tier1H = bh * 0.16;
+          const crown = new THREE.Mesh(new THREE.BoxGeometry(bw * 0.68, tier1H, 12.2), this.towerWallMat);
+          crown.position.set(tx, bh + tier1H * 0.5 - 1, tz);
+          crown.rotation.y = s.rotY;
+          sideGrp.add(crown);
 
-        const tier2H = bh * 0.1;
-        const lantern = new THREE.Mesh(new THREE.BoxGeometry(bw * 0.34, tier2H, 6.4), this.towerWallMat);
-        lantern.position.set(tx, bh + tier1H + tier2H * 0.5 - 1, tz);
-        lantern.rotation.y = s.rotY;
-        sideGrp.add(lantern);
+          const tier2H = bh * 0.11;
+          const lantern = new THREE.Mesh(new THREE.BoxGeometry(bw * 0.38, tier2H, 7.0), this.towerWallMat);
+          lantern.position.set(tx, bh + tier1H + tier2H * 0.5 - 1, tz);
+          lantern.rotation.y = s.rotY;
+          sideGrp.add(lantern);
 
-        if ((idx + sIdx) % 2 === 0) {
-          const spire = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.55, 11, 8), spireMat);
-          spire.position.set(tx, bh + tier1H + tier2H + 4.5, tz);
-          sideGrp.add(spire);
-          const beacon = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.45, 0.45), winPinkMat);
-          beacon.position.set(tx, bh + tier1H + tier2H + 10.1, tz);
-          sideGrp.add(beacon);
-        }
+          if ((idx + sIdx + tier) % 2 === 0) {
+            const spire = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.58, 14, 8), spireMat);
+            spire.position.set(tx, bh + tier1H + tier2H + 6.0, tz);
+            sideGrp.add(spire);
+            const beacon = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.55, 0.55), winPinkMat);
+            beacon.position.set(tx, bh + tier1H + tier2H + 13.1, tz);
+            sideGrp.add(beacon);
+          }
 
-        const crownTrim = new THREE.Mesh(
-          new THREE.PlaneGeometry(bw * 0.66, 0.75),
-          idx % 2 === 0 ? winCyanMat : winPinkMat
-        );
-        crownTrim.position.set(tx + s.nX * 5.85, bh + tier1H * 0.65 - 1, tz + s.nZ * 5.85);
-        crownTrim.rotation.y = s.rotY;
-        sideGrp.add(crownTrim);
+          const crownTrim = new THREE.Mesh(
+            new THREE.PlaneGeometry(bw * 0.68, 0.9),
+            (idx + tier) % 2 === 0 ? winCyanMat : winPinkMat
+          );
+          crownTrim.position.set(tx + s.nX * 6.2, bh + tier1H * 0.65 - 1, tz + s.nZ * 6.2);
+          crownTrim.rotation.y = s.rotY;
+          sideGrp.add(crownTrim);
 
-        // Segmented illuminated window columns
-        for (let row = 0; row < 5; row += 1) {
-          const winMat = row % 3 === 0 ? winPinkMat : (idx % 2 === 0 ? winWarmMat : winCyanMat);
-          [-0.24, 0.24].forEach((frac) => {
-            const strip = new THREE.Mesh(new THREE.PlaneGeometry(bw * 0.34, 0.78), winMat);
-            const tangX = s.nZ !== 0 ? bw * frac : 0;
-            const tangZ = s.nX !== 0 ? bw * frac : 0;
-            strip.position.set(tx + s.nX * 8.15 + tangX, bh * (0.2 + row * 0.16), tz + s.nZ * 8.15 + tangZ);
-            strip.rotation.y = s.rotY;
-            sideGrp.add(strip);
-          });
-        }
-      });
+          // Dense illuminated window bands up the facade
+          const bandRows = tier === 1 ? 8 : 6;
+          for (let row = 0; row < bandRows; row += 1) {
+            const winMat = row % 3 === 0 ? winPinkMat : ((idx + row) % 2 === 0 ? winWarmMat : winCyanMat);
+            [-0.24, 0.24].forEach((frac) => {
+              const strip = new THREE.Mesh(new THREE.PlaneGeometry(bw * 0.36, 0.88), winMat);
+              const tangX = s.nZ !== 0 ? bw * frac : 0;
+              const tangZ = s.nX !== 0 ? bw * frac : 0;
+              strip.position.set(tx + s.nX * 8.62 + tangX, bh * (0.14 + (row / bandRows) * 0.78), tz + s.nZ * 8.62 + tangZ);
+              strip.rotation.y = s.rotY;
+              sideGrp.add(strip);
+            });
+          }
+        });
+      }
       this.batchStaticGroup(sideGrp);
       this.scene.add(sideGrp);
-      this.registerStreamChunk(sideGrp, 15, s.val, 440, { isHorizon: true });
+      this.registerStreamChunk(sideGrp, 15, s.val, 470, { isHorizon: true });
     });
 
-    // Distant Illuminated Miami Beach / Brickell Skyline Across Biscayne Bay (+X East Horizon)
-    const bayTowers = [-200, -152, -108, -62, -16, 28, 76, 124, 174];
+    // Dense Tall Miami Beach / Brickell Skyline Across Biscayne Bay (+X East Horizon, 2 rows)
+    const bayTowers = [-224, -196, -168, -140, -112, -84, -56, -28, 0, 28, 56, 84, 112, 140, 168, 196, 224];
     const eastBayGrp = new THREE.Group();
-    bayTowers.forEach((tz, idx) => {
-      const tx = 312 + (idx % 3) * 16;
-      const bw = 18 + (idx % 3) * 6;
-      const bh = 44 + ((idx * 19) % 52);
-      const tower = new THREE.Mesh(new THREE.BoxGeometry(16, bh, bw), this.towerWallMat);
-      tower.position.set(tx, bh * 0.5 - 1, tz);
-      tower.userData = { editSlot: 'buildings', editTarget: 'towers' };
-      eastBayGrp.add(tower);
+    for (let tier = 0; tier < 2; tier += 1) {
+      bayTowers.forEach((tzBase, idx) => {
+        const tz = tzBase + tier * 13;
+        const tx = 336 + tier * 30 + (idx % 3) * 14;
+        const bw = 18 + (idx % 3) * 5;
+        const bh = (tier === 0 ? 58 : 88) + ((idx * 23 + tier * 19) % 56);
+        const tower = new THREE.Mesh(new THREE.BoxGeometry(17, bh, bw), this.towerWallMat);
+        tower.position.set(tx, bh * 0.5 - 1, tz);
+        tower.userData = { editSlot: 'buildings', editTarget: 'towers' };
+        eastBayGrp.add(tower);
 
-      const penthouse = new THREE.Mesh(new THREE.BoxGeometry(10, bh * 0.14, bw * 0.58), this.towerWallMat);
-      penthouse.position.set(tx, bh + bh * 0.07 - 1, tz);
-      eastBayGrp.add(penthouse);
+        const penthouse = new THREE.Mesh(new THREE.BoxGeometry(11, bh * 0.16, bw * 0.62), this.towerWallMat);
+        penthouse.position.set(tx, bh + bh * 0.08 - 1, tz);
+        eastBayGrp.add(penthouse);
 
-      const topBar = new THREE.Mesh(
-        new THREE.BoxGeometry(0.6, 1.4, bw * 0.85),
-        idx % 2 === 0 ? winCyanMat : winPinkMat
-      );
-      topBar.position.set(tx - 8.2, bh - 2.2, tz);
-      eastBayGrp.add(topBar);
+        if ((idx + tier) % 2 === 0) {
+          const spire = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.5, 13, 8), spireMat);
+          spire.position.set(tx, bh + bh * 0.16 + 5.5, tz);
+          eastBayGrp.add(spire);
+        }
 
-      for (let r = 0; r < 6; r += 1) {
-        const wMat = r % 2 === 0 ? (idx % 2 === 0 ? winCyanMat : winPinkMat) : winWarmMat;
-        const win = new THREE.Mesh(new THREE.PlaneGeometry(bw * 0.72, 0.78), wMat);
-        win.rotation.y = -Math.PI / 2;
-        win.position.set(tx - 8.15, bh * (0.16 + r * 0.14), tz);
-        eastBayGrp.add(win);
-      }
-    });
+        const topBar = new THREE.Mesh(
+          new THREE.BoxGeometry(0.7, 1.5, bw * 0.88),
+          (idx + tier) % 2 === 0 ? winCyanMat : winPinkMat
+        );
+        topBar.position.set(tx - 8.65, bh - 2.4, tz);
+        eastBayGrp.add(topBar);
+
+        const winRows = tier === 1 ? 8 : 6;
+        for (let r = 0; r < winRows; r += 1) {
+          const wMat = r % 3 === 0 ? ((idx + tier) % 2 === 0 ? winCyanMat : winPinkMat) : winWarmMat;
+          const win = new THREE.Mesh(new THREE.PlaneGeometry(bw * 0.76, 0.85), wMat);
+          win.rotation.y = -Math.PI / 2;
+          win.position.set(tx - 8.62, bh * (0.14 + (r / winRows) * 0.78), tz);
+          eastBayGrp.add(win);
+        }
+      });
+    }
     this.batchStaticGroup(eastBayGrp);
     this.scene.add(eastBayGrp);
-    this.registerStreamChunk(eastBayGrp, 312, -13, 440, { isHorizon: true });
+    this.registerStreamChunk(eastBayGrp, 345, 0, 480, { isHorizon: true });
   }
 
   clearRoadLoop() {
@@ -4572,6 +4596,12 @@ export class Driving3DModule {
     for (let i = 0; i <= seawallStep; i += 1) {
       const t = i / seawallStep;
       const pt = seawallCurve.getPointAt(t);
+      // Leave clean driveway openings onto Port Biscayne Cargo Dock, Ferry Terminal & Rainbow Ferris Wheel Pier
+      const inPierOpening =
+        (pt.z >= -147 && pt.z <= -77) ||
+        (pt.z >= -9 && pt.z <= 55) ||
+        (pt.z >= 83 && pt.z <= 139);
+      if (inPierOpening) continue;
       const tan = seawallCurve.getTangentAt(t);
       const ang = Math.atan2(tan.x, tan.z);
       const wallSeg = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.95, 7.8), curbMat);
@@ -4885,6 +4915,7 @@ export class Driving3DModule {
     this.trafficSignalMats = null;
     this.creekWaterMat = null;
     this.customsBay = null;
+    this.ferrisWheelAnim = null;
   }
 
   addCityCollider(minX, maxX, minZ, maxZ, minY = -8.0, maxY = 12.0) {
@@ -5981,31 +6012,65 @@ export class Driving3DModule {
     }
 
     // ------------------------------------------------------------------------
-    // UPGRADED STEPPED ART DECO MID-RISES + STREET-LEVEL RETAIL SHOPS
+    // HIGH-DENSITY DOWNTOWN SKYSCRAPERS + STEPPED MID-RISES + STREET RETAIL
     // ------------------------------------------------------------------------
-    const innerW = Math.max(10, w - 9);
-    const innerD = Math.max(10, d - 9);
+    const innerW = Math.max(12, w - 7);
+    const innerD = Math.max(12, d - 7);
+    const landmarkAssets = mats.landmarkAssets;
 
     if (districtType % 2 === 0) {
-      const bW = Math.min(20, innerW * 0.56);
-      const bD = Math.min(18, innerD * 0.52);
-      const bH = 15 + (Math.abs(districtType) % 4) * 4;
-      const ox = cx - (w > 44 ? w * 0.14 : 0);
-      const oz = cz - (d > 44 ? d * 0.12 : 0);
+      // Dense 2-to-3 building urban high-rise cluster
+      const primaryW = Math.min(22, Math.max(13, innerW * 0.46));
+      const primaryD = Math.min(20, Math.max(13, innerD * 0.46));
+      const primaryH = 44 + (Math.abs(districtType) % 4) * 8;
+      const ox = cx - (w > 34 ? w * 0.18 : 0);
+      const oz = cz - (d > 34 ? d * 0.16 : 0);
 
-      if (!this.isNearCurvedRoad(ox, oz, Math.max(bW, bD) * 0.6)) {
-        buildDetailedMidriseTower(THREE, this, blkGrp, {
+      if (landmarkAssets && !this.isNearCurvedRoad(ox, oz, Math.max(primaryW, primaryD) * 0.62)) {
+        buildRealisticSkyscraper(THREE, this, blkGrp, {
           cx: ox,
           cz: oz,
-          width: bW,
-          depth: bD,
-          height: bH,
-          accent: districtType % 4 === 0 ? 'aqua' : 'pink'
-        }, arch, mats);
+          width: primaryW,
+          depth: primaryD,
+          height: primaryH,
+          accent: districtType % 4 === 0 ? 'aqua' : 'pink',
+          hasHelipad: districtType % 4 === 0
+        }, arch, mats, landmarkAssets);
       }
 
-      if (w > 44 && d > 44) {
-        const sx = cx + w * 0.22;
+      // Secondary high-rise / mid-rise infill on the block
+      if (w > 34 || d > 34) {
+        const secX = cx + (w > 34 ? w * 0.2 : 0);
+        const secZ = cz - (d > 38 ? d * 0.18 : 0);
+        const secW = Math.min(18, Math.max(11, innerW * 0.38));
+        const secD = Math.min(16, Math.max(11, innerD * 0.38));
+        if (!this.isNearCurvedRoad(secX, secZ, Math.max(secW, secD) * 0.58)) {
+          if (landmarkAssets && d > 38) {
+            buildRealisticSkyscraper(THREE, this, blkGrp, {
+              cx: secX,
+              cz: secZ,
+              width: secW,
+              depth: secD,
+              height: 36 + (Math.abs(districtType) % 3) * 7,
+              accent: 'sunset',
+              hasHelipad: false
+            }, arch, mats, landmarkAssets);
+          } else {
+            buildDetailedMidriseTower(THREE, this, blkGrp, {
+              cx: secX,
+              cz: secZ,
+              width: secW,
+              depth: secD,
+              height: 24 + (Math.abs(districtType) % 3) * 5,
+              accent: 'pink'
+            }, arch, mats);
+          }
+        }
+      }
+
+      // Foreground retail shop / cafe along front corner
+      if (w > 34 && d > 34) {
+        const sx = cx + w * 0.2;
         const sz = cz + d * 0.22;
         if (!this.isNearCurvedRoad(sx, sz, 9.5)) {
           buildShopBuilding(THREE, this, blkGrp, {
@@ -6014,27 +6079,56 @@ export class Driving3DModule {
             rotY: Math.PI / 4,
             width: 12.5,
             depth: 9.4,
-            floors: 1,
+            floors: 2,
             signText: (Math.abs(districtType) % 3 === 0) ? 'BOOK NOOK' : 'ESPRESSO BAR',
             awningStyle: 'coral',
             paletteIdx: 2
           }, arch, mats);
         }
       }
-    } else {
-      const segW = Math.min(15, innerW * 0.44);
-      const segD = Math.min(14, innerD * 0.48);
-      if (!this.isNearCurvedRoad(cx - (w > 42 ? w * 0.2 : 0), cz, Math.max(segW, segD) * 0.6)) {
-        buildDetailedMidriseTower(THREE, this, blkGrp, {
-          cx: cx - (w > 42 ? w * 0.2 : 0),
-          cz: cz - 2,
-          width: segW,
-          depth: segD,
-          height: 14,
-          accent: 'sunset'
-        }, arch, mats);
+
+      // Extra midrise tower in opposing corner when block is large
+      if (w > 46 && d > 46) {
+        const tx = cx - w * 0.2;
+        const tz = cz + d * 0.22;
+        if (!this.isNearCurvedRoad(tx, tz, 9.5)) {
+          buildDetailedMidriseTower(THREE, this, blkGrp, {
+            cx: tx,
+            cz: tz,
+            width: 15,
+            depth: 14,
+            height: 28,
+            accent: 'aqua'
+          }, arch, mats);
+        }
       }
-      if (w > 42 && !this.isNearCurvedRoad(cx + w * 0.22, cz + 2, 9.5)) {
+    } else {
+      const segW = Math.min(18, Math.max(12, innerW * 0.44));
+      const segD = Math.min(16, Math.max(12, innerD * 0.44));
+      const tx = cx - (w > 34 ? w * 0.2 : 0);
+      if (!this.isNearCurvedRoad(tx, cz, Math.max(segW, segD) * 0.6)) {
+        if (landmarkAssets) {
+          buildRealisticSkyscraper(THREE, this, blkGrp, {
+            cx: tx,
+            cz: cz - (d > 34 ? 4 : 0),
+            width: segW,
+            depth: segD,
+            height: 40 + (Math.abs(districtType) % 4) * 6,
+            accent: 'sunset',
+            hasHelipad: false
+          }, arch, mats, landmarkAssets);
+        } else {
+          buildDetailedMidriseTower(THREE, this, blkGrp, {
+            cx: tx,
+            cz: cz - 2,
+            width: segW,
+            depth: segD,
+            height: 24,
+            accent: 'sunset'
+          }, arch, mats);
+        }
+      }
+      if (w > 34 && !this.isNearCurvedRoad(cx + w * 0.22, cz + 2, 9.5)) {
         buildShopBuilding(THREE, this, blkGrp, {
           cx: cx + w * 0.22,
           cz: cz + 2,
@@ -6782,6 +6876,7 @@ export class Driving3DModule {
     });
 
     const archPack = createArchitectureAssetPack(THREE, this.maxAnisotropy);
+    const landmarkAssets = createCityLandmarkAssets(THREE, this.maxAnisotropy || 4);
 
     const mats = {
       poleMat,
@@ -6806,7 +6901,8 @@ export class Driving3DModule {
       amberPoolMat,
       pinkPoolMat,
       cyanPoolMat,
-      archPack
+      archPack,
+      landmarkAssets
     };
 
     const root = new THREE.Group();
@@ -6866,26 +6962,38 @@ export class Driving3DModule {
         } else if (key === '2:1') {
           this.buildOpenGasStation(root, { minX: 9, maxX: 49, minZ: -48, maxZ: -8, label: 'CoreLite 24H Fuels', kioskDir: 1 }, mats);
           this.buildOpenRoadsideBay(root, { minX: 60, maxX: 78, minZ: -12, maxZ: -8, label: 'Crosstown Pull-Off Bay', horizontal: true }, mats);
-          this.buildCitySlabAndBuildings(root, { minX: 54, maxX: 93, minZ: -55, maxZ: -18 }, mats, 2);
+          this.buildCitySlabAndBuildings(root, { minX: 54, maxX: 93, minZ: -55, maxZ: -18 }, mats, 6);
           this.buildCitySlabAndBuildings(root, { minX: 10, maxX: 93, minZ: -93, maxZ: -76 }, mats, 'shops_plaza');
         } else if (key === '1:1') {
           this.buildOpenParkingLot(root, { minX: -48, maxX: -12, minZ: -42, maxZ: -10, label: 'Neon Plaza Parking Lot', stallSide: -1 }, mats);
           this.buildOpenRoadsideBay(root, { minX: -76, maxX: -58, minZ: -93, maxZ: -89, label: 'Midtown Rest Bay', horizontal: true }, mats);
-          this.buildCitySlabAndBuildings(root, { minX: -93, maxX: -53, minZ: -55, maxZ: -8 }, mats, 'shops_plaza');
+          this.buildCitySlabAndBuildings(root, { minX: -93, maxX: -53, minZ: -55, maxZ: -8 }, mats, 8);
           this.buildCitySlabAndBuildings(root, { minX: -93, maxX: -9, minZ: -93, maxZ: -76 }, mats, 'shops_plaza');
         } else if (key === '1:2') {
           this.buildOpenRoadsideBay(root, { minX: -13, maxX: -9, minZ: 16, maxZ: 34, label: 'South Blvd Rest Bay', horizontal: false }, mats);
           this.buildCitySlabAndBuildings(root, { minX: -39, maxX: -14, minZ: 54, maxZ: 90 }, mats, 'park');
+          // Active High-Rise Construction Zone (tower crane + steel frame + safety mesh)
+          buildConstructionZone(THREE, this, root, {
+            cx: -74,
+            cz: 24,
+            width: 30,
+            depth: 24,
+            variant: 'highrise',
+            label: 'Tower B Construction'
+          }, mats, landmarkAssets);
+          // Dense downtown high-rise towers west of underpass trench
+          this.buildCitySlabAndBuildings(root, { minX: -92, maxX: -62, minZ: 54, maxZ: 90 }, mats, 10);
         } else if (key === '1:3') {
-          // Reserved for Underground Garage B1 (-86..-18, z=110..176) & Rooftop Civic Plaza
+          // Underground Garage B1 (-86..-18, z=110..176) & Elevated Skyview Civic Terrace above
+          buildElevatedCivicTerrace(THREE, this, root, mats, landmarkAssets);
         } else if (key === '2:2') {
           this.buildMotelWithParkingLot(root, { minX: 9, maxX: 52, minZ: 8, maxZ: 50, label: 'Neon Moonlight Motel' }, mats);
           this.buildOpenRoadsideBay(root, { minX: 89, maxX: 93, minZ: 24, maxZ: 42, label: 'Eastside Harbor Bay', horizontal: false }, mats);
-          this.buildCitySlabAndBuildings(root, { minX: 54, maxX: 84, minZ: 8, maxZ: 93 }, mats, 'shops_plaza');
+          this.buildCitySlabAndBuildings(root, { minX: 54, maxX: 84, minZ: 8, maxZ: 93 }, mats, 12);
           this.buildCitySlabAndBuildings(root, { minX: 9, maxX: 52, minZ: 56, maxZ: 93 }, mats, 'diner_landmark');
         } else if (key === '1:0') {
           this.buildOpenGasStation(root, { minX: -49, maxX: -9, minZ: -148, maxZ: -107, label: 'Starlight Petrol', kioskDir: -1 }, mats);
-          this.buildCitySlabAndBuildings(root, { minX: -93, maxX: -51, minZ: -188, maxZ: -107 }, mats, 'shops_plaza');
+          this.buildCitySlabAndBuildings(root, { minX: -93, maxX: -51, minZ: -188, maxZ: -107 }, mats, 14);
           this.buildCitySlabAndBuildings(root, { minX: -49, maxX: -9, minZ: -188, maxZ: -150 }, mats, 'neighborhood_strip');
         } else if (key === '2:0') {
           this.customsBay = buildCustomsGarageLocation(this, root, mats);
@@ -6894,23 +7002,31 @@ export class Driving3DModule {
         } else if (key === '3:2') {
           this.buildOpenGasStation(root, { minX: 107, maxX: 147, minZ: 8, maxZ: 49, label: 'Marina Bay 24H Gas', kioskDir: 1 }, mats);
           this.buildCitySlabAndBuildings(root, { minX: 149, maxX: 188, minZ: 8, maxZ: 93 }, mats, 'bayfront_restaurants');
-          this.buildCitySlabAndBuildings(root, { minX: 107, maxX: 147, minZ: 51, maxZ: 93 }, mats, 'neighborhood_strip');
+          this.buildCitySlabAndBuildings(root, { minX: 107, maxX: 147, minZ: 51, maxZ: 93 }, mats, 16);
         } else if (key === '0:2') {
           this.buildOpenParkingLot(root, { minX: -146, maxX: -110, minZ: 12, maxZ: 44, label: 'West Palms Lot', stallSide: -1 }, mats);
           this.buildCitySlabAndBuildings(root, { minX: -188, maxX: -151, minZ: 8, maxZ: 93 }, mats, 'neighborhood_strip');
           this.buildCitySlabAndBuildings(root, { minX: -149, maxX: -107, minZ: 52, maxZ: 93 }, mats, 'corner_bistro_shops');
         } else if (key === '3:1') {
-          // Carved cleanly north of Sunset Causeway S-curve: Restaurants & Shops
-          this.buildCitySlabAndBuildings(root, { minX: 108, maxX: 186, minZ: -93, maxZ: -64 }, mats, 'shops_plaza');
+          // Carved cleanly north of Sunset Causeway S-curve: High-rises + Shops
+          this.buildCitySlabAndBuildings(root, { minX: 108, maxX: 186, minZ: -93, maxZ: -64 }, mats, 18);
         } else if (key === '0:1') {
-          // Carved cleanly east of Coral Gables Curve: Neighborhood cottages & café
+          // Roadside Utility Excavation Zone + Eastside neighborhood cottages
+          buildConstructionZone(THREE, this, root, {
+            cx: -170,
+            cz: -77,
+            width: 28,
+            depth: 24,
+            variant: 'excavation',
+            label: 'Water Main & Utility Work'
+          }, mats, landmarkAssets);
           this.buildCitySlabAndBuildings(root, { minX: -136, maxX: -107, minZ: -93, maxZ: -14 }, mats, 'neighborhood_strip');
         } else if (key === '2:3') {
           // Carved cleanly north and south of South Beach Marina Sweep
           this.buildCitySlabAndBuildings(root, { minX: 10, maxX: 60, minZ: 108, maxZ: 132 }, mats, 'shops_plaza');
-          this.buildCitySlabAndBuildings(root, { minX: 10, maxX: 90, minZ: 162, maxZ: 188 }, mats, 'neighborhood_strip');
+          this.buildCitySlabAndBuildings(root, { minX: 10, maxX: 90, minZ: 162, maxZ: 188 }, mats, 20);
         } else if (key === '3:3') {
-          this.buildCitySlabAndBuildings(root, { minX: 110, maxX: 186, minZ: 160, maxZ: 188 }, mats, 'corner_bistro_shops');
+          this.buildCitySlabAndBuildings(root, { minX: 110, maxX: 186, minZ: 160, maxZ: 188 }, mats, 22);
         } else {
           this.buildCitySlabAndBuildings(root, { minX: cMinX, maxX: cMaxX, minZ: rMinZ, maxZ: rMaxZ }, mats, rIdx * 4 + cIdx);
         }
@@ -6950,10 +7066,15 @@ export class Driving3DModule {
     this.registerStreamChunk(crossWestPalms, -98, 0, 195);
     this.registerStreamChunk(crossEastPalms, 98, 0, 195);
 
-    // Biscayne Bay Boardwalk Coastal Palms & Glowing Miami Bollards (East Seawall)
+    // Biscayne Bay Boardwalk Coastal Palms & Glowing Miami Bollards (skipping the 3 waterfront pier driveways)
     const bayBoardwalkNorth = new THREE.Group();
     const bayBoardwalkSouth = new THREE.Group();
     for (let bz = -140; bz <= 140; bz += 28) {
+      const inPier =
+        (bz >= -148 && bz <= -76) ||
+        (bz >= -10 && bz <= 56) ||
+        (bz >= 84 && bz <= 140);
+      if (inPier) continue;
       const t = (bz + 150) / 300;
       const shoreX = 211 + Math.sin(t * Math.PI) * 11.5;
       const targetGrp = bz < 0 ? bayBoardwalkNorth : bayBoardwalkSouth;
@@ -6973,8 +7094,34 @@ export class Driving3DModule {
     root.add(bayBoardwalkSouth);
     this.registerStreamChunk(bayBoardwalkNorth, 216, -70, 175);
     this.registerStreamChunk(bayBoardwalkSouth, 216, 70, 175);
-    // Seawall boundary collider so vehicles stay safely on Ocean Drive / boardwalk
-    this.addCityCollider(222.5, 226.0, -185, 185);
+
+    // Seawall boundary colliders segmented between the 3 drivable East Bay Piers
+    [[-185, -148], [-76, -10], [56, 84], [140, 185]].forEach(([z0, z1]) => {
+      this.addCityCollider(222.5, 226.0, z0, z1);
+    });
+
+    // 3b. East Waterfront Piers: Port Biscayne Shipment Dock, Ferry Dock & Animated Rainbow Ferris Wheel Pier
+    buildShipmentDockArea(THREE, this, root, mats, landmarkAssets);
+    buildFerryDockArea(THREE, this, root, mats, landmarkAssets);
+    this.ferrisWheelAnim = buildRainbowFerrisWheelArea(THREE, this, root, mats, landmarkAssets);
+
+    // 3c. Elevated Pedestrian Skybridges with Individual Stepped Staircases over City Boulevards
+    buildElevatedSkybridgeWithStairs(THREE, this, root, {
+      cx: 0,
+      cz: 82,
+      axis: 'x',
+      span: 26.0,
+      deckWidth: 3.6,
+      deckY: 5.6
+    }, mats, landmarkAssets);
+    buildElevatedSkybridgeWithStairs(THREE, this, root, {
+      cx: -128,
+      cz: 100,
+      axis: 'z',
+      span: 24.0,
+      deckWidth: 3.4,
+      deckY: 5.6
+    }, mats, landmarkAssets);
 
     // 4. Elevated Miami Skyway Overpass & Underpass to Underground Garage B1
     this.buildSkywayOverpass(root, mats);
@@ -10880,28 +11027,28 @@ export class Driving3DModule {
       u.uFar.value = this.camera.far;
       if (this.isInCustomsGarage) {
         u.uFocusDist.value = Math.max(2.5, this.customsOrbitRadius || 5.4);
-        u.uFarStart.value = 12.0;
-        u.uFarEnd.value = 38.0;
-        u.uNearBlurScale.value = 0.25;
-        u.uMaxBlur.value = 3.8;
+        u.uFarStart.value = 18.0;
+        u.uFarEnd.value = 52.0;
+        u.uNearBlurScale.value = 0.10;
+        u.uMaxBlur.value = 2.0;
       } else if (mode === 'interior') {
-        u.uFocusDist.value = 16.0;
-        u.uFarStart.value = 26.0;
-        u.uFarEnd.value = 115.0;
+        u.uFocusDist.value = 20.0;
+        u.uFarStart.value = 88.0;
+        u.uFarEnd.value = 290.0;
         u.uNearBlurScale.value = 0.0;
-        u.uMaxBlur.value = 4.6;
+        u.uMaxBlur.value = 1.5;
       } else if (mode === 'chase') {
-        u.uFocusDist.value = 7.5;
-        u.uFarStart.value = 22.0;
-        u.uFarEnd.value = 112.0;
-        u.uNearBlurScale.value = 0.16;
-        u.uMaxBlur.value = 5.2;
+        u.uFocusDist.value = 8.0;
+        u.uFarStart.value = 85.0;
+        u.uFarEnd.value = 280.0;
+        u.uNearBlurScale.value = 0.04;
+        u.uMaxBlur.value = 1.65;
       } else {
-        u.uFocusDist.value = 18.0;
-        u.uFarStart.value = 24.0;
-        u.uFarEnd.value = 115.0;
-        u.uNearBlurScale.value = 0.05;
-        u.uMaxBlur.value = 5.0;
+        u.uFocusDist.value = 22.0;
+        u.uFarStart.value = 88.0;
+        u.uFarEnd.value = 290.0;
+        u.uNearBlurScale.value = 0.0;
+        u.uMaxBlur.value = 1.55;
       }
     }
 
@@ -11419,10 +11566,19 @@ export class Driving3DModule {
     this.carX += (fwdX * this.forwardSpeed + rightX * this.lateralSpeed) * dt;
     this.carZ += (fwdZ * this.forwardSpeed + rightZ * this.lateralSpeed) * dt;
 
-    // Outer city & countryside valley boundary clamp
+    // Outer city, East Bay Piers & countryside valley boundary clamp
     const inCountryside = this.carX < -218.0;
     const minWorldX = COUNTRYSIDE_MIN_X;
-    const maxWorldX = Math.abs(this.carZ) > CITY_HALF_EXTENT ? -220.0 : CITY_HALF_EXTENT;
+    let maxWorldX = CITY_HALF_EXTENT;
+    if (Math.abs(this.carZ) > CITY_HALF_EXTENT) {
+      maxWorldX = -220.0;
+    } else if (this.carZ >= -147.0 && this.carZ <= -77.0) {
+      maxWorldX = 281.0; // Port Biscayne Shipment Dock Pier
+    } else if (this.carZ >= -9.0 && this.carZ <= 55.0) {
+      maxWorldX = 277.0; // Biscayne Ferry Dock Pier
+    } else if (this.carZ >= 83.0 && this.carZ <= 139.0) {
+      maxWorldX = 275.0; // Bayfront Rainbow Ferris Wheel Pier
+    }
     const maxAbsZ = inCountryside ? COUNTRYSIDE_MAX_Z : CITY_HALF_EXTENT;
 
     if (this.carX < minWorldX) {
@@ -11788,8 +11944,16 @@ export class Driving3DModule {
       this.customsBay.setShowroomLights(this.isInCustomsGarage || distToBay < 28.0);
     }
 
-    // Advance Miami traffic lights & shimmer Biscayne Bay + Silver Creek water
+    // Advance Miami traffic lights, animate Rainbow Ferris Wheel & shimmer water
     this.updateTrafficLights(dt);
+    if (this.ferrisWheelAnim?.wheelGroup) {
+      this.ferrisWheelAnim.wheelGroup.rotation.z += dt * 0.22;
+      const counterZ = -this.ferrisWheelAnim.wheelGroup.rotation.z;
+      const gondolas = this.ferrisWheelAnim.gondolas;
+      for (let gi = 0; gi < gondolas.length; gi += 1) {
+        gondolas[gi].rotation.z = counterZ;
+      }
+    }
     if (this.bayWaterMat) {
       this.bayWaterMat.uniforms.uTime.value += dt;
     }
@@ -12394,6 +12558,7 @@ export class Driving3DModule {
       this.cinematicPass = null;
     }
     this.taillightGlowLight = null;
+    this.ferrisWheelAnim = null;
     if (this.envRenderTarget) {
       this.envRenderTarget.dispose();
       this.envRenderTarget = null;
@@ -14345,13 +14510,13 @@ export class Driving3DModule {
   }
 
   buildMinimapStaticLayer() {
-    const size = 480; // World [-240..240] mapped 1m = 1px, centered at (240, 240)
+    const size = 580; // World [-290..290] mapped 1m = 1px, centered at (290, 290)
     const c = document.createElement('canvas');
     c.width = size;
     c.height = size;
     const ctx = c.getContext('2d');
-    const ox = 240;
-    const oz = 240;
+    const ox = 290;
+    const oz = 290;
 
     ctx.fillStyle = '#090d18';
     ctx.fillRect(0, 0, size, size);
@@ -14378,6 +14543,20 @@ export class Driving3DModule {
     ctx.lineWidth = 2;
     ctx.stroke();
 
+    // East Waterfront Piers: Shipment Dock, Ferry Dock, Rainbow Ferris Wheel Pier
+    ctx.fillStyle = '#1b2436';
+    ctx.strokeStyle = '#385278';
+    ctx.lineWidth = 1.5;
+    // Port Biscayne Cargo Dock
+    ctx.fillRect(ox + 212, oz - 146, 70, 68);
+    ctx.strokeRect(ox + 212, oz - 146, 70, 68);
+    // Ferry Dock
+    ctx.fillRect(ox + 214, oz - 8, 64, 62);
+    ctx.strokeRect(ox + 214, oz - 8, 64, 62);
+    // Rainbow Ferris Wheel Pier
+    ctx.fillRect(ox + 210, oz + 84, 66, 54);
+    ctx.strokeRect(ox + 210, oz + 84, 66, 54);
+
     // City block footprints
     const cols = [[-188, -107], [-93, -9], [9, 93], [107, 188]];
     const rows = [[-188, -107], [-93, -8], [8, 93], [107, 188]];
@@ -14391,10 +14570,13 @@ export class Driving3DModule {
       });
     });
 
-    // Neon Plaza Lot & Motel Lot pads
+    // Neon Plaza Lot, Motel Lot & Construction Zone footprints
     ctx.fillStyle = '#1a2034';
     ctx.fillRect(ox - 48, oz - 42, 36, 32);
     ctx.fillRect(ox + 9, oz + 8, 43, 42);
+    ctx.fillStyle = '#2d2218';
+    ctx.fillRect(ox - 89, oz + 12, 30, 24);
+    ctx.fillRect(ox - 184, oz - 89, 28, 24);
 
     // Road network base
     ctx.strokeStyle = '#2a3352';
@@ -14443,7 +14625,7 @@ export class Driving3DModule {
     });
     ctx.setLineDash([]);
 
-    // Static POIs (Gas, Motel, Restaurants)
+    // Static POIs (Gas, Motel, Restaurants, Ferry, Ferris Pier, Cargo Dock)
     this.stopZones.forEach((z) => {
       const cx = ox + (z.minX + z.maxX) * 0.5;
       const cz = oz + (z.minZ + z.maxZ) * 0.5;
@@ -14460,6 +14642,19 @@ export class Driving3DModule {
         ctx.beginPath();
         ctx.arc(cx, cz, 3.6, 0, Math.PI * 2);
         ctx.fill();
+      } else if (z.kind === 'ferry_terminal') {
+        ctx.fillStyle = '#38f2e8';
+        ctx.beginPath();
+        ctx.arc(cx, cz, 4.8, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (z.kind === 'ferris_pier') {
+        ctx.fillStyle = '#ff58c8';
+        ctx.beginPath();
+        ctx.arc(cx, cz, 5.0, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (z.kind === 'shipment_dock') {
+        ctx.fillStyle = '#ffa63a';
+        ctx.fillRect(cx - 4.2, cz - 4.2, 8.4, 8.4);
       }
     });
 
@@ -14517,13 +14712,13 @@ export class Driving3DModule {
 
     ctx.save();
     if (this.minimapOverview) {
-      // Full City North-Up Overview
-      const scale = W / 460;
-      const cx = W * 0.5;
+      // Full City North-Up Overview (including East Waterfront Piers)
+      const scale = W / 530;
+      const cx = W * 0.44;
       const cy = H * 0.5;
       ctx.translate(cx, cy);
       ctx.scale(scale, scale);
-      ctx.drawImage(this.minimapStaticCanvas, -240, -240);
+      ctx.drawImage(this.minimapStaticCanvas, -290, -290);
 
       // GPS Route line
       if (this.gpsRoute && this.gpsRoute.length >= 2) {
@@ -14581,7 +14776,7 @@ export class Driving3DModule {
       ctx.scale(zoom, zoom);
       ctx.translate(-this.carX, -this.carZ);
 
-      ctx.drawImage(this.minimapStaticCanvas, -240, -240);
+      ctx.drawImage(this.minimapStaticCanvas, -290, -290);
 
       // GPS Route line
       if (this.gpsRoute && this.gpsRoute.length >= 2) {

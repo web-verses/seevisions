@@ -6,7 +6,7 @@
    neighborhood houses, retail shops, restaurants/diners, and Art Deco towers.
    ========================================================================== */
 
-function createCanvasTex(THREE, width, height, drawFn, {
+export function createCanvasTex(THREE, width, height, drawFn, {
   maxAnisotropy = 4,
   repeatX = 1,
   repeatY = 1,
@@ -31,7 +31,7 @@ function createCanvasTex(THREE, width, height, drawFn, {
   return tex;
 }
 
-function drawSignTexture(THREE, title, subtitle, {
+export function drawSignTexture(THREE, title, subtitle, {
   bg = '#0c1220',
   border = '#52ecff',
   titleColor = '#fff7ec',
@@ -164,34 +164,58 @@ export function createArchitectureAssetPack(THREE, maxAnisotropy = 4) {
     ctx.strokeRect(2, 2, w - 4, h - 4);
   }, { maxAnisotropy, repeatX: 2, repeatY: 2 });
 
-  const towerFacadeTex = createCanvasTex(THREE, 256, 512, (ctx, w, h) => {
-    ctx.fillStyle = '#171c30';
+  const towerFacadeTex = createCanvasTex(THREE, 512, 1024, (ctx, w, h) => {
+    // Deep architectural slate-navy spandrel & structural frame
+    ctx.fillStyle = '#182034';
     ctx.fillRect(0, 0, w, h);
-    const cols = 6;
-    const rows = 14;
-    const padX = 14;
-    const padY = 18;
+    const cols = 10;
+    const rows = 22;
+    const padX = 12;
+    const padY = 16;
     const cellW = (w - padX * 2) / cols;
     const cellH = (h - padY * 2) / rows;
     for (let r = 0; r < rows; r += 1) {
+      const rowY = padY + r * cellH;
+      // Floor slab spandrel band
+      ctx.fillStyle = (r % 5 === 0) ? '#2b3552' : '#202940';
+      ctx.fillRect(0, rowY, w, 7);
       for (let c = 0; c < cols; c += 1) {
-        const hash = ((r * 37 + c * 17) % 19);
-        const lit = hash < 7;
-        const warm = hash < 5;
-        const x = padX + c * cellW + 4;
-        const y = padY + r * cellH + 5;
-        const ww = cellW - 8;
+        const hash = ((r * 41 + c * 23 + (r >> 1) * 7) % 29);
+        const lit = hash < 11;
+        const warm = hash < 7;
+        const x = padX + c * cellW + 3;
+        const y = rowY + 8;
+        const ww = cellW - 6;
         const wh = cellH - 10;
         if (lit) {
           const g = ctx.createLinearGradient(x, y, x, y + wh);
-          g.addColorStop(0, warm ? '#ffe3a8' : '#7cf6ff');
-          g.addColorStop(1, warm ? '#d88b3a' : '#2f8da8');
+          if (warm) {
+            g.addColorStop(0, '#fff0c4');
+            g.addColorStop(0.28, '#ffd485');
+            g.addColorStop(1, '#c4742a');
+          } else {
+            g.addColorStop(0, '#bdf8ff');
+            g.addColorStop(0.35, '#68dff2');
+            g.addColorStop(1, '#266886');
+          }
           ctx.fillStyle = g;
+          ctx.fillRect(x, y, ww, wh);
+          // Subtle interior ceiling fixture & blind silhouette
+          ctx.fillStyle = 'rgba(255,255,255,0.34)';
+          ctx.fillRect(x + 2, y + 2, ww - 4, 3);
+          if (hash % 3 === 0) {
+            ctx.fillStyle = 'rgba(14, 18, 30, 0.42)';
+            ctx.fillRect(x, y + wh * 0.56, ww, wh * 0.44);
+          }
         } else {
-          ctx.fillStyle = '#0e1424';
+          const dg = ctx.createLinearGradient(x, y, x + ww, y + wh);
+          dg.addColorStop(0, '#131d32');
+          dg.addColorStop(0.55, '#1b2944');
+          dg.addColorStop(1, '#0d1424');
+          ctx.fillStyle = dg;
+          ctx.fillRect(x, y, ww, wh);
         }
-        ctx.fillRect(x, y, ww, wh);
-        ctx.strokeStyle = '#2b3450';
+        ctx.strokeStyle = '#2d3958';
         ctx.lineWidth = 2;
         ctx.strokeRect(x, y, ww, wh);
       }
@@ -1170,28 +1194,46 @@ export function buildDetailedMidriseTower(THREE, moduleRef, root, opts, pack, ma
   shaft.userData = { editSlot: 'buildings', editTarget: 'block' };
   grp.add(shaft);
 
+  // Horizontal floor spandrel cornices + vertical architectural mullions
+  const bandCount = Math.max(2, Math.floor(shaftH / 6.2));
+  for (let b = 1; b <= bandCount; b += 1) {
+    const by = podiumH + (b / (bandCount + 1)) * shaftH;
+    const band = new THREE.Mesh(
+      new THREE.BoxGeometry(width + 0.34, 0.32, depth + 0.34),
+      mats.trimMat || pack.mats.stonePlinthMat
+    );
+    band.position.set(0, by, 0);
+    grp.add(band);
+  }
+
   // Corner structural pilasters
   [-width * 0.5, width * 0.5].forEach((px) => {
     [-depth * 0.5, depth * 0.5].forEach((pz) => {
-      const col = new THREE.Mesh(new THREE.BoxGeometry(0.65, shaftH + 0.6, 0.65), mats.trimMat || pack.mats.stonePlinthMat);
+      const col = new THREE.Mesh(new THREE.BoxGeometry(0.68, shaftH + 0.6, 0.68), mats.trimMat || pack.mats.stonePlinthMat);
       col.position.set(px, podiumH + shaftH * 0.5, pz);
       grp.add(col);
     });
   });
 
-  // 3. Stepped Art Deco Setback Crown + Neon Parapet + Rooftop Water Tower
+  // 3. Stepped Art Deco Setback Crown + Neon Parapet + Rooftop Water Tower & HVAC
   const roofTopY = podiumH + shaftH;
-  const parapet = new THREE.Mesh(new THREE.BoxGeometry(width + 0.45, 0.45, depth + 0.45), pack.mats.fasciaWhiteMat);
-  parapet.position.set(0, roofTopY + 0.22, 0);
+  const parapet = new THREE.Mesh(new THREE.BoxGeometry(width + 0.55, 0.65, depth + 0.55), pack.mats.fasciaWhiteMat);
+  parapet.position.set(0, roofTopY + 0.32, 0);
   grp.add(parapet);
 
-  const crown = new THREE.Mesh(new THREE.BoxGeometry(width * 0.58, 2.8, depth * 0.58), mats.blockMat || pack.mats.stonePlinthMat);
-  crown.position.set(0, roofTopY + 1.4, 0);
+  const crownH = Math.max(2.8, Math.min(5.2, shaftH * 0.22));
+  const crown = new THREE.Mesh(new THREE.BoxGeometry(width * 0.62, crownH, depth * 0.62), mats.blockMat || pack.mats.stonePlinthMat);
+  crown.position.set(0, roofTopY + crownH * 0.5, 0);
   grp.add(crown);
 
-  const neonCrown = new THREE.Mesh(new THREE.BoxGeometry(width * 0.6, 0.26, depth * 0.6), neonMat);
-  neonCrown.position.set(0, roofTopY + 2.65, 0);
+  const neonCrown = new THREE.Mesh(new THREE.BoxGeometry(width * 0.64, 0.28, depth * 0.64), neonMat);
+  neonCrown.position.set(0, roofTopY + crownH - 0.16, 0);
   grp.add(neonCrown);
+
+  // Rooftop HVAC Chiller Unit
+  const hvac = new THREE.Mesh(new THREE.BoxGeometry(width * 0.24, 1.3, depth * 0.22), pack.mats.chromeMat);
+  hvac.position.set(-width * 0.26, roofTopY + 1.05, depth * 0.24);
+  grp.add(hvac);
 
   // Rooftop Water Tower on steel legs
   const wtX = width * 0.24;
