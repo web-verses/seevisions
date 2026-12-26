@@ -16,11 +16,17 @@ import { RelationshipModule } from '../modules/RelationshipModule.js';
 import { ExplorationModule } from '../modules/ExplorationModule.js';
 import { EconomyModule } from '../modules/EconomyModule.js';
 import { AudioModule } from '../modules/AudioModule.js';
-import { Driving3DModule } from '../modules/Driving3DModule.js?v=40';
+import { Driving3DModule } from '../modules/Driving3DModule.js?v=41';
 import { AccountService } from '../services/AccountService.js?v=31';
+import {
+  initMobileViewportLock,
+  toggleFullscreenLocked,
+  onFullscreenLockChange
+} from '../platform/mobileViewport.js?v=1';
 
 export class StoryEngine {
   constructor() {
+    initMobileViewportLock({ autoFullscreenOnMobile: true });
     this.renderer = new Renderer();
     this.moduleManager = new ModuleManager();
     this.conditionEngine = new ConditionEngine();
@@ -556,6 +562,23 @@ export class StoryEngine {
     const dialogueBox = document.getElementById('dialogue-box');
     const nextBtn = document.getElementById('btn-next-line');
     const restartBtn = document.getElementById('btn-restart');
+    const playerFsBtn = document.getElementById('btn-player-fullscreen');
+
+    if (playerFsBtn) {
+      playerFsBtn.addEventListener('click', () => {
+        toggleFullscreenLocked();
+        playerFsBtn.blur();
+      });
+      onFullscreenLockChange(({ locked }) => {
+        playerFsBtn.classList.toggle('is-active', locked);
+        playerFsBtn.setAttribute('aria-pressed', String(locked));
+        const labelSpan = playerFsBtn.querySelector('span');
+        if (labelSpan) {
+          labelSpan.textContent = locked ? 'Exit Full' : 'Full';
+        }
+        playerFsBtn.title = locked ? 'Exit Locked Fullscreen' : 'Enter Locked Fullscreen';
+      });
+    }
     const logBtn = document.getElementById('btn-log');
     const closeLogBtn = document.getElementById('btn-close-log');
     const logModal = document.getElementById('log-modal');

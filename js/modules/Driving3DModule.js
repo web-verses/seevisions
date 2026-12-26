@@ -70,6 +70,14 @@ import {
 import { MultiplayerService } from '../services/MultiplayerService.js?v=33';
 import { AccountService } from '../services/AccountService.js?v=31';
 import { DriveFirstPersonArms } from './DriveFirstPersonArms.js?v=1';
+import {
+  isMobileDevice,
+  setFullscreenLocked,
+  toggleFullscreenLocked,
+  isFullscreenLocked,
+  onFullscreenLockChange,
+  syncMobileViewport
+} from '../platform/mobileViewport.js?v=1';
 
 const THREE_JSDELIVR_BASE = 'https://cdn.jsdelivr.net/npm/three@0.188.0';
 const THREE_ESMSH_BASE = 'https://esm.sh/three@0.188.0';
@@ -298,6 +306,7 @@ export class Driving3DModule {
     this.stageEl = null;
     this.canvasWrapEl = null;
     this.hudDockEl = null;
+    this.touchRowEl = null;
     this.swapDrawerEl = null;
     this.speedEl = null;
     this.camBtnEl = null;
@@ -310,6 +319,9 @@ export class Driving3DModule {
     this.fullscreenBtnEl = null;
     this.collapsedControlsEl = null;
     this.collapsedFullscreenBtnEl = null;
+    this.collapsedEnterBtnEl = null;
+    this.collapsedRefuelBtnEl = null;
+    this.unsubFullscreenLock = null;
     this.fadeCurtainEl = null;
     this.fadeLabelEl = null;
     this.statusBadgeEl = null;
@@ -1120,8 +1132,9 @@ export class Driving3DModule {
     const myToken = ++this.launchToken;
     this.activeConfig = config;
     this.isActive = true;
+    const mobileDevice = isMobileDevice();
     this.hudCollapsed = false;
-    this.isFullscreen = false;
+    this.isFullscreen = mobileDevice || isFullscreenLocked();
     this.usingNativeFullscreen = false;
     this.swapDrawerOpen = false;
     this.activeTab = 'car';
@@ -1285,6 +1298,11 @@ export class Driving3DModule {
     }
 
     this.buildDOM();
+    if (isMobileDevice() && !isFullscreenLocked()) {
+      setFullscreenLocked(true, { attemptNative: false });
+    }
+    this.applyFullscreenVisualState();
+    this.syncTouchControlsVisibility();
     this.stageEl.tabIndex = -1;
     this.stageEl.classList.remove('is-hidden');
     this.stageEl.setAttribute('aria-hidden', 'false');
@@ -1610,7 +1628,7 @@ export class Driving3DModule {
     }
 
     this.disposeThreeScene();
-    this.exitFullscreen();
+    this.exitFullscreen({ preservePlayerOnMobile: true });
 
     if (this.stageEl) {
       this.stageEl.classList.add('is-hidden');
@@ -1663,6 +1681,12 @@ export class Driving3DModule {
         </button>
         <button type="button" class="driving-hud-restore" id="btn-drive-collapsed-fullscreen" aria-pressed="false">
           Fullscreen
+        </button>
+        <button type="button" class="driving-hud-restore driving-btn-enter is-hidden" id="btn-drive-collapsed-enter">
+          Go Inside (E)
+        </button>
+        <button type="button" class="driving-hud-restore driving-btn-refuel is-hidden" id="btn-drive-collapsed-refuel">
+          Refuel (F)
         </button>
       </div>
 
@@ -1960,18 +1984,18 @@ export class Driving3DModule {
             </button>
           </div>
         </div>
+      </div>
 
-        <div class="driving-touch-row" id="driving-touch-row">
-          <div class="driving-touch-group">
-            <button type="button" class="driving-pad-btn" data-drive-hold="left" aria-label="Steer Left">&larr; Left</button>
-            <button type="button" class="driving-pad-btn" data-drive-hold="right" aria-label="Steer Right">Right &rarr;</button>
-          </div>
-          <div class="driving-touch-group">
-            <button type="button" class="driving-pad-btn" data-drive-hold="handbrake" aria-label="Handbrake">E-Brake</button>
-            <button type="button" class="driving-pad-btn" data-drive-hold="brake" aria-label="Brake or Reverse">Brake/Rev</button>
-            <button type="button" class="driving-pad-btn driving-pad-gas" data-drive-hold="gas" aria-label="Gas">Gas</button>
-            <button type="button" class="driving-pad-btn driving-pad-boost" data-drive-hold="boost" aria-label="Boost">Boost</button>
-          </div>
+      <div class="driving-touch-row" id="driving-touch-row">
+        <div class="driving-touch-group driving-touch-left">
+          <button type="button" class="driving-pad-btn" data-drive-hold="left" aria-label="Steer Left">&larr; Left</button>
+          <button type="button" class="driving-pad-btn" data-drive-hold="right" aria-label="Steer Right">Right &rarr;</button>
+        </div>
+        <div class="driving-touch-group driving-touch-right">
+          <button type="button" class="driving-pad-btn" data-drive-hold="handbrake" aria-label="Handbrake">E-Brake</button>
+          <button type="button" class="driving-pad-btn driving-pad-boost" data-drive-hold="boost" aria-label="Boost">Boost</button>
+          <button type="button" class="driving-pad-btn" data-drive-hold="brake" aria-label="Brake or Reverse">Brake/Rev</button>
+          <button type="button" class="driving-pad-btn driving-pad-gas" data-drive-hold="gas" aria-label="Gas">Gas</button>
         </div>
       </div>
 
@@ -2106,6 +2130,7 @@ export class Driving3DModule {
 
     this.canvasWrapEl = document.getElementById('driving-canvas-wrap');
     this.hudDockEl = document.getElementById('driving-bottom-dock');
+    this.touchRowEl = document.getElementById('driving-touch-row');
     this.swapDrawerEl = document.getElementById('driving-swap-drawer');
     this.gearEl = document.getElementById('driving-gear-badge');
     this.speedEl = document.getElementById('driving-speed-value');
@@ -2160,6 +2185,8 @@ export class Driving3DModule {
     this.fullscreenBtnEl = document.getElementById('btn-drive-fullscreen');
     this.collapsedControlsEl = document.getElementById('driving-collapsed-bar');
     this.collapsedFullscreenBtnEl = document.getElementById('btn-drive-collapsed-fullscreen');
+    this.collapsedEnterBtnEl = document.getElementById('btn-drive-collapsed-enter');
+    this.collapsedRefuelBtnEl = document.getElementById('btn-drive-collapsed-refuel');
     this.fadeCurtainEl = document.getElementById('driving-fade-curtain');
     this.fadeLabelEl = document.getElementById('driving-fade-label');
     this.statusBadgeEl = document.getElementById('driving-status-badge');
@@ -2216,12 +2243,13 @@ export class Driving3DModule {
       });
     });
 
-    if (this.enterPlaceBtnEl) {
-      this.enterPlaceBtnEl.addEventListener('click', () => {
+    [this.enterPlaceBtnEl, this.collapsedEnterBtnEl].forEach((btn) => {
+      if (!btn) return;
+      btn.addEventListener('click', () => {
         this.triggerEnterBuildingAction();
-        this.enterPlaceBtnEl.blur();
+        btn.blur();
       });
-    }
+    });
     if (leaveInteriorBtn) {
       leaveInteriorBtn.addEventListener('click', () => {
         this.closeStoreInterior();
@@ -2229,32 +2257,35 @@ export class Driving3DModule {
       });
     }
 
-    if (this.refuelBtnEl) {
-      this.refuelBtnEl.addEventListener('pointerdown', (e) => {
+    [this.refuelBtnEl, this.collapsedRefuelBtnEl].forEach((btn) => {
+      if (!btn) return;
+      let downAt = 0;
+      let suppressClick = false;
+      btn.addEventListener('pointerdown', (e) => {
         e.preventDefault();
-        this._refuelDownAt = performance.now();
-        this._refuelSuppressClick = false;
+        downAt = performance.now();
+        suppressClick = false;
         this.touch.refuel = true;
       });
       const releaseRefuel = () => {
-        if (this.touch.refuel && this._refuelDownAt > 0 && (performance.now() - this._refuelDownAt) >= 260) {
-          this._refuelSuppressClick = true;
+        if (this.touch.refuel && downAt > 0 && (performance.now() - downAt) >= 260) {
+          suppressClick = true;
         }
         this.touch.refuel = false;
       };
-      this.refuelBtnEl.addEventListener('pointerup', releaseRefuel);
-      this.refuelBtnEl.addEventListener('pointerleave', releaseRefuel);
-      this.refuelBtnEl.addEventListener('pointercancel', releaseRefuel);
-      this.refuelBtnEl.addEventListener('click', () => {
-        if (this._refuelSuppressClick) {
-          this._refuelSuppressClick = false;
-          this.refuelBtnEl.blur();
+      btn.addEventListener('pointerup', releaseRefuel);
+      btn.addEventListener('pointerleave', releaseRefuel);
+      btn.addEventListener('pointercancel', releaseRefuel);
+      btn.addEventListener('click', () => {
+        if (suppressClick) {
+          suppressClick = false;
+          btn.blur();
           return;
         }
         this.triggerRefuelAction();
-        this.refuelBtnEl.blur();
+        btn.blur();
       });
-    }
+    });
 
     if (this.swapToggleBtnEl) {
       this.swapToggleBtnEl.addEventListener('click', () => {
@@ -11398,6 +11429,7 @@ export class Driving3DModule {
     this.renderInteriorMenu(isFoodShop ? FOOD_SHOP_SECTIONS : GAS_STATION_SECTIONS);
     this.syncInteriorStats();
     this.interiorOverlayEl.classList.remove('is-hidden');
+    this.syncTouchControlsVisibility();
   }
 
   renderInteriorMenu(sections) {
@@ -11516,6 +11548,7 @@ export class Driving3DModule {
     this.isInsideBuilding = false;
     this.insideZone = null;
     this.interiorOverlayEl?.classList.add('is-hidden');
+    this.syncTouchControlsVisibility();
     this.stageEl?.focus({ preventScroll: true });
     this.updateFuelAndStatusUI();
   }
@@ -12131,6 +12164,7 @@ export class Driving3DModule {
     window.addEventListener('keydown', this.boundKeyDown);
     window.addEventListener('keyup', this.boundKeyUp);
     window.addEventListener('resize', this.boundResize);
+    window.visualViewport?.addEventListener('resize', this.boundResize);
     window.addEventListener('gamepadconnected', this.boundGamepadConnected);
     window.addEventListener('gamepaddisconnected', this.boundGamepadDisconnected);
     document.addEventListener('fullscreenchange', this.boundFullscreenChange);
@@ -12138,6 +12172,15 @@ export class Driving3DModule {
     document.addEventListener('pointerlockchange', this.boundPointerLockChange);
     document.addEventListener('webkitpointerlockchange', this.boundPointerLockChange);
     window.addEventListener('mousemove', this.boundMouseMove);
+    this.unsubFullscreenLock?.();
+    this.unsubFullscreenLock = onFullscreenLockChange(({ locked }) => {
+      if (!this.isActive) return;
+      if (this.isFullscreen !== locked) {
+        this.isFullscreen = locked;
+        this.applyFullscreenVisualState();
+        this.handleResize();
+      }
+    });
     this.syncGamepadConnectionUI();
     this.syncFootModeUI();
   }
@@ -12146,6 +12189,7 @@ export class Driving3DModule {
     window.removeEventListener('keydown', this.boundKeyDown);
     window.removeEventListener('keyup', this.boundKeyUp);
     window.removeEventListener('resize', this.boundResize);
+    window.visualViewport?.removeEventListener('resize', this.boundResize);
     window.removeEventListener('gamepadconnected', this.boundGamepadConnected);
     window.removeEventListener('gamepaddisconnected', this.boundGamepadDisconnected);
     document.removeEventListener('fullscreenchange', this.boundFullscreenChange);
@@ -12153,12 +12197,15 @@ export class Driving3DModule {
     document.removeEventListener('pointerlockchange', this.boundPointerLockChange);
     document.removeEventListener('webkitpointerlockchange', this.boundPointerLockChange);
     window.removeEventListener('mousemove', this.boundMouseMove);
+    this.unsubFullscreenLock?.();
+    this.unsubFullscreenLock = null;
   }
 
   handleResize() {
+    syncMobileViewport();
     if (!this.renderer || !this.camera || !this.canvasWrapEl) return;
-    const width = Math.max(320, this.canvasWrapEl.clientWidth || window.innerWidth);
-    const height = Math.max(240, this.canvasWrapEl.clientHeight || window.innerHeight);
+    const width = Math.max(320, this.canvasWrapEl.clientWidth || window.visualViewport?.width || window.innerWidth);
+    const height = Math.max(240, this.canvasWrapEl.clientHeight || window.visualViewport?.height || window.innerHeight);
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(width, height);
@@ -12188,6 +12235,14 @@ export class Driving3DModule {
     this.syncInteriorCameraVisuals(nextMode === 'interior');
   }
 
+  syncTouchControlsVisibility() {
+    if (!this.touchRowEl) return;
+    const hiddenByModal = Boolean(this.isInsideBuilding || this.isInCustomsGarage);
+    const hiddenByCollapsedDesktop = Boolean(this.hudCollapsed && !isMobileDevice());
+    this.touchRowEl.classList.toggle('is-hidden', hiddenByModal);
+    this.touchRowEl.classList.toggle('is-bar-hidden', hiddenByCollapsedDesktop);
+  }
+
   toggleHudDock() {
     this.hudCollapsed = !this.hudCollapsed;
     if (this.hudDockEl) {
@@ -12196,6 +12251,7 @@ export class Driving3DModule {
     if (this.collapsedControlsEl) {
       this.collapsedControlsEl.classList.toggle('is-hidden', !this.hudCollapsed);
     }
+    this.syncTouchControlsVisibility();
     this.handleResize();
   }
 
@@ -12209,58 +12265,22 @@ export class Driving3DModule {
   }
 
   async toggleFullscreen() {
-    const nextState = !this.isFullscreen;
-    const targetEl = document.documentElement || document.getElementById('player-stage') || this.stageEl;
-
-    if (nextState) {
-      this.isFullscreen = true;
-      this.applyFullscreenVisualState();
-      const req = targetEl?.requestFullscreen || targetEl?.webkitRequestFullscreen;
-      if (typeof req === 'function') {
-        try {
-          let res;
-          try {
-            res = req.call(targetEl, { navigationUI: 'hide' });
-          } catch (_optErr) {
-            res = req.call(targetEl);
-          }
-          if (res && typeof res.then === 'function') {
-            await res;
-          }
-          if (this.getFullscreenElement()) {
-            this.usingNativeFullscreen = true;
-          }
-        } catch (_err) {
-          this.usingNativeFullscreen = false;
-        }
-      }
-      if (!this.usingNativeFullscreen && typeof window.scrollTo === 'function') {
-        window.scrollTo(0, 1);
-      }
-    } else {
-      await this.exitFullscreen();
-    }
+    const locked = await toggleFullscreenLocked();
+    this.isFullscreen = locked;
+    this.usingNativeFullscreen = Boolean(this.getFullscreenElement());
+    this.applyFullscreenVisualState();
     this.handleResize();
     requestAnimationFrame(() => this.handleResize());
   }
 
-  async exitFullscreen() {
+  async exitFullscreen({ preservePlayerOnMobile = false } = {}) {
     this.isFullscreen = false;
     this.usingNativeFullscreen = false;
     this.applyFullscreenVisualState();
-    const activeFs = this.getFullscreenElement();
-    if (activeFs) {
-      const exit = document.exitFullscreen || document.webkitExitFullscreen;
-      if (typeof exit === 'function') {
-        try {
-          const res = exit.call(document);
-          if (res && typeof res.then === 'function') {
-            await res;
-          }
-        } catch (_err) {
-          // Ignore if browser blocks programmatic exit
-        }
-      }
+    if (!(preservePlayerOnMobile && isMobileDevice())) {
+      await setFullscreenLocked(false);
+    } else {
+      syncMobileViewport();
     }
   }
 
@@ -12270,11 +12290,16 @@ export class Driving3DModule {
       this.usingNativeFullscreen = true;
       this.isFullscreen = true;
       this.applyFullscreenVisualState();
+    } else if (isMobileDevice()) {
+      this.usingNativeFullscreen = false;
+      this.isFullscreen = isFullscreenLocked();
+      this.applyFullscreenVisualState();
     } else if (this.usingNativeFullscreen) {
       this.usingNativeFullscreen = false;
       this.isFullscreen = false;
       this.applyFullscreenVisualState();
     }
+    syncMobileViewport();
     this.handleResize();
     requestAnimationFrame(() => this.handleResize());
   }
@@ -12475,42 +12500,50 @@ export class Driving3DModule {
     const fullFillCost = missingGallons * FUEL_PRICE_PER_GALLON;
     const stopOk = this.isOnFoot || this.speed <= 2.6;
 
-    if (this.refuelBtnEl) {
-      const canRefuelPump = this.nearbyPump && (this.isOnFoot || this.speed <= 6.5) && this.fuel < 99.8;
-      const canRescue = this.fuel <= 0.1 && (this.isOnFoot || this.speed <= 0.5) && !this.nearbyPump;
-      this.refuelBtnEl.classList.toggle('is-hidden', !canRefuelPump && !canRescue);
-      this.refuelBtnEl.classList.toggle('is-active', this.isRefueling);
-      if (canRescue) {
-        this.refuelBtnEl.textContent = this.cash >= RESERVE_CAN_COST
-          ? `Reserve Can (-$${RESERVE_CAN_COST.toFixed(0)})`
-          : 'Emergency Fuel (+25%)';
-      } else if (this.isRefueling) {
-        this.refuelBtnEl.textContent = `Pumping ${rounded}% (-${this.formatCurrency(this.sessionRefuelSpent)})`;
-      } else if (this.cash <= 0.005) {
-        this.refuelBtnEl.textContent = 'No Cash ($0)';
-      } else {
-        const capCost = Math.min(this.cash, fullFillCost);
-        this.refuelBtnEl.textContent = `Refuel (F) · ${this.formatCurrency(capCost)}`;
-      }
+    const canRefuelPump = this.nearbyPump && (this.isOnFoot || this.speed <= 6.5) && this.fuel < 99.8;
+    const canRescue = this.fuel <= 0.1 && (this.isOnFoot || this.speed <= 0.5) && !this.nearbyPump;
+    const refuelHidden = !canRefuelPump && !canRescue;
+    let refuelText = '';
+    if (canRescue) {
+      refuelText = this.cash >= RESERVE_CAN_COST
+        ? `Reserve Can (-$${RESERVE_CAN_COST.toFixed(0)})`
+        : 'Emergency Fuel (+25%)';
+    } else if (this.isRefueling) {
+      refuelText = `Pumping ${rounded}% (-${this.formatCurrency(this.sessionRefuelSpent)})`;
+    } else if (this.cash <= 0.005) {
+      refuelText = 'No Cash ($0)';
+    } else {
+      const capCost = Math.min(this.cash, fullFillCost);
+      refuelText = `Refuel (F) · ${this.formatCurrency(capCost)}`;
     }
+    [this.refuelBtnEl, this.collapsedRefuelBtnEl].forEach((btn) => {
+      if (!btn) return;
+      btn.classList.toggle('is-hidden', refuelHidden);
+      btn.classList.toggle('is-active', this.isRefueling);
+      btn.textContent = refuelText;
+    });
 
     const parkedInMotel = Boolean(this.nearbyZone?.kind === 'motel_lot' && (this.isOnFoot || this.speed <= 2.2));
     const parkedInGasStore = Boolean(this.nearbyZone?.kind === 'gas_store' && stopOk);
     const parkedInFoodShop = Boolean(this.nearbyZone?.kind === 'food_shop' && stopOk);
     const parkedAtMissionTarget = Boolean(this.nearbyZone && this.isMissionTargetZone(this.nearbyZone) && stopOk);
 
-    if (this.enterPlaceBtnEl) {
-      this.enterPlaceBtnEl.classList.toggle('is-hidden', !parkedInMotel && !parkedInGasStore && !parkedInFoodShop);
-      if (parkedAtMissionTarget) {
-        this.enterPlaceBtnEl.textContent = 'Go Inside Restaurant (E)';
-      } else if (parkedInMotel) {
-        this.enterPlaceBtnEl.textContent = 'Enter Motel (E)';
-      } else if (parkedInGasStore) {
-        this.enterPlaceBtnEl.textContent = 'Enter 24/7 Store (E)';
-      } else if (parkedInFoodShop) {
-        this.enterPlaceBtnEl.textContent = 'Order Food (E)';
-      }
+    const enterHidden = !parkedInMotel && !parkedInGasStore && !parkedInFoodShop;
+    let enterText = 'Go Inside (E)';
+    if (parkedAtMissionTarget) {
+      enterText = 'Go Inside Restaurant (E)';
+    } else if (parkedInMotel) {
+      enterText = 'Enter Motel (E)';
+    } else if (parkedInGasStore) {
+      enterText = 'Enter 24/7 Store (E)';
+    } else if (parkedInFoodShop) {
+      enterText = 'Order Food (E)';
     }
+    [this.enterPlaceBtnEl, this.collapsedEnterBtnEl].forEach((btn) => {
+      if (!btn) return;
+      btn.classList.toggle('is-hidden', enterHidden);
+      btn.textContent = enterText;
+    });
 
     if (this.exitBtnEl) {
       this.exitBtnEl.textContent = parkedInMotel ? 'Enter Motel' : 'Park at Motel';
@@ -15509,6 +15542,7 @@ export class Driving3DModule {
     this.hudDockEl?.classList.add('is-hidden');
     this.collapsedControlsEl?.classList.add('is-hidden');
     this.customsPanelEl?.classList.remove('is-hidden');
+    this.syncTouchControlsVisibility();
     this.updateWorldStreaming(true);
     this.renderCustomsUI();
 
@@ -15548,6 +15582,7 @@ export class Driving3DModule {
       this.hudDockEl.classList.toggle('is-bar-hidden', Boolean(this.hudCollapsed));
     }
     this.collapsedControlsEl?.classList.toggle('is-hidden', !this.hudCollapsed);
+    this.syncTouchControlsVisibility();
 
     if (this.customsBay) {
       this.carX = this.customsBay.exitX;
