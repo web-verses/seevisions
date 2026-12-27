@@ -1,14 +1,17 @@
 /* ==========================================================================
-   CORELITE 3D DRIVE — FIRST-PERSON RIGGED ARMS & STEERING WHEEL IK CONTROLLER
-   Loads /assets/rigged_arms.glb, calibrates per-side anatomical palm/thumb/wrist
-   frames directly from the rest skeleton, and drives smooth analytical 2-bone IK
-   with natural forearm pronation/supination twist and finger curl for:
-     1. First-person on-foot exploration (firm natural stance, athletic stride, reach)
-     2. Car interior cockpit view (palms & fingers cleanly gripping steering rim)
+   CORELITE 3D DRIVE — TALEEL FULL CHARACTER & VEHICLE IK CONTROLLER
+   Loads /assets/character___rigged.glb & retargets /assets/Breathing Idle.fbx
+   cleanly via world-space delta quaternions onto Taleel's Mixamo skeleton.
+
+   Supports 4 seamless modes:
+     1. foot_fp      — 1st-person on foot (head hidden, arms/hands + phone IK)
+     2. foot_tp      — 3rd-person on foot (full Taleel body with Breathing Idle + stride)
+     3. car_interior — Inside cockpit (head hidden, Taleel's hands gripping wheel + phone)
+     4. car_exterior — Exterior car cams (full seated Taleel body in driver seat steering)
    ========================================================================== */
 
-const DEFAULT_ARMS_URL = 'assets/rigged_arms.glb';
-const FINGER_NAMES = ['index', 'middle', 'ring', 'pinky'];
+const DEFAULT_CHARACTER_URL = 'assets/character___rigged.glb';
+const DEFAULT_IDLE_FBX_URL = 'assets/Breathing Idle.fbx';
 
 function dampAlpha(rate, dt) {
   return 1 - Math.exp(-Math.max(0.001, rate) * Math.min(0.1, Math.max(0.001, dt)));
@@ -22,39 +25,46 @@ export class DriveFirstPersonArms {
     this.disposed = false;
 
     this.rigRoot = new THREE.Group();
-    this.rigRoot.name = 'FirstPersonArmsRig';
+    this.rigRoot.name = 'TaleelCharacterRig';
     this.rigRoot.visible = false;
 
     this.modelRoot = null;
     this.skinnedMeshes = [];
+    this.bones = {};
+    this.restLocalQuats = new Map();
+    this.restLocalPositions = new Map();
+    this.restWorldQuats = new Map();
+    this.shoulderMidLocalY = 1.377;
+    this.shoulderMidLocalZ = -0.003;
+    this.hipsRestLocalY = 0.9565;
+
     this.sides = { left: null, right: null };
+    this.idleMixer = null;
+    this.idleAction = null;
+    this.idleClipLoaded = false;
 
-    this.currentMode = 'none'; // 'none' | 'foot' | 'interior'
-    this.blendWeight = 0;
+    this.currentMode = 'none'; // 'none' | 'foot_fp' | 'foot_tp' | 'car_interior' | 'car_exterior'
 
-    // Smoothed camera / look inertia for first-person feel
+    // Smoothed camera / look inertia
     this.prevYaw = 0;
     this.prevPitch = 0;
     this.swayYaw = 0;
     this.swayPitch = 0;
     this.breathTime = 0;
 
-    // Smoothed arm pose targets (local to camera on foot / carBodyGroup in interior)
+    // Smoothed arm pose targets (local to anchor / carBodyGroup)
     this.leftTargetPos = new THREE.Vector3(-0.235, -0.285, -0.34);
     this.rightTargetPos = new THREE.Vector3(0.235, -0.285, -0.34);
     this.leftTargetQuat = new THREE.Quaternion();
     this.rightTargetQuat = new THREE.Quaternion();
     this.hasInitializedTargets = false;
-    this.smoothedCurlLeft = 0.56;
-    this.smoothedCurlRight = 0.56;
-    this.smoothedReachLeft = 0;
     this.smoothedReachRight = 0;
+    this.walkBlend = 0;
     this.phoneBlend = 0;
     this.phoneGroup = null;
-    this._phoneAttachOffsetPos = new THREE.Vector3(-0.012, 0.082, 0.048);
+
+    this._phoneAttachOffsetPos = new THREE.Vector3(-0.014, 0.082, 0.044);
     this._phoneAttachOffsetQuat = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, -Math.PI * 0.25));
-    this._phoneWorldMat = new THREE.Matrix4();
-    this._phoneOffsetMat = new THREE.Matrix4();
     this._anchorMat = new THREE.Matrix4();
     this._anchorPos = new THREE.Vector3();
     this._anchorQuat = new THREE.Quaternion();
@@ -108,40 +118,68 @@ export class DriveFirstPersonArms {
     this._q4 = new THREE.Quaternion();
     this._qLeftGoal = new THREE.Quaternion();
     this._qRightGoal = new THREE.Quaternion();
-    this._euler = new THREE.Euler();
-    this._box3 = new THREE.Box3();
+    this._euler = new THREE.Euler(0, 0, 0, 'YXZ');
+
+    this._walkBoneNames = [
+      'mixamorigSpine', 'mixamorigSpine1',
+      'mixamorigLeftUpLeg', 'mixamorigRightUpLeg', 'mixamorigLeftLeg', 'mixamorigRightLeg',
+      'mixamorigLeftArm', 'mixamorigRightArm', 'mixamorigLeftForeArm', 'mixamorigRightForeArm'
+    ];
+    this._walkIdleQuats = this._walkBoneNames.map(() => new THREE.Quaternion());
   }
 
-  async load(loader, scene, url = DEFAULT_ARMS_URL) {
-    if (this.loading || this.ready || this.disposed || !loader || !scene) return false;
+  async load(
+    gltfLoader,
+    scene,
+    url = DEFAULT_CHARACTER_URL,
+    fbxLoader = null,
+    idleUrl = DEFAULT_IDLE_FBX_URL
+  ) {
+    if (this.loading || this.ready || this.disposed || !gltfLoader || !scene) return false;
     this.loading = true;
 
-    return new Promise((resolve) => {
-      loader.load(
-        url,
-        (gltf) => {
-          this.loading = false;
-          if (this.disposed || !gltf?.scene) {
-            resolve(false);
-            return;
+    try {
+      const gltf = await new Promise((resolve, reject) => {
+        gltfLoader.load(url, resolve, undefined, reject);
+      });
+      if (this.disposed || !gltf?.scene) {
+        this.loading = false;
+        return false;
+      }
+
+      this._setupModel(gltf.scene, scene);
+
+      // Load and bake Breathing Idle.fbx asynchronously onto Taleel's Mixamo skeleton
+      if (fbxLoader && idleUrl && this.ready && !this.disposed) {
+        try {
+          const encodedIdleUrl = encodeURI(idleUrl);
+          const fbx = await new Promise((resolve, reject) => {
+            fbxLoader.load(encodedIdleUrl, resolve, undefined, reject);
+          });
+          if (!this.disposed && fbx?.animations?.length) {
+            this._bakeAndBindFbxIdleClip(fbx, fbx.animations[0]);
           }
-          this._setupModel(gltf.scene, scene);
-          resolve(this.ready);
-        },
-        undefined,
-        (err) => {
-          this.loading = false;
-          console.warn('Could not load rigged arms GLB:', err);
-          resolve(false);
+        } catch (fbxErr) {
+          console.warn('Could not load Breathing Idle FBX animation:', fbxErr);
         }
-      );
-    });
+      }
+
+      this.loading = false;
+      return this.ready;
+    } catch (err) {
+      this.loading = false;
+      console.warn('Could not load Taleel rigged character GLB:', err);
+      return false;
+    }
+  }
+
+  _normalizeBoneKey(name) {
+    return String(name || '').replace(/^mixamorig:/i, 'mixamorig');
   }
 
   _setupModel(rawScene, scene) {
     const THREE = this.THREE;
 
-    // Remove embedded Sketchfab Lamp / Camera helpers if present
     const toRemove = [];
     rawScene.traverse((obj) => {
       if (obj.isLight || obj.isCamera || /^(Lamp|Camera)$/i.test(obj.name || '')) {
@@ -151,19 +189,28 @@ export class DriveFirstPersonArms {
     toRemove.forEach((obj) => obj.parent?.remove(obj));
 
     rawScene.traverse((obj) => {
+      if (obj.isBone) {
+        const cleanName = this._normalizeBoneKey(obj.name);
+        if (cleanName && obj.name !== cleanName) {
+          obj.name = cleanName;
+        }
+        this.bones[cleanName] = obj;
+        this.restLocalQuats.set(cleanName, obj.quaternion.clone());
+        this.restLocalPositions.set(cleanName, obj.position.clone());
+      }
       if (obj.isMesh) {
         obj.frustumCulled = false;
-        obj.castShadow = false;
+        obj.castShadow = !scene.userData?.isSoftwareGl;
         obj.receiveShadow = true;
         const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
         mats.forEach((mat) => {
           if (!mat) return;
-          mat.side = THREE.DoubleSide;
+          mat.side = THREE.FrontSide;
           if (typeof mat.roughness === 'number') {
-            mat.roughness = Math.max(0.52, Math.min(0.82, mat.roughness));
+            mat.roughness = Math.max(0.54, Math.min(0.88, mat.roughness));
           }
           if (typeof mat.envMapIntensity === 'number') {
-            mat.envMapIntensity = 0.95;
+            mat.envMapIntensity = 0.9;
           }
           mat.needsUpdate = true;
         });
@@ -173,37 +220,44 @@ export class DriveFirstPersonArms {
       }
     });
 
-    // Normalize orientation & scale: raw rigged_arms.glb faces +Z at ~1000x meters scale.
-    // Rotating Y = PI flips +Z -> -Z (camera forward), +X (left) -> -X (screen left).
-    const armScale = 0.00108;
+    // Character faces +Z at 1.75m height in raw GLB -> rotate Y=PI to face -Z (forward)
     rawScene.rotation.set(0, Math.PI, 0);
-    rawScene.scale.setScalar(armScale);
+    rawScene.scale.setScalar(1.0);
     rawScene.position.set(0, 0, 0);
 
     this.rigRoot.add(rawScene);
     this.modelRoot = rawScene;
     this.rigRoot.updateMatrixWorld(true);
 
-    // Resolve left & right bone chains
-    this.sides.left = this._buildSideRig('l', rawScene);
-    this.sides.right = this._buildSideRig('r', rawScene);
+    // Record world rest quaternions for FBX retargeting & procedural world-space posing
+    Object.entries(this.bones).forEach(([bName, bone]) => {
+      const q = new THREE.Quaternion();
+      bone.getWorldQuaternion(q);
+      this.restWorldQuats.set(bName, q);
+    });
+
+    // Resolve left & right arm rigs
+    this.sides.left = this._buildSideRig('Left');
+    this.sides.right = this._buildSideRig('Right');
 
     if (!this.sides.left || !this.sides.right) {
-      console.warn('rigged_arms.glb missing expected arm bone names.');
+      console.warn('character___rigged.glb missing expected mixamorig arm bones.');
       this.ready = false;
       return;
     }
 
-    // Center the midpoint between left & right upperarm joints at (0, 0, 0) of rigRoot
     const pL = new THREE.Vector3();
     const pR = new THREE.Vector3();
     this.sides.left.upper.getWorldPosition(pL);
     this.sides.right.upper.getWorldPosition(pR);
     const mid = pL.add(pR).multiplyScalar(0.5);
-    rawScene.position.sub(mid);
-    this.rigRoot.updateMatrixWorld(true);
+    this.shoulderMidLocalY = mid.y;
+    this.shoulderMidLocalZ = mid.z;
 
-    // Measure exact bone lengths and calibrate per-side anatomical hand/forearm rest transforms
+    if (this.bones.mixamorigHips) {
+      this.hipsRestLocalY = this.bones.mixamorigHips.position.y;
+    }
+
     this._measureArmSide(this.sides.left);
     this._measureArmSide(this.sides.right);
     this._calibrateHandFrame(this.sides.left);
@@ -213,51 +267,19 @@ export class DriveFirstPersonArms {
     this.ready = true;
   }
 
-  _findBoneByPrefix(root, prefix) {
-    let found = null;
-    root.traverse((obj) => {
-      if (!found && obj.name && obj.name.startsWith(prefix)) {
-        found = obj;
-      }
-    });
-    return found;
-  }
-
-  _buildSideRig(sideChar, root) {
+  _buildSideRig(sideName) {
     const THREE = this.THREE;
-    const clavicle = this._findBoneByPrefix(root, `clavicle_${sideChar}_`);
-    const upper = this._findBoneByPrefix(root, `upperarm_${sideChar}_`);
-    const lower = this._findBoneByPrefix(root, `lowerarm_${sideChar}_`);
-    const hand = this._findBoneByPrefix(root, `hand_${sideChar}_`);
+    const isLeft = sideName === 'Left';
+    const clavicle = this.bones[`mixamorig${sideName}Shoulder`] || null;
+    const upper = this.bones[`mixamorig${sideName}Arm`] || null;
+    const lower = this.bones[`mixamorig${sideName}ForeArm`] || null;
+    const hand = this.bones[`mixamorig${sideName}Hand`] || null;
+    const handTip = this.bones[`mixamorig${sideName}HandMiddle4`] || null;
     if (!upper || !lower || !hand) return null;
 
-    const fingers = [];
-    for (let f = 0; f < FINGER_NAMES.length; f += 1) {
-      const fname = FINGER_NAMES[f];
-      const b1 = this._findBoneByPrefix(root, `${fname}_01_${sideChar}_`);
-      const b2 = this._findBoneByPrefix(root, `${fname}_02_${sideChar}_`);
-      const b3 = this._findBoneByPrefix(root, `${fname}_03_${sideChar}_`);
-      const chain = [b1, b2, b3].filter(Boolean).map((bone) => ({
-        bone,
-        restQuat: bone.quaternion.clone()
-      }));
-      if (chain.length > 0) {
-        fingers.push({ name: fname, chain });
-      }
-    }
-
-    const thumb = [
-      this._findBoneByPrefix(root, `thumb_01_${sideChar}_`),
-      this._findBoneByPrefix(root, `thumb_02_${sideChar}_`),
-      this._findBoneByPrefix(root, `thumb_03_${sideChar}_`)
-    ].filter(Boolean).map((bone) => ({
-      bone,
-      restQuat: bone.quaternion.clone()
-    }));
-
     return {
-      side: sideChar === 'l' ? 'left' : 'right',
-      sign: sideChar === 'l' ? -1 : 1,
+      side: isLeft ? 'left' : 'right',
+      sign: isLeft ? -1 : 1,
       clavicle,
       clavicleRestQuat: clavicle ? clavicle.quaternion.clone() : null,
       upper,
@@ -266,13 +288,12 @@ export class DriveFirstPersonArms {
       lowerRestQuat: lower.quaternion.clone(),
       hand,
       handRestQuat: hand.quaternion.clone(),
+      handTip,
       handAnatQuat: new THREE.Quaternion(),
       handAnatInv: new THREE.Quaternion(),
       anatToLowerRestQuat: new THREE.Quaternion(),
-      fingers,
-      thumb,
-      upperLen: 0.275,
-      lowerLen: 0.295
+      upperLen: 0.215,
+      lowerLen: 0.250
     };
   }
 
@@ -284,61 +305,200 @@ export class DriveFirstPersonArms {
     sideRig.upper.getWorldPosition(pU);
     sideRig.lower.getWorldPosition(pL);
     sideRig.hand.getWorldPosition(pH);
-    sideRig.upperLen = Math.max(0.12, pU.distanceTo(pL));
-    sideRig.lowerLen = Math.max(0.12, pL.distanceTo(pH));
+    sideRig.upperLen = Math.max(0.14, pU.distanceTo(pL));
+    sideRig.lowerLen = Math.max(0.14, pL.distanceTo(pH));
   }
 
-  // Calibrates the exact anatomical basis (X=sideSign*thumb, Y=fingers, Z=palmIn)
-  // inside each GLB hand bone so the ±50 deg raw hand-bone roll never twists grips sideways.
+  // Calibrate anatomical hand frame (X = sideSign*thumb, Y = fingers, Z = palmIn)
+  // while rawScene sits in neutral T-pose facing -Z (palms down -Y, thumbs forward -Z).
   _calibrateHandFrame(sideRig) {
     const THREE = this.THREE;
-    const { hand, lower, fingers, sign } = sideRig;
-    const indexBone = fingers.find((f) => f.name === 'index')?.chain?.[0]?.bone || fingers[0]?.chain?.[0]?.bone;
-    const pinkyBone = fingers.find((f) => f.name === 'pinky')?.chain?.[0]?.bone || fingers[fingers.length - 1]?.chain?.[0]?.bone;
+    const { hand, lower, handTip, sign } = sideRig;
 
-    const restFingers = new THREE.Vector3(0, 1, 0);
-    const thumbDir = new THREE.Vector3(-sign, 0, 0);
+    // 1. World direction from wrist -> fingertips
+    const fingersW = new THREE.Vector3(sign, 0, 0);
+    if (handTip) {
+      const pH = new THREE.Vector3();
+      const pT = new THREE.Vector3();
+      hand.getWorldPosition(pH);
+      handTip.getWorldPosition(pT);
+      fingersW.subVectors(pT, pH);
+      if (fingersW.lengthSq() > 1e-6) fingersW.normalize();
+      else fingersW.set(sign, 0, 0);
+    }
 
-    if (indexBone && pinkyBone) {
-      const pIdx = new THREE.Vector3();
-      const pPnk = new THREE.Vector3();
-      indexBone.getWorldPosition(pIdx);
-      pinkyBone.getWorldPosition(pPnk);
-      hand.worldToLocal(pIdx);
-      hand.worldToLocal(pPnk);
-      thumbDir.subVectors(pIdx, pPnk);
-      thumbDir.addScaledVector(restFingers, -restFingers.dot(thumbDir));
-      if (thumbDir.lengthSq() > 1e-5) {
-        thumbDir.normalize();
-      } else {
-        thumbDir.set(-sign, 0, 0);
+    // 2. In T-pose facing -Z, palms point down (-Y world) orthogonal to fingers
+    const palmInW = new THREE.Vector3(0, -1, 0);
+    palmInW.addScaledVector(fingersW, -fingersW.dot(palmInW));
+    if (palmInW.lengthSq() < 1e-6) palmInW.set(0, -1, 0);
+    else palmInW.normalize();
+
+    // 3. Build right-handed world anatomical basis: X_anat = Y_anat x Z_anat
+    const xAnatW = new THREE.Vector3().crossVectors(fingersW, palmInW).normalize();
+    const zAnatW = new THREE.Vector3().crossVectors(xAnatW, fingersW).normalize();
+    const anatWorldQuat = new THREE.Quaternion().setFromRotationMatrix(
+      new THREE.Matrix4().makeBasis(xAnatW, fingersW, zAnatW)
+    );
+
+    const handWorldRest = new THREE.Quaternion();
+    hand.getWorldQuaternion(handWorldRest);
+
+    // handWorldRest * handAnatQuat = anatWorldQuat
+    sideRig.handAnatQuat.copy(handWorldRest).invert().multiply(anatWorldQuat);
+    sideRig.handAnatInv.copy(sideRig.handAnatQuat).invert();
+
+    const lowerWorldRest = new THREE.Quaternion();
+    lower.getWorldQuaternion(lowerWorldRest);
+    // anatWorldRest * anatToLowerRestQuat = lowerWorldRest
+    sideRig.anatToLowerRestQuat.copy(anatWorldQuat).invert().multiply(lowerWorldRest);
+  }
+
+  // Retargets Mixamo Breathing Idle.fbx via world-space delta quaternions onto a baked
+  // Three.js AnimationClip directly keyed to character___rigged.glb bone names.
+  _bakeAndBindFbxIdleClip(fbxRoot, fbxClip) {
+    const THREE = this.THREE;
+    if (!this.modelRoot || !fbxRoot || !fbxClip) return;
+
+    this.modelRoot.position.set(0, 0, 0);
+    this.modelRoot.rotation.set(0, Math.PI, 0);
+    this.modelRoot.scale.setScalar(1.0);
+    this._resetAllBonesToRest();
+    this.rigRoot.position.set(0, 0, 0);
+    this.rigRoot.quaternion.identity();
+    this.rigRoot.updateMatrixWorld(true);
+
+    // Match modelRoot yaw=PI orientation on fbxRoot so world deltas are in exact shared world frame
+    fbxRoot.position.set(0, 0, 0);
+    fbxRoot.rotation.set(0, Math.PI, 0);
+    fbxRoot.scale.setScalar(1.0);
+    fbxRoot.updateMatrixWorld(true);
+
+    const fbxBones = new Map();
+    const fbxRestWorld = new Map();
+    fbxRoot.traverse((obj) => {
+      if (!obj.isBone) return;
+      const key = this._normalizeBoneKey(obj.name);
+      if (this.bones[key]) {
+        fbxBones.set(key, obj);
+        const q = new THREE.Quaternion();
+        obj.getWorldQuaternion(q);
+        fbxRestWorld.set(key, q);
+      }
+    });
+
+    const matchedKeys = [];
+    // Traverse in hierarchy order so parent transforms evaluate cleanly
+    this.modelRoot.traverse((obj) => {
+      if (obj.isBone && fbxBones.has(obj.name)) {
+        matchedKeys.push(obj.name);
+      }
+    });
+    if (!matchedKeys.length) return;
+
+    const sampleFps = 28;
+    const duration = Math.max(0.5, fbxClip.duration || 4.0);
+    const frameCount = Math.max(8, Math.ceil(duration * sampleFps) + 1);
+    const times = new Float32Array(frameCount);
+    const quatBuffers = new Map();
+    matchedKeys.forEach((k) => {
+      quatBuffers.set(k, new Float32Array(frameCount * 4));
+    });
+
+    const fbxMixer = new THREE.AnimationMixer(fbxRoot);
+    const fbxAction = fbxMixer.clipAction(fbxClip);
+    fbxAction.play();
+
+    const qFbx = new THREE.Quaternion();
+    const deltaW = new THREE.Quaternion();
+    const targetW = new THREE.Quaternion();
+    const parentWorldInv = new THREE.Quaternion();
+    const outLocal = new THREE.Quaternion();
+
+    for (let f = 0; f < frameCount; f += 1) {
+      const t = (f / (frameCount - 1)) * duration;
+      times[f] = t;
+      fbxMixer.setTime(t);
+      fbxRoot.updateMatrixWorld(true);
+
+      for (let i = 0; i < matchedKeys.length; i += 1) {
+        const k = matchedKeys[i];
+        const fb = fbxBones.get(k);
+        const gb = this.bones[k];
+        const buf = quatBuffers.get(k);
+
+        fb.getWorldQuaternion(qFbx);
+        deltaW.copy(fbxRestWorld.get(k)).invert().premultiply(qFbx);
+        targetW.multiplyQuaternions(deltaW, this.restWorldQuats.get(k));
+
+        gb.parent.updateMatrixWorld(true);
+        gb.parent.getWorldQuaternion(parentWorldInv).invert();
+        outLocal.multiplyQuaternions(parentWorldInv, targetW);
+        gb.quaternion.copy(outLocal);
+        gb.updateMatrixWorld(true);
+
+        const off = f * 4;
+        buf[off] = outLocal.x;
+        buf[off + 1] = outLocal.y;
+        buf[off + 2] = outLocal.z;
+        buf[off + 3] = outLocal.w;
       }
     }
 
-    // Palm inward normal = direction fingers curl toward under +X phalanx flexion
-    const palmIn = new THREE.Vector3().crossVectors(thumbDir, restFingers).multiplyScalar(sign);
-    if (palmIn.z < 0) palmIn.negate();
-    if (palmIn.lengthSq() < 1e-5) {
-      palmIn.set(0, 0, 1);
-    } else {
-      palmIn.normalize();
+    // Restore rest pose on Taleel after baking
+    this._resetAllBonesToRest();
+
+    const tracks = matchedKeys.map(
+      (k) => new THREE.QuaternionKeyframeTrack(`${k}.quaternion`, times, quatBuffers.get(k))
+    );
+    const retargetedClip = new THREE.AnimationClip('taleel_breathing_idle', duration, tracks);
+
+    this.idleMixer = new THREE.AnimationMixer(this.modelRoot);
+    this.idleAction = this.idleMixer.clipAction(retargetedClip);
+    this.idleAction.setLoop(THREE.LoopRepeat);
+    this.idleAction.play();
+    this.idleClipLoaded = true;
+  }
+
+  _resetAllBonesToRest() {
+    this.restLocalQuats.forEach((q, name) => {
+      const b = this.bones[name];
+      if (b) b.quaternion.copy(q);
+    });
+    this.restLocalPositions.forEach((p, name) => {
+      const b = this.bones[name];
+      if (b) b.position.copy(p);
+    });
+    this.rigRoot.updateMatrixWorld(true);
+  }
+
+  _setHeadHidden(hidden) {
+    const scaleVal = hidden ? 0.0001 : 1.0;
+    if (this.bones.mixamorigHead) {
+      this.bones.mixamorigHead.scale.setScalar(scaleVal);
     }
+    if (this.bones.mixamorigNeck) {
+      this.bones.mixamorigNeck.scale.setScalar(hidden ? 0.0001 : 1.0);
+    }
+  }
 
-    // Right-handed anatomical basis: Y=fingers, Z=palmIn, X = Y x Z (so Left X=-thumb, Right X=+thumb)
-    const xAnat = new THREE.Vector3().crossVectors(restFingers, palmIn).normalize();
-    const zAnat = new THREE.Vector3().crossVectors(xAnat, restFingers).normalize();
-    const basisMat = new THREE.Matrix4().makeBasis(xAnat, restFingers, zAnat);
-
-    sideRig.handAnatQuat.setFromRotationMatrix(basisMat);
-    sideRig.handAnatInv.copy(sideRig.handAnatQuat).invert();
-
-    // Natural straight-wrist forearm relation: anatWorldRest * anatToLowerRestQuat = lowerWorldRest
-    const handWorldRest = new THREE.Quaternion();
-    const lowerWorldRest = new THREE.Quaternion();
-    hand.getWorldQuaternion(handWorldRest);
-    lower.getWorldQuaternion(lowerWorldRest);
-    const anatWorldRest = handWorldRest.multiply(sideRig.handAnatQuat);
-    sideRig.anatToLowerRestQuat.copy(anatWorldRest).invert().multiply(lowerWorldRest);
+  // Applies a world-space Euler offset onto a bone's current orientation (preserving world axis convention:
+  // character facing -Z -> +X right, +Y up, -Z fwd).
+  _applyWorldBoneOffset(boneName, rx, ry, rz, blend = 1.0) {
+    const b = this.bones[boneName];
+    if (!b || !b.parent) return;
+    b.parent.updateMatrixWorld(true);
+    b.getWorldQuaternion(this._q1);
+    this._euler.set(rx, ry, rz, 'YXZ');
+    this._q2.setFromEuler(this._euler);
+    this._q3.multiplyQuaternions(this._q2, this._q1);
+    b.parent.getWorldQuaternion(this._q4).invert();
+    this._q4.multiply(this._q3);
+    if (blend >= 0.999) {
+      b.quaternion.copy(this._q4);
+    } else {
+      b.quaternion.slerp(this._q4, blend);
+    }
+    b.updateMatrixWorld(true);
   }
 
   setPhoneGroup(phoneGroup) {
@@ -361,6 +521,7 @@ export class DriveFirstPersonArms {
 
     const {
       isOnFoot,
+      footThirdPerson = false,
       isInteriorCam,
       isInCustomsGarage,
       isInsideBuilding,
@@ -369,47 +530,64 @@ export class DriveFirstPersonArms {
       camera
     } = state;
 
-    const phoneActive = Boolean(isPhoneOpen && !isInCustomsGarage && !isInsideBuilding);
+    if (isInCustomsGarage || isInsideBuilding) {
+      this.hide();
+      return;
+    }
+
+    const phoneActive = Boolean(isPhoneOpen);
     const phoneTarget = phoneActive ? 1 : 0;
     this.phoneBlend += (phoneTarget - this.phoneBlend) * dampAlpha(12, dt);
     if (this.phoneBlend < 0.002 && !phoneActive) this.phoneBlend = 0;
     if (this.phoneBlend > 0.998 && phoneActive) this.phoneBlend = 1;
 
-    const showFoot = Boolean(isOnFoot && !isInCustomsGarage && !isInsideBuilding);
-    const showInterior = Boolean(
-      !isOnFoot &&
-      !isInCustomsGarage &&
-      !isInsideBuilding &&
-      (isPhoneOpen || this.phoneBlend > 0.02 || (isInteriorCam && idleOrbitBlend < 0.14))
-    );
-
-    if (!showFoot && !showInterior) {
-      this.hide();
-      return;
-    }
-
     this.breathTime = (this.breathTime + dt) % 1000;
     this.rigRoot.visible = true;
 
-    if (showInterior && state.carBodyGroup && state.steerWheelObj) {
-      if (this.currentMode !== 'interior' || this._lastWheelObj !== state.steerWheelObj) {
-        this.currentMode = 'interior';
-        this._lastWheelObj = state.steerWheelObj;
-        this.hasInitializedTargets = false;
+    if (isOnFoot) {
+      if (footThirdPerson) {
+        if (this.currentMode !== 'foot_tp') {
+          this.currentMode = 'foot_tp';
+          this.hasInitializedTargets = false;
+        }
+        this._updateThirdPersonFoot(dt, state);
+      } else if (camera) {
+        if (this.currentMode !== 'foot_fp') {
+          this.currentMode = 'foot_fp';
+          this.hasInitializedTargets = false;
+          this.prevYaw = state.playerYaw || 0;
+          this.prevPitch = state.playerPitch || 0;
+          this.swayYaw = 0;
+          this.swayPitch = 0;
+        }
+        this._updateFirstPersonFoot(dt, state);
+      } else {
+        this.hide();
+        return;
       }
-      this._updateCarInterior(dt, state);
-    } else if (showFoot && camera) {
-      if (this.currentMode !== 'foot') {
-        this.currentMode = 'foot';
-        this.hasInitializedTargets = false;
-        this.prevYaw = state.playerYaw || 0;
-        this.prevPitch = state.playerPitch || 0;
-        this.swayYaw = 0;
-        this.swayPitch = 0;
+    } else if (state.carBodyGroup) {
+      const useInteriorMode = Boolean(
+        isInteriorCam && idleOrbitBlend < 0.14
+      ) || Boolean((isPhoneOpen || this.phoneBlend > 0.05) && isInteriorCam);
+
+      if (useInteriorMode && state.steerWheelObj) {
+        if (this.currentMode !== 'car_interior' || this._lastWheelObj !== state.steerWheelObj) {
+          this.currentMode = 'car_interior';
+          this._lastWheelObj = state.steerWheelObj;
+          this.hasInitializedTargets = false;
+        }
+        this._updateCarDriver(dt, state, true);
+      } else {
+        if (this.currentMode !== 'car_exterior' || this._lastWheelObj !== state.steerWheelObj) {
+          this.currentMode = 'car_exterior';
+          this._lastWheelObj = state.steerWheelObj || null;
+          this.hasInitializedTargets = false;
+        }
+        this._updateCarDriver(dt, state, false);
       }
-      this._updateFirstPersonFoot(dt, state);
     } else {
       this.hide();
+      return;
     }
 
     this._syncPhoneAttachment();
@@ -425,14 +603,11 @@ export class DriveFirstPersonArms {
     rightSide.hand.updateMatrixWorld(true);
     rightSide.hand.getWorldPosition(this._v1);
     rightSide.hand.getWorldQuaternion(this._q1);
-    // Anatomical hand basis in world space
     this._q2.multiplyQuaternions(this._q1, rightSide.handAnatQuat);
 
-    // Position and orient phone cleanly in the right palm cradle
     this._v2.copy(this._phoneAttachOffsetPos).applyQuaternion(this._q2).add(this._v1);
     this._q3.multiplyQuaternions(this._q2, this._phoneAttachOffsetQuat);
 
-    // Smooth pop-in scale when raising/lowering the phone
     const scaleAmt = Math.max(0.05, Math.min(1, this.phoneBlend * 1.15));
     this.phoneGroup.position.copy(this._v2);
     this.phoneGroup.quaternion.copy(this._q3);
@@ -441,7 +616,139 @@ export class DriveFirstPersonArms {
   }
 
   // --------------------------------------------------------------------------
-  // MODE 1: FIRST-PERSON ON-FOOT ARMS (Firm Natural Stance, Stride & Reach)
+  // MODE 1: 3RD-PERSON ON FOOT (Full Taleel Body + Breathing Idle + Walk Stride)
+  // --------------------------------------------------------------------------
+  _updateThirdPersonFoot(dt, state) {
+    const {
+      playerX = 0,
+      playerY = 0,
+      playerZ = 0,
+      playerYaw = 0,
+      footSpeed = 0,
+      footBobPhase = 0,
+      isRefueling = false
+    } = state;
+
+    this._setHeadHidden(false);
+    this.modelRoot.scale.setScalar(1.0);
+    this.modelRoot.rotation.set(0, Math.PI, 0);
+
+    // Anchor rigRoot directly on ground beneath Taleel
+    this.rigRoot.position.set(playerX, playerY, playerZ);
+    this._euler.set(0, playerYaw, 0, 'YXZ');
+    this.rigRoot.quaternion.setFromEuler(this._euler);
+
+    // Advance Breathing Idle animation mixer cleanly
+    if (this.idleMixer && this.idleClipLoaded) {
+      this.idleMixer.update(dt);
+    } else {
+      this._resetAllBonesToRest();
+    }
+
+    const walkTarget = Math.max(0, Math.min(1, (footSpeed - 0.15) / 1.4));
+    this.walkBlend += (walkTarget - this.walkBlend) * dampAlpha(12, dt);
+    const runRatio = Math.max(0, Math.min(1, (footSpeed - 4.2) / 3.4));
+    const moveAmp = this.walkBlend;
+
+    // Ground feet cleanly during Breathing Idle (ankle stays ~4cm above rest pose unless grounded)
+    const bounceY = Math.abs(Math.sin(footBobPhase)) * (0.025 + runRatio * 0.032) * moveAmp;
+    const idleGroundDrop = -0.042 * (1 - moveAmp);
+    this.modelRoot.position.set(0, idleGroundDrop + bounceY, 0);
+    this.rigRoot.updateMatrixWorld(true);
+
+    if (moveAmp > 0.01) {
+      const swing = Math.sin(footBobPhase);
+      const cosSwing = Math.cos(footBobPhase);
+      const legMax = 0.46 + runRatio * 0.34;
+
+      const walkPoseBones = this._walkBoneNames;
+      const idleQuats = this._walkIdleQuats;
+      for (let i = 0; i < walkPoseBones.length; i += 1) {
+        const bName = walkPoseBones[i];
+        const b = this.bones[bName];
+        if (b) {
+          idleQuats[i].copy(b.quaternion);
+          const restQ = this.restLocalQuats.get(bName);
+          if (restQ) b.quaternion.copy(restQ);
+        }
+      }
+      this.rigRoot.updateMatrixWorld(true);
+
+      // Build clean target walk/run pose starting from neutral T-pose rest
+      this._applyWorldBoneOffset('mixamorigSpine', 0.05 + runRatio * 0.14, 0, swing * -0.04, 1.0);
+      this._applyWorldBoneOffset('mixamorigSpine1', 0.03 + runRatio * 0.06, swing * 0.06, 0, 1.0);
+
+      const lThighPitch = swing * legMax;
+      const rThighPitch = -swing * legMax;
+      const lKneeFlex = -(0.14 + Math.max(0, -cosSwing * 0.65 + Math.max(0, -swing) * 0.40) * (0.56 + runRatio * 0.42));
+      const rKneeFlex = -(0.14 + Math.max(0, cosSwing * 0.65 + Math.max(0, swing) * 0.40) * (0.56 + runRatio * 0.42));
+
+      this._applyWorldBoneOffset('mixamorigLeftUpLeg', lThighPitch, 0, 0, 1.0);
+      this._applyWorldBoneOffset('mixamorigRightUpLeg', rThighPitch, 0, 0, 1.0);
+      this._applyWorldBoneOffset('mixamorigLeftLeg', lKneeFlex, 0, 0, 1.0);
+      this._applyWorldBoneOffset('mixamorigRightLeg', rKneeFlex, 0, 0, 1.0);
+
+      // Drop both arms cleanly down from T-pose beside hips, then swing opposite the legs
+      const armDropAngle = 1.24;
+      const armSwing = 0.34 + runRatio * 0.34;
+      this._applyWorldBoneOffset('mixamorigLeftArm', 0.08 - swing * armSwing, 0, armDropAngle, 1.0);
+      this._applyWorldBoneOffset('mixamorigRightArm', 0.08 + swing * armSwing, 0, -armDropAngle, 1.0);
+
+      const elbowBend = 0.28 + runRatio * 0.52;
+      this._applyWorldBoneOffset('mixamorigLeftForeArm', elbowBend + Math.max(0, -swing) * 0.22, 0, 0, 1.0);
+      this._applyWorldBoneOffset('mixamorigRightForeArm', elbowBend + Math.max(0, swing) * 0.22, 0, 0, 1.0);
+
+      // Smoothly slerp from Breathing Idle into target stride pose by moveAmp
+      if (moveAmp < 0.999) {
+        for (let i = 0; i < walkPoseBones.length; i += 1) {
+          const b = this.bones[walkPoseBones[i]];
+          if (b) {
+            this._q1.copy(b.quaternion);
+            b.quaternion.copy(idleQuats[i]).slerp(this._q1, moveAmp);
+          }
+        }
+        this.rigRoot.updateMatrixWorld(true);
+      }
+    }
+
+    // If refuel or Phone Open in 3rd-person, raise Taleel's right arm to hold smartphone / nozzle cleanly
+    const refuelTarget = isRefueling && this.phoneBlend < 0.2 ? 1 : 0;
+    this.smoothedReachRight += (refuelTarget - this.smoothedReachRight) * dampAlpha(10, dt);
+
+    if (this.phoneBlend > 0.02 || this.smoothedReachRight > 0.02) {
+      this.rigRoot.updateMatrixWorld(true);
+      this.sides.right.upper.getWorldPosition(this._shoulderPos);
+
+      this._v2.set(
+        playerX,
+        playerY + 1.38,
+        playerZ
+      );
+      const fwdX = -Math.sin(playerYaw);
+      const fwdZ = -Math.cos(playerYaw);
+      const rightX = Math.cos(playerYaw);
+      const rightZ = -Math.sin(playerYaw);
+
+      const wGoal = this._v2
+        .addScaledVector(this._v6.set(rightX, 0, rightZ), 0.16)
+        .addScaledVector(this._v5.set(fwdX, 0, fwdZ), 0.36);
+      this._polePos.copy(this._shoulderPos)
+        .addScaledVector(this._v6, 0.22)
+        .addScaledVector(this._v5, -0.18)
+        .add(this._v4.set(0, -0.32, 0));
+
+      this._anchorEuler.set(0, playerYaw, 0, 'YXZ');
+      this._anchorQuat.setFromEuler(this._anchorEuler);
+      this._buildPhoneHandQuatLocal(this._phoneQuatGoal);
+      this._qRightGoal.multiplyQuaternions(this._anchorQuat, this._phoneQuatGoal);
+      this._solveArmIK(this.sides.right, wGoal, this._qRightGoal, this._polePos, 0.84);
+    }
+
+    this.rigRoot.updateMatrixWorld(true);
+  }
+
+  // --------------------------------------------------------------------------
+  // MODE 2: 1ST-PERSON ON FOOT (Head Hidden + Shoulder-Anchored IK Arms + Phone)
   // --------------------------------------------------------------------------
   _updateFirstPersonFoot(dt, state) {
     const {
@@ -456,7 +763,17 @@ export class DriveFirstPersonArms {
       isRefueling = false
     } = state;
 
-    // Anchor arms to the stable player head pose (independent of zoomed-in phone camera)
+    if (this.idleMixer && this.idleClipLoaded) {
+      this.idleMixer.update(dt);
+    } else {
+      this._resetAllBonesToRest();
+    }
+
+    this._setHeadHidden(true);
+    this.modelRoot.scale.setScalar(1.0);
+    this.modelRoot.rotation.set(0, Math.PI, 0);
+    this.modelRoot.position.set(0, -this.shoulderMidLocalY, -this.shoulderMidLocalZ);
+
     if (this.phoneBlend > 0.002) {
       this._anchorPos.set(playerX, playerY + 1.66, playerZ);
       this._anchorEuler.set(playerPitch, playerYaw, 0, 'YXZ');
@@ -472,10 +789,8 @@ export class DriveFirstPersonArms {
     this._camPos.copy(this._anchorPos);
     this._camRight.setFromMatrixColumn(this._anchorMat, 0).normalize();
     this._camUp.setFromMatrixColumn(this._anchorMat, 1).normalize();
-    // Forward is -Z in anchor frame
     this._camFwd.setFromMatrixColumn(this._anchorMat, 2).multiplyScalar(-1).normalize();
 
-    // Subtle crisp camera-look inertia (damped down while reading phone)
     let dYaw = playerYaw - this.prevYaw;
     dYaw = Math.atan2(Math.sin(dYaw), Math.cos(dYaw));
     const dPitch = playerPitch - this.prevPitch;
@@ -493,9 +808,10 @@ export class DriveFirstPersonArms {
     const breathY = Math.sin(this.breathTime * 2.0) * 0.0032;
     const breathZ = Math.cos(this.breathTime * 2.0) * 0.0024;
 
+    // Position Taleel's shoulder plane cleanly behind & below camera eye so arms look natural without torso clipping camera
     this.rigRoot.position.copy(this._camPos)
       .addScaledVector(this._camUp, -0.235 + breathY + this.swayPitch * 0.14)
-      .addScaledVector(this._camFwd, -0.075 + breathZ)
+      .addScaledVector(this._camFwd, -0.145 + breathZ)
       .addScaledVector(this._camRight, this.swayYaw * 0.18);
 
     this.rigRoot.quaternion.copy(this._anchorQuat);
@@ -512,18 +828,17 @@ export class DriveFirstPersonArms {
     this.smoothedReachRight += (refuelBlendTarget - this.smoothedReachRight) * dampAlpha(10, dt);
 
     const lx = -0.228 + this.swayYaw * 0.16 + Math.max(0, swingL) * 0.014;
-    const ly = -0.305 + runRaise + liftL + breathY + this.swayPitch * 0.14 - this.phoneBlend * 0.04;
-    const lz = 0.345 + swingL * 0.092 - this.phoneBlend * 0.04;
+    const ly = -0.295 + runRaise + liftL + breathY + this.swayPitch * 0.14 - this.phoneBlend * 0.04;
+    const lz = 0.365 + swingL * 0.092 - this.phoneBlend * 0.04;
 
     const rxBase = 0.228 + this.swayYaw * 0.16 - Math.max(0, swingR) * 0.014;
-    const ryBase = -0.305 + runRaise + liftR + breathY + this.swayPitch * 0.14;
-    const rzBase = 0.345 + swingR * 0.092;
+    const ryBase = -0.295 + runRaise + liftR + breathY + this.swayPitch * 0.14;
+    const rzBase = 0.365 + swingR * 0.092;
 
     let rx = rxBase + (0.145 - rxBase) * this.smoothedReachRight;
     let ry = ryBase + (-0.135 - ryBase) * this.smoothedReachRight;
     let rz = rzBase + (0.450 - rzBase) * this.smoothedReachRight;
 
-    // Right hand raised holding the 3D smartphone cleanly in front-left of palm
     const phoneWristX = 0.032;
     const phoneWristY = -0.172 + breathY * 0.6;
     const phoneWristZ = 0.345;
@@ -567,23 +882,10 @@ export class DriveFirstPersonArms {
       .addScaledVector(this._camFwd, -0.24 + this.phoneBlend * 0.08);
     this._solveArmIK(this.sides.right, this._v2, this._qRightGoal, this._polePos, 0.84);
 
-    const curlL = 0.58 + strideNorm * 0.14;
-    const curlRWalk = 0.58 + strideNorm * 0.14 + this.smoothedReachRight * 0.22;
-    const curlRPhone = 0.48;
-    const curlR = curlRWalk + (curlRPhone - curlRWalk) * this.phoneBlend;
-    const thumbR = (0.46 + this.smoothedReachRight * 0.18) * (1 - this.phoneBlend) + 0.26 * this.phoneBlend;
-
-    this.smoothedCurlLeft += (curlL - this.smoothedCurlLeft) * dampAlpha(12, dt);
-    this.smoothedCurlRight += (curlR - this.smoothedCurlRight) * dampAlpha(12, dt);
-    this._applyFingerCurl(this.sides.left, this.smoothedCurlLeft, 0.46);
-    this._applyFingerCurl(this.sides.right, this.smoothedCurlRight, thumbR);
-
     this.rigRoot.updateMatrixWorld(true);
   }
 
   _buildPhoneHandQuatLocal(outQuat) {
-    // Fingers (+Y_hand) reach diagonally up-left across the back of the phone;
-    // Palm (+Z_hand) faces toward the viewer (+Z_cam); Thumb (+X_hand = Y x Z) rests along right edge.
     this._handY.set(-0.71, 0.69, -0.10).normalize();
     this._handZ.set(0.05, 0.08, 0.995);
     this._handZ.addScaledVector(this._handY, -this._handY.dot(this._handZ)).normalize();
@@ -594,9 +896,6 @@ export class DriveFirstPersonArms {
   }
 
   _buildFootHandQuatLocal(sideSign, reachVal, outQuat) {
-    // Camera-local anatomical frame: Y=fingers, Z=palmIn, X=Y x Z
-    // Fingers continue naturally along the gentle upward forearm pitch (+0.16),
-    // angled slightly inward; thumbs UP; palms facing inward.
     this._handY.set(
       -sideSign * 0.18,
       0.16 + reachVal * 0.18,
@@ -622,7 +921,7 @@ export class DriveFirstPersonArms {
   }
 
   // --------------------------------------------------------------------------
-  // MODE 2: CAR INTERIOR VIEW (Hands Anatomically Locked onto Steering Wheel Rim)
+  // MODE 3 & 4: DRIVER IN CAR (Interior Hands/Body OR Full 3rd-Person Driver)
   // --------------------------------------------------------------------------
   _getWheelMetrics(steerWheelObj, carBodyGroup) {
     let cached = this._wheelMetricCache.get(steerWheelObj);
@@ -706,7 +1005,7 @@ export class DriveFirstPersonArms {
     return cached;
   }
 
-  _updateCarInterior(dt, state) {
+  _updateCarDriver(dt, state, hideHeadForInterior) {
     const {
       carBodyGroup,
       steerWheelObj,
@@ -717,42 +1016,66 @@ export class DriveFirstPersonArms {
     } = state;
 
     carBodyGroup.updateMatrixWorld(true);
-    steerWheelObj.updateMatrixWorld(true);
-
-    const metrics = this._getWheelMetrics(steerWheelObj, carBodyGroup);
-
     this._carRight.setFromMatrixColumn(carBodyGroup.matrixWorld, 0).normalize();
     this._carUp.setFromMatrixColumn(carBodyGroup.matrixWorld, 1).normalize();
     this._carFwd.setFromMatrixColumn(carBodyGroup.matrixWorld, 2).multiplyScalar(-1).normalize();
     carBodyGroup.getWorldQuaternion(this._q3);
 
-    this._wheelCenterW.copy(metrics.centerLocal).applyMatrix4(steerWheelObj.matrixWorld);
-    this._wheelAxisW
-      .set(0, 0, metrics.driverAxisSignZ || 1)
-      .transformDirection(steerWheelObj.matrixWorld)
-      .normalize();
-
-    // Natural 9:20 & 2:40 rim grip rotating seamlessly with wheel
-    const gripAngleBias = 0.14;
-    const lx = metrics.leftSignX * metrics.rimRadius * Math.cos(gripAngleBias);
-    const ly = metrics.rimRadius * Math.sin(gripAngleBias);
-    const rx = -metrics.leftSignX * metrics.rimRadius * Math.cos(gripAngleBias);
-    const ry = metrics.rimRadius * Math.sin(gripAngleBias);
-
-    this._gripLeftW.set(
-      metrics.centerLocal.x + lx,
-      metrics.centerLocal.y + ly,
-      metrics.centerLocal.z
-    ).applyMatrix4(steerWheelObj.matrixWorld);
-
-    this._gripRightW.set(
-      metrics.centerLocal.x + rx,
-      metrics.centerLocal.y + ry,
-      metrics.centerLocal.z
-    ).applyMatrix4(steerWheelObj.matrixWorld);
-
-    // Realistic seated shoulder height (~19cm below eye level, aligned with wheel center or higher)
     const eye = interiorEyeOffset || { x: -0.25, y: 1.14, z: 0.02 };
+
+    // Apply subtle breathing on upper chest while keeping legs seated cleanly in bucket seat
+    if (this.idleMixer && this.idleClipLoaded) {
+      this.idleMixer.update(dt);
+    }
+    this._resetAllBonesToRest();
+
+    const seatScale = 0.88;
+    this._setHeadHidden(Boolean(hideHeadForInterior));
+    this.modelRoot.scale.setScalar(seatScale);
+    this.modelRoot.rotation.set(0, Math.PI, 0);
+    this.modelRoot.position.set(
+      0,
+      -this.shoulderMidLocalY * seatScale,
+      -this.shoulderMidLocalZ * seatScale
+    );
+
+    if (steerWheelObj) {
+      steerWheelObj.updateMatrixWorld(true);
+      const metrics = this._getWheelMetrics(steerWheelObj, carBodyGroup);
+      this._wheelCenterW.copy(metrics.centerLocal).applyMatrix4(steerWheelObj.matrixWorld);
+      this._wheelAxisW
+        .set(0, 0, metrics.driverAxisSignZ || 1)
+        .transformDirection(steerWheelObj.matrixWorld)
+        .normalize();
+
+      const gripAngleBias = 0.14;
+      const lx = metrics.leftSignX * metrics.rimRadius * Math.cos(gripAngleBias);
+      const ly = metrics.rimRadius * Math.sin(gripAngleBias);
+      const rx = -metrics.leftSignX * metrics.rimRadius * Math.cos(gripAngleBias);
+      const ry = metrics.rimRadius * Math.sin(gripAngleBias);
+
+      this._gripLeftW.set(metrics.centerLocal.x + lx, metrics.centerLocal.y + ly, metrics.centerLocal.z)
+        .applyMatrix4(steerWheelObj.matrixWorld);
+      this._gripRightW.set(metrics.centerLocal.x + rx, metrics.centerLocal.y + ry, metrics.centerLocal.z)
+        .applyMatrix4(steerWheelObj.matrixWorld);
+    } else {
+      // Fallback steering position inside procedural car cabin
+      const wheelLocalX = eye.x;
+      const wheelLocalY = eye.y - 0.22;
+      const wheelLocalZ = eye.z - 0.38;
+      this._wheelCenterW.set(wheelLocalX, wheelLocalY, wheelLocalZ).applyMatrix4(carBodyGroup.matrixWorld);
+      this._wheelAxisW.copy(this._carFwd).multiplyScalar(-0.92).addScaledVector(this._carUp, 0.38).normalize();
+      const sinS = Math.sin(steerAngle * 1.9);
+      const cosS = Math.cos(steerAngle * 1.9);
+      const rad = 0.16;
+      this._gripLeftW.copy(this._wheelCenterW)
+        .addScaledVector(this._carRight, -rad * cosS)
+        .addScaledVector(this._carUp, rad * sinS + 0.02);
+      this._gripRightW.copy(this._wheelCenterW)
+        .addScaledVector(this._carRight, rad * cosS)
+        .addScaledVector(this._carUp, -rad * sinS + 0.02);
+    }
+
     this._v1.copy(this._wheelCenterW);
     carBodyGroup.worldToLocal(this._v1);
 
@@ -760,23 +1083,37 @@ export class DriveFirstPersonArms {
     const lonLean = Math.max(-0.018, Math.min(0.018, -forwardSpeed * 0.00045));
 
     const shoulderCarX = this._v1.x + latLean;
-    const shoulderCarY = Math.max(this._v1.y + 0.055, eye.y - 0.195);
-    const shoulderCarZ = Math.max(eye.z + 0.04, this._v1.z + 0.44) + lonLean;
+    const shoulderCarY = hideHeadForInterior
+      ? Math.max(this._v1.y + 0.045, eye.y - 0.205)
+      : Math.min(eye.y - 0.175, Math.max(0.86, this._v1.y + 0.055));
+    const shoulderCarZ = Math.max(eye.z + 0.05, this._v1.z + 0.44) + lonLean + (hideHeadForInterior ? 0.045 : 0);
 
     this.rigRoot.position.set(shoulderCarX, shoulderCarY, shoulderCarZ).applyMatrix4(carBodyGroup.matrixWorld);
     this.rigRoot.quaternion.copy(this._q3);
     this.rigRoot.updateMatrixWorld(true);
 
+    // Pose Taleel in seated driving posture (legs tucked inside footwell, subtle spine recline & breath)
+    const chestBreath = Math.sin(this.breathTime * 2.1) * 0.018;
+    this._applyWorldBoneOffset('mixamorigSpine', -0.14 + chestBreath, 0, -latLean * 1.1, 1.0);
+    this._applyWorldBoneOffset('mixamorigSpine1', -0.04 + chestBreath * 0.7, 0, 0, 1.0);
+    if (!hideHeadForInterior) {
+      this._applyWorldBoneOffset('mixamorigNeck', 0.10, steerAngle * 0.28, -steerAngle * 0.12, 1.0);
+    }
+
+    this._applyWorldBoneOffset('mixamorigLeftUpLeg', 1.48, 0.04, -0.03, 1.0);
+    this._applyWorldBoneOffset('mixamorigRightUpLeg', 1.48, -0.04, 0.03, 1.0);
+    this._applyWorldBoneOffset('mixamorigLeftLeg', -1.40, 0, 0, 1.0);
+    this._applyWorldBoneOffset('mixamorigRightLeg', -1.40, 0, 0, 1.0);
+
     this._updateCarClavicles(steerAngle);
 
-    // Offset wrist bone slightly behind & just outside rim so palm center sits flush on steering rim
+    // Wrist offset flush along steering rim
     this._radialW.subVectors(this._gripLeftW, this._wheelCenterW).normalize();
     this._gripLeftW.addScaledVector(this._radialW, 0.016).addScaledVector(this._wheelAxisW, 0.046);
 
     this._radialW.subVectors(this._gripRightW, this._wheelCenterW).normalize();
     this._gripRightW.addScaledVector(this._radialW, 0.016).addScaledVector(this._wheelAxisW, 0.046);
 
-    // Build anatomical hand-on-rim target frames using natural driver elbow positions
     const elbowLeftW = this._v4.copy(this.rigRoot.position)
       .addScaledVector(this._carRight, -0.32 + latLean * 0.8)
       .addScaledVector(this._carUp, -0.28)
@@ -789,14 +1126,12 @@ export class DriveFirstPersonArms {
       .addScaledVector(this._carFwd, 0.10);
     this._buildWheelHandQuat(this._gripRightW, 1, elbowRightW, this._qRightGoal);
 
-    // Smooth in carBodyGroup local space so car velocity never causes hand lag
     carBodyGroup.worldToLocal(this._gripLeftW);
     carBodyGroup.worldToLocal(this._gripRightW);
     this._q2.copy(this._q3).invert();
     this._qLeftGoal.premultiply(this._q2);
     this._qRightGoal.premultiply(this._q2);
 
-    // When checking phone in car, keep left hand on wheel and raise right hand holding phone in front of driver
     if (this.phoneBlend > 0.002) {
       const breathCarY = Math.sin(this.breathTime * 2.0) * 0.0025;
       this._phoneWristGoal.set(
@@ -821,7 +1156,6 @@ export class DriveFirstPersonArms {
     this._qLeftGoal.multiplyQuaternions(this._q3, this.leftTargetQuat);
     this._qRightGoal.multiplyQuaternions(this._q3, this.rightTargetQuat);
 
-    // Natural relaxed driver elbows (slightly down & outward toward seat bolster)
     this._polePos.copy(this.rigRoot.position)
       .addScaledVector(this._carRight, -0.32 + latLean * 0.8)
       .addScaledVector(this._carUp, -0.30)
@@ -834,44 +1168,29 @@ export class DriveFirstPersonArms {
       .addScaledVector(this._carFwd, -0.10 + this.phoneBlend * 0.06);
     this._solveArmIK(this.sides.right, this._gripRightW, this._qRightGoal, this._polePos, 0.78);
 
-    // Firm wrap around wheel rim (left) & gentle phone cradle (right when phone open)
-    const targetRightCurl = 0.86 + (0.48 - 0.86) * this.phoneBlend;
-    const targetRightThumb = 0.50 + (0.26 - 0.50) * this.phoneBlend;
-    this.smoothedCurlLeft += (0.86 - this.smoothedCurlLeft) * dampAlpha(18, dt);
-    this.smoothedCurlRight += (targetRightCurl - this.smoothedCurlRight) * dampAlpha(18, dt);
-    this._applyFingerCurl(this.sides.left, this.smoothedCurlLeft, 0.50);
-    this._applyFingerCurl(this.sides.right, this.smoothedCurlRight, targetRightThumb);
-
     this.rigRoot.updateMatrixWorld(true);
   }
 
   _buildWheelHandQuat(gripPosW, sideSign, elbowHintW, outQuat) {
-    // radialW = outward from wheel center to grip point
     this._radialW.subVectors(gripPosW, this._wheelCenterW).normalize();
 
-    // Tangent along rim pointing UP toward 12 o'clock when wheel is neutral
     if (sideSign < 0) {
       this._tangentW.crossVectors(this._radialW, this._wheelAxisW).normalize();
     } else {
       this._tangentW.crossVectors(this._wheelAxisW, this._radialW).normalize();
     }
 
-    // Approach forearm direction projected onto plane orthogonal to thumb/tangent so wrist bends naturally
     this._v6.subVectors(gripPosW, elbowHintW).normalize();
 
-    // Fingers (+Y) reach forward over the outer rim face (-wheelAxis), inward (-radialW),
-    // and softly follow the incoming forearm pitch so steering at lock never kinks the wrist.
     this._handY.copy(this._wheelAxisW).multiplyScalar(-0.78)
       .addScaledVector(this._radialW, -0.32)
       .addScaledVector(this._v6, 0.44)
       .normalize();
 
-    // Palm (+Z) presses inward toward the wheel hub/rim centerline (-radialW) and slightly forward-down
     this._handZ.copy(this._radialW).multiplyScalar(-0.92)
       .addScaledVector(this._wheelAxisW, 0.36)
       .normalize();
 
-    // Right-handed check: handX = handY x handZ (thumb stays along +tangentW)
     this._handX.crossVectors(this._handY, this._handZ).normalize();
     this._handZ.crossVectors(this._handX, this._handY).normalize();
 
@@ -880,7 +1199,7 @@ export class DriveFirstPersonArms {
   }
 
   // --------------------------------------------------------------------------
-  // ANALYTICAL 2-BONE ARM IK SOLVER + ANATOMICAL FOREARM TWIST + CLAVICLE + FINGERS
+  // ANALYTICAL 2-BONE ARM IK SOLVER + ANATOMICAL FOREARM TWIST + CLAVICLE
   // --------------------------------------------------------------------------
   _resetClavicles() {
     if (this.sides.left?.clavicle && this.sides.left.clavicleRestQuat) {
@@ -945,7 +1264,7 @@ export class DriveFirstPersonArms {
 
     this._hingeAxis.crossVectors(this._bendAxis, this._dirSW).normalize();
 
-    // 1. Orient Upper Arm (+Y along shoulder->elbow, +X along elbow hinge)
+    // 1. Orient Upper Arm (+Y along shoulder->elbow)
     this._dirSE.subVectors(this._elbowPos, this._shoulderPos).normalize();
     this._basisY.copy(this._dirSE);
     this._basisX.copy(this._hingeAxis).addScaledVector(this._basisY, -this._basisY.dot(this._hingeAxis));
@@ -963,7 +1282,7 @@ export class DriveFirstPersonArms {
     upper.quaternion.copy(this._q2.invert().multiply(this._q1));
     upper.updateMatrixWorld(true);
 
-    // 2. Orient Lower Arm (+Y along elbow->wrist, pronating smoothly to match the anatomical straight-wrist plane)
+    // 2. Orient Lower Arm (+Y along elbow->wrist with natural pronation)
     lower.getWorldPosition(this._v5);
     this._dirEW.subVectors(this._wristPos, this._v5);
     if (this._dirEW.lengthSq() < 1e-6) {
@@ -980,7 +1299,6 @@ export class DriveFirstPersonArms {
     this._basisX.normalize();
 
     if (wristTwistWeight > 0) {
-      // Exact zero-twist natural forearm world quaternion for this anatomical hand orientation
       this._q4.multiplyQuaternions(handAnatTargetQuatW, anatToLowerRestQuat);
       this._v6.set(1, 0, 0).applyQuaternion(this._q4);
       this._v6.addScaledVector(this._basisY, -this._basisY.dot(this._v6));
@@ -1003,50 +1321,30 @@ export class DriveFirstPersonArms {
     lower.quaternion.copy(this._q2.invert().multiply(this._q1));
     lower.updateMatrixWorld(true);
 
-    // 3. Orient Raw Hand Bone via calibrated anatomical-to-bone offset: handBoneW = handAnatW * handAnatInv
+    // 3. Orient Raw Hand Bone via calibrated anatomical-to-bone offset
     this._q4.multiplyQuaternions(handAnatTargetQuatW, handAnatInv);
     hand.parent.getWorldQuaternion(this._q2);
     hand.quaternion.copy(this._q2.invert().multiply(this._q4));
     hand.updateMatrixWorld(true);
   }
 
-  _applyFingerCurl(sideRig, curlAmount, thumbCurlAmount) {
-    if (!sideRig) return;
-    const c = Math.max(0, Math.min(1.25, curlAmount));
-    const tc = Math.max(0, Math.min(1.0, thumbCurlAmount));
-
-    const jointWeights = [0.38, 0.44, 0.32];
-
-    for (let f = 0; f < sideRig.fingers.length; f += 1) {
-      const finger = sideRig.fingers[f];
-      const cascade = 1 + f * 0.06;
-      for (let j = 0; j < finger.chain.length; j += 1) {
-        const entry = finger.chain[j];
-        const angle = c * (jointWeights[j] || 0.35) * cascade;
-        this._euler.set(angle, 0, 0);
-        this._q1.setFromEuler(this._euler);
-        entry.bone.quaternion.copy(entry.restQuat).multiply(this._q1);
-      }
-    }
-
-    const thumbWeights = [0.22, 0.38, 0.32];
-    for (let j = 0; j < sideRig.thumb.length; j += 1) {
-      const entry = sideRig.thumb[j];
-      const angle = tc * (thumbWeights[j] || 0.3);
-      this._euler.set(angle, 0, sideRig.sign * angle * 0.18);
-      this._q1.setFromEuler(this._euler);
-      entry.bone.quaternion.copy(entry.restQuat).multiply(this._q1);
-    }
-  }
-
   dispose() {
     this.disposed = true;
     this.ready = false;
     this.loading = false;
+    if (this.idleMixer) {
+      try { this.idleMixer.stopAllAction(); } catch (_err) {}
+      this.idleMixer = null;
+    }
+    this.idleAction = null;
     if (this.rigRoot?.parent) {
       this.rigRoot.parent.remove(this.rigRoot);
     }
     this.skinnedMeshes = [];
+    this.bones = {};
+    this.restLocalQuats.clear();
+    this.restLocalPositions.clear();
+    this.restWorldQuats.clear();
     this.sides = { left: null, right: null };
     this.modelRoot = null;
   }

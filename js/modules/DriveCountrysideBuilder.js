@@ -165,13 +165,22 @@ export function getCircuitCurveSpecs() {
       [-652, 2.7, 240]
     ],
     spurId: 'country_circuit_spur',
-    spurWidth: 12.6,
+    spurWidth: 14.4,
     spurSegments: 48,
     spurPts: [
-      [-578, 2.10, -110],
+      [-578, 2.09, -110],
       [-600, 2.38, -110],
       [-620, 2.56, -108],
       [-638, 2.60, -106]
+    ],
+    southSpurId: 'country_circuit_south_spur',
+    southSpurWidth: 14.4,
+    southSpurSegments: 48,
+    southSpurPts: [
+      [-568, 1.91, 128],
+      [-590, 2.18, 128],
+      [-614, 2.45, 128],
+      [-638, 2.60, 128]
     ],
     paddockCenter: [-614, 2.58, -110]
   };
@@ -313,6 +322,36 @@ export function createCountrysideHighwayIndex(THREE) {
     });
   }
 
+  const southSpurCurve = new THREE.CatmullRomCurve3(
+    cSpec.southSpurPts.map(([x, y, z]) => new THREE.Vector3(x, y, z)),
+    false,
+    'centripetal',
+    0.35
+  );
+  const southSpurLen = southSpurCurve.getLength();
+  const southSpurCount = Math.max(24, Math.ceil(southSpurLen / 2.5));
+  for (let i = 0; i <= southSpurCount; i += 1) {
+    const t = i / southSpurCount;
+    const pt = southSpurCurve.getPointAt(t);
+    const tan = southSpurCurve.getTangentAt(t);
+    const tLen = Math.hypot(tan.x, tan.z) || 1;
+    const nTx = tan.x / tLen;
+    const nTz = tan.z / tLen;
+    pushCircuitSample({
+      curveId: cSpec.southSpurId,
+      halfWidth: cSpec.southSpurWidth * 0.5,
+      t,
+      distAlong: t * southSpurLen,
+      x: pt.x,
+      y: pt.y,
+      z: pt.z,
+      tx: nTx,
+      tz: nTz,
+      rx: -nTz,
+      rz: nTx
+    });
+  }
+
   return {
     curves,
     samples,
@@ -322,6 +361,7 @@ export function createCountrysideHighwayIndex(THREE) {
     trackCurve,
     trackLength,
     spurCurve,
+    southSpurCurve,
     circuitSamples,
     circuitBuckets
   };
@@ -724,10 +764,11 @@ export function createCountrysideTextures(THREE, maxAnisotropy = 4) {
     barkTex,
     foliageTex,
     barnWoodTex,
-    signGatewayTex: createHighwaySignTex('95', 'WEST VALLEY PKWY', 'PINE RIDGE · MEADOWS', '↑   2 LANES WEST'),
-    signBridgeTex: createHighwaySignTex('95', 'SILVER CREEK BRIDGE', 'SCENIC OVERLOOK AHEAD', '↗   KEEP RIGHT'),
+    signGatewayTex: createHighwaySignTex('95', 'WEST VALLEY PKWY', 'SILVER RING RACEWAY 2 MI', '↑   CONTINUE WEST'),
+    signBridgeTex: createHighwaySignTex('95', 'SILVER CREEK BRIDGE', 'SILVER RING CIRCUIT AHEAD', '↖   PADDOCK & TRACK EXIT'),
     signFarmTex: createHighwaySignTex('95', 'OAKWOOD FARMS', 'CITY CENTER EAST', '→   LOOP RETURN'),
-    signNorthTex: createHighwaySignTex('95', 'PINE RIDGE PASS', 'NORTH VALLEY HWY', '↑   EXPRESSWAY')
+    signNorthTex: createHighwaySignTex('95', 'SILVER RING CIRCUIT', 'RACEWAY PADDOCK EXIT', '←   TURN WEST ONTO TRACK'),
+    signRacewaySouthTex: createHighwaySignTex('95', 'SILVER RING CIRCUIT', 'SOUTH TRACK CONNECTOR', '←   TURN WEST NOW')
   };
 }
 
@@ -876,7 +917,7 @@ export function buildCountrysideHighways(moduleRef, root, curbMat, texPack, opts
     emb.userData = { editSlot: 'road', editTarget: 'curb' };
     root.add(emb);
 
-    // Concrete Jersey median barriers — cleanly gapped at West City Gates, (-516, 36) Y-merge, AND highway bridge merges
+    // Concrete Jersey median barriers — cleanly gapped at City Gates, (-516, 36) Y-merge, bridges, AND BOTH Raceway exits
     const totalPts = 160;
     let currentRun = [];
     for (let i = 0; i <= totalPts; i += 1) {
@@ -884,8 +925,10 @@ export function buildCountrysideHighways(moduleRef, root, curbMat, texPack, opts
       const pt = curve.getPointAt(t);
       const nearCityGate = pt.x > -226.0;
       const nearMerge = Math.hypot(pt.x - (-516), pt.z - 36) < 26.0;
+      const nearNorthRaceExit = Math.hypot(pt.x - (-580), pt.z - (-110)) < 28.0;
+      const nearSouthRaceExit = Math.hypot(pt.x - (-568), pt.z - 128) < 28.0;
       const nearBridgeMerge = bridgeMergePts.some((m) => Math.hypot(pt.x - m.x, pt.z - m.z) < 36.0);
-      if (nearCityGate || nearMerge || nearBridgeMerge || t < 0.05 || t > 0.95) {
+      if (nearCityGate || nearMerge || nearNorthRaceExit || nearSouthRaceExit || nearBridgeMerge || t < 0.05 || t > 0.95) {
         if (currentRun.length > 6) addBarrierRun(currentRun);
         currentRun = [];
       } else {
@@ -897,12 +940,18 @@ export function buildCountrysideHighways(moduleRef, root, curbMat, texPack, opts
     moduleRef.registerCurvedRoadCorridor(spec.id, curve, spec.width, false);
   });
 
-  // Smooth flared Y-merge apron where North Highway joins Main Highway at (-516, 2.45, 36)
-  const mergeCap = new THREE.Mesh(new THREE.CircleGeometry(14.8, 36), junctionMat);
-  mergeCap.rotation.x = -Math.PI / 2;
-  mergeCap.position.set(-516, 2.466, 36);
-  mergeCap.userData = { editSlot: 'road', editTarget: 'asphalt' };
-  root.add(mergeCap);
+  // Smooth flared Y-merge & Raceway exit aprons
+  [
+    [-516, 2.466, 36, 14.8],
+    [-579, 2.095, -110, 13.8],
+    [-568, 1.922, 128, 13.8]
+  ].forEach(([ax, ay, az, rad]) => {
+    const cap = new THREE.Mesh(new THREE.CircleGeometry(rad, 32), junctionMat);
+    cap.rotation.x = -Math.PI / 2;
+    cap.position.set(ax, ay, az);
+    cap.userData = { editSlot: 'road', editTarget: 'asphalt' };
+    root.add(cap);
+  });
 
   // Silver Creek Concrete Bridge Support Piers & Parapet Walls (around x = -402, z = -34)
   highwayIndex.samples.forEach((s, idx) => {
@@ -1012,22 +1061,40 @@ export function buildCountrysideCircuit(moduleRef, root, curbMat, texPack, highw
   root.add(trackEmb);
   moduleRef.registerCurvedRoadCorridor(cSpec.id, trackCurve, cSpec.width, true);
 
-  // Paddock Connector Spur from Interstate North (-578, -110) into circuit east straight (-638, -106)
-  const spurRibbon = new THREE.Mesh(
-    moduleRef.createCurvedRoadRibbonGeo(spurCurve, cSpec.spurWidth, cSpec.spurSegments),
-    spurRoadMat
-  );
-  spurRibbon.position.y = 0.011;
-  spurRibbon.receiveShadow = !moduleRef.isSoftwareGl;
-  spurRibbon.userData = { editSlot: 'road', editTarget: 'asphalt' };
-  root.add(spurRibbon);
+  // Paddock Connector Spurs: North (-578, -110 -> -638, -106) & South (-568, 128 -> -638, 128)
+  const buildSpurRibbon = (curveObj, idStr, w, segs) => {
+    if (!curveObj) return;
+    const sRib = new THREE.Mesh(moduleRef.createCurvedRoadRibbonGeo(curveObj, w, segs), spurRoadMat);
+    sRib.position.y = 0.012;
+    sRib.receiveShadow = !moduleRef.isSoftwareGl;
+    sRib.userData = { editSlot: 'road', editTarget: 'asphalt' };
+    root.add(sRib);
+    const sEmb = new THREE.Mesh(moduleRef.createCurvedEmbankmentGeo(curveObj, w, segs), curbMat);
+    root.add(sEmb);
+    moduleRef.registerCurvedRoadCorridor(idStr, curveObj, w, false);
+  };
+  buildSpurRibbon(spurCurve, cSpec.spurId, cSpec.spurWidth, cSpec.spurSegments);
+  buildSpurRibbon(highwayIndex.southSpurCurve, cSpec.southSpurId, cSpec.southSpurWidth, cSpec.southSpurSegments);
 
-  const spurEmb = new THREE.Mesh(
-    moduleRef.createCurvedEmbankmentGeo(spurCurve, cSpec.spurWidth, cSpec.spurSegments),
-    curbMat
-  );
-  root.add(spurEmb);
-  moduleRef.registerCurvedRoadCorridor(cSpec.spurId, spurCurve, cSpec.spurWidth, false);
+  // Glowing cyan runway edge beacons along BOTH Raceway connector spurs so exits pop from far away
+  const beaconPostMat = new THREE.MeshBasicMaterial({ color: 0x52ecff });
+  const beaconGeo = new THREE.CylinderGeometry(0.18, 0.22, 1.35, 8);
+  [spurCurve, highwayIndex.southSpurCurve].forEach((sCurve) => {
+    if (!sCurve) return;
+    for (let k = 0; k <= 5; k += 1) {
+      const u = k / 5;
+      const pt = sCurve.getPointAt(u);
+      const tan = sCurve.getTangentAt(u);
+      const tLen = Math.hypot(tan.x, tan.z) || 1;
+      const rx = -tan.z / tLen;
+      const rz = tan.x / tLen;
+      [-7.4, 7.4].forEach((sideOff) => {
+        const b = new THREE.Mesh(beaconGeo, beaconPostMat);
+        b.position.set(pt.x + rx * sideOff, pt.y + 0.68, pt.z + rz * sideOff);
+        root.add(b);
+      });
+    }
+  });
 
   // Flared Paddock Apron adjacent to east side of start straight (-614, 2.58, -110)
   const [padX, padY, padZ] = cSpec.paddockCenter;
@@ -1155,8 +1222,8 @@ export function buildCountrysideCircuit(moduleRef, root, curbMat, texPack, highw
     ctx.fillStyle = '#0f1626';
     ctx.fillRect(0, 0, w, h);
     ctx.fillStyle = '#52ecff';
-    ctx.fillRect(0, 0, w, 6);
-    ctx.fillRect(0, h - 6, w, 6);
+    ctx.fillRect(0, 0, w, 7);
+    ctx.fillRect(0, h - 7, w, 7);
     ctx.fillStyle = '#ffffff';
     ctx.font = '900 34px Inter, system-ui, sans-serif';
     ctx.textAlign = 'center';
@@ -1167,10 +1234,10 @@ export function buildCountrysideCircuit(moduleRef, root, curbMat, texPack, highw
     map: gantryBannerTex,
     emissiveMap: gantryBannerTex,
     emissive: 0xffffff,
-    emissiveIntensity: 0.45,
-    roughness: 0.35
+    emissiveIntensity: 0.92,
+    roughness: 0.3
   });
-  const bannerBoard = new THREE.Mesh(new THREE.BoxGeometry(11.4, 1.2, 0.8), [
+  const bannerBoard = new THREE.Mesh(new THREE.BoxGeometry(11.4, 1.35, 0.8), [
     poleMat, poleMat, poleMat, poleMat, bannerMat, bannerMat
   ]);
   bannerBoard.position.set(0, gHeight - 0.55, 0);
@@ -1201,6 +1268,35 @@ export function buildCountrysideCircuit(moduleRef, root, curbMat, texPack, highw
   }
   gantryGroup.userData = { noBatch: true };
   root.add(gantryGroup);
+
+  // Tall Stadium Floodlight Towers along Silver Ring Straightaway so the track skyline glows visibly across the valley
+  const towerMastGeo = new THREE.CylinderGeometry(0.24, 0.46, 22.0, 8);
+  const towerHeadGeo = new THREE.BoxGeometry(4.6, 1.7, 0.9);
+  const floodGlowMat = new THREE.MeshBasicMaterial({ color: 0xeaf8ff });
+  const trackPoolMat = mats.amberPoolMat || new THREE.MeshBasicMaterial({ color: 0x99d9ff, transparent: true, opacity: 0.25, depthWrite: false });
+  [
+    [-625, -165, -1],
+    [-625, -70, -1],
+    [-625, 30, -1],
+    [-625, 110, -1],
+    [-651, -145, 1],
+    [-651, -20, 1],
+    [-651, 80, 1]
+  ].forEach(([tx, tz, faceSign]) => {
+    const ty = getCountrysideTerrainY(tx, tz, highwayIndex, []);
+    const mast = new THREE.Mesh(towerMastGeo, poleMat);
+    mast.position.set(tx, ty + 11.0, tz);
+    root.add(mast);
+    const head = new THREE.Mesh(towerHeadGeo, floodGlowMat);
+    head.position.set(tx + faceSign * 0.7, ty + 21.8, tz);
+    head.rotation.y = Math.PI * 0.5;
+    head.rotation.x = 0.26 * faceSign;
+    root.add(head);
+    const glowSpot = new THREE.Mesh(new THREE.PlaneGeometry(18, 22), trackPoolMat);
+    glowSpot.rotation.x = -Math.PI / 2;
+    glowSpot.position.set(-638, 2.64, tz);
+    root.add(glowSpot);
+  });
 
   // FIA 150m / 100m / 50m Brake Marker Boards approaching heavy braking zones
   const brakeLabels = ['150', '100', '50'];
@@ -1280,9 +1376,10 @@ export function buildCountrysideCircuit(moduleRef, root, curbMat, texPack, highw
 
     if (i % 2 === 0) {
       [-1, 1].forEach((side) => {
-        // Leave paddock / spur junction clear on east side (+1) around z in [-126, -86]
-        const nearPaddockGate = side > 0 && curr.x > -660 && curr.z >= -126 && curr.z <= -84;
-        if (nearPaddockGate) return;
+        // Leave North Paddock spur AND South Connector spur clear on east side (+1)
+        const nearNorthGate = side > 0 && curr.x > -660 && curr.z >= -130 && curr.z <= -84;
+        const nearSouthGate = side > 0 && curr.x > -660 && curr.z >= 104 && curr.z <= 152;
+        if (nearNorthGate || nearSouthGate) return;
         const off = side * (halfW + 3.2);
         const gx = curr.x + curr.rx * off;
         const gz = curr.z + curr.rz * off;
@@ -1377,6 +1474,7 @@ export function buildCountrysideCircuit(moduleRef, root, curbMat, texPack, highw
     name: 'Silver Ring Circuit',
     curve: trackCurve,
     spurCurve,
+    southSpurCurve: highwayIndex.southSpurCurve,
     width: cSpec.width,
     totalLength: trackLength,
     startDist,
@@ -1813,10 +1911,11 @@ export function buildCountrysideLandscapeAndVegetation(moduleRef, root, highwayI
     const pickSample = (arr, frac) => arr[Math.min(arr.length - 1, Math.max(0, Math.floor(arr.length * frac)))];
     buildOverheadHighwayGantry(THREE, moduleRef, root, pickSample(mainSamples, 0.06), texPack.signGatewayTex, mats);
     buildOverheadHighwayGantry(THREE, moduleRef, root, pickSample(mainSamples, 0.21), texPack.signBridgeTex, mats);
+    buildOverheadHighwayGantry(THREE, moduleRef, root, pickSample(mainSamples, 0.36), texPack.signRacewaySouthTex || texPack.signNorthTex, mats);
     buildOverheadHighwayGantry(THREE, moduleRef, root, pickSample(mainSamples, 0.72), texPack.signFarmTex, mats);
     buildOverheadHighwayGantry(THREE, moduleRef, root, pickSample(northSamples, 0.14), texPack.signNorthTex, mats);
 
-    // Instanced Highway Cobra-Head Streetlights along outer highway edges (clear of gates, Y-merge & bridge merges)
+    // Instanced Highway Cobra-Head Streetlights along outer highway edges (clear of gates, Y-merge, bridge & Raceway exits)
     const isClearOfJunctions = (s, side) => {
       const off = side * (HIGHWAY_WIDTH * 0.5 + 1.0);
       const px = s.x + s.rx * off;
@@ -1824,6 +1923,8 @@ export function buildCountrysideLandscapeAndVegetation(moduleRef, root, highwayI
       if (px > -228.0) return false;
       if (Math.hypot(px - (-516), pz - 36) < 28.0) return false;
       if (Math.hypot(s.x - (-516), s.z - 36) < 28.0) return false;
+      if (Math.hypot(px - (-580), pz - (-110)) < 28.0 || Math.hypot(s.x - (-580), s.z - (-110)) < 28.0) return false;
+      if (Math.hypot(px - (-568), pz - 128) < 28.0 || Math.hypot(s.x - (-568), s.z - 128) < 28.0) return false;
       if (bridgeMergePts.some((m) => Math.hypot(px - m.x, pz - m.z) < 36.0 || Math.hypot(s.x - m.x, s.z - m.z) < 36.0)) return false;
       if (isNearAnyBridge(px, pz, 17.0)) return false;
       return true;
@@ -2133,7 +2234,10 @@ export function buildCountrysideLandscapeAndVegetation(moduleRef, root, highwayI
     if (hit && hit.dist < HIGHWAY_WIDTH * 0.5 + 6.4) return false;
     const cHit = getClosestCircuitSample(highwayIndex, tx, tz);
     if (cHit && cHit.dist < TRACK_WIDTH * 0.5 + 7.2) return false;
-    if (Math.hypot(tx - (-614), tz - (-110)) < 28.0) return false;
+    // Keep clear paddock, south spur & valley sightline between highway loop and circuit straightaway
+    if (Math.hypot(tx - (-614), tz - (-110)) < 30.0) return false;
+    if (Math.hypot(tx - (-598), tz - 128) < 26.0) return false;
+    if (tx > -635 && tx < -560 && tz > -145 && tz < 155) return false;
     if (isNearAnyBridge(tx, tz, 21.0)) return false;
     if (typeof moduleRef.isNearCurvedRoad === 'function' && moduleRef.isNearCurvedRoad(tx, tz, 6.8)) return false;
     if (Math.hypot(tx - (-356), tz - 206) < 16.5) return false;

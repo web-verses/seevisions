@@ -499,7 +499,9 @@ export class Driving3DModule {
     this.customsLiveryTexture = null;
 
     this.gltfLoader = null;
+    this.fbxLoader = null;
     this.dracoLoader = null;
+    this.footThirdPerson = false;
 
     this.slots = this.createEmptySlotsState();
     this.cityBuildingCatalog = [];
@@ -1421,6 +1423,7 @@ export class Driving3DModule {
     this.footVelZ = 0;
     this.footBobPhase = 0;
     this.footDragging = false;
+    this.footThirdPerson = false;
     this.isPointerLocked = false;
     this.carIdleTime = 0;
     this.idleOrbitBlend = 0;
@@ -1665,12 +1668,21 @@ export class Driving3DModule {
     }
     this.firstPersonArms = arms;
     try {
-      const loader = await this.ensureConfiguredGltfLoader();
+      const [loader, fbxLoader] = await Promise.all([
+        this.ensureConfiguredGltfLoader(),
+        this.ensureFbxLoader().catch(() => null)
+      ]);
       if (!this.isActive || this.launchToken !== token || this.firstPersonArms !== arms) {
         arms.dispose();
         return;
       }
-      await arms.load(loader, this.scene, 'assets/rigged_arms.glb');
+      await arms.load(
+        loader,
+        this.scene,
+        'assets/character___rigged.glb',
+        fbxLoader,
+        'assets/Breathing Idle.fbx'
+      );
       if (this.phoneSystem?.phoneGroup) {
         arms.setPhoneGroup(this.phoneSystem.phoneGroup);
       }
@@ -1678,7 +1690,7 @@ export class Driving3DModule {
         arms.dispose();
       }
     } catch (err) {
-      console.warn('First-person arms load failed:', err);
+      console.warn('Taleel character rig load failed:', err);
     }
   }
 
@@ -1693,6 +1705,7 @@ export class Driving3DModule {
 
     this.firstPersonArms.update(dt, {
       isOnFoot: this.isOnFoot,
+      footThirdPerson: Boolean(this.footThirdPerson),
       isInteriorCam,
       isInCustomsGarage: this.isInCustomsGarage,
       isInsideBuilding: this.isInsideBuilding,
@@ -8839,8 +8852,9 @@ export class Driving3DModule {
       this.interiorCockpitGroup.visible = showCockpit && (!isCustomCar || !this._customCarHasInterior);
     }
 
-    if (showCockpit && isCustomCar && st.template) {
+    if (isCustomCar && st.template) {
       const seenMats = new Set();
+      const targetOpacity = showCockpit ? 0.08 : 0.34;
       st.template.traverse((obj) => {
         if (!obj.isMesh || !obj.material) return;
         const objName = obj.name || '';
@@ -8860,7 +8874,7 @@ export class Driving3DModule {
               depthWrite: mat.depthWrite
             });
             mat.transparent = true;
-            mat.opacity = 0.08;
+            mat.opacity = targetOpacity;
             mat.depthWrite = false;
             mat.needsUpdate = true;
           }
@@ -8902,6 +8916,9 @@ export class Driving3DModule {
       color: 0x090d18,
       roughness: 0.04,
       metalness: 0.18,
+      transparent: true,
+      opacity: 0.34,
+      depthWrite: false,
       clearcoat: 1.0,
       clearcoatRoughness: 0.04,
       envMapIntensity: 2.4
@@ -10349,6 +10366,13 @@ export class Driving3DModule {
       this.backfireSparks.geometry.attributes.aAlpha.needsUpdate = true;
     }
     this._backfireSparksHadActive = anyActive;
+  }
+
+  async ensureFbxLoader() {
+    if (this.fbxLoader) return this.fbxLoader;
+    const mod = await this.importAddon('loaders/FBXLoader.js');
+    this.fbxLoader = new mod.FBXLoader();
+    return this.fbxLoader;
   }
 
   async ensureConfiguredGltfLoader() {
@@ -12669,11 +12693,13 @@ export class Driving3DModule {
       this.footBtnEl.setAttribute('aria-pressed', String(this.isOnFoot));
     }
     if (this.crosshairEl) {
-      this.crosshairEl.classList.toggle('is-hidden', !this.isOnFoot || this.isPhoneOpen);
+      this.crosshairEl.classList.toggle('is-hidden', !this.isOnFoot || Boolean(this.footThirdPerson) || this.isPhoneOpen);
     }
     if (this.camBtnEl) {
-      this.camBtnEl.textContent = this.isOnFoot ? 'First Person' : CAMERA_LABELS[CAMERA_MODES[this.cameraModeIndex]];
-      this.camBtnEl.classList.toggle('is-disabled', this.isOnFoot);
+      this.camBtnEl.textContent = this.isOnFoot
+        ? (this.footThirdPerson ? '3rd Person' : '1st Person')
+        : CAMERA_LABELS[CAMERA_MODES[this.cameraModeIndex]];
+      this.camBtnEl.classList.remove('is-disabled');
     }
     this.syncFootSprintUI();
     this.syncTouchControlsVisibility();
@@ -13146,7 +13172,7 @@ export class Driving3DModule {
       this.keys.rev = true;
     } else if (e.code === 'KeyC') {
       e.preventDefault();
-      if (!this.isOnFoot) {
+      if (!e.repeat) {
         this.cycleCameraMode();
       }
     } else if (e.code === 'KeyH') {
@@ -13620,7 +13646,16 @@ export class Driving3DModule {
   }
 
   cycleCameraMode() {
-    if (this.isOnFoot) return;
+    if (this.isOnFoot) {
+      this.footThirdPerson = !this.footThirdPerson;
+      this.syncFootModeUI();
+      if (this.statusBadgeEl) {
+        this.statusBadgeEl.textContent = this.footThirdPerson
+          ? '3rd Person On Foot · Move mouse/drag to look · [C] switch to 1st Person'
+          : '1st Person On Foot · [C] switch to 3rd Person';
+      }
+      return;
+    }
     this.carIdleTime = 0;
     this.cameraModeIndex = (this.cameraModeIndex + 1) % CAMERA_MODES.length;
     const nextMode = CAMERA_MODES[this.cameraModeIndex];
@@ -14144,6 +14179,8 @@ export class Driving3DModule {
         badgeText = `Low Vitals (Hunger ${hRound}% · Thirst ${tRound}%) — Visit any Food Shop or 24/7 Gas Store`;
       } else if (this.fuel <= 20) {
         badgeText = `Low Fuel (${rounded}%) — Pull beside any Gas Pump ahead ($${FUEL_PRICE_PER_GALLON.toFixed(2)}/gal)`;
+      } else if (this.carX < -245 && this.raceState === 'idle') {
+        badgeText = 'Countryside Pkwy · Follow SILVER RING CIRCUIT signs & floodlights West or click Race';
       }
       if (cache.badgeText !== badgeText) {
         cache.badgeText = badgeText;
@@ -15798,7 +15835,7 @@ export class Driving3DModule {
 
     if (this.isOnFoot) {
       const running = Boolean(this.keys.boost || this.touch.boost || this.touch.sprint || this.gamepad?.boost) && this.footSpeed > 5.0;
-      const targetFootFov = running ? 70 : 66;
+      const targetFootFov = this.footThirdPerson ? (running ? 64 : 58) : (running ? 70 : 66);
       if (Math.abs(targetFootFov - this.camera.fov) > 0.05) {
         this.camera.fov += (targetFootFov - this.camera.fov) * (1 - Math.exp(-7.0 * dt));
         this.camera.updateProjectionMatrix();
@@ -15814,17 +15851,63 @@ export class Driving3DModule {
       const rightZ = -pSin;
       const cosPitch = Math.cos(this.playerPitch);
       const sinPitch = Math.sin(this.playerPitch);
-      const eyeX = this.playerX + rightX * swayX;
-      const eyeY = (this.playerY || 0) + 1.66 + bobY;
-      const eyeZ = this.playerZ + rightZ * swayX;
 
-      this.camera.position.set(eyeX, eyeY, eyeZ);
-      this._camLookPos.set(
-        eyeX + fwdX * cosPitch * 18.0,
-        eyeY + sinPitch * 18.0,
-        eyeZ + fwdZ * cosPitch * 18.0
-      );
-      this.camera.lookAt(this._camLookPos);
+      if (this.footThirdPerson) {
+        // Sleek over-right-shoulder 3rd-person orbit camera around Taleel with terrain & collider safety
+        const baseY = this.playerY || 0;
+        const pivotX = this.playerX + rightX * 0.34;
+        const pivotY = baseY + 1.44 + Math.abs(Math.sin(this.footBobPhase)) * 0.02 * strideAmp;
+        const pivotZ = this.playerZ + rightZ * 0.34;
+        const desiredDist = running ? 3.45 : 3.05;
+
+        // Shrink distance cleanly if wall collider sits behind Taleel
+        let safeDist = desiredDist;
+        for (let step = 1; step <= 4; step += 1) {
+          const testD = (desiredDist * step) / 4;
+          const tx = pivotX - fwdX * cosPitch * testD;
+          const ty = pivotY - sinPitch * testD;
+          const tz = pivotZ - fwdZ * cosPitch * testD;
+          let hit = false;
+          for (let i = 0; i < this.cityColliders.length; i += 1) {
+            const box = this.cityColliders[i];
+            if (ty < box.minY || ty > box.maxY) continue;
+            if (tx >= box.minX - 0.25 && tx <= box.maxX + 0.25 && tz >= box.minZ - 0.25 && tz <= box.maxZ + 0.25) {
+              hit = true;
+              break;
+            }
+          }
+          if (hit) {
+            safeDist = Math.max(0.95, testD - 0.35);
+            break;
+          }
+        }
+
+        const camX = pivotX - fwdX * cosPitch * safeDist;
+        const rawCamY = pivotY - sinPitch * safeDist;
+        const camZ = pivotZ - fwdZ * cosPitch * safeDist;
+        const groundAtCam = this.sampleElevationAt(camX, camZ, baseY);
+        const camY = Math.max(groundAtCam + 0.36, rawCamY);
+
+        this.camera.position.set(camX, camY, camZ);
+        this._camLookPos.set(
+          pivotX + fwdX * cosPitch * 10.0,
+          pivotY + sinPitch * 10.0,
+          pivotZ + fwdZ * cosPitch * 10.0
+        );
+        this.camera.lookAt(this._camLookPos);
+      } else {
+        const eyeX = this.playerX + rightX * swayX;
+        const eyeY = (this.playerY || 0) + 1.66 + bobY;
+        const eyeZ = this.playerZ + rightZ * swayX;
+
+        this.camera.position.set(eyeX, eyeY, eyeZ);
+        this._camLookPos.set(
+          eyeX + fwdX * cosPitch * 18.0,
+          eyeY + sinPitch * 18.0,
+          eyeZ + fwdZ * cosPitch * 18.0
+        );
+        this.camera.lookAt(this._camLookPos);
+      }
       this.applyPhoneZoomCamera(dt);
       if (this.skyDomeMesh) {
         this.skyDomeMesh.position.set(this.camera.position.x, 0, this.camera.position.z);
@@ -16272,6 +16355,7 @@ export class Driving3DModule {
       this.dracoLoader = null;
     }
     this.gltfLoader = null;
+    this.fbxLoader = null;
     this.rgbeLoader = null;
 
     if (this.composer) {
@@ -20345,19 +20429,20 @@ export class Driving3DModule {
       });
     }
 
-    // Silver Ring Circuit & Paddock Spur
+    // Silver Ring Circuit & Both Paddock/Connector Spurs
     if (this.silverRingCircuit?.curve) {
-      if (this.silverRingCircuit.spurCurve) {
+      [this.silverRingCircuit.spurCurve, this.silverRingCircuit.southSpurCurve].forEach((sc) => {
+        if (!sc) return;
         ctx.strokeStyle = '#3b4a69';
         ctx.lineWidth = 12;
         ctx.beginPath();
         for (let i = 0; i <= 24; i += 1) {
-          const pt = this.silverRingCircuit.spurCurve.getPointAt(i / 24);
+          const pt = sc.getPointAt(i / 24);
           if (i === 0) ctx.moveTo(ox + pt.x, oz + pt.z);
           else ctx.lineTo(ox + pt.x, oz + pt.z);
         }
         ctx.stroke();
-      }
+      });
       ctx.strokeStyle = '#4c597a';
       ctx.lineWidth = 17;
       ctx.beginPath();
