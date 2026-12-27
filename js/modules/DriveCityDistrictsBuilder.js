@@ -23,7 +23,8 @@ export const ENTERABLE_DISTRICT_KINDS = new Set([
   'hospital',
   'police_station',
   'university',
-  'mansion_estate'
+  'mansion_estate',
+  'subway_station'
 ]);
 
 export function isEnterableInteriorKind(kind) {
@@ -165,6 +166,29 @@ export const DISTRICT_INTERIOR_CONFIGS = {
         ]
       }
     ]
+  },
+  subway_station: {
+    kicker: 'CoreLite Metro · Rapid Underground Transit',
+    defaultTitle: 'Metro Subway Terminal',
+    note: 'Walk down the concourse stairs or tap Express Metro Pass to ride directly between Mainland & Starlight Key.',
+    enterPrompt: 'Enter Subway Terminal (E)',
+    badgeAction: 'ride Express Metro or grab station coffee inside',
+    sections: [
+      {
+        title: 'Express Metro Transit Line M1',
+        items: [
+          { id: 'metro_express_pass', name: 'Ride Express Metro Across Bay', price: 3.00, metroTransit: true, isService: true, metaText: 'Direct underground train to sister island terminal ($3.00)' }
+        ]
+      },
+      {
+        title: 'Station Platform Kiosk',
+        items: [
+          { id: 'metro_espresso', name: 'Commuter Hot Espresso', price: 3.25, hunger: 6, thirst: 40 },
+          { id: 'metro_croissant', name: 'Warm Butter Croissant', price: 4.00, hunger: 32, thirst: 0 },
+          { id: 'metro_water', name: 'Cold Sparkling Water', price: 2.25, hunger: 0, thirst: 36 }
+        ]
+      }
+    ]
   }
 };
 
@@ -184,7 +208,8 @@ export function getDistrictInteriorArt(kind) {
     hospital: { bg0: '#071c26', bg1: '#0e3547', accA: '#5ef2ff', accB: '#ff4b63', floor: '#122936' },
     police_station: { bg0: '#081226', bg1: '#122548', accA: '#4d9bff', accB: '#f2b950', floor: '#101829' },
     university: { bg0: '#1a110e', bg1: '#362119', accA: '#f2b950', accB: '#74d6ff', floor: '#241814' },
-    mansion_estate: { bg0: '#11101d', bg1: '#272038', accA: '#f5cb6e', accB: '#5ef2d6', floor: '#1c1824' }
+    mansion_estate: { bg0: '#11101d', bg1: '#272038', accA: '#f5cb6e', accB: '#5ef2d6', floor: '#1c1824' },
+    subway_station: { bg0: '#07121e', bg1: '#0f253c', accA: '#52ecff', accB: '#ffb042', floor: '#101b28' }
   };
   const th = themes[kind] || themes.mall;
 
@@ -315,6 +340,35 @@ export function getDistrictInteriorArt(kind) {
       ctx.arc(lx, 175, 16, 0, Math.PI * 2);
       ctx.fill();
     });
+  } else if (kind === 'subway_station') {
+    // Vaulted underground subway tunnel ceiling + tiled platform + parked Metro train doors
+    ctx.strokeStyle = 'rgba(82, 236, 255, 0.32)';
+    ctx.lineWidth = 4;
+    for (let i = 0; i < 6; i += 1) {
+      ctx.beginPath();
+      ctx.arc(480, 210, 170 + i * 44, Math.PI, 0);
+      ctx.stroke();
+    }
+    // Illuminated platform edge safety strip
+    ctx.fillStyle = '#ffbe3b';
+    ctx.fillRect(0, 336, 960, 8);
+    // Silver & cyan Express Metro train car in station
+    ctx.fillStyle = '#cdd6e8';
+    ctx.fillRect(150, 195, 660, 138);
+    ctx.fillStyle = '#182438';
+    ctx.fillRect(150, 218, 660, 64);
+    ctx.fillStyle = '#52ecff';
+    ctx.fillRect(150, 290, 660, 10);
+    [210, 370, 530, 690].forEach((wx) => {
+      ctx.fillStyle = 'rgba(82, 236, 255, 0.35)';
+      ctx.fillRect(wx, 224, 96, 50);
+    });
+    // Overhead Station Route Sign
+    ctx.fillStyle = '#0e1726';
+    ctx.fillRect(310, 92, 340, 46);
+    ctx.strokeStyle = '#52ecff';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(310, 92, 340, 46);
   } else {
     // Luxury Mansion Clubhouse: marble columns, chandelier, panoramic twilight terrace
     ctx.fillStyle = 'rgba(94, 242, 214, 0.12)';

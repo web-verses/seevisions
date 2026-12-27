@@ -39,33 +39,53 @@ const CITY_BLOCK_ROWS = [
   [107, 188]
 ];
 
+// Starlight Key East Island block interiors (respecting avenues x=465, 565, 665, 765, streets z=-195, 0, 195, and rail track x=615 +- 7)
+const EAST_ISLAND_BLOCKS = [
+  [475, 555, -185, -11],
+  [575, 606, -185, -11],
+  [624, 655, -185, -11],
+  [675, 755, -185, -11],
+  [475, 555, 11, 185],
+  [575, 606, 11, 185],
+  [624, 655, 11, 185],
+  [675, 755, 11, 185]
+];
+
 function buildBlockSidewalkLoops() {
   const loops = [];
   const curbInset = 2.15;
+  const pushBoxLoop = (c, r, bx0, bx1, bz0, bz1) => {
+    const x0 = bx0 + curbInset;
+    const x1 = bx1 - curbInset;
+    const z0 = bz0 + curbInset;
+    const z1 = bz1 - curbInset;
+    if (x1 - x0 < 8 || z1 - z0 < 8) return;
+    const corners = [
+      { x: x0, z: z0 },
+      { x: x1, z: z0 },
+      { x: x1, z: z1 },
+      { x: x0, z: z1 }
+    ];
+    let perim = 0;
+    const segs = [];
+    for (let i = 0; i < 4; i += 1) {
+      const a = corners[i];
+      const b = corners[(i + 1) % 4];
+      const len = Math.hypot(b.x - a.x, b.z - a.z);
+      segs.push({ ax: a.x, az: a.z, bx: b.x, bz: b.z, dx: (b.x - a.x) / len, dz: (b.z - a.z) / len, len, startS: perim });
+      perim += len;
+    }
+    loops.push({ col: c, row: r, corners, segs, perim, dir: ((c + r) % 2 === 0 ? 1 : -1) });
+  };
+
   for (let c = 0; c < CITY_BLOCK_COLS.length; c += 1) {
     for (let r = 0; r < CITY_BLOCK_ROWS.length; r += 1) {
-      const x0 = CITY_BLOCK_COLS[c][0] + curbInset;
-      const x1 = CITY_BLOCK_COLS[c][1] - curbInset;
-      const z0 = CITY_BLOCK_ROWS[r][0] + curbInset;
-      const z1 = CITY_BLOCK_ROWS[r][1] - curbInset;
-      const corners = [
-        { x: x0, z: z0 },
-        { x: x1, z: z0 },
-        { x: x1, z: z1 },
-        { x: x0, z: z1 }
-      ];
-      let perim = 0;
-      const segs = [];
-      for (let i = 0; i < 4; i += 1) {
-        const a = corners[i];
-        const b = corners[(i + 1) % 4];
-        const len = Math.hypot(b.x - a.x, b.z - a.z);
-        segs.push({ ax: a.x, az: a.z, bx: b.x, bz: b.z, dx: (b.x - a.x) / len, dz: (b.z - a.z) / len, len, startS: perim });
-        perim += len;
-      }
-      loops.push({ col: c, row: r, corners, segs, perim, dir: ((c + r) % 2 === 0 ? 1 : -1) });
+      pushBoxLoop(c, r, CITY_BLOCK_COLS[c][0], CITY_BLOCK_COLS[c][1], CITY_BLOCK_ROWS[r][0], CITY_BLOCK_ROWS[r][1]);
     }
   }
+  EAST_ISLAND_BLOCKS.forEach(([x0, x1, z0, z1], idx) => {
+    pushBoxLoop(10 + idx, idx, x0, x1, z0, z1);
+  });
   return loops;
 }
 

@@ -123,6 +123,28 @@ import {
 import { DrivePedestrianSpawner } from './DrivePedestrians.js?v=1';
 import { DriveRideShareController } from './DriveRideShare.js?v=1';
 import {
+  EAST_ISLAND_MIN_X,
+  EAST_ISLAND_MAX_X,
+  EAST_ISLAND_MAX_Z,
+  ISLAND_AVENUES,
+  ISLAND_STREETS,
+  isOnEastIslandSurface,
+  isOnEastIslandRoad,
+  getCoastalBridgeSpecs,
+  buildCoastalBridgeRoads,
+  buildEastIslandRoadNetwork,
+  buildEastIslandDistricts
+} from './DriveEastIslandBuilder.js?v=1';
+import {
+  getCitySkywayCorridorSpecs,
+  buildCitySkywayInfrastructure
+} from './DriveCitySkywayBuilder.js?v=1';
+import {
+  getMainRailLoopPoints,
+  getRailwayCrossingSpecs,
+  DriveRailAndSubwayController
+} from './DriveRailAndSubwayBuilder.js?v=1';
+import {
   isMobileDevice,
   setFullscreenLocked,
   toggleFullscreenLocked,
@@ -601,6 +623,9 @@ export class Driving3DModule {
     this.isInsideBuilding = false;
     this.insideZone = null;
     this.motelLocation = { x: 22, z: 30, label: 'Neon Moonlight Motel' };
+    this.railSubwayController = null;
+    this.coastalBridgeCurves = [];
+    this.citySkywayCurves = [];
 
     // CoreLite Customs Garage state & inspection orbit camera
     this.customsBay = null;
@@ -5602,6 +5627,8 @@ export class Driving3DModule {
     this.elevatedCurveSegments = [];
     this.countryHighwayIndex = null;
     this.highwayBridgeCurves = [];
+    this.coastalBridgeCurves = [];
+    this.citySkywayCurves = [];
     this.bridgeMergePts = [];
     this.highwayBridgeSamples = [];
     this.silverRingCircuit = null;
@@ -5853,8 +5880,25 @@ export class Driving3DModule {
     return false;
   }
 
+  isInCoastalOrSkywayCorridor(x, z, margin = 20.0) {
+    if (x >= 145 && x <= 475) {
+      if (Math.abs(z + 195) <= margin) return true;
+      if (Math.abs(z - 195) <= margin) return true;
+      if (z >= -58 - margin && z <= 18 + margin && x >= 198) return true;
+      if (Math.abs(z) <= margin) return true;
+      if (Math.abs(z + 226) <= margin || Math.abs(z - 226) <= margin) return true;
+    }
+    return false;
+  }
+
   sampleElevationAt(x, z, curY = 0) {
-    // 1. Rolling Elevated Curved Boulevards, Highway Bridge Roads & Countryside Highways
+    // 0. Subway Station Walkable Staircases & Underground Platforms
+    const subY = this.railSubwayController?.sampleSubwayElevation?.(x, z, curY);
+    if (typeof subY === 'number' && Number.isFinite(subY)) {
+      return subY;
+    }
+
+    // 1. Rolling Elevated Curved Boulevards, Coastal Bridges, City Skyways & Countryside Highways
     let bestY = null;
     let bestScore = Infinity;
     for (let i = 0; i < this.elevatedCurveSegments.length; i += 1) {
@@ -5872,6 +5916,8 @@ export class Driving3DModule {
       const dSq = ddx * ddx + ddz * ddz;
       if (dSq <= seg.halfWSq) {
         const segY = seg.y0 + (seg.y1 - seg.y0) * t;
+        // Never snap ground vehicles or lower-tier drivers up onto overhead skyway decks
+        if (segY > 1.6 && curY < segY - 2.6) continue;
         const yDiff = Math.abs(segY - curY);
         const yPenalty = curY > 0.3 && yDiff > 1.8 ? (yDiff - 1.8) * 18.0 : 0;
         const score = dSq + yPenalty;
@@ -5910,9 +5956,10 @@ export class Driving3DModule {
     if (Math.abs(x + 100) < 7.0 + margin && Math.abs(z) <= 204) return true;
     if (Math.abs(x - 100) < 7.0 + margin && Math.abs(z) <= 204) return true;
     if (Math.abs(x + 195) < 7.5 + margin && Math.abs(z) <= 204) return true;
-    if (Math.abs(z) < 8.0 + margin && x >= -204 && x <= 218) return true;
-    if (Math.abs(z + 100) < 7.0 + margin && x >= -204 && x <= 214) return true;
-    if (Math.abs(z - 100) < 7.0 + margin && x >= -204 && x <= 214) return true;
+    if (Math.abs(x + 209.5) < 4.5 + margin && Math.abs(z) <= 210) return true;
+    if (Math.abs(z) < 8.0 + margin && x >= -216 && x <= 218) return true;
+    if (Math.abs(z + 100) < 7.0 + margin && x >= -216 && x <= 214) return true;
+    if (Math.abs(z - 100) < 7.0 + margin && x >= -216 && x <= 214) return true;
     // Kitsune Noodles Flagship Drive-In Lot & entrance
     if (x >= -26.5 - margin && x <= -8.5 && z >= -71.5 - margin && z <= -46.5 + margin) return true;
     // New Urban & Suburban District Driveways (Gated Mansion Entry, Mall, Hospital, Police, University)
@@ -5921,8 +5968,9 @@ export class Driving3DModule {
     if (x >= -135 && x <= -102 + margin && z >= 134 - margin && z <= 164 + margin) return true;
     if (x >= 12 - margin && x <= 42 && z >= 112 - margin && z <= 156 + margin) return true;
     if (x >= 102 - margin && x <= 129 && z >= 136 - margin && z <= 164 + margin) return true;
-    // Waterfront pier driveways
-    if (x >= 198 && ((z >= -148 && z <= -76) || (z >= -10 && z <= 56) || (z >= 84 && z <= 140))) return true;
+    // Waterfront pier driveways & Midbay bridge approach
+    if (x >= 198 && ((z >= -148 && z <= -76) || (z >= -52 && z <= -36) || (z >= -10 && z <= 56) || (z >= 84 && z <= 140))) return true;
+    if (isOnEastIslandRoad(x, z, margin)) return true;
     return this.isNearCurvedRoad(x, z, margin);
   }
 
@@ -5952,7 +6000,10 @@ export class Driving3DModule {
           float ripple = (w1 * 0.55 + w2 * 0.45);
           vec3 deepWater = vec3(0.02, 0.075, 0.14);
           vec3 shallowTeal = vec3(0.03, 0.16, 0.24);
-          float shoreMix = smoothstep(320.0, 222.0, vWorldXZ.x);
+          float mainlandShore = smoothstep(320.0, 222.0, vWorldXZ.x);
+          float islandBoxDist = max(max(442.0 - vWorldXZ.x, vWorldXZ.x - 808.0), abs(vWorldXZ.y) - 210.0);
+          float islandShore = smoothstep(82.0, 0.0, max(0.0, islandBoxDist));
+          float shoreMix = max(mainlandShore, islandShore);
           vec3 base = mix(deepWater, shallowTeal, shoreMix);
           float spec = pow(max(0.0, ripple), 5.0);
           vec3 neonPink = vec3(0.95, 0.30, 0.72) * spec * 0.42;
@@ -6060,23 +6111,23 @@ export class Driving3DModule {
     };
     addGroundPanel(-212.0, 223.5, -310, 310);
 
-    // Biscayne Bay Nocturnal Ocean Water along East Coastline (x > 222)
+    // Biscayne Bay & Atlantic Ocean surrounding Mainland & Starlight Key East Island (x > 215)
     this.bayWaterMat = this.createBiscayneWaterMaterial();
-    const bayWater = new THREE.Mesh(new THREE.PlaneGeometry(240, 720), this.bayWaterMat);
+    const bayWater = new THREE.Mesh(new THREE.PlaneGeometry(920, 1100), this.bayWaterMat);
     bayWater.rotation.x = -Math.PI / 2;
-    bayWater.position.set(342, -0.42, 0);
+    bayWater.position.set(675, -0.42, 0);
     root.add(bayWater);
 
-    // 1. Interior Straight Avenues & Crosstown Boulevards (connecting into Ocean Drive East & West Highways)
+    // 1. Interior Straight Avenues & Crosstown Boulevards (extended west across x=-209.5 railway corridor)
     const avenues = [
       { x: -100, w: 14 },
       { x: 0, w: ROAD_WIDTH },
       { x: 100, w: 14 }
     ];
     const streets = [
-      { z: -100, w: 14, minX: -202, maxX: 207 },
-      { z: 0, w: 16, minX: -202, maxX: 214 },
-      { z: 100, w: 14, minX: -202, maxX: 207 }
+      { z: -100, w: 14, minX: -216, maxX: 207 },
+      { z: 0, w: 16, minX: -216, maxX: 214 },
+      { z: 100, w: 14, minX: -216, maxX: 207 }
     ];
 
     avenues.forEach((av) => {
@@ -6251,6 +6302,7 @@ export class Driving3DModule {
       const pt = seawallCurve.getPointAt(t);
       const inPierOpening =
         (pt.z >= -147 && pt.z <= -77) ||
+        (pt.z >= -52 && pt.z <= -36) ||
         (pt.z >= -9 && pt.z <= 55) ||
         (pt.z >= 83 && pt.z <= 139);
       if (inPierOpening) continue;
@@ -6426,6 +6478,27 @@ export class Driving3DModule {
     });
 
     this.buildMiamiRoadReflectorStuds(root, avenues, streets);
+
+    // 7. Coastal Bridges, Starlight Key East Island Road Grid & Multi-Level City Skyways
+    const skywaySteelMat = new THREE.MeshStandardMaterial({ color: 0x3b485e, roughness: 0.42, metalness: 0.72 });
+    const skywayCyanMat = new THREE.MeshStandardMaterial({ color: 0x52ecff, emissive: 0x2fd2ff, emissiveIntensity: 1.5, roughness: 0.25 });
+    const skywayBulbMat = this.cityStreetBulbMat || new THREE.MeshStandardMaterial({ color: 0xffefd2, emissive: 0xffdf9e, emissiveIntensity: 2.0 });
+    const bridgeMats = {
+      roadMat,
+      curbMat,
+      poleMat: skywaySteelMat,
+      neonCyanMat: skywayCyanMat,
+      lampGlowMat: skywayBulbMat
+    };
+    this.coastalBridgeCurves = buildCoastalBridgeRoads(this, root, bridgeMats);
+    buildEastIslandRoadNetwork(this, root, { roadMat, intersectionMat, sidewalkMat, groundMat });
+    this.citySkywayCurves = buildCitySkywayInfrastructure(
+      this,
+      root,
+      { roadMat, curbMat },
+      bridgeMats,
+      { mats: { concreteWeatheredMat: curbMat, galvanizedSteelMat: skywaySteelMat } }
+    );
 
     this.batchStaticGroup(root);
     this.scene.add(root);
@@ -6779,6 +6852,10 @@ export class Driving3DModule {
     this.creekWaterMat = null;
     this.customsBay = null;
     this.ferrisWheelAnim = null;
+    if (this.railSubwayController) {
+      this.railSubwayController.dispose();
+      this.railSubwayController = null;
+    }
     this.cityStreetBulbMat = null;
     this.cityStreetPoolMat = null;
     this.cityStreetPoolMeshes = [];
@@ -8930,7 +9007,7 @@ export class Driving3DModule {
         } else if (key === '1:2') {
           this.buildOpenRoadsideBay(root, { minX: -13, maxX: -9, minZ: 16, maxZ: 34, label: 'South Blvd Rest Bay', horizontal: false }, mats);
           buildClothingBoutiqueDistrict(THREE, this, root, mats);
-          this.buildCitySlabAndBuildings(root, { minX: -39, maxX: -14, minZ: 54, maxZ: 90 }, mats, 'park');
+          // Block 1:2 South West Lot hosts Grand Ocean Central Metro Subway Station (built below via DriveRailAndSubwayController)
           // Active High-Rise Construction Zone safely inside Block 1:2 away from all roads
           buildConstructionZone(THREE, this, root, {
             cx: -74,
@@ -9074,8 +9151,8 @@ export class Driving3DModule {
     this.registerStreamChunk(bayBoardwalkNorth, 216, -70, 175);
     this.registerStreamChunk(bayBoardwalkSouth, 216, 70, 175);
 
-    // Seawall boundary colliders segmented between the 3 drivable East Bay Piers
-    [[-185, -148], [-76, -10], [56, 84], [140, 185]].forEach(([z0, z1]) => {
+    // Seawall boundary colliders segmented between the 3 East Bay Piers & Mid-Bay Drawbridge (z = -44)
+    [[-185, -148], [-76, -54], [-34, -10], [56, 84], [140, 185]].forEach(([z0, z1]) => {
       this.addCityCollider(222.5, 226.0, z0, z1);
     });
 
@@ -9107,6 +9184,12 @@ export class Driving3DModule {
     this.buildCityStreetLights(root, mats);
     buildHomelessEncampments(THREE, this, root, mats);
     buildCityBusStops(THREE, this, root, mats);
+
+    // 4b. Starlight Key East Island Districts + Railway Loop / 6 Crossings / Trains + Walkable Subway Stations
+    buildEastIslandDistricts(this, root, mats, landmarkAssets);
+    this.railSubwayController = new DriveRailAndSubwayController(THREE);
+    this.railSubwayController.buildRailAndCrossings(this, root, mats, landmarkAssets);
+    this.railSubwayController.buildSubwayStations(this, root, mats, landmarkAssets);
 
     // 5. High-Voltage Electric Transmission Tower Corridor along West Highway Rim
     buildElectricTransmissionCorridor(
@@ -9775,7 +9858,20 @@ export class Driving3DModule {
       { routeType: 'curve', curveId: 'country_highway_loop', sFrac: 0.52, dir: -1, laneOffset: -5.2, speed: 33.0, roadHalfW: 8.6 },
       { routeType: 'curve', curveId: 'country_highway_loop', sFrac: 0.82, dir: -1, laneOffset: -5.2, speed: 28.0, roadHalfW: 8.6 },
       { routeType: 'curve', curveId: 'country_highway_north', sFrac: 0.28, dir: 1, laneOffset: 5.2, speed: 24.5, roadHalfW: 8.6 },
-      { routeType: 'curve', curveId: 'country_highway_north', sFrac: 0.66, dir: -1, laneOffset: -5.2, speed: 32.5, roadHalfW: 8.6 }
+      { routeType: 'curve', curveId: 'country_highway_north', sFrac: 0.66, dir: -1, laneOffset: -5.2, speed: 32.5, roadHalfW: 8.6 },
+      // Elevated Crosstown Skyway & Biscayne Bay Coastal Bridges (ping-pong bidirectional express traffic)
+      { routeType: 'curve', curveId: 'skyway_crosstown_ew', curveClosed: false, sFrac: 0.25, dir: 1, laneOffset: 3.6, speed: 27.0, roadHalfW: 6.4 },
+      { routeType: 'curve', curveId: 'skyway_crosstown_ew', curveClosed: false, sFrac: 0.72, dir: -1, laneOffset: -3.6, speed: 25.0, roadHalfW: 6.4 },
+      { routeType: 'curve', curveId: 'coastal_north_bridge', curveClosed: false, sFrac: 0.35, dir: 1, laneOffset: 3.5, speed: 21.0, roadHalfW: 6.2 },
+      { routeType: 'curve', curveId: 'coastal_midbay_bridge', curveClosed: false, sFrac: 0.62, dir: -1, laneOffset: -3.4, speed: 19.5, roadHalfW: 6.0 },
+      { routeType: 'curve', curveId: 'coastal_south_bridge', curveClosed: false, sFrac: 0.48, dir: 1, laneOffset: 3.5, speed: 22.0, roadHalfW: 6.2 },
+      // Starlight Key East Island Avenues & Crosstown Boulevards
+      { routeType: 'linear', axis: 'z', laneCoord: 468.5, pos: -120, posMin: -195, posMax: 195, dir: 1, speed: 17.5, roadHalfW: 6.5 },
+      { routeType: 'linear', axis: 'z', laneCoord: 461.5, pos: 95, posMin: -195, posMax: 195, dir: -1, speed: 18.0, roadHalfW: 6.5 },
+      { routeType: 'linear', axis: 'z', laneCoord: 668.5, pos: -65, posMin: -195, posMax: 195, dir: 1, speed: 16.5, roadHalfW: 6.5 },
+      { routeType: 'linear', axis: 'z', laneCoord: 761.5, pos: 110, posMin: -195, posMax: 195, dir: -1, speed: 20.0, roadHalfW: 6.5 },
+      { routeType: 'linear', axis: 'x', laneCoord: 4.0, pos: 540, posMin: 465, posMax: 765, dir: 1, speed: 19.0, roadHalfW: 7.0 },
+      { routeType: 'linear', axis: 'x', laneCoord: -191.5, pos: 690, posMin: 465, posMax: 765, dir: -1, speed: 21.0, roadHalfW: 6.2 }
     ];
   }
 
@@ -9839,6 +9935,7 @@ export class Driving3DModule {
       curveId: sp.curveId || null,
       curveRef: curveRec ? curveRec.curve : null,
       curveLength,
+      curveClosed: sp.curveClosed !== undefined ? Boolean(sp.curveClosed) : (curveRec ? Boolean(curveRec.closed) : true),
       s: curveRec ? (sp.sFrac || 0) * curveLength : 0,
       laneOffset: sp.laneOffset || 0,
       axis: sp.axis || 'z',
@@ -9846,6 +9943,8 @@ export class Driving3DModule {
       roadCenterCoord,
       roadHalfW,
       pos: sp.pos || 0,
+      posMin: sp.posMin ?? -195,
+      posMax: sp.posMax ?? 195,
       dir: sp.dir || 1,
       cruiseSpeed: sp.speed,
       currentSpeed: sp.speed,
@@ -13406,6 +13505,24 @@ export class Driving3DModule {
       this.clearHeat();
     }
 
+    if (item.metroTransit && this.insideZone?.arriveX !== undefined) {
+      const destZone = this.insideZone;
+      this.driveAudio?.playTrainHorn?.(0.85);
+      this.closeStoreInterior();
+      this.isOnFoot = true;
+      this.playerX = destZone.arriveX;
+      this.playerY = 0;
+      this.playerZ = destZone.arriveZ;
+      this.playerYaw = destZone.arriveYaw ?? 0;
+      this.footVelX = 0;
+      this.footVelZ = 0;
+      this.updateFuelAndStatusUI();
+      if (this.statusBadgeEl && !this.swapDrawerOpen) {
+        this.statusBadgeEl.textContent = `Arrived via Express Metro M1 at ${destZone.targetStationTitle || 'Terminal'}`;
+      }
+      return;
+    }
+
     if (isEdibleItem) {
       this.heldFoodItems.push({ ...item });
       if (this.heldFoodItems.length === 1) {
@@ -15461,16 +15578,20 @@ export class Driving3DModule {
       this.playerX += this.footVelX * dt;
       this.playerZ += this.footVelZ * dt;
 
-      // World boundaries (keep North & South highway bridges completely unobstructed)
-      const onFootBridge = this.isInHighwayBridgeCorridor(this.playerX, this.playerZ, 22.0);
+      // World boundaries (keep Coastal Bridges, Starlight Key East Island, City Skyways & Interstate Bridges open)
+      const onFootBridge = this.isInHighwayBridgeCorridor(this.playerX, this.playerZ, 22.0) || this.isInCoastalOrSkywayCorridor(this.playerX, this.playerZ, 22.0);
+      const onEastIsland = isOnEastIslandSurface(this.playerX, this.playerZ, 1.5);
       const inCountry = this.playerX < -218.0;
       const minWX = COUNTRYSIDE_MIN_X;
-      let maxWX = CITY_HALF_EXTENT;
-      if (Math.abs(this.playerZ) > CITY_HALF_EXTENT && !onFootBridge) maxWX = -220.0;
-      else if (this.playerZ >= -147.0 && this.playerZ <= -77.0) maxWX = 281.0;
-      else if (this.playerZ >= -9.0 && this.playerZ <= 55.0) maxWX = 277.0;
-      else if (this.playerZ >= 83.0 && this.playerZ <= 139.0) maxWX = 275.0;
-      const maxWZ = (inCountry || onFootBridge) ? COUNTRYSIDE_MAX_Z : CITY_HALF_EXTENT;
+      let maxWX = (onEastIsland || onFootBridge) ? EAST_ISLAND_MAX_X : CITY_HALF_EXTENT;
+      if (Math.abs(this.playerZ) > EAST_ISLAND_MAX_Z && !onFootBridge) maxWX = -220.0;
+      else if (!onEastIsland && !onFootBridge && Math.abs(this.playerZ) > CITY_HALF_EXTENT) maxWX = -220.0;
+      else if (!onEastIsland && !onFootBridge) {
+        if (this.playerZ >= -147.0 && this.playerZ <= -77.0) maxWX = 281.0;
+        else if (this.playerZ >= -9.0 && this.playerZ <= 55.0) maxWX = 277.0;
+        else if (this.playerZ >= 83.0 && this.playerZ <= 139.0) maxWX = 275.0;
+      }
+      const maxWZ = (inCountry || onFootBridge) ? COUNTRYSIDE_MAX_Z : (onEastIsland ? EAST_ISLAND_MAX_Z : CITY_HALF_EXTENT);
       this.playerX = Math.max(minWX, Math.min(maxWX, this.playerX));
       this.playerZ = Math.max(-maxWZ, Math.min(maxWZ, this.playerZ));
 
@@ -15556,7 +15677,7 @@ export class Driving3DModule {
       }
 
       // Zone / Pump detection around on-foot position
-      const ZONE_PRIORITY = { motel_lot: 6, clothing_store: 5, gas_store: 5, food_shop: 5, mall: 5, hospital: 5, police_station: 5, university: 5, mansion_estate: 5, race_paddock: 5, customs_garage: 4, gas: 2, lot: 1, bay: 1 };
+      const ZONE_PRIORITY = { motel_lot: 6, clothing_store: 5, gas_store: 5, food_shop: 5, mall: 5, hospital: 5, police_station: 5, university: 5, mansion_estate: 5, subway_station: 5, race_paddock: 5, customs_garage: 4, gas: 2, lot: 1, bay: 1 };
       let activeZone = null;
       let activePriority = -1;
       let nearbyPump = false;
@@ -15699,6 +15820,7 @@ export class Driving3DModule {
       police_station: 5,
       university: 5,
       mansion_estate: 5,
+      subway_station: 5,
       race_paddock: 5,
       customs_garage: 4,
       gas: 2,
@@ -16081,21 +16203,26 @@ export class Driving3DModule {
     this.carX += (fwdX * this.forwardSpeed + rightX * this.lateralSpeed) * dt;
     this.carZ += (fwdZ * this.forwardSpeed + rightZ * this.lateralSpeed) * dt;
 
-    // Outer city, East Bay Piers, Highway Bridges & countryside valley boundary clamp
-    const onHighwayBridge = this.isInHighwayBridgeCorridor(this.carX, this.carZ, 22.0);
+    // Outer city, East Bay Piers, Coastal Bridges, Starlight Key Island, City Skyways & countryside boundary clamp
+    const onHighwayBridge = this.isInHighwayBridgeCorridor(this.carX, this.carZ, 22.0) || this.isInCoastalOrSkywayCorridor(this.carX, this.carZ, 22.0);
+    const onEastIsland = isOnEastIslandSurface(this.carX, this.carZ, 2.0);
     const inCountryside = this.carX < -218.0;
     const minWorldX = COUNTRYSIDE_MIN_X;
-    let maxWorldX = CITY_HALF_EXTENT;
-    if (Math.abs(this.carZ) > CITY_HALF_EXTENT && !onHighwayBridge) {
+    let maxWorldX = (onEastIsland || onHighwayBridge) ? EAST_ISLAND_MAX_X : CITY_HALF_EXTENT;
+    if (Math.abs(this.carZ) > EAST_ISLAND_MAX_Z && !onHighwayBridge) {
       maxWorldX = -220.0;
-    } else if (this.carZ >= -147.0 && this.carZ <= -77.0) {
-      maxWorldX = 281.0; // Port Biscayne Shipment Dock Pier
-    } else if (this.carZ >= -9.0 && this.carZ <= 55.0) {
-      maxWorldX = 277.0; // Biscayne Ferry Dock Pier
-    } else if (this.carZ >= 83.0 && this.carZ <= 139.0) {
-      maxWorldX = 275.0; // Bayfront Rainbow Ferris Wheel Pier
+    } else if (!onEastIsland && !onHighwayBridge && Math.abs(this.carZ) > CITY_HALF_EXTENT) {
+      maxWorldX = -220.0;
+    } else if (!onEastIsland && !onHighwayBridge) {
+      if (this.carZ >= -147.0 && this.carZ <= -77.0) {
+        maxWorldX = 281.0; // Port Biscayne Shipment Dock Pier
+      } else if (this.carZ >= -9.0 && this.carZ <= 55.0) {
+        maxWorldX = 277.0; // Biscayne Ferry Dock Pier
+      } else if (this.carZ >= 83.0 && this.carZ <= 139.0) {
+        maxWorldX = 275.0; // Bayfront Rainbow Ferris Wheel Pier
+      }
     }
-    const maxAbsZ = (inCountryside || onHighwayBridge) ? COUNTRYSIDE_MAX_Z : CITY_HALF_EXTENT;
+    const maxAbsZ = (inCountryside || onHighwayBridge) ? COUNTRYSIDE_MAX_Z : (onEastIsland ? EAST_ISLAND_MAX_Z : CITY_HALF_EXTENT);
 
     if (this.carX < minWorldX) {
       this.carX = minWorldX;
@@ -16532,6 +16659,7 @@ export class Driving3DModule {
     if (this.creekWaterMat) {
       this.creekWaterMat.uniforms.uTime.value += dt;
     }
+    this.railSubwayController?.update(dt, focusX, focusZ, this);
 
     const carFwdX = -Math.sin(this.carYaw);
     const carFwdZ = -Math.cos(this.carYaw);
@@ -16585,6 +16713,11 @@ export class Driving3DModule {
               if (distToStop < 14.0) stoppedBySignal = true;
             }
           }
+        }
+        // Obey Flashing Red Railway Crossing Gates on Mainland & Starlight Key
+        if (this.railSubwayController?.isCrossingClosedNear?.(tc.x, tc.z, 17.5)) {
+          targetSpeed = 0;
+          stoppedBySignal = true;
         }
       }
 
@@ -16786,11 +16919,26 @@ export class Driving3DModule {
       // Advance along curve or linear boulevard
       if (tc.routeType === 'curve' && tc.curveRef) {
         const len = tc.curveLength || 1;
-        tc.s = ((tc.s + tc.dir * tc.currentSpeed * stepDt) % len + len) % len;
+        if (tc.curveClosed === false) {
+          tc.s += tc.dir * tc.currentSpeed * stepDt;
+          if (tc.s >= len - 2.0) {
+            tc.s = len - 2.0;
+            tc.dir = -1;
+            tc.laneOffset = -Math.abs(tc.laneOffset || 3.5);
+          } else if (tc.s <= 2.0) {
+            tc.s = 2.0;
+            tc.dir = 1;
+            tc.laneOffset = Math.abs(tc.laneOffset || 3.5);
+          }
+        } else {
+          tc.s = ((tc.s + tc.dir * tc.currentSpeed * stepDt) % len + len) % len;
+        }
       } else {
+        const minP = tc.posMin ?? -195;
+        const maxP = tc.posMax ?? 195;
         tc.pos += tc.dir * tc.currentSpeed * stepDt;
-        if (tc.pos > 195) tc.pos = -195;
-        else if (tc.pos < -195) tc.pos = 195;
+        if (tc.pos > maxP) tc.pos = minP;
+        else if (tc.pos < minP) tc.pos = maxP;
       }
 
       this.computeTrafficPose(tc);
@@ -17604,6 +17752,10 @@ export class Driving3DModule {
     }
     this.taillightGlowLight = null;
     this.ferrisWheelAnim = null;
+    if (this.railSubwayController) {
+      this.railSubwayController.dispose();
+      this.railSubwayController = null;
+    }
     if (this.envRenderTarget) {
       this.envRenderTarget.dispose();
       this.envRenderTarget = null;
@@ -20176,6 +20328,34 @@ export class Driving3DModule {
     rawSegs.push([-100, 195, -256, 260]);
     rawSegs.push([-256, 260, -424, 253]);
 
+    // Coastal Bridges across Biscayne Bay + Crosstown Elevated Skyway + Starlight Key East Island Road Grid
+    rawSegs.push([148, -195, 207, -195]);
+    rawSegs.push([207, -195, 465, -195]);
+    rawSegs.push([208, -44, 214, 0]);
+    rawSegs.push([208, -44, 465, 0]);
+    rawSegs.push([148, 195, 207, 195]);
+    rawSegs.push([207, 195, 465, 195]);
+    // Starlight Key Avenues (x = 465, 565, 665, 765) & Streets (z = -195, 0, 195)
+    const islandXs = [465, 565, 665, 765];
+    const islandZs = [-195, 0, 195];
+    for (let r = 0; r < islandZs.length; r += 1) {
+      for (let c = 0; c < islandXs.length - 1; c += 1) {
+        rawSegs.push([islandXs[c], islandZs[r], islandXs[c + 1], islandZs[r]]);
+      }
+    }
+    for (let c = 0; c < islandXs.length; c += 1) {
+      for (let r = 0; r < islandZs.length - 1; r += 1) {
+        rawSegs.push([islandXs[c], islandZs[r], islandXs[c], islandZs[r + 1]]);
+      }
+    }
+    // District & Subway POI connectors
+    rawSegs.push([465, 0, 488, 27]);
+    rawSegs.push([0, 72.5, -28, 71]);
+    rawSegs.push([665, 0, 715, 46]);
+    rawSegs.push([465, -195, 510, -100]);
+    rawSegs.push([665, 0, 620, -100]);
+    rawSegs.push([665, 0, 720, -100]);
+
     const nodes = [];
     const findOrAddNode = (nx, nz) => {
       for (let i = 0; i < nodes.length; i += 1) {
@@ -20458,7 +20638,8 @@ export class Driving3DModule {
       mansion_estate: { category: 'Estates', color: '#5ef2d6' },
       ferry_terminal: { category: 'Waterfront Ferry', color: '#38f2e8' },
       ferris_pier: { category: 'Ferris Pier', color: '#ff58c8' },
-      shipment_dock: { category: 'Cargo Dock', color: '#ffa63a' }
+      shipment_dock: { category: 'Cargo Dock', color: '#ffa63a' },
+      subway_station: { category: 'Subway Metro', color: '#52ecff' }
     };
 
     (this.stopZones || []).forEach((z) => {
@@ -22286,7 +22467,7 @@ export class Driving3DModule {
   }
 
   buildMinimapStaticLayer() {
-    const mapW = 1400; // World [-1090..310] x [-470..470] mapped 1m = 1px
+    const mapW = 2000; // World [-1090..910] x [-470..470] mapped 1m = 1px
     const mapH = 940;
     const ox = 1090;
     const oz = 470;
@@ -22316,7 +22497,7 @@ export class Driving3DModule {
     }
     ctx.stroke();
 
-    // Biscayne Bay east ocean water
+    // Biscayne Bay & Atlantic Ocean east water
     ctx.fillStyle = '#07213d';
     ctx.beginPath();
     ctx.moveTo(ox + 220, 0);
@@ -22333,6 +22514,27 @@ export class Driving3DModule {
     ctx.strokeStyle = '#2088ab';
     ctx.lineWidth = 2;
     ctx.stroke();
+
+    // Starlight Key East Island Landmass (x = 444..796, z = -212..212)
+    ctx.fillStyle = '#101829';
+    ctx.strokeStyle = '#29b3cf';
+    ctx.lineWidth = 2.5;
+    ctx.fillRect(ox + 444, oz - 212, 352, 424);
+    ctx.strokeRect(ox + 444, oz - 212, 352, 424);
+
+    // East Island District Footprints
+    ctx.fillStyle = '#132438';
+    ctx.fillRect(ox + 474, oz - 186, 82, 176); // Marina
+    ctx.fillStyle = '#162447';
+    ctx.fillRect(ox + 574, oz - 186, 82, 176); // Tech District
+    ctx.fillStyle = '#2b1636';
+    ctx.fillRect(ox + 674, oz - 186, 82, 176); // Casino Strip
+    ctx.fillStyle = '#123322';
+    ctx.fillRect(ox + 474, oz + 10, 82, 176); // Botanical Conservatory
+    ctx.fillStyle = '#25262e';
+    ctx.fillRect(ox + 574, oz + 10, 82, 176); // Intermodal Freight Yard
+    ctx.fillStyle = '#2e2017';
+    ctx.fillRect(ox + 674, oz + 10, 82, 176); // Little Havana Night Market
 
     // East Waterfront Piers: Shipment Dock, Ferry Dock, Rainbow Ferris Wheel Pier
     ctx.fillStyle = '#1b2436';
@@ -22518,6 +22720,79 @@ export class Driving3DModule {
     });
     ctx.setLineDash([]);
 
+    // East Island Road Grid + Coastal Bridges
+    ctx.strokeStyle = '#2f3d61';
+    ctx.lineCap = 'round';
+    [465, 565, 665, 765].forEach((ax) => {
+      ctx.lineWidth = 12;
+      ctx.beginPath();
+      ctx.moveTo(ox + ax, oz - 195);
+      ctx.lineTo(ox + ax, oz + 195);
+      ctx.stroke();
+    });
+    [-195, 0, 195].forEach((sz) => {
+      ctx.lineWidth = sz === 0 ? 14 : 12;
+      ctx.beginPath();
+      ctx.moveTo(ox + 465, oz + sz);
+      ctx.lineTo(ox + 765, oz + sz);
+      ctx.stroke();
+    });
+    if (Array.isArray(this.coastalBridgeCurves)) {
+      ctx.strokeStyle = '#3b537d';
+      ctx.lineWidth = 13;
+      this.coastalBridgeCurves.forEach((cb) => {
+        if (!cb?.curve) return;
+        ctx.beginPath();
+        for (let s = 0; s <= 32; s += 1) {
+          const p = cb.curve.getPointAt(s / 32);
+          if (s === 0) ctx.moveTo(ox + p.x, oz + p.z);
+          else ctx.lineTo(ox + p.x, oz + p.z);
+        }
+        ctx.stroke();
+      });
+    }
+
+    // Multi-Level Overhead City Skyways
+    if (Array.isArray(this.citySkywayCurves)) {
+      ctx.strokeStyle = 'rgba(116, 178, 255, 0.72)';
+      ctx.lineWidth = 10;
+      this.citySkywayCurves.forEach((sw) => {
+        if (!sw?.curve) return;
+        ctx.beginPath();
+        for (let s = 0; s <= 36; s += 1) {
+          const p = sw.curve.getPointAt(s / 36);
+          if (s === 0) ctx.moveTo(ox + p.x, oz + p.z);
+          else ctx.lineTo(ox + p.x, oz + p.z);
+        }
+        ctx.stroke();
+      });
+    }
+
+    // Surface Inter-City Railway Loop + 6 Crossings
+    if (this.railSubwayController?.railCurve) {
+      ctx.strokeStyle = '#d49a4e';
+      ctx.lineWidth = 4.2;
+      ctx.setLineDash([7, 4]);
+      ctx.beginPath();
+      for (let s = 0; s <= 120; s += 1) {
+        const p = this.railSubwayController.railCurve.getPointAt(s / 120);
+        if (s === 0) ctx.moveTo(ox + p.x, oz + p.z);
+        else ctx.lineTo(ox + p.x, oz + p.z);
+      }
+      ctx.closePath();
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    getRailwayCrossingSpecs().forEach((cr) => {
+      ctx.fillStyle = '#ff4b5c';
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.arc(ox + cr.x, oz + cr.z, 3.8, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    });
+
     // Static POIs (Gas, Motel, Restaurants, Ferry, Ferris Pier, Cargo Dock, Race Paddock)
     this.stopZones.forEach((z) => {
       const cx = ox + (z.minX + z.maxX) * 0.5;
@@ -22570,6 +22845,14 @@ export class Driving3DModule {
         ctx.beginPath();
         ctx.arc(cx, cz, 4.5, 0, Math.PI * 2);
         ctx.fill();
+      } else if (z.kind === 'subway_station') {
+        ctx.fillStyle = '#52ecff';
+        ctx.strokeStyle = '#09111f';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.arc(cx, cz, 5.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
       } else if (z.kind === 'race_paddock') {
         ctx.fillStyle = '#ffe14d';
         ctx.strokeStyle = '#111622';
@@ -22669,9 +22952,9 @@ export class Driving3DModule {
 
     ctx.save();
     if (this.minimapOverview) {
-      // Full City + Countryside + Silver Ring Circuit North-Up Overview
-      const scale = Math.min(W / 1380, H / 900);
-      const cx = W * 0.5 + 380 * scale;
+      // Full City + Coastal Bridges + Starlight Key Island + Countryside Overview
+      const scale = Math.min(W / 1940, H / 900);
+      const cx = W * 0.5 + 90 * scale;
       const cy = H * 0.5;
       ctx.translate(cx, cy);
       ctx.scale(scale, scale);

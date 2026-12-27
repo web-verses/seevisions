@@ -447,6 +447,66 @@ export class DriveAudioSynth {
     } catch (_err) {}
   }
 
+  playTrainHorn(intensity = 0.8) {
+    if (this.disposed || !this.ctx || !this.masterGain) return;
+    if (this.ctx.state !== 'running' || !this.isSoundEnabled()) return;
+    try {
+      const ctx = this.ctx;
+      const now = ctx.currentTime;
+      const amp = Math.max(0.2, Math.min(1.1, intensity));
+      // Warm classic dual-tone Nathan K3/Lesley rail horn (E4 + B3 + G#3)
+      const freqs = [246.94, 311.13, 392.0];
+      freqs.forEach((hz, idx) => {
+        const osc = ctx.createOscillator();
+        osc.type = idx === 0 ? 'sawtooth' : 'triangle';
+        osc.frequency.setValueAtTime(hz * 0.985, now);
+        osc.frequency.linearRampToValueAtTime(hz, now + 0.06);
+
+        const lp = ctx.createBiquadFilter();
+        lp.type = 'lowpass';
+        lp.frequency.value = 920;
+
+        const env = ctx.createGain();
+        env.gain.setValueAtTime(0.001, now);
+        env.gain.linearRampToValueAtTime((idx === 0 ? 0.14 : 0.09) * amp, now + 0.07);
+        env.gain.setValueAtTime((idx === 0 ? 0.14 : 0.09) * amp, now + 0.56);
+        env.gain.exponentialRampToValueAtTime(0.0008, now + 0.86);
+
+        osc.connect(lp);
+        lp.connect(env);
+        env.connect(this.masterGain);
+        osc.start(now);
+        osc.stop(now + 0.88);
+      });
+    } catch (_err) {}
+  }
+
+  playCrossingBell(intensity = 0.7) {
+    if (this.disposed || !this.ctx || !this.masterGain) return;
+    if (this.ctx.state !== 'running' || !this.isSoundEnabled()) return;
+    try {
+      const ctx = this.ctx;
+      const now = ctx.currentTime;
+      const amp = Math.max(0.15, Math.min(1.0, intensity));
+      // Crisp metallic grade-crossing warning chime (2 rapid strikes)
+      [0, 0.22].forEach((offset) => {
+        [1180, 1785].forEach((hz, hi) => {
+          const osc = ctx.createOscillator();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(hz, now + offset);
+          const env = ctx.createGain();
+          env.gain.setValueAtTime(0.001, now + offset);
+          env.gain.linearRampToValueAtTime((hi === 0 ? 0.11 : 0.06) * amp, now + offset + 0.006);
+          env.gain.exponentialRampToValueAtTime(0.0005, now + offset + 0.19);
+          osc.connect(env);
+          env.connect(this.masterGain);
+          osc.start(now + offset);
+          osc.stop(now + offset + 0.2);
+        });
+      });
+    } catch (_err) {}
+  }
+
   dispose() {
     this.disposed = true;
     this.started = false;
