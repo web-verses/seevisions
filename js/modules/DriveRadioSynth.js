@@ -568,6 +568,11 @@ export class DriveRadioSynth {
   setVolume(v) {
     this.volume = Math.max(0, Math.min(1, Number(v) || 0));
     this._savePrefs();
+    return this.volume;
+  }
+
+  adjustVolume(delta) {
+    return this.setVolume(this.volume + (Number(delta) || 0));
   }
 
   _midiToHz(midi) {
@@ -928,81 +933,52 @@ export class DriveRadioSynth {
       }
     }
 
-    // 3. Acoustic Filtering: Inside Crystal Clear vs. Outside Muffled + Trunk Bass
-    let targetCutoff = 18200;
-    let targetPeakGain = 0;
-    let targetSubLevel = this.bassBoost ? 1.95 : 1.18;
-    let targetMidLevel = 0.94;
+    // 3. Acoustic Filtering: Non-spatial crystal-clear inside car vs. 3D spatial muffled outside
+    let targetCutoff = 18800;
+    let targetPeakGain = 0.2;
+    let targetSubLevel = this.bassBoost ? 2.15 : 1.28;
+    let targetMidLevel = 1.0;
     let targetCabinMix = 1.0;
     let targetSpatialMix = 0.0;
-    let targetOutVol = this.volume * 0.44;
+    let targetOutVol = this.volume * 0.90;
     let modeLabel = 'CABIN CLEAR';
 
     if (isInsideBuilding) {
-      // Deep muffle behind brick/glass shop walls
+      // Deep muffle behind brick/glass shop walls (spatial outside)
       targetCutoff = 260;
       targetPeakGain = 2.5;
       targetSubLevel = this.bassBoost ? 1.05 : 0.65;
-      targetMidLevel = 0.35;
+      targetMidLevel = 0.36;
       targetCabinMix = 0.0;
       targetSpatialMix = 1.0;
-      targetOutVol = this.volume * 0.24;
+      targetOutVol = this.volume * 0.32;
       modeLabel = 'INDOORS MUFFLED';
     } else if (isOnFoot) {
-      // Outside the car on foot: car doors/glass muffle mids & highs while sub-bass thumps!
-      targetCutoff = 410;
+      // Outside the car on foot: 3D spatial HRTF + car doors/glass muffle mids & highs while sub-bass thumps
+      targetCutoff = 430;
       targetPeakGain = 3.2;
-      targetSubLevel = this.bassBoost ? 1.65 : 1.02;
-      targetMidLevel = 0.62;
+      targetSubLevel = this.bassBoost ? 1.72 : 1.05;
+      targetMidLevel = 0.64;
       targetCabinMix = 0.0;
       targetSpatialMix = 1.0;
-      targetOutVol = this.volume * 0.56;
+      targetOutVol = this.volume * 0.66;
       modeLabel = 'OUTSIDE MUFFLED';
-    } else if (isInCustomsGarage) {
-      // Echoey garage bay exterior
-      targetCutoff = 1280;
-      targetPeakGain = 2.0;
-      targetSubLevel = this.bassBoost ? 1.75 : 1.08;
-      targetMidLevel = 0.72;
-      targetCabinMix = 0.12;
-      targetSpatialMix = 0.88;
-      targetOutVol = this.volume * 0.42;
-      modeLabel = 'GARAGE BAY';
-    } else if (isInteriorCam) {
-      // Driver seat: wide stereo hi-fi + full cabin sub-bass
-      targetCutoff = 18500;
-      targetPeakGain = 0.4;
-      targetSubLevel = this.bassBoost ? 2.05 : 1.24;
-      targetMidLevel = 0.98;
+    } else {
+      // Inside / driving the car (interior, chase, hood, bumper, or customs bay):
+      // Pure non-spatial stereo hi-fi so music is always clear and loud
+      targetCutoff = 18800;
+      targetPeakGain = 0.2;
+      targetSubLevel = this.bassBoost ? 2.15 : 1.28;
+      targetMidLevel = 1.0;
       targetCabinMix = 1.0;
       targetSpatialMix = 0.0;
-      targetOutVol = this.volume * 0.46;
-      modeLabel = 'CABIN CLEAR';
-    } else if (isHoodOrBumper) {
-      // Hood / bumper cam: clear with light windshield attenuation
-      targetCutoff = 2600;
-      targetPeakGain = 1.2;
-      targetSubLevel = this.bassBoost ? 1.85 : 1.15;
-      targetMidLevel = 0.80;
-      targetCabinMix = 0.42;
-      targetSpatialMix = 0.58;
-      targetOutVol = this.volume * 0.42;
-      modeLabel = 'WINDSHIELD';
-    } else {
-      // Chase cam outside car: muffled cabin bleed + strong exterior bass
-      targetCutoff = 980;
-      targetPeakGain = 2.2;
-      targetSubLevel = this.bassBoost ? 1.72 : 1.08;
-      targetMidLevel = 0.68;
-      targetCabinMix = 0.18;
-      targetSpatialMix = 0.82;
-      targetOutVol = this.volume * 0.42;
-      modeLabel = 'EXTERIOR CHASE';
+      targetOutVol = this.volume * 0.90;
+      modeLabel = isInCustomsGarage ? 'GARAGE CLEAR' : (isInteriorCam ? 'CABIN CLEAR' : 'IN-CAR CLEAR');
     }
 
     this._lastAcousticMode = modeLabel;
 
-    const trackGainScale = isTrackStation ? 0.68 : 1.0;
+    const trackGainScale = isTrackStation ? 1.05 : 1.0;
     this.muffleFilter?.frequency.setTargetAtTime(targetCutoff, now, 0.06);
     this.mufflePeak?.gain.setTargetAtTime(targetPeakGain, now, 0.06);
     this.subGain?.gain.setTargetAtTime(targetSubLevel, now, 0.05);

@@ -196,12 +196,15 @@ export class DrivePhoneSystem {
     this.onRadioCommand = callbacks.onRadioCommand || (() => {});
     this.getMultiplayerState = callbacks.getMultiplayerState || (() => null);
     this.onMultiplayerCommand = callbacks.onMultiplayerCommand || (() => {});
+    this.getMapData = callbacks.getMapData || (() => null);
+    this.onSetPlayerWaypoint = callbacks.onSetPlayerWaypoint || (() => {});
+    this.onClearPlayerWaypoint = callbacks.onClearPlayerWaypoint || (() => {});
     this.onClosePhone = callbacks.onClosePhone || (() => {});
     this.onFeedback = callbacks.onFeedback || (() => {});
     this.getAudioContext = callbacks.getAudioContext || (() => null);
 
     this.state = this._loadState();
-    this.screen = 'home'; // 'home' | 'bank' | 'messages' | 'thread' | 'contacts' | 'contact_detail' | 'call' | 'settings' | 'radio' | 'crew'
+    this.screen = 'home'; // 'home' | 'bank' | 'maps' | 'messages' | 'thread' | 'contacts' | 'contact_detail' | 'call' | 'settings' | 'radio' | 'crew'
     this.activeThreadId = 'iris';
     this.activeContactId = 'iris';
     this.scrollY = 0;
@@ -446,6 +449,8 @@ export class DrivePhoneSystem {
           jointContributedOnline: Math.max(0, Number(snap.jointContributedOnline) || 0),
           jointContributedStory: Math.max(0, Number(snap.jointContributedStory) || 0),
           transactions: Array.isArray(snap.transactions) ? snap.transactions : this.state.transactions,
+          storyLocked: Boolean(snap.storyLocked),
+          storyInstance: snap.storyInstance !== undefined ? Boolean(snap.storyInstance) : Boolean(snap.storyLocked),
           isSignedIn: Boolean(snap.isSignedIn),
           cloudSynced: Boolean(snap.cloudSynced)
         };
@@ -461,6 +466,8 @@ export class DrivePhoneSystem {
       jointContributedOnline: 0,
       jointContributedStory: 0,
       transactions: this.state.transactions || [],
+      storyLocked: true,
+      storyInstance: true,
       isSignedIn: false,
       cloudSynced: false
     };
@@ -733,7 +740,7 @@ export class DrivePhoneSystem {
         this.focusedId = hit.id;
         this.hoverId = hit.id;
         this._feedback('tap');
-        hit.onActivate();
+        hit.onActivate(px, py);
         this.render(true);
         return true;
       }
@@ -746,7 +753,14 @@ export class DrivePhoneSystem {
   // --------------------------------------------------------------------------
   update(nowMs) {
     if (this.disposed) return;
-    if (this.screen === 'call' || this.screen === 'radio' || this.screen === 'crew' || this.dirty || nowMs - this.lastRenderMs > 900) {
+    const refreshInterval = this.screen === 'maps' ? 320 : 900;
+    if (
+      this.screen === 'call' ||
+      this.screen === 'radio' ||
+      this.screen === 'crew' ||
+      this.dirty ||
+      nowMs - this.lastRenderMs > refreshInterval
+    ) {
       this.render(false, nowMs);
     }
   }
@@ -776,6 +790,8 @@ export class DrivePhoneSystem {
       this._renderHome(ctx, wp, nowMs);
     } else if (this.screen === 'bank') {
       this._renderBank(ctx, wp);
+    } else if (this.screen === 'maps') {
+      this._renderMapsApp(ctx, wp);
     } else if (this.screen === 'messages') {
       this._renderMessages(ctx, wp);
     } else if (this.screen === 'thread') {
@@ -1052,7 +1068,7 @@ export class DrivePhoneSystem {
     const unread = this.getUnreadCount();
 
     // Top Clock & Dual Balance Glance Card
-    this._roundRect(ctx, 28, 92, CANVAS_W - 56, 186, 30);
+    this._roundRect(ctx, 28, 84, CANVAS_W - 56, 174, 28);
     ctx.fillStyle = 'rgba(10, 14, 28, 0.68)';
     ctx.fill();
     ctx.strokeStyle = 'rgba(255,255,255,0.16)';
@@ -1062,60 +1078,82 @@ export class DrivePhoneSystem {
     ctx.fillStyle = wp.accent;
     ctx.font = '700 17px Inter, system-ui, sans-serif';
     ctx.textAlign = 'left';
-    ctx.fillText('CORELITE MOBILE OS', 52, 126);
+    ctx.fillText('CORELITE MOBILE OS', 52, 114);
 
     // Active mode pill
     const pillText = isOnline ? 'ONLINE BAL' : 'STORY BAL';
-    this._roundRect(ctx, CANVAS_W - 186, 108, 134, 34, 14);
+    this._roundRect(ctx, CANVAS_W - 186, 98, 134, 34, 14);
     ctx.fillStyle = isOnline ? 'rgba(75, 232, 255, 0.18)' : 'rgba(94, 255, 178, 0.18)';
     ctx.fill();
     ctx.fillStyle = isOnline ? '#4be8ff' : '#5effb2';
     ctx.font = '800 15px Inter, system-ui, sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText(pillText, CANVAS_W - 119, 126);
+    ctx.fillText(pillText, CANVAS_W - 119, 116);
 
     ctx.textAlign = 'left';
     ctx.fillStyle = '#ffffff';
-    ctx.font = activeBalance >= 100000 ? '800 42px Inter, system-ui, sans-serif' : '800 48px Inter, system-ui, sans-serif';
-    ctx.fillText(this._formatUsd(activeBalance), 52, 182);
+    ctx.font = activeBalance >= 100000 ? '800 40px Inter, system-ui, sans-serif' : '800 46px Inter, system-ui, sans-serif';
+    ctx.fillText(this._formatUsd(activeBalance), 52, 168);
 
     ctx.fillStyle = '#ffcf86';
-    ctx.font = '700 16px Inter, system-ui, sans-serif';
+    ctx.font = '700 15px Inter, system-ui, sans-serif';
     const jointShort = `$${Math.round(w.jointSavings).toLocaleString('en-US')}/$10k`;
     ctx.fillText(
-      `Online $${Math.round(w.onlineBalance).toLocaleString('en-US')}  ·  Story $${Math.round(w.storyBalance).toLocaleString('en-US')}  ·  Vault ${jointShort}`,
+      w.storyInstance
+        ? `Story $${Math.round(w.storyBalance).toLocaleString('en-US')}  ·  Vault ${jointShort}`
+        : `Online $${Math.round(w.onlineBalance).toLocaleString('en-US')}  ·  Story $${Math.round(w.storyBalance).toLocaleString('en-US')}`,
       52,
-      224
+      208
     );
 
     ctx.fillStyle = 'rgba(215, 228, 250, 0.78)';
-    ctx.font = '600 17px Inter, system-ui, sans-serif';
+    ctx.font = '600 16px Inter, system-ui, sans-serif';
     const rText = radio?.enabled && radio?.station
-      ? `FM ${radio.station.freq} · ${radio.station.name}`
+      ? `FM ${radio.station.freq} · ${radio.station.name} (${Math.round((radio.volume ?? 0.72) * 100)}%)`
       : 'Car Radio: Off';
-    ctx.fillText(rText, 52, 254);
+    ctx.fillText(rText, 52, 236);
 
-    // App Grid
+    // App Grid (4 rows x 2 cols, cleanly sized above bottom dock)
     const mp = this.getMultiplayerState();
+    const mapData = typeof this.getMapData === 'function' ? this.getMapData() : null;
     const onlineCount = mp ? (1 + (mp.peers?.length || 0)) : 1;
-    const crewSub = mp?.connected
-      ? `${onlineCount} Online · ${mp.webrtcPeerCount > 0 ? 'P2P' : 'Live'}`
-      : (mp?.connecting ? 'Connecting...' : (mp?.needsSignIn ? 'Sign In / Join' : 'Reconnect'));
+    const crewSub = mp?.storyInstance
+      ? 'Solo Story Mode'
+      : mp?.connected
+        ? `${onlineCount} Online · ${mp.webrtcPeerCount > 0 ? 'P2P' : 'Live'}`
+        : (mp?.connecting ? 'Connecting...' : (mp?.needsSignIn ? 'Sign In / Join' : 'Reconnect'));
     const apps = [
-      { id: 'app_bank', label: 'Bank', sub: `Vault $${Math.round(w.jointSavings).toLocaleString('en-US')}/$10k`, bg: '#0c7c59', glyph: '$', onTap: () => this.navigateTo('bank') },
+      {
+        id: 'app_maps',
+        label: 'Maps',
+        sub: mapData?.playerWaypoint ? 'Blue Pin Set' : 'POIs & GPS',
+        bg: '#1668d8',
+        glyph: 'MAP',
+        badge: mapData?.playerWaypoint ? 1 : 0,
+        badgeColor: '#3ea6ff',
+        onTap: () => this.navigateTo('maps')
+      },
+      {
+        id: 'app_bank',
+        label: 'Bank',
+        sub: w.storyInstance ? `Vault $${Math.round(w.jointSavings).toLocaleString('en-US')}/$10k` : 'Online Bal',
+        bg: '#0c7c59',
+        glyph: '$',
+        onTap: () => this.navigateTo('bank')
+      },
       { id: 'app_messages', label: 'Messages', sub: unread > 0 ? `${unread} Unread` : 'Inbox', bg: '#1677ff', glyph: 'MSG', badge: unread, onTap: () => this.navigateTo('messages') },
       { id: 'app_contacts', label: 'Contacts', sub: `${DEFAULT_CONTACTS.length} Saved`, bg: '#5a43e8', glyph: 'TEL', onTap: () => this.navigateTo('contacts') },
-      { id: 'app_settings', label: 'Settings', sub: 'Wallpaper', bg: '#3e475c', glyph: 'SET', onTap: () => this.navigateTo('settings') },
       { id: 'app_radio', label: 'Car Audio', sub: radio?.enabled ? radio.station?.freq : 'Off', bg: '#b81d78', glyph: 'FM', onTap: () => this.navigateTo('radio') },
-      { id: 'app_crew', label: 'Online Crew', sub: crewSub, bg: '#0a7a8f', glyph: 'CREW', badge: mp?.peers?.length || 0, onTap: () => this.navigateTo('crew') }
+      { id: 'app_crew', label: 'Online Crew', sub: crewSub, bg: '#0a7a8f', glyph: 'CREW', badge: mp?.storyInstance ? 0 : (mp?.peers?.length || 0), onTap: () => this.navigateTo('crew') },
+      { id: 'app_settings', label: 'Settings', sub: 'Wallpaper', bg: '#3e475c', glyph: 'SET', onTap: () => this.navigateTo('settings') }
     ];
 
     const colW = 228;
-    const rowH = 198;
+    const rowH = 170;
     const startX = 32;
-    const startY = 304;
+    const startY = 272;
     const gapX = 20;
-    const gapY = 22;
+    const gapY = 14;
 
     apps.forEach((app, idx) => {
       const col = idx % 2;
@@ -1123,7 +1161,7 @@ export class DrivePhoneSystem {
       const x = startX + col * (colW + gapX);
       const y = startY + row * (rowH + gapY);
 
-      this._roundRect(ctx, x, y, colW, rowH, 28);
+      this._roundRect(ctx, x, y, colW, rowH, 26);
       ctx.fillStyle = 'rgba(11, 15, 29, 0.72)';
       ctx.fill();
       ctx.strokeStyle = 'rgba(255,255,255,0.14)';
@@ -1131,38 +1169,38 @@ export class DrivePhoneSystem {
       ctx.stroke();
 
       // Icon square
-      const ix = x + 22;
-      const iy = y + 22;
-      this._roundRect(ctx, ix, iy, 82, 82, 22);
+      const ix = x + 20;
+      const iy = y + 18;
+      this._roundRect(ctx, ix, iy, 72, 72, 20);
       ctx.fillStyle = app.bg;
       ctx.fill();
 
       ctx.fillStyle = '#ffffff';
-      ctx.font = '800 28px Inter, system-ui, sans-serif';
+      ctx.font = '800 25px Inter, system-ui, sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(app.glyph, ix + 41, iy + 42);
+      ctx.fillText(app.glyph, ix + 36, iy + 37);
 
       if (app.badge > 0) {
         ctx.beginPath();
-        ctx.arc(ix + 78, iy + 8, 17, 0, Math.PI * 2);
-        ctx.fillStyle = '#ff3868';
+        ctx.arc(ix + 68, iy + 7, 15, 0, Math.PI * 2);
+        ctx.fillStyle = app.badgeColor || '#ff3868';
         ctx.fill();
         ctx.fillStyle = '#ffffff';
-        ctx.font = '800 18px Inter, system-ui, sans-serif';
-        ctx.fillText(String(app.badge), ix + 78, iy + 9);
+        ctx.font = '800 16px Inter, system-ui, sans-serif';
+        ctx.fillText(String(app.badge), ix + 68, iy + 8);
       }
 
       ctx.textAlign = 'left';
       ctx.fillStyle = '#ffffff';
-      ctx.font = '700 25px Inter, system-ui, sans-serif';
-      ctx.fillText(app.label, x + 22, y + 136);
+      ctx.font = '700 23px Inter, system-ui, sans-serif';
+      ctx.fillText(app.label, x + 20, y + 118);
 
-      ctx.fillStyle = 'rgba(202, 220, 245, 0.76)';
-      ctx.font = '600 18px Inter, system-ui, sans-serif';
-      ctx.fillText(app.sub, x + 22, y + 168);
+      ctx.fillStyle = 'rgba(202, 220, 245, 0.78)';
+      ctx.font = '600 16px Inter, system-ui, sans-serif';
+      ctx.fillText(app.sub, x + 20, y + 146);
 
-      this._drawFocusOutline(ctx, app.id, x, y, colW, rowH, 28, wp.accent);
+      this._drawFocusOutline(ctx, app.id, x, y, colW, rowH, 26, wp.accent);
       this._registerHitbox(app.id, x, y, colW, rowH, app.onTap, true);
     });
   }
@@ -1182,8 +1220,9 @@ export class DrivePhoneSystem {
     const sy = this.scrollY;
     let cy = 176 - sy;
 
-    // 1. Dual Checking Cards (Online vs Story — tap either to switch active spending account)
+    // 1. Dual Checking Cards (Online vs Story — strictly isolated by Story vs Online instance)
     const storyLocked = Boolean(w.storyLocked);
+    const onlineInstance = !w.storyInstance;
     const cardW = 234;
     const cardH = 142;
     const accounts = [
@@ -1193,7 +1232,7 @@ export class DrivePhoneSystem {
         title: 'ONLINE BALANCE',
         sub: storyLocked ? 'Locked during Story' : 'Free Drive & Crew',
         bal: w.onlineBalance,
-        active: activeIsOnline && !storyLocked,
+        active: (activeIsOnline && !storyLocked) || onlineInstance,
         locked: storyLocked,
         accent: '#4be8ff',
         bgTop: '#0d2638',
@@ -1204,10 +1243,10 @@ export class DrivePhoneSystem {
         id: 'bank_mode_story',
         mode: 'story',
         title: 'STORY BALANCE',
-        sub: 'Room 114 & Vault',
+        sub: onlineInstance ? 'Story Mode Only' : 'Room 114 & Vault',
         bal: w.storyBalance,
-        active: !activeIsOnline || storyLocked,
-        locked: false,
+        active: (!activeIsOnline && !onlineInstance) || storyLocked,
+        locked: onlineInstance,
         accent: '#5effb2',
         bgTop: '#0e2d24',
         bgBot: '#081814',
@@ -1252,7 +1291,9 @@ export class DrivePhoneSystem {
       this._drawFocusOutline(ctx, acc.id, acc.x, cy, cardW, cardH, 22, acc.accent);
       this._registerHitbox(acc.id, acc.x, cy, cardW, cardH, () => {
         if (acc.locked) {
-          this.bankNotice = 'Online money cannot be used during Story';
+          this.bankNotice = acc.mode === 'online'
+            ? 'Online money cannot be used during Story'
+            : 'Joint Savings & Story cash require Story Mode';
           this.bankNoticeOk = false;
           this.bankNoticeUntil = performance.now() + 2800;
           this._playUiTone('back');
@@ -1269,7 +1310,7 @@ export class DrivePhoneSystem {
 
     cy += cardH + 18;
 
-    // 2. Taleel & Iris Joint Savings Account (Deposit-Only Vault, Goal #1: $10,000, Story Balance ONLY)
+    // 2. Taleel & Iris Joint Savings Account (Deposit-Only Vault, Goal #1: $10,000, Story Mode ONLY)
     const goal = Math.max(10000, w.jointGoal || 10000);
     const savedAmt = Math.max(0, w.jointSavings || 0);
     const pctRaw = (savedAmt / goal) * 100;
@@ -1285,7 +1326,7 @@ export class DrivePhoneSystem {
     this._roundRect(ctx, 28, cy, CANVAS_W - 56, vaultH, 26);
     ctx.fillStyle = vaultGrad;
     ctx.fill();
-    ctx.strokeStyle = goalMet ? '#5effb2' : 'rgba(255, 186, 102, 0.72)';
+    ctx.strokeStyle = goalMet ? '#5effb2' : (onlineInstance ? 'rgba(255, 118, 148, 0.55)' : 'rgba(255, 186, 102, 0.72)');
     ctx.lineWidth = 2.4;
     ctx.stroke();
 
@@ -1296,12 +1337,12 @@ export class DrivePhoneSystem {
 
     // Deposit-Only Lock Pill
     this._roundRect(ctx, CANVAS_W - 208, cy + 16, 162, 28, 12);
-    ctx.fillStyle = 'rgba(255, 186, 102, 0.18)';
+    ctx.fillStyle = onlineInstance ? 'rgba(255, 118, 148, 0.20)' : 'rgba(255, 186, 102, 0.18)';
     ctx.fill();
     ctx.textAlign = 'center';
-    ctx.fillStyle = '#ffd699';
+    ctx.fillStyle = onlineInstance ? '#ff9db0' : '#ffd699';
     ctx.font = '800 12px Inter, system-ui, sans-serif';
-    ctx.fillText('STORY CASH ONLY', CANVAS_W - 127, cy + 31);
+    ctx.fillText(onlineInstance ? 'STORY MODE ONLY' : 'STORY CASH ONLY', CANVAS_W - 127, cy + 31);
 
     ctx.textAlign = 'left';
     ctx.fillStyle = '#ffffff';
@@ -1310,7 +1351,13 @@ export class DrivePhoneSystem {
 
     ctx.fillStyle = 'rgba(255, 214, 153, 0.85)';
     ctx.font = '600 15px Inter, system-ui, sans-serif';
-    ctx.fillText('Locked vault — Story Balance deposits only', 48, cy + 114);
+    ctx.fillText(
+      onlineInstance
+        ? 'Locked in Online Mode — enter Story Mode to deposit'
+        : 'Locked vault — Story Balance deposits only',
+      48,
+      cy + 114
+    );
 
     // Goal #1 ($10k) Progress Bar
     ctx.fillStyle = goalMet ? '#5effb2' : '#ffffff';
@@ -1344,24 +1391,26 @@ export class DrivePhoneSystem {
     ctx.fillStyle = 'rgba(202, 220, 245, 0.72)';
     ctx.font = '600 14px Inter, system-ui, sans-serif';
     ctx.fillText(
-      `Story Vault Rule: Online money cannot be put in Joint Savings`,
+      'Story Vault Rule: Online money cannot go in Joint Savings',
       48,
       cy + 196
     );
 
     const storyAvail = Math.max(0, Number(w.storyBalance) || 0);
-    const onlineBlocked = activeIsOnline && !storyLocked;
+    const onlineBlocked = activeIsOnline || onlineInstance;
     ctx.fillStyle = onlineBlocked ? '#ff9db0' : '#5effb2';
     ctx.font = '700 15px Inter, system-ui, sans-serif';
     ctx.fillText(
-      onlineBlocked
-        ? `Switch to Story Balance above to deposit (${this._formatUsd(storyAvail)})`
-        : `Deposit from Story Balance (${this._formatUsd(storyAvail)}):`,
+      onlineInstance
+        ? 'Joint Savings is locked while playing Online Free Drive'
+        : onlineBlocked
+          ? `Switch to Story Balance above to deposit (${this._formatUsd(storyAvail)})`
+          : `Deposit from Story Balance (${this._formatUsd(storyAvail)}):`,
       48,
       cy + 224
     );
 
-    // Deposit Preset Buttons (Story Balance ONLY — Online Cash blocked)
+    // Deposit Preset Buttons (Story Mode + Story Balance ONLY — Online Cash blocked)
     const depPresets = [
       { id: 'bank_dep_100', label: '+$100', amount: 100 },
       { id: 'bank_dep_500', label: '+$500', amount: 500 },
@@ -1393,7 +1442,7 @@ export class DrivePhoneSystem {
       this._drawFocusOutline(ctx, btn.id, bx, dBtnY, dBtnW, dBtnH, 14, '#ffba66');
       this._registerHitbox(btn.id, bx, dBtnY, dBtnW, dBtnH, () => {
         if (onlineBlocked) {
-          this.bankNotice = 'Online money blocked — select Story Balance first';
+          this.bankNotice = 'Online money blocked — Joint Savings is Story Mode only';
           this.bankNoticeOk = false;
           this.bankNoticeUntil = performance.now() + 3400;
           this._playUiTone('back');
@@ -1953,12 +2002,343 @@ export class DrivePhoneSystem {
     ctx.restore();
   }
 
+  _renderMapsApp(ctx, wp) {
+    const md = (typeof this.getMapData === 'function' ? this.getMapData() : null) || {
+      playerX: 0,
+      playerZ: 0,
+      playerYaw: 0,
+      carX: 0,
+      carZ: 0,
+      isOnFoot: false,
+      missionWaypoint: null,
+      playerWaypoint: null,
+      missionRoute: [],
+      playerRoute: [],
+      pois: []
+    };
+    const activeWp = md.playerWaypoint;
+    const subTxt = activeWp
+      ? `Blue Pin: ${String(activeWp.label || 'Custom Pin').slice(0, 22)}`
+      : 'Tap map or POI for Blue GPS';
+    this._drawAppHeader(ctx, 'Night Boulevard Maps', subTxt, wp);
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 158, CANVAS_W, CANVAS_H - 274);
+    ctx.clip();
+
+    const mx = 28;
+    const my = 172 - this.scrollY;
+    const mw = CANVAS_W - 56;
+    const mh = 340;
+
+    // Interactive map canvas container
+    this._roundRect(ctx, mx, my, mw, mh, 22);
+    ctx.fillStyle = '#070b15';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(62, 166, 255, 0.45)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    const minX = -1090;
+    const maxX = 310;
+    const minZ = -470;
+    const maxZ = 470;
+    const worldW = maxX - minX; // 1400
+    const worldH = maxZ - minZ; // 940
+    const scale = Math.min((mw - 18) / worldW, (mh - 18) / worldH);
+    const mapDrawW = worldW * scale;
+    const mapDrawH = worldH * scale;
+    const originX = mx + (mw - mapDrawW) * 0.5;
+    const originY = my + (mh - mapDrawH) * 0.5;
+    const toPxX = (wx) => originX + (wx - minX) * scale;
+    const toPxY = (wz) => originY + (wz - minZ) * scale;
+
+    ctx.save();
+    this._roundRect(ctx, mx + 2, my + 2, mw - 4, mh - 4, 20);
+    ctx.clip();
+
+    // Countryside valley background
+    ctx.fillStyle = '#0c1917';
+    ctx.fillRect(toPxX(-1090), originY, (895) * scale, mapDrawH);
+
+    // Biscayne Bay water east
+    ctx.fillStyle = '#07223e';
+    ctx.fillRect(toPxX(216), originY, (310 - 216) * scale, mapDrawH);
+
+    // Silver Ring Circuit oval preview in west countryside
+    ctx.strokeStyle = '#3f5175';
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.ellipse(toPxX(-695), toPxY(2), 235 * scale, 165 * scale, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(82, 236, 255, 0.38)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    // Countryside highway bridges
+    ctx.strokeStyle = '#2d3b5c';
+    ctx.lineWidth = 4.5;
+    ctx.beginPath();
+    ctx.moveTo(toPxX(-100), toPxY(-195));
+    ctx.lineTo(toPxX(-246), toPxY(-252));
+    ctx.lineTo(toPxX(-520), toPxY(-215));
+    ctx.moveTo(toPxX(-100), toPxY(195));
+    ctx.lineTo(toPxX(-256), toPxY(260));
+    ctx.lineTo(toPxX(-520), toPxY(235));
+    ctx.stroke();
+
+    // City grid blocks
+    const cols = [[-188, -107], [-93, -9], [9, 93], [107, 188]];
+    const rows = [[-188, -107], [-93, -8], [8, 93], [107, 188]];
+    ctx.fillStyle = '#121a30';
+    rows.forEach(([z0, z1]) => {
+      cols.forEach(([x0, x1]) => {
+        ctx.fillRect(toPxX(x0), toPxY(z0), (x1 - x0) * scale, (z1 - z0) * scale);
+      });
+    });
+
+    // City avenues & streets
+    ctx.strokeStyle = '#2d3759';
+    ctx.lineWidth = 4.2;
+    [-195, -100, 0, 100, 207].forEach((ax) => {
+      ctx.beginPath();
+      ctx.moveTo(toPxX(ax), toPxY(-195));
+      ctx.lineTo(toPxX(ax), toPxY(195));
+      ctx.stroke();
+    });
+    [-195, -100, 0, 100, 195].forEach((sz) => {
+      ctx.beginPath();
+      ctx.moveTo(toPxX(-200), toPxY(sz));
+      ctx.lineTo(toPxX(210), toPxY(sz));
+      ctx.stroke();
+    });
+
+    // POI dots
+    const pois = Array.isArray(md.pois) ? md.pois : [];
+    pois.forEach((p) => {
+      const px = toPxX(p.x);
+      const py = toPxY(p.z);
+      ctx.fillStyle = p.color || '#ffd466';
+      ctx.beginPath();
+      ctx.arc(px, py, 3.6, 0, Math.PI * 2);
+      ctx.fill();
+    });
+
+    // Pink Mission GPS route + pin
+    if (Array.isArray(md.missionRoute) && md.missionRoute.length >= 2) {
+      ctx.beginPath();
+      ctx.moveTo(toPxX(md.missionRoute[0].x), toPxY(md.missionRoute[0].z));
+      for (let i = 1; i < md.missionRoute.length; i += 1) {
+        ctx.lineTo(toPxX(md.missionRoute[i].x), toPxY(md.missionRoute[i].z));
+      }
+      ctx.strokeStyle = '#ff4ad8';
+      ctx.lineWidth = 3.2;
+      ctx.stroke();
+    }
+    if (md.missionWaypoint) {
+      const mpx = toPxX(md.missionWaypoint.x);
+      const mpy = toPxY(md.missionWaypoint.z);
+      ctx.fillStyle = '#ff4ad8';
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(mpx, mpy, 6.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    // Blue Player GPS route + pin
+    if (Array.isArray(md.playerRoute) && md.playerRoute.length >= 2) {
+      ctx.beginPath();
+      ctx.moveTo(toPxX(md.playerRoute[0].x), toPxY(md.playerRoute[0].z));
+      for (let i = 1; i < md.playerRoute.length; i += 1) {
+        ctx.lineTo(toPxX(md.playerRoute[i].x), toPxY(md.playerRoute[i].z));
+      }
+      ctx.strokeStyle = 'rgba(62, 166, 255, 0.45)';
+      ctx.lineWidth = 6.5;
+      ctx.stroke();
+      ctx.strokeStyle = '#3ea6ff';
+      ctx.lineWidth = 3;
+      ctx.stroke();
+    }
+    if (activeWp) {
+      const bpx = toPxX(activeWp.x);
+      const bpy = toPxY(activeWp.z);
+      ctx.strokeStyle = 'rgba(62, 166, 255, 0.55)';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.arc(bpx, bpy, 11, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = '#3ea6ff';
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(bpx, bpy, 6.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    // Parked Car if on foot
+    if (md.isOnFoot) {
+      ctx.fillStyle = '#f2b950';
+      ctx.fillRect(toPxX(md.carX) - 3.5, toPxY(md.carZ) - 3.5, 7, 7);
+    }
+
+    // Player heading arrow
+    ctx.save();
+    ctx.translate(toPxX(md.playerX), toPxY(md.playerZ));
+    ctx.rotate(-(md.playerYaw || 0));
+    ctx.beginPath();
+    ctx.moveTo(0, -8);
+    ctx.lineTo(6, 7);
+    ctx.lineTo(0, 3.5);
+    ctx.lineTo(-6, 7);
+    ctx.closePath();
+    ctx.fillStyle = '#5effb2';
+    ctx.strokeStyle = '#040812';
+    ctx.lineWidth = 1.6;
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+
+    // Legend pill inside top-left of map
+    ctx.fillStyle = 'rgba(5, 8, 16, 0.8)';
+    this._roundRect(ctx, mx + 10, my + 10, 232, 28, 8);
+    ctx.fill();
+    ctx.font = '700 12px Inter, system-ui, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#3ea6ff';
+    ctx.fillText('● Player Pin', mx + 20, my + 24);
+    ctx.fillStyle = '#ff4ad8';
+    ctx.fillText('● Mission', mx + 118, my + 24);
+
+    ctx.restore();
+
+    this._drawFocusOutline(ctx, 'map_canvas', mx, my, mw, mh, 22, '#3ea6ff');
+    this._registerHitbox('map_canvas', mx, my, mw, mh, (tapPxX, tapPxY) => {
+      if (Number.isFinite(tapPxX) && Number.isFinite(tapPxY)) {
+        const wx = Math.max(minX + 20, Math.min(maxX - 20, minX + (tapPxX - originX) / scale));
+        const wz = Math.max(minZ + 20, Math.min(maxZ - 20, minZ + (tapPxY - originY) / scale));
+        this.onSetPlayerWaypoint({ x: wx, z: wz, label: 'Custom Pin', category: 'Custom' });
+      } else {
+        // Controller X on map canvas sets pin on nearest unselected POI or clears
+        const firstPoi = pois[0];
+        if (firstPoi) this.onSetPlayerWaypoint(firstPoi);
+      }
+      this.dirty = true;
+    });
+
+    let cy = my + mh + 14;
+
+    // Status / Clear Route bar
+    const barH = 56;
+    if (activeWp) {
+      const distWp = Math.max(1, Math.round(Math.hypot(activeWp.x - md.playerX, activeWp.z - md.playerZ)));
+      this._roundRect(ctx, 28, cy, CANVAS_W - 216, barH, 16);
+      ctx.fillStyle = 'rgba(18, 42, 72, 0.9)';
+      ctx.fill();
+      ctx.strokeStyle = '#3ea6ff';
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#8ad0ff';
+      ctx.font = '700 14px Inter, system-ui, sans-serif';
+      ctx.fillText('BLUE GPS ACTIVE', 44, cy + 18);
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '700 18px Inter, system-ui, sans-serif';
+      ctx.fillText(`${String(activeWp.label || 'Pin').slice(0, 18)} · ${distWp}m`, 44, cy + 39);
+
+      const clrX = CANVAS_W - 176;
+      const clrW = 148;
+      this._roundRect(ctx, clrX, cy, clrW, barH, 16);
+      ctx.fillStyle = 'rgba(255, 74, 118, 0.25)';
+      ctx.fill();
+      ctx.strokeStyle = '#ff6a92';
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#ffd2df';
+      ctx.font = '700 18px Inter, system-ui, sans-serif';
+      ctx.fillText('Clear Pin', clrX + clrW * 0.5, cy + 29);
+      this._drawFocusOutline(ctx, 'map_clear_wp', clrX, cy, clrW, barH, 16, '#ff6a92');
+      this._registerHitbox('map_clear_wp', clrX, cy, clrW, barH, () => {
+        this.onClearPlayerWaypoint();
+        this.dirty = true;
+      });
+    } else {
+      this._roundRect(ctx, 28, cy, CANVAS_W - 56, barH, 16);
+      ctx.fillStyle = 'rgba(18, 26, 46, 0.85)';
+      ctx.fill();
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#9ec8ff';
+      ctx.font = '600 17px Inter, system-ui, sans-serif';
+      ctx.fillText('Tap map above or pick a POI below for Blue GPS', CANVAS_W * 0.5, cy + 28);
+    }
+    cy += barH + 16;
+
+    // POI List Header
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#c8daf5';
+    ctx.font = '700 18px Inter, system-ui, sans-serif';
+    ctx.fillText(`POINTS OF INTEREST (${pois.length})`, 32, cy + 12);
+    cy += 32;
+
+    pois.forEach((poi, idx) => {
+      const ph = 78;
+      const isSelected = Boolean(
+        activeWp && Math.hypot((activeWp.x || 0) - poi.x, (activeWp.z || 0) - poi.z) < 6
+      );
+      this._roundRect(ctx, 28, cy, CANVAS_W - 56, ph, 18);
+      ctx.fillStyle = isSelected ? 'rgba(20, 48, 82, 0.94)' : 'rgba(18, 24, 42, 0.88)';
+      ctx.fill();
+      ctx.strokeStyle = isSelected ? '#3ea6ff' : 'rgba(255,255,255,0.08)';
+      ctx.lineWidth = isSelected ? 2.4 : 1.2;
+      ctx.stroke();
+
+      // Category color dot
+      ctx.beginPath();
+      ctx.arc(54, cy + ph * 0.5, 9, 0, Math.PI * 2);
+      ctx.fillStyle = poi.color || '#3ea6ff';
+      ctx.fill();
+
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '700 20px Inter, system-ui, sans-serif';
+      ctx.fillText(String(poi.label || 'Location').slice(0, 26), 78, cy + 27);
+
+      const distM = Math.max(1, Math.round(Math.hypot(poi.x - md.playerX, poi.z - md.playerZ)));
+      ctx.fillStyle = isSelected ? '#8ad0ff' : 'rgba(200, 218, 244, 0.72)';
+      ctx.font = '600 15px Inter, system-ui, sans-serif';
+      ctx.fillText(`${poi.category || 'City'} · ${distM}m away`, 78, cy + 54);
+
+      ctx.textAlign = 'right';
+      ctx.fillStyle = isSelected ? '#3ea6ff' : '#9ec8ff';
+      ctx.font = '800 15px Inter, system-ui, sans-serif';
+      ctx.fillText(isSelected ? 'ACTIVE' : 'SET GPS', CANVAS_W - 48, cy + ph * 0.5);
+
+      const id = `map_poi_${idx}`;
+      this._drawFocusOutline(ctx, id, 28, cy, CANVAS_W - 56, ph, 18, '#3ea6ff');
+      this._registerHitbox(id, 28, cy, CANVAS_W - 56, ph, () => {
+        this.onSetPlayerWaypoint(poi);
+        this.dirty = true;
+      });
+      cy += ph + 12;
+    });
+
+    this.maxScrollY = Math.max(0, (cy + this.scrollY) - (CANVAS_H - 124));
+    ctx.restore();
+  }
+
   _renderRadioApp(ctx, wp) {
     const r = this.getRadioState() || {
       enabled: false,
       stationIndex: 0,
       bassBoost: true,
-      acousticMode: 'CABIN CLEAR'
+      volume: 0.72,
+      acousticMode: 'IN-CAR CLEAR'
     };
     this._drawAppHeader(ctx, 'Car Audio', r.acousticMode || 'Bluetooth Link', wp);
 
@@ -1996,7 +2376,64 @@ export class DrivePhoneSystem {
       this.onRadioCommand('bass');
       this.dirty = true;
     });
-    cy += 104;
+    cy += 98;
+
+    // Volume Control Bar
+    const volRatio = Math.max(0, Math.min(1, Number.isFinite(Number(r.volume)) ? Number(r.volume) : 0.72));
+    const volPct = Math.round(volRatio * 100);
+    this._roundRect(ctx, 28, cy, CANVAS_W - 56, 76, 20);
+    ctx.fillStyle = 'rgba(18, 26, 46, 0.9)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(75, 232, 255, 0.35)';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+
+    const vBtnW = 74;
+    const vBtnH = 52;
+    const vDownX = 40;
+    const vUpX = CANVAS_W - 40 - vBtnW;
+    const vBtnY = cy + 12;
+
+    this._roundRect(ctx, vDownX, vBtnY, vBtnW, vBtnH, 14);
+    ctx.fillStyle = 'rgba(255,255,255,0.1)';
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '800 28px Inter, system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('-', vDownX + vBtnW * 0.5, vBtnY + vBtnH * 0.5);
+    this._drawFocusOutline(ctx, 'rad_vol_down', vDownX, vBtnY, vBtnW, vBtnH, 14, wp.accent);
+    this._registerHitbox('rad_vol_down', vDownX, vBtnY, vBtnW, vBtnH, () => {
+      this.onRadioCommand('volumeDelta', -0.1);
+      this.dirty = true;
+    });
+
+    this._roundRect(ctx, vUpX, vBtnY, vBtnW, vBtnH, 14);
+    ctx.fillStyle = 'rgba(255,255,255,0.1)';
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText('+', vUpX + vBtnW * 0.5, vBtnY + vBtnH * 0.5);
+    this._drawFocusOutline(ctx, 'rad_vol_up', vUpX, vBtnY, vBtnW, vBtnH, 14, wp.accent);
+    this._registerHitbox('rad_vol_up', vUpX, vBtnY, vBtnW, vBtnH, () => {
+      this.onRadioCommand('volumeDelta', 0.1);
+      this.dirty = true;
+    });
+
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '700 18px Inter, system-ui, sans-serif';
+    ctx.fillText(`VOLUME: ${volPct}%`, CANVAS_W * 0.5, cy + 26);
+
+    const vBarX = vDownX + vBtnW + 18;
+    const vBarW = vUpX - vBarX - 18;
+    const vBarY = cy + 46;
+    this._roundRect(ctx, vBarX, vBarY, vBarW, 12, 6);
+    ctx.fillStyle = 'rgba(255,255,255,0.14)';
+    ctx.fill();
+    if (volRatio > 0.01) {
+      this._roundRect(ctx, vBarX, vBarY, Math.max(12, vBarW * volRatio), 12, 6);
+      ctx.fillStyle = r.station?.accent || '#4be8ff';
+      ctx.fill();
+    }
+    cy += 94;
 
     RADIO_STATIONS.forEach((st, idx) => {
       const active = r.stationIndex === idx && r.enabled;
@@ -2067,8 +2504,38 @@ export class DrivePhoneSystem {
       roomId: 'night-boulevard',
       needsSignIn: false,
       cloudRulesPending: false,
+      storyInstance: false,
       peers: []
     };
+
+    if (mp.storyInstance) {
+      this._drawAppHeader(ctx, 'Story Mode Solo', 'Private World Instance', wp);
+      ctx.save();
+      this._roundRect(ctx, 28, 194, CANVAS_W - 56, 220, 26);
+      ctx.fillStyle = 'rgba(22, 16, 40, 0.92)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255, 92, 224, 0.55)';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#ff8de6';
+      ctx.font = '800 16px Inter, system-ui, sans-serif';
+      ctx.fillText('PRIVATE STORY INSTANCE', 52, 234);
+
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '800 26px Inter, system-ui, sans-serif';
+      ctx.fillText('Story Mode · Taleel & Iris', 52, 274);
+
+      ctx.fillStyle = 'rgba(215, 228, 250, 0.84)';
+      ctx.font = '500 18px Inter, system-ui, sans-serif';
+      ctx.fillText('Online drivers & multiplayer are', 52, 322);
+      ctx.fillText('isolated from Story chapters.', 52, 348);
+      ctx.fillText('Enter Free Night Drive to join crew.', 52, 382);
+      ctx.restore();
+      return;
+    }
+
     const total = 1 + (mp.peers?.length || 0);
     this._drawAppHeader(ctx, 'Global Server', `${mp.modeLabel || 'Lobby'} · ${total} Online`, wp);
 

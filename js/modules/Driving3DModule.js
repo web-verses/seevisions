@@ -738,6 +738,22 @@ export class Driving3DModule {
     this.waypointRingMesh = null;
     this.waypointDiamondMesh = null;
     this.waypointBeamMat = null;
+    this.playerWaypoint = null;
+    this.playerWaypointGroup = null;
+    this.playerWaypointRingMesh = null;
+    this.playerWaypointDiamondMesh = null;
+    this.playerGpsRoute = [];
+    this.lastPlayerGpsSolveX = Infinity;
+    this.lastPlayerGpsSolveZ = Infinity;
+    this.heldFoodItems = [];
+    this.heldFoodHudEl = null;
+    this.heldFoodNameEl = null;
+    this.eatFoodBtnEl = null;
+    this.giveIrisBtnEl = null;
+    this.heartPopupsEl = null;
+    this.radioVolDownBtnEl = null;
+    this.radioVolUpBtnEl = null;
+    this.radioVolValEl = null;
     this.minimapCanvas = null;
     this.minimapCtx = null;
     this.minimapStaticCanvas = null;
@@ -1102,8 +1118,12 @@ export class Driving3DModule {
     }
   }
 
-  isStoryWalletLocked(config = this.activeConfig) {
+  isStoryInstance(config = this.activeConfig) {
     return Boolean(config?.mission || this.mission || config?.walletMode === 'story');
+  }
+
+  isStoryWalletLocked(config = this.activeConfig) {
+    return this.isStoryInstance(config);
   }
 
   loadWalletCash(config = this.activeConfig) {
@@ -1208,6 +1228,20 @@ export class Driving3DModule {
       this.phoneSystem?.markDirty();
       return this.wallet;
     }
+    if (nextMode === 'story' && !this.isStoryInstance()) {
+      const current = AccountService.getWallet();
+      if (current.activeMode !== 'online') {
+        this.wallet = AccountService.saveWallet({ ...current, activeMode: 'online' }, { immediate: false });
+      } else {
+        this.wallet = current;
+      }
+      if (this.statusBadgeEl) {
+        this.statusBadgeEl.textContent = 'Online Free Drive uses Online Balance only — Story cash & Joint Savings are in Story Mode.';
+      }
+      this.updateFuelAndStatusUI();
+      this.phoneSystem?.markDirty();
+      return this.wallet;
+    }
     const mode = nextMode === 'online' ? 'online' : 'story';
     const current = AccountService.getWallet();
     this.wallet = AccountService.saveWallet({
@@ -1228,11 +1262,24 @@ export class Driving3DModule {
     const src = sourceAccount === 'online' || sourceAccount === 'story'
       ? sourceAccount
       : (this.wallet?.activeMode || 'story');
+    if (!this.isStoryInstance() || this.wallet?.activeMode !== 'story' || src !== 'story') {
+      const current = this.wallet || AccountService.getWallet();
+      if (this.statusBadgeEl) {
+        this.statusBadgeEl.textContent = 'Online money cannot go into Joint Savings — Story Mode only.';
+      }
+      this.phoneSystem?.markDirty();
+      return {
+        ok: false,
+        reason: 'Online cash cannot be deposited into Joint Savings — Story Mode only.',
+        wallet: current
+      };
+    }
     const res = AccountService.depositToJointSavings(amount, src);
     this.wallet = res.wallet;
     if (res.ok) {
       this.syncWalletToStateManager(true);
       this.context?.engine?.moduleManager?.getModule?.('audio')?.playSfx?.('choice');
+      this.showHeartPopup(`+${this.formatCurrency(res.deposited || amount)} Vault`);
     }
     this.updateFuelAndStatusUI();
     this.syncInteriorStats();
@@ -1249,6 +1296,7 @@ export class Driving3DModule {
     return {
       ...w,
       storyLocked: this.isStoryWalletLocked(),
+      storyInstance: this.isStoryInstance(),
       isSignedIn: Boolean(acc?.user),
       cloudSynced: Boolean(acc?.user && !acc?.walletRulesPending)
     };
@@ -1554,6 +1602,14 @@ export class Driving3DModule {
     this.waypointRingMesh = null;
     this.waypointDiamondMesh = null;
     this.waypointBeamMat = null;
+    this.playerWaypoint = null;
+    this.playerWaypointGroup = null;
+    this.playerWaypointRingMesh = null;
+    this.playerWaypointDiamondMesh = null;
+    this.playerGpsRoute = [];
+    this.lastPlayerGpsSolveX = Infinity;
+    this.lastPlayerGpsSolveZ = Infinity;
+    this.heldFoodItems = [];
     this.minimapOverview = false;
     this.gpsRoute = [];
     this.lastGpsSolveX = Infinity;
@@ -1636,7 +1692,15 @@ export class Driving3DModule {
     }
 
     this.bindInputs();
-    this.initDriveMultiplayer(config, myToken);
+    if (this.isStoryInstance(config)) {
+      this.cleanupDriveMultiplayerListeners();
+      MultiplayerService.leaveDrive?.();
+      this.clearAllRemotePlayers();
+      this.netConnected = false;
+      this.updateOnlineBadge();
+    } else {
+      this.initDriveMultiplayer(config, myToken);
+    }
 
     const audio = this.context?.engine?.moduleManager?.getModule?.('audio');
     if (audio && typeof audio.playSfx === 'function') {
@@ -1683,7 +1747,7 @@ export class Driving3DModule {
     this.firstPersonArms = arms;
 
     let iris = null;
-    if (this.isKitsuneMissionActive()) {
+    if (this.isStoryInstance()) {
       iris = new DriveIrisPassenger(this.THREE);
       this.irisPassenger = iris;
     }
@@ -1712,8 +1776,16 @@ export class Driving3DModule {
       ];
       if (iris) {
         loadTasks.push(
-          iris.load(loader, this.scene, 'assets/fashioncharacter___rigged.glb').catch((err) => {
-            console.warn('Iris passenger character rig load failed:', err);
+          iris.load(
+            loader,
+            this.scene,
+            'assets/fashioncharacter___rigged.glb',
+            fbxLoader,
+            'assets/Breathing Idle.fbx',
+            'assets/Walking.fbx',
+            'assets/Fast Run.fbx'
+          ).catch((err) => {
+            console.warn('Iris companion character rig load failed:', err);
             return false;
           })
         );
@@ -1730,6 +1802,56 @@ export class Driving3DModule {
     } catch (err) {
       console.warn('Taleel character rig load failed:', err);
     }
+  }
+
+  resolveCompanionFootCollision(x, y, z) {
+    let rx = x;
+    let rz = z;
+    const radius = 0.38;
+    const rSq = radius * radius;
+    const customsDoorOpen = (this.customsDoorOpenRatio ?? 0) > 0.55;
+    const nearBoxes = this.getNearbyCityColliders(rx, rz, 1.4);
+    for (let i = 0; i < nearBoxes.length; i += 1) {
+      const box = nearBoxes[i];
+      if (box.isCustomsDoor && customsDoorOpen) continue;
+      if ((y + 1.6) < box.minY || (y - 0.15) > box.maxY) continue;
+      const cx = Math.max(box.minX, Math.min(box.maxX, rx));
+      const cz = Math.max(box.minZ, Math.min(box.maxZ, rz));
+      const dx = rx - cx;
+      const dz = rz - cz;
+      const dSq = dx * dx + dz * dz;
+      if (dSq < rSq) {
+        if (dSq > 0.00001) {
+          const d = Math.sqrt(dSq);
+          const push = radius - d;
+          rx += (dx / d) * push;
+          rz += (dz / d) * push;
+        } else {
+          rx += radius;
+        }
+      }
+    }
+    if (Math.abs((y || 0) - (this.carY || 0)) <= 2.2) {
+      const cfX = -Math.sin(this.carYaw);
+      const cfZ = -Math.cos(this.carYaw);
+      const spine = [1.15, 0, -1.15];
+      const minCarDist = 1.18;
+      const minCarDistSq = minCarDist * minCarDist;
+      for (let i = 0; i < spine.length; i += 1) {
+        const sx = this.carX + cfX * spine[i];
+        const sz = this.carZ + cfZ * spine[i];
+        const dx = rx - sx;
+        const dz = rz - sz;
+        const dSq = dx * dx + dz * dz;
+        if (dSq < minCarDistSq && dSq > 0.00001) {
+          const d = Math.sqrt(dSq);
+          const push = minCarDist - d;
+          rx += (dx / d) * push;
+          rz += (dz / d) * push;
+        }
+      }
+    }
+    return { x: rx, z: rz };
   }
 
   updateFirstPersonArms(dt) {
@@ -1773,14 +1895,25 @@ export class Driving3DModule {
 
     if (this.irisPassenger) {
       this.irisPassenger.update(dt, {
-        isKitsuneMissionActive: this.isKitsuneMissionActive(),
+        isCompanionActive: this.isStoryInstance(),
         isOnFoot: this.isOnFoot,
         isInCustomsGarage: this.isInCustomsGarage,
         isInsideBuilding: this.isInsideBuilding,
         raceState: this.raceState,
         carBodyGroup: this.carBodyGroup,
         steerWheelObj,
-        interiorEyeOffset: this._interiorEyeOffset
+        interiorEyeOffset: this._interiorEyeOffset,
+        carX: this.carX,
+        carY: this.carY,
+        carZ: this.carZ,
+        carYaw: this.carYaw,
+        playerX: this.playerX,
+        playerY: this.playerY,
+        playerZ: this.playerZ,
+        playerYaw: this.playerYaw,
+        isSprinting,
+        sampleGroundY: (x, z, fallbackY) => this.sampleElevationAt(x, z, fallbackY),
+        resolveFootCollider: (x, y, z) => this.resolveCompanionFootCollision(x, y, z)
       });
     }
   }
@@ -1995,6 +2128,9 @@ export class Driving3DModule {
     this.insideZone = null;
     this.mission = null;
     this.waypoint = null;
+    this.playerWaypoint = null;
+    this.playerGpsRoute = [];
+    this.heldFoodItems = [];
     this.activeConfig = null;
     this.cleanupDriveMultiplayerListeners();
     MultiplayerService.leaveDrive();
@@ -2118,6 +2254,18 @@ export class Driving3DModule {
           </div>
         </div>
       </div>
+
+      <div class="driving-held-food-hud is-hidden" id="driving-held-food-hud" aria-label="Held Food Actions">
+        <div class="driving-held-food-head">
+          <span class="driving-held-food-label">IN HAND</span>
+          <span class="driving-held-food-name" id="driving-held-food-name"></span>
+        </div>
+        <div class="driving-held-food-actions">
+          <button type="button" class="driving-btn driving-btn-sm driving-btn-eat" id="btn-drive-eat-food">Eat (J)</button>
+          <button type="button" class="driving-btn driving-btn-sm driving-btn-give-iris is-hidden" id="btn-drive-give-iris">Give to Iris (K)</button>
+        </div>
+      </div>
+      <div class="driving-heart-popups" id="driving-heart-popups" aria-hidden="true"></div>
 
       <aside class="driving-gps-hud" id="driving-gps-hud" aria-label="GPS Minimap and Mission">
         <button type="button" class="driving-gps-map-wrap" id="driving-gps-map-wrap" title="Click to switch GPS Radar / Full City Map">
@@ -2352,6 +2500,11 @@ export class Driving3DModule {
               </button>
               <button type="button" class="driving-radio-step" id="btn-radio-next" aria-label="Next station">&rsaquo;</button>
               <button type="button" class="driving-radio-bass is-active" id="btn-radio-bass" title="Subwoofer Bass Boost (B)">BASS+</button>
+              <div class="driving-radio-vol" title="Car Radio Volume">
+                <button type="button" class="driving-radio-step driving-radio-vol-btn" id="btn-radio-vol-down" aria-label="Volume down">&minus;</button>
+                <span class="driving-radio-vol-val" id="driving-radio-vol-val">72%</span>
+                <button type="button" class="driving-radio-step driving-radio-vol-btn" id="btn-radio-vol-up" aria-label="Volume up">+</button>
+              </div>
               <div class="driving-radio-bars" id="driving-radio-bars" aria-hidden="true">
                 <span></span><span></span><span></span><span></span><span></span>
               </div>
@@ -2647,6 +2800,13 @@ export class Driving3DModule {
           this.cashReadoutEl.blur();
           return;
         }
+        if (!this.isStoryInstance()) {
+          if (this.statusBadgeEl) {
+            this.statusBadgeEl.textContent = 'Online Free Drive uses Online Balance only — Story cash & Joint Savings are in Story Mode.';
+          }
+          this.cashReadoutEl.blur();
+          return;
+        }
         const nextMode = this.wallet?.activeMode === 'online' ? 'story' : 'online';
         this.setWalletMode(nextMode);
         this.cashReadoutEl.blur();
@@ -2659,6 +2819,23 @@ export class Driving3DModule {
     this.thirstRowEl = document.getElementById('driving-thirst-row');
     this.thirstValEl = document.getElementById('driving-thirst-val');
     this.thirstFillEl = document.getElementById('driving-thirst-fill');
+    this.heldFoodHudEl = document.getElementById('driving-held-food-hud');
+    this.heldFoodNameEl = document.getElementById('driving-held-food-name');
+    this.eatFoodBtnEl = document.getElementById('btn-drive-eat-food');
+    this.giveIrisBtnEl = document.getElementById('btn-drive-give-iris');
+    this.heartPopupsEl = document.getElementById('driving-heart-popups');
+    if (this.eatFoodBtnEl) {
+      this.eatFoodBtnEl.addEventListener('click', () => {
+        this.eatHeldFood();
+        this.eatFoodBtnEl.blur();
+      });
+    }
+    if (this.giveIrisBtnEl) {
+      this.giveIrisBtnEl.addEventListener('click', () => {
+        this.giveFoodToIris();
+        this.giveIrisBtnEl.blur();
+      });
+    }
     this.refuelBtnEl = document.getElementById('btn-drive-refuel');
     this.enterPlaceBtnEl = document.getElementById('btn-drive-enter-place');
     this.exitBtnEl = document.getElementById('btn-drive-exit');
@@ -2714,6 +2891,9 @@ export class Driving3DModule {
     this.radioPrevBtnEl = document.getElementById('btn-radio-prev');
     this.radioNextBtnEl = document.getElementById('btn-radio-next');
     this.radioBassBtnEl = document.getElementById('btn-radio-bass');
+    this.radioVolDownBtnEl = document.getElementById('btn-radio-vol-down');
+    this.radioVolUpBtnEl = document.getElementById('btn-radio-vol-up');
+    this.radioVolValEl = document.getElementById('driving-radio-vol-val');
     this.radioFreqEl = document.getElementById('driving-radio-freq');
     this.radioNameEl = document.getElementById('driving-radio-name');
     this.radioAcousticsEl = document.getElementById('driving-radio-acoustics');
@@ -2883,6 +3063,26 @@ export class Driving3DModule {
         this.syncRadioHUD();
         this.phoneSystem?.markDirty();
         this.radioBassBtnEl.blur();
+      });
+    }
+    if (this.radioVolDownBtnEl) {
+      this.radioVolDownBtnEl.addEventListener('click', () => {
+        this.driveAudio?.unlock();
+        this.driveRadio?.unlock();
+        this.driveRadio?.adjustVolume(-0.1);
+        this.syncRadioHUD();
+        this.phoneSystem?.markDirty();
+        this.radioVolDownBtnEl.blur();
+      });
+    }
+    if (this.radioVolUpBtnEl) {
+      this.radioVolUpBtnEl.addEventListener('click', () => {
+        this.driveAudio?.unlock();
+        this.driveRadio?.unlock();
+        this.driveRadio?.adjustVolume(0.1);
+        this.syncRadioHUD();
+        this.phoneSystem?.markDirty();
+        this.radioVolUpBtnEl.blur();
       });
     }
     if (this.atmoBtnEl) {
@@ -4606,8 +4806,13 @@ export class Driving3DModule {
         else if (cmd === 'prevTrack') this.driveRadio?.prevTrack();
         else if (cmd === 'bass') this.driveRadio?.toggleBassBoost();
         else if (cmd === 'station') this.driveRadio?.setStationByIndex(arg);
+        else if (cmd === 'volume') this.driveRadio?.setVolume(arg);
+        else if (cmd === 'volumeDelta') this.driveRadio?.adjustVolume(arg);
         this.syncRadioHUD();
       },
+      getMapData: () => this.getMapsData(),
+      onSetPlayerWaypoint: (poi) => this.setPlayerWaypoint(poi),
+      onClearPlayerWaypoint: () => this.clearPlayerWaypoint(),
       getMultiplayerState: () => this.getPhoneMultiplayerSnapshot(),
       onMultiplayerCommand: (cmd, arg) => {
         this.handleCrewCommand(cmd, arg);
@@ -12645,20 +12850,8 @@ export class Driving3DModule {
       return;
     }
 
-    if (!item.isService && !item.fillVitals && !item.fillFuel && !(item.reward > 0)) {
-      const helpsHunger = (item.hunger || 0) > 0 && this.hunger < 99.9;
-      const helpsThirst = (item.thirst || 0) > 0 && this.thirst < 99.9;
-      if (!helpsHunger && !helpsThirst) {
-        if (this.interiorNoteEl) {
-          this.interiorNoteEl.classList.remove('is-success');
-          this.interiorNoteEl.classList.add('is-warn');
-          this.interiorNoteEl.textContent = (item.thirst || 0) > 0 && (item.hunger || 0) <= 0
-            ? 'Your thirst is already at 100%!'
-            : 'Your hunger & thirst are already full!';
-        }
-        return;
-      }
-    }
+    const isEdibleItem = !item.isService && !item.fillVitals && !item.fillFuel && !(item.reward > 0) &&
+      ((item.hunger || 0) > 0 || (item.thirst || 0) > 0 || (item.hunger || 0) < 0);
 
     const reward = Number(item.reward || 0);
     const netDelta = reward - price;
@@ -12670,15 +12863,23 @@ export class Driving3DModule {
       this.venueCooldowns.set(item.id, now + item.cooldownSec * 1000);
     }
 
-    if (item.fillVitals) {
+    if (isEdibleItem) {
+      this.heldFoodItems.push({ ...item });
+      if (this.heldFoodItems.length === 1) {
+        this.firstPersonArms?.setHeldFood(this.heldFoodItems[0]);
+      }
+      this.syncHeldFoodUI();
+    } else if (item.fillVitals) {
       this.hunger = 100;
       this.thirst = 100;
+      this.saveVitals({ hunger: this.hunger, thirst: this.thirst }, true);
+      this.lastSavedVitalsHash = `${Math.round(this.hunger)}:${Math.round(this.thirst)}`;
     } else {
       this.hunger = Math.max(0, Math.min(100, this.hunger + (item.hunger || 0)));
       this.thirst = Math.max(0, Math.min(100, this.thirst + (item.thirst || 0)));
+      this.saveVitals({ hunger: this.hunger, thirst: this.thirst }, true);
+      this.lastSavedVitalsHash = `${Math.round(this.hunger)}:${Math.round(this.thirst)}`;
     }
-    this.saveVitals({ hunger: this.hunger, thirst: this.thirst }, true);
-    this.lastSavedVitalsHash = `${Math.round(this.hunger)}:${Math.round(this.thirst)}`;
 
     if (item.fillFuel) {
       this.fuel = 100;
@@ -12708,6 +12909,8 @@ export class Driving3DModule {
         this.interiorNoteEl.textContent = `${item.name} complete (-${this.formatCurrency(price)}) · Hunger 100% · Thirst 100%`;
       } else if (item.isService) {
         this.interiorNoteEl.textContent = `${item.name} complete (-${this.formatCurrency(price)}) · Logged to Phone Bank`;
+      } else if (isEdibleItem) {
+        this.interiorNoteEl.textContent = `Bought ${item.name} (-${this.formatCurrency(price)}) — Holding in your hands! Exit counter to Eat [J]${this.isStoryInstance() ? ' or Give to Iris [K]' : ''}.`;
       } else {
         this.interiorNoteEl.textContent = `Enjoyed ${item.name} (-${this.formatCurrency(price)}) · Hunger ${Math.round(this.hunger)}% · Thirst ${Math.round(this.thirst)}%`;
       }
@@ -12717,12 +12920,136 @@ export class Driving3DModule {
     this.updateFuelAndStatusUI();
   }
 
+  eatHeldFood() {
+    if (!this.isActive || this.isInsideBuilding || this.isInCustomsGarage) return false;
+    if (!Array.isArray(this.heldFoodItems) || this.heldFoodItems.length === 0) return false;
+    const food = this.heldFoodItems.shift();
+    if (!food) return false;
+
+    this.hunger = Math.max(0, Math.min(100, this.hunger + (food.hunger || 0)));
+    this.thirst = Math.max(0, Math.min(100, this.thirst + (food.thirst || 0)));
+    this.saveVitals({ hunger: this.hunger, thirst: this.thirst }, true);
+    this.lastSavedVitalsHash = `${Math.round(this.hunger)}:${Math.round(this.thirst)}`;
+
+    const nextItem = this.heldFoodItems[0] || null;
+    if (this.firstPersonArms?.triggerEat) {
+      this.firstPersonArms.triggerEat(food, () => {
+        if (!this.isActive) return;
+        const nextNow = this.heldFoodItems[0] || null;
+        if (nextNow) {
+          this.firstPersonArms?.setHeldFood(nextNow);
+        } else {
+          this.firstPersonArms?.clearHeldFood();
+        }
+        this.syncHeldFoodUI();
+      });
+    } else if (nextItem) {
+      this.firstPersonArms?.setHeldFood(nextItem);
+    } else {
+      this.firstPersonArms?.clearHeldFood();
+    }
+
+    const audio = this.context?.engine?.moduleManager?.getModule?.('audio');
+    if (audio && typeof audio.playSfx === 'function') {
+      audio.playSfx('choice');
+    }
+
+    if (this.statusBadgeEl && !this.swapDrawerOpen) {
+      this.statusBadgeEl.textContent = `Ate ${food.name} · Hunger ${Math.round(this.hunger)}% · Thirst ${Math.round(this.thirst)}%`;
+    }
+    this.syncHeldFoodUI();
+    this.updateFuelAndStatusUI();
+    return true;
+  }
+
+  giveFoodToIris() {
+    if (!this.isActive || this.isInsideBuilding || this.isInCustomsGarage) return false;
+    if (!this.isStoryInstance() || !this.irisPassenger?.ready) return false;
+    if (!Array.isArray(this.heldFoodItems) || this.heldFoodItems.length === 0) return false;
+
+    const dist = this.irisPassenger.getDistanceToPlayer(this.playerX, this.playerZ);
+    if (this.isOnFoot && dist > 4.5) {
+      if (this.statusBadgeEl) {
+        this.statusBadgeEl.textContent = 'Walk closer to Iris to hand her food!';
+      }
+      return false;
+    }
+
+    const food = this.heldFoodItems.shift();
+    if (!food) return false;
+
+    const nextItem = this.heldFoodItems[0] || null;
+    if (nextItem) {
+      this.firstPersonArms?.setHeldFood(nextItem);
+    } else {
+      this.firstPersonArms?.clearHeldFood();
+    }
+
+    this.irisPassenger.receiveAndEatFood(food, () => {
+      this.syncHeldFoodUI();
+    });
+    this.showHeartPopup('Iris ♥');
+
+    const audio = this.context?.engine?.moduleManager?.getModule?.('audio');
+    if (audio && typeof audio.playSfx === 'function') {
+      audio.playSfx('choice');
+    }
+
+    if (this.statusBadgeEl && !this.swapDrawerOpen) {
+      this.statusBadgeEl.textContent = `Handed ${food.name} to Iris!`;
+    }
+    this.syncHeldFoodUI();
+    return true;
+  }
+
+  syncHeldFoodUI() {
+    if (!this.heldFoodHudEl) return;
+    const item = Array.isArray(this.heldFoodItems) && this.heldFoodItems.length > 0
+      ? this.heldFoodItems[0]
+      : null;
+    const hideAll = !item || this.isInsideBuilding || this.isInCustomsGarage || this.isPhoneOpen;
+    this.heldFoodHudEl.classList.toggle('is-hidden', hideAll);
+    if (hideAll) return;
+
+    const countSuffix = this.heldFoodItems.length > 1 ? ` (${this.heldFoodItems.length})` : '';
+    const nextName = `${item.name}${countSuffix}`;
+    if (this.heldFoodNameEl && this.heldFoodNameEl.textContent !== nextName) {
+      this.heldFoodNameEl.textContent = nextName;
+    }
+
+    const canShowIris = Boolean(this.isStoryInstance() && this.irisPassenger?.ready);
+    const irisCloseEnough = canShowIris && (!this.isOnFoot || this.irisPassenger.getDistanceToPlayer(this.playerX, this.playerZ) <= 4.5);
+    if (this.giveIrisBtnEl) {
+      this.giveIrisBtnEl.classList.toggle('is-hidden', !irisCloseEnough);
+    }
+  }
+
+  showHeartPopup(label = '') {
+    if (!this.heartPopupsEl) return;
+    const wrap = document.createElement('div');
+    wrap.className = 'driving-heart-popup';
+    const labelHtml = label ? `<span class="driving-heart-label">${String(label).replace(/[<>&"]/g, '')}</span>` : '';
+    wrap.innerHTML = `
+      <span class="driving-heart-icon" aria-hidden="true">
+        <svg viewBox="0 0 32 30" width="38" height="36" fill="currentColor">
+          <path d="M16 28.4C15.5 28.4 15 28.2 14.6 27.9C9.4 23.6 1.5 16.5 1.5 9.6C1.5 4.9 5.2 1.2 9.8 1.2C12.5 1.2 14.8 2.5 16 4.4C17.2 2.5 19.5 1.2 22.2 1.2C26.8 1.2 30.5 4.9 30.5 9.6C30.5 16.5 22.6 23.6 17.4 27.9C17 28.2 16.5 28.4 16 28.4Z"/>
+        </svg>
+      </span>
+      ${labelHtml}
+    `;
+    this.heartPopupsEl.appendChild(wrap);
+    setTimeout(() => {
+      wrap.remove();
+    }, 2200);
+  }
+
   closeStoreInterior() {
     this.isInsideBuilding = false;
     this.insideZone = null;
     this.interiorOverlayEl?.classList.add('is-hidden');
     this.syncTouchControlsVisibility();
     this.stageEl?.focus({ preventScroll: true });
+    this.syncHeldFoodUI();
     this.updateFuelAndStatusUI();
   }
 
@@ -12853,9 +13180,11 @@ export class Driving3DModule {
       enabled: true,
       station: { freq: '94.7', name: 'MIAMI 808', accent: '#4be8ff' },
       bassBoost: true,
-      acousticMode: this.isOnFoot ? 'OUTSIDE MUFFLED' : 'CABIN CLEAR'
+      volume: 0.72,
+      acousticMode: this.isOnFoot ? 'OUTSIDE MUFFLED' : 'IN-CAR CLEAR'
     };
-    const key = `${state.enabled}|${state.station?.freq}|${state.station?.name}|${state.trackIndex || 0}|${state.trackCount || 0}|${state.bassBoost}|${state.acousticMode}`;
+    const volPct = Math.round(Math.max(0, Math.min(1, state.volume ?? 0.72)) * 100);
+    const key = `${state.enabled}|${state.station?.freq}|${state.station?.name}|${state.trackIndex || 0}|${state.trackCount || 0}|${state.bassBoost}|${volPct}|${state.acousticMode}`;
     if (this._lastRadioUiKey !== key) {
       this._lastRadioUiKey = key;
       this.radioWidgetEl.classList.toggle('is-off', !state.enabled);
@@ -12868,7 +13197,10 @@ export class Driving3DModule {
           : baseName;
       }
       if (this.radioAcousticsEl) {
-        this.radioAcousticsEl.textContent = state.enabled ? (state.acousticMode || 'CABIN CLEAR') : 'RADIO OFF';
+        this.radioAcousticsEl.textContent = state.enabled ? (state.acousticMode || 'IN-CAR CLEAR') : 'RADIO OFF';
+      }
+      if (this.radioVolValEl) {
+        this.radioVolValEl.textContent = `${volPct}%`;
       }
       if (this.radioBassBtnEl) {
         this.radioBassBtnEl.classList.toggle('is-active', Boolean(state.bassBoost && state.enabled));
@@ -13161,6 +13493,16 @@ export class Driving3DModule {
         this.syncRadioHUD();
         this.phoneSystem?.markDirty();
       }
+      return;
+    }
+    if (!this.isPhoneOpen && e.code === 'KeyJ') {
+      e.preventDefault();
+      if (!e.repeat) this.eatHeldFood();
+      return;
+    }
+    if (!this.isPhoneOpen && e.code === 'KeyK') {
+      e.preventDefault();
+      if (!e.repeat) this.giveFoodToIris();
       return;
     }
 
@@ -14139,9 +14481,10 @@ export class Driving3DModule {
       this.fuelReadoutEl.classList.toggle('is-refueling', this.isRefueling);
     }
 
+    const storyInst = this.isStoryInstance();
     const storyLocked = this.isStoryWalletLocked();
-    const isOnlineWallet = !storyLocked && this.wallet?.activeMode === 'online';
-    const cashLabelNext = storyLocked ? 'STORY ONLY' : (isOnlineWallet ? 'ONLINE · ⇄' : 'STORY · ⇄');
+    const isOnlineWallet = !storyInst || (!storyLocked && this.wallet?.activeMode === 'online');
+    const cashLabelNext = storyInst ? 'STORY ONLY' : 'ONLINE ONLY';
     if (this.cashLabelEl && this.cashLabelText !== cashLabelNext) {
       this.cashLabelText = cashLabelNext;
       this.cashLabelEl.textContent = cashLabelNext;
@@ -14156,10 +14499,11 @@ export class Driving3DModule {
       this.cashReadoutEl.classList.toggle('is-story', !isOnlineWallet);
       this.cashReadoutEl.classList.toggle('is-low', this.cash < 20);
       const jSaved = this.formatCurrency(this.wallet?.jointSavings || 0);
-      this.cashReadoutEl.title = storyLocked
+      this.cashReadoutEl.title = storyInst
         ? `Story Balance Locked (${cashFormatted}) · Online cash cannot be used in Story · Joint Savings: ${jSaved} / $10,000`
-        : `Active: ${isOnlineWallet ? 'Online' : 'Story'} (${cashFormatted}) · Click to switch · Taleel & Iris Joint Savings: ${jSaved} / $10,000`;
+        : `Online Balance (${cashFormatted}) · Joint Savings & Iris companion are in Story Mode only`;
     }
+    this.syncHeldFoodUI();
 
     const missingGallons = Math.max(0, ((100 - this.fuel) / 100) * FUEL_TANK_GALLONS);
     const fullFillCost = missingGallons * FUEL_PRICE_PER_GALLON;
@@ -15418,6 +15762,28 @@ export class Driving3DModule {
         this.waypointDiamondMesh.position.y = 3.6 + Math.sin(this._cinematicTime * 2.8) * 0.42;
       }
     }
+    if (this.playerWaypointGroup) {
+      if (this.playerWaypointRingMesh) {
+        this.playerWaypointRingMesh.rotation.z -= dt * 1.6;
+        const pulseB = 1 + Math.cos(this._cinematicTime * 3.5) * 0.09;
+        this.playerWaypointRingMesh.scale.set(pulseB, pulseB, 1);
+      }
+      if (this.playerWaypointDiamondMesh) {
+        this.playerWaypointDiamondMesh.rotation.y -= dt * 2.3;
+        this.playerWaypointDiamondMesh.position.y = 3.6 + Math.cos(this._cinematicTime * 2.8) * 0.42;
+      }
+    }
+    if (this.playerWaypoint) {
+      const wpActX = this.isOnFoot ? this.playerX : this.carX;
+      const wpActZ = this.isOnFoot ? this.playerZ : this.carZ;
+      if (Math.hypot(this.playerWaypoint.x - wpActX, this.playerWaypoint.z - wpActZ) <= 12.0) {
+        const arrivedLabel = this.playerWaypoint.label || 'Custom Pin';
+        this.clearPlayerWaypoint();
+        if (this.statusBadgeEl && !this.swapDrawerOpen) {
+          this.statusBadgeEl.textContent = `Arrived at ${arrivedLabel} (Blue GPS cleared)`;
+        }
+      }
+    }
     this.updateMissionAndGpsUI(false);
     if (!this.minimapCollapsed && !this.isInCustomsGarage) {
       const nowMinimapMs = performance.now();
@@ -16442,10 +16808,24 @@ export class Driving3DModule {
     this.radioPrevBtnEl = null;
     this.radioNextBtnEl = null;
     this.radioBassBtnEl = null;
+    this.radioVolDownBtnEl = null;
+    this.radioVolUpBtnEl = null;
+    this.radioVolValEl = null;
     this.radioFreqEl = null;
     this.radioNameEl = null;
     this.radioAcousticsEl = null;
     this.radioBarEls = [];
+    this.heldFoodHudEl = null;
+    this.heldFoodNameEl = null;
+    this.eatFoodBtnEl = null;
+    this.giveIrisBtnEl = null;
+    this.heartPopupsEl = null;
+    this.heldFoodItems = [];
+    this.playerWaypoint = null;
+    this.playerWaypointGroup = null;
+    this.playerWaypointRingMesh = null;
+    this.playerWaypointDiamondMesh = null;
+    this.playerGpsRoute = [];
 
     if (this._trafficShadowGeo) {
       this._trafficShadowGeo.dispose();
@@ -16723,6 +17103,19 @@ export class Driving3DModule {
   }
 
   getPhoneMultiplayerSnapshot() {
+    if (this.isStoryInstance()) {
+      return {
+        connected: false,
+        connecting: false,
+        modeLabel: 'Story Mode Solo',
+        roomId: 'story-solo',
+        needsSignIn: false,
+        cloudRulesPending: false,
+        storyInstance: true,
+        webrtcPeerCount: 0,
+        peers: []
+      };
+    }
     const st = MultiplayerService.getStatusSnapshot?.() || {};
     const curX = this.isOnFoot ? this.playerX : this.carX;
     const curZ = this.isOnFoot ? this.playerZ : this.carZ;
@@ -16738,7 +17131,7 @@ export class Driving3DModule {
       });
     });
     peers.sort((a, b) => a.dist - b.dist);
-    return { ...st, peers };
+    return { ...st, storyInstance: false, peers };
   }
 
   handleCrewCommand(cmd, arg) {
@@ -16961,6 +17354,16 @@ export class Driving3DModule {
 
   updateOnlineBadge() {
     if (!this.onlineBadgeEl || !this.onlineCountEl) return;
+    if (this.isStoryInstance()) {
+      this.onlineBadgeEl.classList.add('is-offline');
+      this.onlineBadgeEl.classList.remove('is-p2p');
+      if (this.lastOnlineText !== 'Story · Solo') {
+        this.onlineCountEl.textContent = 'Story · Solo';
+        this.lastOnlineText = 'Story · Solo';
+      }
+      this.meetDriverBtnEl?.classList.add('is-hidden');
+      return;
+    }
     const st = MultiplayerService.getStatusSnapshot?.() || {};
     const total = 1 + this.remotePlayers.size;
     const isConnected = Boolean(this.netConnected || st.connected);
@@ -16999,6 +17402,11 @@ export class Driving3DModule {
   }
 
   initDriveMultiplayer(config = {}, token) {
+    if (this.isStoryInstance(config)) {
+      this.netConnected = false;
+      this.updateOnlineBadge();
+      return;
+    }
     this.assignedDriverName = '';
     this.cleanupDriveMultiplayerListeners();
     this.lastOnlineText = '';
@@ -17884,7 +18292,7 @@ export class Driving3DModule {
   }
 
   syncDriveMultiplayer(timestamp, force = false) {
-    if (!MultiplayerService.activeDriveSession) return;
+    if (this.isStoryInstance() || !MultiplayerService.activeDriveSession) return;
     const activeFwd = this.isOnFoot ? (this.footSpeed || 0) : (this.forwardSpeed || 0);
     const isMoving =
       Math.abs(activeFwd) > 0.08 ||
@@ -19276,6 +19684,171 @@ export class Driving3DModule {
     this.lastGpsSolveX = Infinity;
     this.lastGpsSolveZ = Infinity;
     this.gpsRoute = this.solveGpsRoute(this.carX, this.carZ, wx, wz);
+  }
+
+  getMapsPoiList() {
+    const pois = [];
+    const seen = new Set();
+    const pushPoi = (label, category, x, z, color) => {
+      if (!Number.isFinite(x) || !Number.isFinite(z)) return;
+      const key = `${label}|${Math.round(x / 10)}|${Math.round(z / 10)}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      pois.push({ label, category, x, z, color });
+    };
+
+    const kindMeta = {
+      motel_lot: { category: 'Motel & Home', color: '#f2b950' },
+      food_shop: { category: 'Food & Noodles', color: '#ff9f43' },
+      gas_store: { category: '24/7 Gas & Snacks', color: '#52ecff' },
+      race_paddock: { category: 'Silver Ring Circuit', color: '#ffe14d' },
+      mall: { category: 'Shopping Mall', color: '#ff58d6' },
+      hospital: { category: 'Hospital', color: '#ff4f64' },
+      police_station: { category: 'Police Station', color: '#4d9bff' },
+      university: { category: 'University', color: '#f2b950' },
+      mansion_estate: { category: 'Estates', color: '#5ef2d6' },
+      ferry_terminal: { category: 'Waterfront Ferry', color: '#38f2e8' },
+      ferris_pier: { category: 'Ferris Pier', color: '#ff58c8' },
+      shipment_dock: { category: 'Cargo Dock', color: '#ffa63a' }
+    };
+
+    (this.stopZones || []).forEach((z) => {
+      const meta = kindMeta[z.kind];
+      if (!meta) return;
+      const x = (z.minX + z.maxX) * 0.5;
+      const zz = (z.minZ + z.maxZ) * 0.5;
+      const label = z.shopName || z.stationName || z.label || meta.category;
+      pushPoi(label, meta.category, x, zz, meta.color);
+    });
+
+    if (this.customsBay) {
+      pushPoi('CoreLite Customs Garage', 'Car Tuning & Paint', this.customsBay.portalX, this.customsBay.portalZ, '#c47dff');
+    }
+    if (this.motelLocation) {
+      pushPoi(this.motelLocation.label || 'Neon Moonlight Motel', 'Motel & Home', this.motelLocation.x, this.motelLocation.z, '#f2b950');
+    }
+
+    const curX = this.isOnFoot ? this.playerX : this.carX;
+    const curZ = this.isOnFoot ? this.playerZ : this.carZ;
+    pois.sort((a, b) => Math.hypot(a.x - curX, a.z - curZ) - Math.hypot(b.x - curX, b.z - curZ));
+    return pois;
+  }
+
+  getMapsData() {
+    const activeX = this.isOnFoot ? this.playerX : this.carX;
+    const activeZ = this.isOnFoot ? this.playerZ : this.carZ;
+    const activeYaw = this.isOnFoot ? this.playerYaw : this.carYaw;
+    return {
+      playerX: activeX,
+      playerZ: activeZ,
+      playerYaw: activeYaw,
+      carX: this.carX,
+      carZ: this.carZ,
+      isOnFoot: this.isOnFoot,
+      missionWaypoint: this.waypoint ? { x: this.waypoint.x, z: this.waypoint.z, label: this.waypoint.label } : null,
+      playerWaypoint: this.playerWaypoint ? { ...this.playerWaypoint } : null,
+      missionRoute: this.gpsRoute || [],
+      playerRoute: this.playerGpsRoute || [],
+      pois: this.getMapsPoiList()
+    };
+  }
+
+  setPlayerWaypoint(target) {
+    if (!target || !Number.isFinite(Number(target.x)) || !Number.isFinite(Number(target.z))) return;
+    this.clearPlayerWaypoint({ quiet: true });
+    const wx = Number(target.x);
+    const wz = Number(target.z);
+    const wy = this.sampleElevationAt(wx, wz, 0);
+    this.playerWaypoint = {
+      x: wx,
+      z: wz,
+      label: String(target.label || 'Custom Pin'),
+      category: String(target.category || 'GPS')
+    };
+
+    if (this.scene && this.THREE) {
+      const THREE = this.THREE;
+      const grp = new THREE.Group();
+      grp.position.set(wx, wy, wz);
+
+      const beamMat = new THREE.MeshBasicMaterial({
+        color: 0x3ea6ff,
+        transparent: true,
+        opacity: 0.22,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide
+      });
+      const beamMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.92, 46, 16, 1, true), beamMat);
+      beamMesh.position.y = 23;
+      grp.add(beamMesh);
+
+      const coreMat = new THREE.MeshBasicMaterial({
+        color: 0xa6dcff,
+        transparent: true,
+        opacity: 0.34,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide
+      });
+      const coreMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.24, 46, 12, 1, true), coreMat);
+      coreMesh.position.y = 23;
+      grp.add(coreMesh);
+
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: 0x3ea6ff,
+        transparent: true,
+        opacity: 0.9,
+        side: THREE.DoubleSide,
+        depthWrite: false
+      });
+      const ringMesh = new THREE.Mesh(new THREE.RingGeometry(2.5, 3.15, 32), ringMat);
+      ringMesh.rotation.x = -Math.PI / 2;
+      ringMesh.position.y = 0.095;
+      grp.add(ringMesh);
+
+      const diamondMat = new THREE.MeshBasicMaterial({
+        color: 0x52b8ff,
+        transparent: true,
+        opacity: 0.94
+      });
+      const diamondMesh = new THREE.Mesh(new THREE.OctahedronGeometry(0.82, 0), diamondMat);
+      diamondMesh.position.y = 3.6;
+      grp.add(diamondMesh);
+
+      this.scene.add(grp);
+      this.playerWaypointGroup = grp;
+      this.playerWaypointRingMesh = ringMesh;
+      this.playerWaypointDiamondMesh = diamondMesh;
+    }
+
+    const activeX = this.isOnFoot ? this.playerX : this.carX;
+    const activeZ = this.isOnFoot ? this.playerZ : this.carZ;
+    this.lastPlayerGpsSolveX = activeX;
+    this.lastPlayerGpsSolveZ = activeZ;
+    this.playerGpsRoute = this.solveGpsRoute(activeX, activeZ, wx, wz);
+    this._lastMinimapDrawMs = 0;
+    this.renderMinimap();
+    this.phoneSystem?.markDirty();
+  }
+
+  clearPlayerWaypoint({ quiet = false } = {}) {
+    if (this.playerWaypointGroup && this.scene) {
+      this.scene.remove(this.playerWaypointGroup);
+      this.disposeObject3D(this.playerWaypointGroup, false);
+    }
+    this.playerWaypointGroup = null;
+    this.playerWaypointRingMesh = null;
+    this.playerWaypointDiamondMesh = null;
+    this.playerWaypoint = null;
+    this.playerGpsRoute = [];
+    this.lastPlayerGpsSolveX = Infinity;
+    this.lastPlayerGpsSolveZ = Infinity;
+    if (!quiet) {
+      this._lastMinimapDrawMs = 0;
+      this.renderMinimap();
+      this.phoneSystem?.markDirty();
+    }
   }
 
   /* ========================================================================
@@ -20828,6 +21401,16 @@ export class Driving3DModule {
       }
     });
 
+    if (this.customsBay) {
+      ctx.fillStyle = '#c47dff';
+      ctx.strokeStyle = '#111622';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(ox + this.customsBay.portalX, oz + this.customsBay.portalZ, 5.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+
     if (Array.isArray(this._cityBusStops)) {
       ctx.fillStyle = '#4de8ff';
       this._cityBusStops.forEach((bs) => {
@@ -20847,6 +21430,14 @@ export class Driving3DModule {
         this.lastGpsSolveX = activeX;
         this.lastGpsSolveZ = activeZ;
         this.gpsRoute = this.solveGpsRoute(activeX, activeZ, this.waypoint.x, this.waypoint.z);
+      }
+    }
+    if (this.playerWaypoint) {
+      const movedBlue = Math.hypot(activeX - this.lastPlayerGpsSolveX, activeZ - this.lastPlayerGpsSolveZ);
+      if (forceSolve || movedBlue > 4.5) {
+        this.lastPlayerGpsSolveX = activeX;
+        this.lastPlayerGpsSolveZ = activeZ;
+        this.playerGpsRoute = this.solveGpsRoute(activeX, activeZ, this.playerWaypoint.x, this.playerWaypoint.z);
       }
     }
 
@@ -20922,12 +21513,38 @@ export class Driving3DModule {
         ctx.stroke();
       }
 
+      if (this.playerGpsRoute && this.playerGpsRoute.length >= 2) {
+        ctx.beginPath();
+        ctx.moveTo(this.playerGpsRoute[0].x, this.playerGpsRoute[0].z);
+        for (let i = 1; i < this.playerGpsRoute.length; i += 1) {
+          ctx.lineTo(this.playerGpsRoute[i].x, this.playerGpsRoute[i].z);
+        }
+        ctx.strokeStyle = 'rgba(62, 166, 255, 0.42)';
+        ctx.lineWidth = 13;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.stroke();
+        ctx.strokeStyle = '#3ea6ff';
+        ctx.lineWidth = 6;
+        ctx.stroke();
+      }
+
       if (this.waypoint) {
         ctx.fillStyle = '#ff3ecf';
         ctx.strokeStyle = '#ffffff';
         ctx.lineWidth = 4;
         ctx.beginPath();
         ctx.arc(this.waypoint.x, this.waypoint.z, 16, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+
+      if (this.playerWaypoint) {
+        ctx.fillStyle = '#3ea6ff';
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.arc(this.playerWaypoint.x, this.playerWaypoint.z, 16, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
       }
@@ -21009,6 +21626,22 @@ export class Driving3DModule {
         ctx.stroke();
       }
 
+      if (this.playerGpsRoute && this.playerGpsRoute.length >= 2) {
+        ctx.beginPath();
+        ctx.moveTo(this.playerGpsRoute[0].x, this.playerGpsRoute[0].z);
+        for (let i = 1; i < this.playerGpsRoute.length; i += 1) {
+          ctx.lineTo(this.playerGpsRoute[i].x, this.playerGpsRoute[i].z);
+        }
+        ctx.strokeStyle = 'rgba(62, 166, 255, 0.36)';
+        ctx.lineWidth = 6.8;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.stroke();
+        ctx.strokeStyle = '#3ea6ff';
+        ctx.lineWidth = 3.0;
+        ctx.stroke();
+      }
+
       this.remotePlayers?.forEach((rp) => {
         ctx.fillStyle = '#5effb2';
         ctx.strokeStyle = '#07101d';
@@ -21050,11 +21683,22 @@ export class Driving3DModule {
         ctx.fill();
         ctx.stroke();
       }
+
+      if (this.playerWaypoint) {
+        ctx.fillStyle = '#3ea6ff';
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(this.playerWaypoint.x, this.playerWaypoint.z, 6.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
       ctx.restore();
 
-      if (this.waypoint) {
-        const dx = this.waypoint.x - activeX;
-        const dz = this.waypoint.z - activeZ;
+      const drawEdgeArrow = (targetWp, fillHex) => {
+        if (!targetWp) return;
+        const dx = targetWp.x - activeX;
+        const dz = targetWp.z - activeZ;
         const cosY = Math.cos(activeYaw);
         const sinY = Math.sin(activeYaw);
         const sx = (dx * cosY - dz * sinY) * zoom;
@@ -21076,14 +21720,16 @@ export class Driving3DModule {
           ctx.lineTo(-3, 0);
           ctx.lineTo(-6, -6.5);
           ctx.closePath();
-          ctx.fillStyle = '#ff4ad8';
+          ctx.fillStyle = fillHex;
           ctx.strokeStyle = '#ffffff';
           ctx.lineWidth = 1.6;
           ctx.fill();
           ctx.stroke();
           ctx.restore();
         }
-      }
+      };
+      drawEdgeArrow(this.waypoint, '#ff4ad8');
+      drawEdgeArrow(this.playerWaypoint, '#3ea6ff');
 
       ctx.save();
       ctx.translate(anchorX, anchorY);

@@ -74,6 +74,18 @@ export class DriveFirstPersonArms {
     this.phoneBlend = 0;
     this.phoneGroup = null;
 
+    // Held food prop + eating animation state
+    this.heldFoodItem = null;
+    this.foodPropGroup = null;
+    this.eatActive = false;
+    this.eatTimer = 0;
+    this.eatDuration = 2.15;
+    this.eatBlend = 0;
+    this.holdFoodBlend = 0;
+    this._onEatComplete = null;
+    this._foodAttachOffsetPos = new THREE.Vector3(-0.012, 0.088, 0.042);
+    this._foodAttachOffsetQuat = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.15, 0.1, -Math.PI * 0.18));
+
     this._phoneAttachOffsetPos = new THREE.Vector3(-0.014, 0.082, 0.044);
     this._phoneAttachOffsetQuat = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, -Math.PI * 0.25));
     this._anchorMat = new THREE.Matrix4();
@@ -82,6 +94,8 @@ export class DriveFirstPersonArms {
     this._anchorEuler = new THREE.Euler(0, 0, 0, 'YXZ');
     this._phoneWristGoal = new THREE.Vector3();
     this._phoneQuatGoal = new THREE.Quaternion();
+    this._foodWristGoal = new THREE.Vector3();
+    this._foodQuatGoal = new THREE.Quaternion();
 
     // Cached steering wheel rim metrics (keyed by steering wheel Object3D)
     this._wheelMetricCache = new WeakMap();
@@ -596,6 +610,163 @@ export class DriveFirstPersonArms {
     b.updateMatrixWorld(true);
   }
 
+  _disposeFoodProp() {
+    if (!this.foodPropGroup) return;
+    if (this.foodPropGroup.parent) {
+      this.foodPropGroup.parent.remove(this.foodPropGroup);
+    }
+    this.foodPropGroup.traverse((obj) => {
+      if (obj.geometry) obj.geometry.dispose();
+      if (obj.material) {
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        mats.forEach((m) => m?.dispose?.());
+      }
+    });
+    this.foodPropGroup = null;
+  }
+
+  _buildFoodPropMesh(foodItem) {
+    const THREE = this.THREE;
+    const grp = new THREE.Group();
+    grp.name = 'HeldFoodProp';
+    const idAndName = `${foodItem?.id || ''} ${foodItem?.name || ''}`.toLowerCase();
+    const isDrink = /water|slush|energy|latte|tea|soda|drink|coffee/.test(idAndName);
+    const isBowl = /ramen|udon|bowl|soup|pad_thai|chow_mein/.test(idAndName);
+
+    if (isDrink) {
+      const isBottle = /water|tea|soda/.test(idAndName);
+      const bodyColor = /slush/.test(idAndName)
+        ? 0xff5ac8
+        : /energy/.test(idAndName)
+          ? 0x1ee8b5
+          : /latte/.test(idAndName)
+            ? 0xd69a62
+            : /tea/.test(idAndName)
+              ? 0x7acc62
+              : /soda/.test(idAndName)
+                ? 0xffbe3b
+                : 0x52dcff;
+      const cupMat = new THREE.MeshStandardMaterial({
+        color: bodyColor,
+        roughness: 0.28,
+        metalness: isBottle ? 0.12 : 0.06,
+        transparent: true,
+        opacity: 0.92
+      });
+      const capMat = new THREE.MeshStandardMaterial({ color: 0xf4f7ff, roughness: 0.35, metalness: 0.08 });
+      const cup = new THREE.Mesh(
+        new THREE.CylinderGeometry(isBottle ? 0.032 : 0.038, 0.028, isBottle ? 0.165 : 0.135, 16),
+        cupMat
+      );
+      cup.position.y = isBottle ? 0.06 : 0.05;
+      grp.add(cup);
+
+      const lid = new THREE.Mesh(
+        new THREE.CylinderGeometry(isBottle ? 0.014 : 0.04, isBottle ? 0.016 : 0.04, isBottle ? 0.022 : 0.012, 14),
+        capMat
+      );
+      lid.position.y = isBottle ? 0.152 : 0.122;
+      grp.add(lid);
+
+      if (!isBottle) {
+        const straw = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.0035, 0.0035, 0.065, 8),
+          new THREE.MeshStandardMaterial({ color: 0xff4ad8, roughness: 0.3 })
+        );
+        straw.position.set(0.01, 0.148, 0);
+        straw.rotation.z = -0.18;
+        grp.add(straw);
+      }
+    } else if (isBowl) {
+      const bowlMat = new THREE.MeshStandardMaterial({ color: 0x1c1e2b, roughness: 0.38, metalness: 0.15 });
+      const rimMat = new THREE.MeshStandardMaterial({ color: 0xff5a36, roughness: 0.42 });
+      const brothMat = new THREE.MeshStandardMaterial({ color: 0xd97f30, roughness: 0.22 });
+      const noodleMat = new THREE.MeshStandardMaterial({ color: 0xf7d88a, roughness: 0.65 });
+      const woodMat = new THREE.MeshStandardMaterial({ color: 0xe3be88, roughness: 0.7 });
+
+      const bowl = new THREE.Mesh(new THREE.CylinderGeometry(0.072, 0.044, 0.068, 18), bowlMat);
+      bowl.position.y = 0.018;
+      grp.add(bowl);
+
+      const band = new THREE.Mesh(new THREE.TorusGeometry(0.07, 0.004, 8, 20), rimMat);
+      band.rotation.x = Math.PI * 0.5;
+      band.position.y = 0.05;
+      grp.add(band);
+
+      const broth = new THREE.Mesh(new THREE.CylinderGeometry(0.064, 0.064, 0.006, 16), brothMat);
+      broth.position.y = 0.044;
+      grp.add(broth);
+
+      const noodles = new THREE.Mesh(new THREE.TorusGeometry(0.028, 0.012, 8, 14), noodleMat);
+      noodles.rotation.x = Math.PI * 0.5;
+      noodles.position.set(-0.006, 0.05, 0.005);
+      grp.add(noodles);
+
+      const stickA = new THREE.Mesh(new THREE.CylinderGeometry(0.0022, 0.0014, 0.155, 6), woodMat);
+      stickA.position.set(0.024, 0.058, -0.01);
+      stickA.rotation.set(0.35, 0.12, -1.08);
+      grp.add(stickA);
+    } else {
+      // Takeout snack box / hot food carton
+      const boxColor = /donut/.test(idAndName) ? 0xff77c8 : (/chips|taquitos|jerky/.test(idAndName) ? 0xf59f38 : 0xf4efe6);
+      const boxMat = new THREE.MeshStandardMaterial({ color: boxColor, roughness: 0.58, metalness: 0.04 });
+      const labelMat = new THREE.MeshStandardMaterial({ color: 0x161c2e, roughness: 0.45 });
+      const box = new THREE.Mesh(new THREE.BoxGeometry(0.105, 0.056, 0.092), boxMat);
+      box.position.y = 0.02;
+      grp.add(box);
+
+      const strip = new THREE.Mesh(new THREE.BoxGeometry(0.108, 0.018, 0.042), labelMat);
+      strip.position.y = 0.026;
+      grp.add(strip);
+    }
+
+    return grp;
+  }
+
+  setHeldFood(foodItem) {
+    if (!foodItem) {
+      this.clearHeldFood();
+      return;
+    }
+    if (this.heldFoodItem && this.heldFoodItem.id === foodItem.id && this.foodPropGroup) {
+      this.heldFoodItem = foodItem;
+      return;
+    }
+    this._disposeFoodProp();
+    this.heldFoodItem = { ...foodItem };
+    this.eatActive = false;
+    this.eatTimer = 0;
+    this._onEatComplete = null;
+    this.foodPropGroup = this._buildFoodPropMesh(this.heldFoodItem);
+    this.foodPropGroup.visible = false;
+    if (this.rigRoot?.parent) {
+      this.rigRoot.parent.add(this.foodPropGroup);
+    }
+  }
+
+  clearHeldFood() {
+    this.heldFoodItem = null;
+    this.eatActive = false;
+    this.eatTimer = 0;
+    this.eatBlend = 0;
+    this.holdFoodBlend = 0;
+    this._onEatComplete = null;
+    this._disposeFoodProp();
+  }
+
+  triggerEat(foodItem = null, onEatComplete = null) {
+    const targetFood = foodItem || this.heldFoodItem;
+    if (!targetFood) return false;
+    if (!this.heldFoodItem || this.heldFoodItem.id !== targetFood.id || !this.foodPropGroup) {
+      this.setHeldFood(targetFood);
+    }
+    this.eatActive = true;
+    this.eatTimer = 0;
+    this.eatDuration = 2.15;
+    this._onEatComplete = typeof onEatComplete === 'function' ? onEatComplete : null;
+    return true;
+  }
+
   setPhoneGroup(phoneGroup) {
     this.phoneGroup = phoneGroup || null;
   }
@@ -607,12 +778,40 @@ export class DriveFirstPersonArms {
     if (this.phoneGroup) {
       this.phoneGroup.visible = false;
     }
+    if (this.foodPropGroup) {
+      this.foodPropGroup.visible = false;
+    }
     this.currentMode = 'none';
     this.hasInitializedTargets = false;
   }
 
+  _updateEatState(dt) {
+    const hasFood = Boolean(this.heldFoodItem);
+    this.holdFoodBlend += ((hasFood ? 1 : 0) - this.holdFoodBlend) * dampAlpha(12, dt);
+    if (this.holdFoodBlend < 0.002 && !hasFood) this.holdFoodBlend = 0;
+
+    if (this.eatActive) {
+      this.eatTimer += dt;
+      if (this.eatTimer >= this.eatDuration) {
+        const finishedFood = this.heldFoodItem;
+        const cb = this._onEatComplete;
+        this.clearHeldFood();
+        if (typeof cb === 'function') {
+          cb(finishedFood);
+        }
+        return;
+      }
+    }
+
+    const eatTarget = this.eatActive ? 1 : 0;
+    this.eatBlend += (eatTarget - this.eatBlend) * dampAlpha(11, dt);
+    if (this.eatBlend < 0.002 && !this.eatActive) this.eatBlend = 0;
+  }
+
   update(dt, state) {
     if (!this.ready || this.disposed || !state) return;
+
+    this._updateEatState(dt);
 
     const {
       isOnFoot,
@@ -686,6 +885,7 @@ export class DriveFirstPersonArms {
     }
 
     this._syncPhoneAttachment();
+    this._syncFoodAttachment();
   }
 
   _syncPhoneAttachment() {
@@ -708,6 +908,35 @@ export class DriveFirstPersonArms {
     this.phoneGroup.quaternion.copy(this._q3);
     this.phoneGroup.scale.setScalar(scaleAmt);
     this.phoneGroup.updateMatrixWorld(true);
+  }
+
+  _syncFoodAttachment() {
+    if (!this.foodPropGroup) return;
+    if (this.rigRoot?.parent && this.foodPropGroup.parent !== this.rigRoot.parent) {
+      this.rigRoot.parent.add(this.foodPropGroup);
+    }
+    const visible = Boolean(
+      this.rigRoot?.visible &&
+      this.sides.right?.hand &&
+      this.heldFoodItem &&
+      this.phoneBlend < 0.35
+    );
+    this.foodPropGroup.visible = visible;
+    if (!visible) return;
+
+    const rightSide = this.sides.right;
+    rightSide.hand.updateMatrixWorld(true);
+    rightSide.hand.getWorldPosition(this._v1);
+    rightSide.hand.getWorldQuaternion(this._q1);
+    this._q2.multiplyQuaternions(this._q1, rightSide.handAnatQuat);
+
+    this._v2.copy(this._foodAttachOffsetPos).applyQuaternion(this._q2).add(this._v1);
+    this._q3.multiplyQuaternions(this._q2, this._foodAttachOffsetQuat);
+
+    this.foodPropGroup.position.copy(this._v2);
+    this.foodPropGroup.quaternion.copy(this._q3);
+    this.foodPropGroup.scale.setScalar(1.0);
+    this.foodPropGroup.updateMatrixWorld(true);
   }
 
   // --------------------------------------------------------------------------
@@ -840,27 +1069,31 @@ export class DriveFirstPersonArms {
       }
     }
 
-    // If refuel or Phone Open in 3rd-person, raise Taleel's right arm to hold smartphone / nozzle cleanly
+    // If refuel, Phone Open, or holding/eating food in 3rd-person, pose Taleel's right arm cleanly
     const refuelTarget = isRefueling && this.phoneBlend < 0.2 ? 1 : 0;
     this.smoothedReachRight += (refuelTarget - this.smoothedReachRight) * dampAlpha(10, dt);
 
-    if (this.phoneBlend > 0.02 || this.smoothedReachRight > 0.02) {
+    const foodPoseWeight = this.phoneBlend < 0.2 ? Math.max(this.holdFoodBlend * 0.85, this.eatBlend) : 0;
+    if (this.phoneBlend > 0.02 || this.smoothedReachRight > 0.02 || foodPoseWeight > 0.02) {
       this.rigRoot.updateMatrixWorld(true);
       this.sides.right.upper.getWorldPosition(this._shoulderPos);
 
-      this._v2.set(
-        playerX,
-        playerY + 1.38,
-        playerZ
-      );
+      const eatDip = this.eatActive ? (0.5 + 0.5 * Math.sin(this.eatTimer * 6.8)) : 0;
       const fwdX = -Math.sin(playerYaw);
       const fwdZ = -Math.cos(playerYaw);
       const rightX = Math.cos(playerYaw);
       const rightZ = -Math.sin(playerYaw);
 
+      const heightOffset = this.eatBlend > 0.05
+        ? (1.38 + this.eatBlend * (0.14 + eatDip * 0.05))
+        : (foodPoseWeight > 0.05 && this.phoneBlend < 0.1 ? 1.18 : 1.38);
+      const fwdDist = this.eatBlend > 0.05 ? (0.28 - this.eatBlend * 0.07) : 0.36;
+      const sideDist = this.eatBlend > 0.05 ? (0.16 - this.eatBlend * 0.09) : 0.18;
+
+      this._v2.set(playerX, playerY + heightOffset, playerZ);
       const wGoal = this._v2
-        .addScaledVector(this._v6.set(rightX, 0, rightZ), 0.16)
-        .addScaledVector(this._v5.set(fwdX, 0, fwdZ), 0.36);
+        .addScaledVector(this._v6.set(rightX, 0, rightZ), sideDist)
+        .addScaledVector(this._v5.set(fwdX, 0, fwdZ), fwdDist);
       this._polePos.copy(this._shoulderPos)
         .addScaledVector(this._v6, 0.22)
         .addScaledVector(this._v5, -0.18)
@@ -973,6 +1206,25 @@ export class DriveFirstPersonArms {
     let ry = ryBase + (-0.135 - ryBase) * this.smoothedReachRight;
     let rz = rzBase + (0.450 - rzBase) * this.smoothedReachRight;
 
+    const foodHold = this.phoneBlend < 0.2 ? this.holdFoodBlend : 0;
+    if (foodHold > 0.01) {
+      const eatBob = this.eatActive ? Math.sin(this.eatTimer * 6.8) * 0.045 : 0;
+      const foodHoldX = 0.175;
+      const foodHoldY = -0.215 + breathY * 0.7;
+      const foodHoldZ = 0.375;
+      const foodEatX = 0.045;
+      const foodEatY = -0.125 + eatBob;
+      const foodEatZ = 0.255;
+
+      const fx = foodHoldX + (foodEatX - foodHoldX) * this.eatBlend;
+      const fy = foodHoldY + (foodEatY - foodHoldY) * this.eatBlend;
+      const fz = foodHoldZ + (foodEatZ - foodHoldZ) * this.eatBlend;
+      const wFood = Math.max(foodHold * 0.92, this.eatBlend) * (1 - this.phoneBlend);
+      rx = rx + (fx - rx) * wFood;
+      ry = ry + (fy - ry) * wFood;
+      rz = rz + (fz - rz) * wFood;
+    }
+
     const phoneWristX = 0.032;
     const phoneWristY = -0.172 + breathY * 0.6;
     const phoneWristZ = 0.345;
@@ -984,7 +1236,11 @@ export class DriveFirstPersonArms {
     this._v2.set(rx, ry, -rz);
 
     this._buildFootHandQuatLocal(-1, 0, this._qLeftGoal);
-    this._buildFootHandQuatLocal(1, this.smoothedReachRight, this._qRightGoal);
+    this._buildFootHandQuatLocal(1, Math.max(this.smoothedReachRight, foodHold * 0.6), this._qRightGoal);
+    if (foodHold > 0.01) {
+      this._buildPhoneHandQuatLocal(this._foodQuatGoal);
+      this._qRightGoal.slerp(this._foodQuatGoal, Math.max(foodHold * 0.75, this.eatBlend) * (1 - this.phoneBlend));
+    }
     if (this.phoneBlend > 0.002) {
       this._buildPhoneHandQuatLocal(this._phoneQuatGoal);
       this._qRightGoal.slerp(this._phoneQuatGoal, this.phoneBlend);
@@ -1263,6 +1519,25 @@ export class DriveFirstPersonArms {
     this._qLeftGoal.premultiply(this._q2);
     this._qRightGoal.premultiply(this._q2);
 
+    const carFoodW = Math.max(this.holdFoodBlend * 0.9, this.eatBlend) * (1 - this.phoneBlend);
+    if (carFoodW > 0.005) {
+      const eatBobCar = this.eatActive ? Math.sin(this.eatTimer * 6.8) * 0.038 : 0;
+      const hx = eye.x + 0.16;
+      const hy = eye.y - 0.24;
+      const hz = eye.z - 0.26;
+      const ex = eye.x + 0.03;
+      const ey = eye.y - 0.10 + eatBobCar;
+      const ez = eye.z - 0.17;
+      this._foodWristGoal.set(
+        hx + (ex - hx) * this.eatBlend,
+        hy + (ey - hy) * this.eatBlend,
+        hz + (ez - hz) * this.eatBlend
+      );
+      this._buildPhoneHandQuatLocal(this._foodQuatGoal);
+      this._gripRightW.lerp(this._foodWristGoal, carFoodW);
+      this._qRightGoal.slerp(this._foodQuatGoal, carFoodW);
+    }
+
     if (this.phoneBlend > 0.002) {
       const breathCarY = Math.sin(this.breathTime * 2.0) * 0.0025;
       this._phoneWristGoal.set(
@@ -1463,6 +1738,7 @@ export class DriveFirstPersonArms {
     this.disposed = true;
     this.ready = false;
     this.loading = false;
+    this._disposeFoodProp();
     if (this.idleMixer) {
       try { this.idleMixer.stopAllAction(); } catch (_err) {}
       this.idleMixer = null;
@@ -1490,17 +1766,47 @@ export class DriveFirstPersonArms {
 }
 
 /* ==========================================================================
-   IRIS PASSENGER CHARACTER RIG (assets/fashioncharacter___rigged.glb)
-   Sits cleanly in the front passenger seat during the Kitsune Noodles mission.
+   IRIS COMPANION CHARACTER RIG (assets/fashioncharacter___rigged.glb)
+   Sits cleanly in the front passenger seat in Story Mode, walks/runs alongside
+   Taleel on foot with Breathing Idle / Walking / Fast Run, and holds & eats
+   food handed to her. Disabled automatically in Online instances.
    ========================================================================== */
 export class DriveIrisPassenger extends DriveFirstPersonArms {
   constructor(THREE) {
     super(THREE);
-    this.rigRoot.name = 'IrisPassengerRig';
+    this.rigRoot.name = 'IrisCompanionRig';
+    this.worldX = 0;
+    this.worldY = 0;
+    this.worldZ = 0;
+    this.worldYaw = 0;
+    this.velX = 0;
+    this.velZ = 0;
+    this.moveSpeed = 0;
+    this.hasFootPos = false;
+    this.wasOnFoot = false;
   }
 
-  async load(gltfLoader, scene, url = DEFAULT_IRIS_URL) {
-    return super.load(gltfLoader, scene, url, null, null, null, null);
+  async load(
+    gltfLoader,
+    scene,
+    url = DEFAULT_IRIS_URL,
+    fbxLoader = null,
+    idleUrl = DEFAULT_IDLE_FBX_URL,
+    walkUrl = DEFAULT_WALK_FBX_URL,
+    runUrl = DEFAULT_RUN_FBX_URL
+  ) {
+    return super.load(gltfLoader, scene, url, fbxLoader, idleUrl, walkUrl, runUrl);
+  }
+
+  receiveAndEatFood(foodItem, onEatComplete = null) {
+    if (!foodItem) return false;
+    return this.triggerEat(foodItem, onEatComplete);
+  }
+
+  getDistanceToPlayer(playerX = 0, playerZ = 0) {
+    if (!this.ready || !this.rigRoot?.visible) return Infinity;
+    if (this.currentMode === 'car_passenger') return 0.9;
+    return Math.hypot(this.worldX - playerX, this.worldZ - playerZ);
   }
 
   _buildLapHandQuatLocal(sideSign, outQuat) {
@@ -1520,27 +1826,69 @@ export class DriveIrisPassenger extends DriveFirstPersonArms {
   update(dt, state) {
     if (!this.ready || this.disposed || !state) return;
 
+    this._updateEatState(dt);
+
     const {
-      isKitsuneMissionActive = false,
+      isCompanionActive = false,
       isOnFoot = false,
       isInCustomsGarage = false,
       isInsideBuilding = false,
       raceState = 'idle',
       carBodyGroup = null,
       steerWheelObj = null,
-      interiorEyeOffset = null
+      interiorEyeOffset = null,
+      carX = 0,
+      carY = 0,
+      carZ = 0,
+      carYaw = 0,
+      playerX = 0,
+      playerY = 0,
+      playerZ = 0,
+      playerYaw = 0,
+      isSprinting = false,
+      sampleGroundY = null,
+      resolveFootCollider = null
     } = state;
 
     const shouldShow = Boolean(
-      isKitsuneMissionActive &&
-      !isOnFoot &&
+      isCompanionActive &&
       !isInCustomsGarage &&
       !isInsideBuilding &&
-      (!raceState || raceState === 'idle') &&
-      carBodyGroup
+      (!raceState || raceState === 'idle')
     );
 
     if (!shouldShow) {
+      this.wasOnFoot = Boolean(isOnFoot);
+      this.hide();
+      return;
+    }
+
+    if (isOnFoot) {
+      this._updateOnFootCompanion(dt, {
+        carX,
+        carY,
+        carZ,
+        carYaw,
+        playerX,
+        playerY,
+        playerZ,
+        playerYaw,
+        isSprinting,
+        sampleGroundY,
+        resolveFootCollider
+      });
+      this.wasOnFoot = true;
+      this._syncFoodAttachment();
+      return;
+    }
+
+    this.wasOnFoot = false;
+    this.hasFootPos = false;
+    this.velX = 0;
+    this.velZ = 0;
+    this.moveSpeed = 0;
+
+    if (!carBodyGroup) {
       this.hide();
       return;
     }
@@ -1605,16 +1953,34 @@ export class DriveIrisPassenger extends DriveFirstPersonArms {
 
     this._resetClavicles();
 
-    // Left & right hands resting naturally on her lap / thighs
+    // Left hand on lap, Right hand on lap OR eating handed food
     this._gripLeftW
       .set(passengerCarX - 0.145, passengerCarY - 0.345 + chestBreath * 0.3, passengerCarZ - 0.255)
       .applyMatrix4(carBodyGroup.matrixWorld);
+
+    const eatCarW = Math.max(this.holdFoodBlend * 0.85, this.eatBlend);
+    const eatCarBob = this.eatActive ? Math.sin(this.eatTimer * 6.8) * 0.036 : 0;
+    const rxBase = passengerCarX + 0.145;
+    const ryBase = passengerCarY - 0.345 + chestBreath * 0.3;
+    const rzBase = passengerCarZ - 0.255;
+    const rxEat = passengerCarX + 0.03;
+    const ryEat = passengerCarY + 0.05 + eatCarBob;
+    const rzEat = passengerCarZ - 0.20;
+
     this._gripRightW
-      .set(passengerCarX + 0.145, passengerCarY - 0.345 + chestBreath * 0.3, passengerCarZ - 0.255)
+      .set(
+        rxBase + (rxEat - rxBase) * eatCarW,
+        ryBase + (ryEat - ryBase) * eatCarW,
+        rzBase + (rzEat - rzBase) * eatCarW
+      )
       .applyMatrix4(carBodyGroup.matrixWorld);
 
     this._buildLapHandQuatLocal(-1, this._qLeftGoal);
     this._buildLapHandQuatLocal(1, this._qRightGoal);
+    if (eatCarW > 0.02) {
+      this._buildPhoneHandQuatLocal(this._foodQuatGoal);
+      this._qRightGoal.slerp(this._foodQuatGoal, eatCarW);
+    }
     this._qLeftGoal.premultiply(this._q3);
     this._qRightGoal.premultiply(this._q3);
 
@@ -1631,6 +1997,174 @@ export class DriveIrisPassenger extends DriveFirstPersonArms {
       .addScaledVector(this._carUp, -0.28)
       .addScaledVector(this._carFwd, -0.04);
     this._solveArmIK(this.sides.right, this._gripRightW, this._qRightGoal, this._polePos, 0.72);
+
+    this.rigRoot.updateMatrixWorld(true);
+    this._syncFoodAttachment();
+  }
+
+  _updateOnFootCompanion(dt, opts) {
+    const {
+      carX, carY, carZ, carYaw,
+      playerX, playerY, playerZ, playerYaw,
+      isSprinting,
+      sampleGroundY,
+      resolveFootCollider
+    } = opts;
+
+    this.currentMode = 'foot_companion';
+    this.breathTime = (this.breathTime + dt) % 1000;
+    this.rigRoot.visible = true;
+
+    const pFwdX = -Math.sin(playerYaw);
+    const pFwdZ = -Math.cos(playerYaw);
+    const pRightX = Math.cos(playerYaw);
+    const pRightZ = -Math.sin(playerYaw);
+
+    if (!this.hasFootPos || !this.wasOnFoot) {
+      // Spawn outside passenger side of car (or beside Taleel if car is far)
+      const distPlayerCar = Math.hypot(playerX - carX, playerZ - carZ);
+      if (distPlayerCar < 12) {
+        const cRightX = Math.cos(carYaw);
+        const cRightZ = -Math.sin(carYaw);
+        const cFwdX = -Math.sin(carYaw);
+        const cFwdZ = -Math.cos(carYaw);
+        this.worldX = carX + cRightX * 2.05 - cFwdX * 0.15;
+        this.worldZ = carZ + cRightZ * 2.05 - cFwdZ * 0.15;
+        this.worldYaw = carYaw;
+      } else {
+        this.worldX = playerX + pRightX * 1.45 - pFwdX * 0.9;
+        this.worldZ = playerZ + pRightZ * 1.45 - pFwdZ * 0.9;
+        this.worldYaw = playerYaw;
+      }
+      this.worldY = typeof sampleGroundY === 'function' ? sampleGroundY(this.worldX, this.worldZ, playerY) : playerY;
+      this.velX = 0;
+      this.velZ = 0;
+      this.moveSpeed = 0;
+      this.hasFootPos = true;
+    }
+
+    // Desired companion spot slightly behind & beside Taleel
+    const goalX = playerX + pRightX * 1.25 - pFwdX * 1.05;
+    const goalZ = playerZ + pRightZ * 1.25 - pFwdZ * 1.05;
+    const dxGoal = goalX - this.worldX;
+    const dzGoal = goalZ - this.worldZ;
+    const distGoal = Math.hypot(dxGoal, dzGoal);
+    const distPlayer = Math.hypot(playerX - this.worldX, playerZ - this.worldZ);
+
+    // Teleport safety if player warped far away across map
+    if (distPlayer > 34) {
+      this.worldX = goalX;
+      this.worldZ = goalZ;
+      this.velX = 0;
+      this.velZ = 0;
+      this.moveSpeed = 0;
+    }
+
+    let targetVx = 0;
+    let targetVz = 0;
+    if (distGoal > 1.05 && distPlayer > 1.45) {
+      const wantFast = distGoal > 4.2 || (Boolean(isSprinting) && distGoal > 2.0);
+      const speedCap = wantFast ? 8.1 : Math.min(4.5, 2.2 + distGoal * 1.15);
+      targetVx = (dxGoal / distGoal) * speedCap;
+      targetVz = (dzGoal / distGoal) * speedCap;
+    } else if (distPlayer < 1.15 && distPlayer > 0.01) {
+      // Step gently aside if Taleel walks directly into Iris
+      const pushAway = (1.15 - distPlayer) * 3.0;
+      targetVx = ((this.worldX - playerX) / distPlayer) * pushAway;
+      targetVz = ((this.worldZ - playerZ) / distPlayer) * pushAway;
+    }
+
+    const velAlpha = dampAlpha(11, dt);
+    this.velX += (targetVx - this.velX) * velAlpha;
+    this.velZ += (targetVz - this.velZ) * velAlpha;
+    this.moveSpeed = Math.hypot(this.velX, this.velZ);
+
+    this.worldX += this.velX * dt;
+    this.worldZ += this.velZ * dt;
+
+    if (typeof resolveFootCollider === 'function') {
+      const adjusted = resolveFootCollider(this.worldX, this.worldY, this.worldZ);
+      if (adjusted) {
+        this.worldX = adjusted.x;
+        this.worldZ = adjusted.z;
+      }
+    }
+
+    this.worldY = typeof sampleGroundY === 'function'
+      ? sampleGroundY(this.worldX, this.worldZ, this.worldY || playerY)
+      : playerY;
+
+    // Face direction of movement, or turn gently toward Taleel when standing idle
+    let desiredYaw = this.worldYaw;
+    if (this.moveSpeed > 0.45) {
+      desiredYaw = Math.atan2(-this.velX, -this.velZ);
+    } else if (distPlayer > 0.35) {
+      desiredYaw = Math.atan2(-(playerX - this.worldX), -(playerZ - this.worldZ));
+    }
+    let yawDiff = desiredYaw - this.worldYaw;
+    yawDiff = Math.atan2(Math.sin(yawDiff), Math.cos(yawDiff));
+    this.worldYaw += yawDiff * dampAlpha(9.5, dt);
+
+    this._setHeadHidden(false);
+    this.modelRoot.scale.setScalar(0.95);
+    this.modelRoot.rotation.set(0, Math.PI, 0);
+    this.rigRoot.position.set(this.worldX, this.worldY, this.worldZ);
+    this._euler.set(0, this.worldYaw, 0, 'YXZ');
+    this.rigRoot.quaternion.setFromEuler(this._euler);
+
+    const walkTarget = Math.max(0, Math.min(1, (this.moveSpeed - 0.25) / 1.0));
+    this.walkBlend += (walkTarget - this.walkBlend) * dampAlpha(12, dt);
+    if (this.walkBlend < 0.004 && walkTarget === 0) this.walkBlend = 0;
+
+    const runTarget = this.moveSpeed > 5.3 ? Math.max(0, Math.min(1, (this.moveSpeed - 5.1) / 1.9)) : 0;
+    this.runBlend += (runTarget - this.runBlend) * dampAlpha(11, dt);
+    if (this.runBlend < 0.004 && runTarget === 0) this.runBlend = 0;
+
+    const hasFbxLocomotion = Boolean(this.walkClipLoaded || this.runClipLoaded);
+    if (this.idleMixer && (this.idleClipLoaded || hasFbxLocomotion)) {
+      const wMove = this.walkBlend;
+      const wRun = this.runClipLoaded ? wMove * this.runBlend : 0;
+      const wWalk = this.walkClipLoaded ? Math.max(0, wMove - wRun) : 0;
+      const wIdle = this.idleClipLoaded ? Math.max(0, 1 - wWalk - wRun) : 0;
+      const walkScale = Math.max(0.65, Math.min(1.4, this.moveSpeed / 4.3));
+      const runScale = Math.max(0.75, Math.min(1.35, this.moveSpeed / 7.8));
+      this._setClipWeights(wIdle, wWalk, wRun, walkScale, runScale);
+      this.idleMixer.update(dt);
+      this.modelRoot.position.set(0, 0, 0);
+      this.rigRoot.updateMatrixWorld(true);
+    } else {
+      this._resetAllBonesToRest();
+    }
+
+    // If Iris is holding/eating food on foot, raise her right arm cleanly to mouth
+    const eatFoodW = Math.max(this.holdFoodBlend * 0.85, this.eatBlend);
+    if (eatFoodW > 0.02) {
+      this.rigRoot.updateMatrixWorld(true);
+      this.sides.right.upper.getWorldPosition(this._shoulderPos);
+      const eatBob = this.eatActive ? (0.5 + 0.5 * Math.sin(this.eatTimer * 6.8)) : 0;
+      const iFwdX = -Math.sin(this.worldYaw);
+      const iFwdZ = -Math.cos(this.worldYaw);
+      const iRightX = Math.cos(this.worldYaw);
+      const iRightZ = -Math.sin(this.worldYaw);
+
+      const hY = this.eatBlend > 0.05 ? (1.30 + this.eatBlend * (0.14 + eatBob * 0.05)) : 1.15;
+      const hF = this.eatBlend > 0.05 ? 0.24 : 0.31;
+      const hR = this.eatBlend > 0.05 ? 0.07 : 0.16;
+
+      this._v2.set(this.worldX, this.worldY + hY, this.worldZ)
+        .addScaledVector(this._v6.set(iRightX, 0, iRightZ), hR)
+        .addScaledVector(this._v5.set(iFwdX, 0, iFwdZ), hF);
+      this._polePos.copy(this._shoulderPos)
+        .addScaledVector(this._v6, 0.20)
+        .addScaledVector(this._v5, -0.16)
+        .add(this._v4.set(0, -0.30, 0));
+
+      this._anchorEuler.set(0, this.worldYaw, 0, 'YXZ');
+      this._anchorQuat.setFromEuler(this._anchorEuler);
+      this._buildPhoneHandQuatLocal(this._foodQuatGoal);
+      this._qRightGoal.multiplyQuaternions(this._anchorQuat, this._foodQuatGoal);
+      this._solveArmIK(this.sides.right, this._v2, this._qRightGoal, this._polePos, 0.84);
+    }
 
     this.rigRoot.updateMatrixWorld(true);
   }
