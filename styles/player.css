@@ -6977,6 +6977,72 @@ html.is-mobile-device .driving-heat-star svg {
   gap: 0.42rem;
 }
 
+.builder-panel-head-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.36rem;
+}
+
+.builder-pal-rescan {
+  padding: 0.14rem 0.42rem;
+  font-family: inherit;
+  font-size: 0.62rem;
+  font-weight: 700;
+  color: #52ecff;
+  background: rgba(14, 52, 70, 0.9);
+  border: 1px solid rgba(82, 236, 255, 0.55);
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.builder-pal-rescan:hover {
+  color: #06141d;
+  background: #52ecff;
+}
+
+.builder-brush-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 0.34rem;
+  padding: 0.44rem 0.56rem;
+  background: rgba(16, 46, 54, 0.92);
+  border-bottom: 1px solid rgba(82, 236, 255, 0.35);
+}
+
+.builder-brush-bar.is-hidden {
+  display: none;
+}
+
+.builder-brush-top,
+.builder-brush-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.36rem;
+}
+
+.builder-brush-title {
+  font-size: 0.69rem;
+  font-weight: 700;
+  color: #9effd2;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.builder-brush-stop {
+  flex: 0 0 auto;
+  padding: 0.14rem 0.42rem;
+  font-family: inherit;
+  font-size: 0.63rem;
+  font-weight: 700;
+  color: #ffd3ec;
+  background: rgba(68, 18, 48, 0.92);
+  border: 1px solid rgba(255, 90, 180, 0.55);
+  border-radius: 4px;
+  cursor: pointer;
+}
+
 .builder-pal-card {
   display: flex;
   flex-direction: column;
@@ -6990,6 +7056,11 @@ html.is-mobile-device .driving-heat-star svg {
 .builder-pal-card.is-stamping {
   border-color: rgba(94, 255, 178, 0.85);
   background: rgba(14, 46, 40, 0.94);
+}
+
+.builder-pal-card.is-brushing {
+  border-color: rgba(82, 236, 255, 0.92);
+  background: rgba(14, 44, 62, 0.95);
 }
 
 .builder-pal-top {
@@ -7008,6 +7079,17 @@ html.is-mobile-device .driving-heat-star svg {
   border-radius: 4px;
   color: #06141d;
   background: #52ecff;
+}
+
+.builder-pal-auto {
+  flex: 0 0 auto;
+  padding: 0.08rem 0.28rem;
+  font-size: 0.56rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  color: #06141d;
+  background: #ffd36e;
+  border-radius: 4px;
 }
 
 .builder-pal-tag.is-buildings {
@@ -7036,16 +7118,17 @@ html.is-mobile-device .driving-heat-star svg {
 
 .builder-pal-actions {
   display: flex;
-  gap: 0.32rem;
+  gap: 0.28rem;
   margin-top: 0.12rem;
 }
 
 .builder-pal-spawn,
-.builder-pal-stamp {
+.builder-pal-stamp,
+.builder-pal-brush {
   flex: 1 1 0;
-  padding: 0.24rem 0.42rem;
+  padding: 0.24rem 0.34rem;
   font-family: inherit;
-  font-size: 0.67rem;
+  font-size: 0.66rem;
   font-weight: 600;
   color: #d8e9ff;
   background: rgba(26, 36, 58, 0.95);
@@ -7065,6 +7148,13 @@ html.is-mobile-device .driving-heat-star svg {
   color: #051611;
   background: #5effb2;
   border-color: #9effd2;
+}
+
+.builder-pal-brush:hover,
+.builder-pal-card.is-brushing .builder-pal-brush {
+  color: #04131c;
+  background: #52ecff;
+  border-color: #a4f5ff;
 }
 
 .builder-inspector-body {

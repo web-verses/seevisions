@@ -87,6 +87,10 @@ export function normalizeWorldLayout(raw) {
       const id = String(it.id || `item_${i + 1}`).trim().slice(0, 64);
       if (!id || seenPlacedIds.has(id)) continue;
       seenPlacedIds.add(id);
+      const rawGlbUrl = String(it.glbUrl || '').trim().slice(0, 240);
+      const glbUrl = /^(?:assets|public\/assets)\/[a-zA-Z0-9_./%+\-(), ]+\.(?:glb|gltf)$/i.test(rawGlbUrl)
+        ? rawGlbUrl
+        : '';
       placedItems.push({
         id,
         kind: String(it.kind || 'building').slice(0, 24),
@@ -102,7 +106,8 @@ export function normalizeWorldLayout(raw) {
         color: String(it.color || '').slice(0, 16),
         w: clampFinite(it.w, 0.5, 200, 10),
         l: clampFinite(it.l, 0.5, 200, 10),
-        h: clampFinite(it.h, 0.5, 200, 8)
+        h: clampFinite(it.h, 0.5, 200, 8),
+        ...(glbUrl ? { glbUrl } : {})
       });
     }
   }

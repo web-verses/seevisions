@@ -62,6 +62,14 @@ const BUILTIN_BUILDING_CATALOG = {
   }
 };
 
+const NON_WORLD_ROOT_MODELS = new Set([
+  'ac_-_bmw_1m_free.glb',
+  'nissan_silvia_s14.glb',
+  'character___rigged.glb',
+  'fashioncharacter___rigged.glb',
+  'rigged_arms.glb'
+]);
+
 function formatDiscoveredBuildingLabel(fileName) {
   const stem = String(fileName || '')
     .replace(/\.(glb|gltf)$/i, '')
@@ -72,26 +80,78 @@ function formatDiscoveredBuildingLabel(fileName) {
   return stem.replace(/\b\w/g, (ch) => ch.toUpperCase());
 }
 
+function inferWorldAssetClassification(relPath, fileName) {
+  const normalized = relPath.toLowerCase();
+  if (
+    normalized.includes('/props/') ||
+    /(?:lamp|pole|light|palm|tree|bench|sign|hydrant|barrier|fence|bush|rock|crate|trash|bollard|pump|prop|cone|mailbox|planter|chair|table|barrel|bin)/i.test(fileName)
+  ) {
+    return { category: 'props', kind: 'prop' };
+  }
+  if (
+    normalized.includes('/roads/') ||
+    /(?:road|street|highway|bridge|sidewalk|intersection|curb|asphalt|ramp)/i.test(fileName)
+  ) {
+    return { category: 'roads', kind: 'building' };
+  }
+  return { category: 'buildings', kind: 'building' };
+}
+
+async function scanDirectoryForGlbAssets(baseDir, urlPrefix, skipFolders = new Set(), out = [], depth = 0) {
+  if (depth > 4) return out;
+  let entries;
+  try {
+    entries = await fs.readdir(baseDir, { withFileTypes: true });
+  } catch (_err) {
+    return out;
+  }
+
+  for (const entry of entries) {
+    if (entry.name.startsWith('.')) continue;
+    const fullPath = path.join(baseDir, entry.name);
+    if (entry.isDirectory()) {
+      const lower = entry.name.toLowerCase();
+      if (depth === 0 && skipFolders.has(lower)) continue;
+      await scanDirectoryForGlbAssets(fullPath, `${urlPrefix}/${entry.name}`, skipFolders, out, depth + 1);
+      continue;
+    }
+    if (!entry.isFile()) continue;
+    if (!/\.(glb|gltf)$/i.test(entry.name)) continue;
+
+    // Exclude player cars, character rigs, and arms from world builder props unless placed inside buildings/ or props/
+    if (depth === 0 && urlPrefix === 'assets' && NON_WORLD_ROOT_MODELS.has(entry.name)) {
+      continue;
+    }
+
+    const relPath = `${urlPrefix}/${entry.name}`;
+    const encodedUrl = relPath.split('/').map((seg) => encodeURIComponent(seg)).join('/');
+    const { category, kind } = inferWorldAssetClassification(relPath, entry.name);
+    const slug = relPath.replace(/\.(glb|gltf)$/i, '').replace(/[^a-zA-Z0-9_-]/g, '_').toLowerCase();
+    const builtin = BUILTIN_BUILDING_CATALOG[entry.name];
+
+    out.push({
+      id: builtin?.id || `gh_${slug}`,
+      fileName: entry.name,
+      relPath,
+      label: builtin?.label || formatDiscoveredBuildingLabel(entry.name),
+      category,
+      kind,
+      url: encodedUrl,
+      builtinKey: builtin ? (entry.name === 'miami_style_condominium.glb' ? 'city_condo_glb' : 'vizcayne_tower_glb') : null,
+      order: builtin?.order || 100
+    });
+  }
+  return out;
+}
+
 app.get('/api/drive/building-assets', async (_req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   try {
     const assetsDir = path.join(__dirname, 'assets');
-    const entries = await fs.readdir(assetsDir, { withFileTypes: true });
-    const buildings = [];
-    entries.forEach((entry) => {
-      if (!entry.isFile()) return;
-      const name = entry.name;
-      if (!/\.(glb|gltf)$/i.test(name)) return;
-      const builtin = BUILTIN_BUILDING_CATALOG[name];
-      if (!builtin && !/build/i.test(name)) return;
-      const slug = name.replace(/[^a-zA-Z0-9_-]/g, '_').toLowerCase();
-      buildings.push({
-        id: builtin?.id || `asset-build-${slug}`,
-        fileName: name,
-        label: builtin?.label || formatDiscoveredBuildingLabel(name),
-        url: `assets/${encodeURIComponent(name)}`,
-        order: builtin?.order || 100
-      });
+    const scanned = await scanDirectoryForGlbAssets(assetsDir, 'assets');
+    const buildings = scanned.filter((item) => {
+      if (BUILTIN_BUILDING_CATALOG[item.fileName]) return true;
+      return /build/i.test(item.relPath);
     });
     buildings.sort((a, b) => {
       if (a.order !== b.order) return a.order - b.order;
@@ -101,6 +161,33 @@ app.get('/api/drive/building-assets', async (_req, res) => {
   } catch (err) {
     console.error('Failed scanning assets directory for buildings:', err);
     res.status(500).json({ ok: false, buildings: [] });
+  }
+});
+
+app.get('/api/world-builder/assets', async (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    const rootAssets = await scanDirectoryForGlbAssets(path.join(__dirname, 'assets'), 'assets');
+    const publicAssets = await scanDirectoryForGlbAssets(
+      path.join(__dirname, 'public', 'assets'),
+      'public/assets',
+      new Set(['aistudio'])
+    );
+    const seenUrls = new Set();
+    const assets = [];
+    [...rootAssets, ...publicAssets].forEach((item) => {
+      if (seenUrls.has(item.url)) return;
+      seenUrls.add(item.url);
+      assets.push(item);
+    });
+    assets.sort((a, b) => {
+      if (a.order !== b.order) return a.order - b.order;
+      return a.relPath.localeCompare(b.relPath, undefined, { numeric: true, sensitivity: 'base' });
+    });
+    res.json({ ok: true, assets });
+  } catch (err) {
+    console.error('Failed scanning world builder assets:', err);
+    res.status(500).json({ ok: false, assets: [] });
   }
 });
 
