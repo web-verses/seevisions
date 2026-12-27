@@ -10,6 +10,8 @@
      4. car_exterior — Exterior car cams (full seated Taleel body in driver seat steering)
    ========================================================================== */
 
+import { applyOutfitToCharacterRig, getOutfitSpec } from './DriveOutfits.js?v=1';
+
 const DEFAULT_CHARACTER_URL = 'assets/character___rigged.glb';
 const DEFAULT_IDLE_FBX_URL = 'assets/Breathing Idle.fbx';
 const DEFAULT_WALK_FBX_URL = 'assets/Walking.fbx';
@@ -26,6 +28,18 @@ export class DriveFirstPersonArms {
     this.ready = false;
     this.loading = false;
     this.disposed = false;
+    this.activeModelUrl = '';
+    this.defaultModelUrl = DEFAULT_CHARACTER_URL;
+    this.altModelUrl = DEFAULT_IRIS_URL;
+    this.activeOutfitSpec = getOutfitSpec('original_fit');
+    this._sceneRef = null;
+    this._gltfLoaderRef = null;
+    this._fbxLoaderRef = null;
+    this._fbxUrls = {
+      idle: DEFAULT_IDLE_FBX_URL,
+      walk: DEFAULT_WALK_FBX_URL,
+      run: DEFAULT_RUN_FBX_URL
+    };
 
     this.rigRoot = new THREE.Group();
     this.rigRoot.name = 'TaleelCharacterRig';
@@ -164,6 +178,11 @@ export class DriveFirstPersonArms {
   ) {
     if (this.loading || this.ready || this.disposed || !gltfLoader || !scene) return false;
     this.loading = true;
+    this._sceneRef = scene;
+    this._gltfLoaderRef = gltfLoader;
+    this._fbxLoaderRef = fbxLoader;
+    this.activeModelUrl = url;
+    this._fbxUrls = { idle: idleUrl, walk: walkUrl, run: runUrl };
 
     try {
       const gltf = await new Promise((resolve, reject) => {
@@ -175,6 +194,9 @@ export class DriveFirstPersonArms {
       }
 
       this._setupModel(gltf.scene, scene);
+      if (this.ready && this.activeOutfitSpec) {
+        applyOutfitToCharacterRig(this, this.activeOutfitSpec);
+      }
 
       // Load and bake Breathing Idle, Walking, and Fast Run FBX clips onto Taleel's Mixamo skeleton
       if (fbxLoader && this.ready && !this.disposed) {
@@ -588,6 +610,58 @@ export class DriveFirstPersonArms {
     if (this.bones.mixamorigNeck) {
       this.bones.mixamorigNeck.scale.setScalar(hidden ? 0.0001 : 1.0);
     }
+    if (this._outfitHeadGroup) {
+      this._outfitHeadGroup.visible = !hidden;
+    }
+  }
+
+  async applyOutfit(outfitSpec) {
+    if (!outfitSpec || this.disposed) return false;
+    this.activeOutfitSpec = outfitSpec;
+    const targetUrl = outfitSpec.modelPreset === 'alt_rig'
+      ? (this.altModelUrl || DEFAULT_IRIS_URL)
+      : (this.defaultModelUrl || DEFAULT_CHARACTER_URL);
+
+    if (this._gltfLoaderRef && this._sceneRef && targetUrl && this.activeModelUrl !== targetUrl && !this.loading) {
+      const sceneRef = this._sceneRef;
+      const gltfLoader = this._gltfLoaderRef;
+      const fbxLoader = this._fbxLoaderRef;
+      const fbxUrls = { ...this._fbxUrls };
+      const savedVisible = Boolean(this.rigRoot?.visible);
+
+      this.ready = false;
+      if (this.idleMixer) {
+        try { this.idleMixer.stopAllAction(); } catch (_err) {}
+        this.idleMixer = null;
+      }
+      this.idleAction = null;
+      this.walkAction = null;
+      this.runAction = null;
+      this.idleClipLoaded = false;
+      this.walkClipLoaded = false;
+      this.runClipLoaded = false;
+      if (this.modelRoot?.parent) this.modelRoot.parent.remove(this.modelRoot);
+      this.modelRoot = null;
+      this.skinnedMeshes = [];
+      this.bones = {};
+      this.restLocalQuats.clear();
+      this.restLocalPositions.clear();
+      this.restWorldQuats.clear();
+      this.sides = { left: null, right: null };
+      if (this._outfitTorsoGroup?.parent) this._outfitTorsoGroup.parent.remove(this._outfitTorsoGroup);
+      if (this._outfitHeadGroup?.parent) this._outfitHeadGroup.parent.remove(this._outfitHeadGroup);
+      this._outfitTorsoGroup = null;
+      this._outfitHeadGroup = null;
+
+      await this.load(gltfLoader, sceneRef, targetUrl, fbxLoader, fbxUrls.idle, fbxUrls.walk, fbxUrls.run);
+      if (this.rigRoot) this.rigRoot.visible = savedVisible;
+    }
+
+    if (this.ready) {
+      applyOutfitToCharacterRig(this, outfitSpec);
+      return true;
+    }
+    return false;
   }
 
   // Applies a world-space Euler offset onto a bone's current orientation (preserving world axis convention:
@@ -1775,6 +1849,8 @@ export class DriveIrisPassenger extends DriveFirstPersonArms {
   constructor(THREE) {
     super(THREE);
     this.rigRoot.name = 'IrisCompanionRig';
+    this.defaultModelUrl = DEFAULT_IRIS_URL;
+    this.altModelUrl = DEFAULT_CHARACTER_URL;
     this.worldX = 0;
     this.worldY = 0;
     this.worldZ = 0;

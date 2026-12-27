@@ -18,6 +18,7 @@ const INTERIOR_ART_CACHE = new Map();
 export const ENTERABLE_DISTRICT_KINDS = new Set([
   'gas_store',
   'food_shop',
+  'clothing_store',
   'mall',
   'hospital',
   'police_station',
@@ -82,6 +83,15 @@ export const DISTRICT_INTERIOR_CONFIGS = {
       }
     ]
   },
+  clothing_store: {
+    kicker: 'Neon Threads Boutique · Designer Apparel',
+    defaultTitle: 'Neon Threads Boutique',
+    note: 'Buy & equip outfits for yourself or your partner (Iris) — changes 3D character style immediately!',
+    enterPrompt: 'Shop Outfits (E)',
+    badgeAction: 'shop outfits for yourself or Iris inside',
+    isBoutique: true,
+    sections: []
+  },
   police_station: {
     kicker: 'Metro Police · Precinct 04',
     defaultTitle: 'Metro Police Precinct 04',
@@ -93,7 +103,7 @@ export const DISTRICT_INTERIOR_CONFIGS = {
         title: 'Precinct Front Desk & Dispatch',
         items: [
           { id: 'pd_watch_tip', name: 'Claim Watch Patrol Stipend', price: 0, reward: 75.00, cooldownSec: 90, isService: true, metaText: 'Pays +$75.00 Community Bonus' },
-          { id: 'pd_clear_ticket', name: 'Clear Municipal Citation', price: 35.00, isService: true, metaText: 'Clean civic driving record logged' }
+          { id: 'pd_clear_ticket', name: 'Pay Bail & Clear Police Heat', price: 50.00, clearHeat: true, isService: true, metaText: 'Clears active Wanted stars & citation record' }
         ]
       },
       {
@@ -170,6 +180,7 @@ export function getDistrictInteriorArt(kind) {
 
   const themes = {
     mall: { bg0: '#100c26', bg1: '#23144a', accA: '#52ecff', accB: '#ff4ad8', floor: '#18142b' },
+    clothing_store: { bg0: '#190b28', bg1: '#35124c', accA: '#ff4ad8', accB: '#52ecff', floor: '#1d102b' },
     hospital: { bg0: '#071c26', bg1: '#0e3547', accA: '#5ef2ff', accB: '#ff4b63', floor: '#122936' },
     police_station: { bg0: '#081226', bg1: '#122548', accA: '#4d9bff', accB: '#f2b950', floor: '#101829' },
     university: { bg0: '#1a110e', bg1: '#362119', accA: '#f2b950', accB: '#74d6ff', floor: '#241814' },
@@ -214,7 +225,7 @@ export function getDistrictInteriorArt(kind) {
   drawGlow(240, 140, 210, th.accA, 0.22);
   drawGlow(720, 160, 220, th.accB, 0.20);
 
-  if (kind === 'mall') {
+  if (kind === 'mall' || kind === 'clothing_store') {
     // Arched glass atrium ceiling ribs + 2nd-floor balcony + glowing boutiques
     ctx.strokeStyle = 'rgba(82, 236, 255, 0.35)';
     ctx.lineWidth = 3;
@@ -1458,6 +1469,110 @@ export function buildUniversityDistrict(THREE, moduleRef, root, mats) {
       maxX: 128.0,
       minZ: 142.0,
       maxZ: 158.0,
+      pumps: []
+    });
+  }
+}
+
+export function buildClothingBoutiqueDistrict(THREE, moduleRef, root, mats) {
+  // Placed directly on Block 1:2 (X: -46..-16, Z: 12..40), facing Grand Ocean Blvd (+X) across from Neon Moonlight Motel
+  const grp = new THREE.Group();
+  const cx = -30.0;
+  const cz = 26.0;
+  const facadeX = -21.0;
+
+  const terraceMat = mats?.sidewalkMat || new THREE.MeshStandardMaterial({ color: 0x3b4056, roughness: 0.72 });
+  const terrace = new THREE.Mesh(new THREE.BoxGeometry(24, 0.24, 24), terraceMat);
+  terrace.position.set(cx, 0.0, cz);
+  terrace.receiveShadow = !moduleRef.isSoftwareGl;
+  grp.add(terrace);
+  moduleRef.addCurbArea?.(cx - 12, cx + 12, cz - 12, cz + 12, 0.12);
+
+  const wallMat = new THREE.MeshStandardMaterial({ color: 0x24193a, roughness: 0.48, metalness: 0.24 });
+  const trimMat = new THREE.MeshStandardMaterial({ color: 0x161224, roughness: 0.35, metalness: 0.65 });
+  const glassMat = new THREE.MeshStandardMaterial({
+    color: 0xff8fe6,
+    emissive: 0x721c68,
+    emissiveIntensity: 0.55,
+    roughness: 0.12,
+    metalness: 0.35,
+    transparent: true,
+    opacity: 0.88
+  });
+  const pinkNeon = new THREE.MeshBasicMaterial({ color: 0xff4ad8 });
+  const cyanNeon = new THREE.MeshBasicMaterial({ color: 0x52ecff });
+
+  const body = new THREE.Mesh(new THREE.BoxGeometry(13.5, 5.4, 16.5), wallMat);
+  body.position.set(cx - 3.5, 2.82, cz);
+  body.castShadow = !moduleRef.isSoftwareGl;
+  grp.add(body);
+
+  const parapet = new THREE.Mesh(new THREE.BoxGeometry(14.2, 0.65, 17.2), trimMat);
+  parapet.position.set(cx - 3.5, 5.8, cz);
+  grp.add(parapet);
+
+  // Glowing boutique storefront window bays + canopy facing Grand Ocean Blvd
+  const windowBay = new THREE.Mesh(new THREE.BoxGeometry(0.24, 3.2, 11.8), glassMat);
+  windowBay.position.set(cx + 3.28, 1.85, cz);
+  grp.add(windowBay);
+
+  const awning = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.34, 14.0), trimMat);
+  awning.position.set(cx + 4.7, 3.75, cz);
+  grp.add(awning);
+
+  const awningNeon = new THREE.Mesh(new THREE.BoxGeometry(3.28, 0.12, 14.1), pinkNeon);
+  awningNeon.position.set(cx + 4.7, 3.58, cz);
+  grp.add(awningNeon);
+
+  // Signboard: NEON THREADS
+  const signTex = drawSignTexture(THREE, 'NEON THREADS', 'BOUTIQUE · OUTFITS', '#ff4ad8', '#52ecff');
+  const signMat = new THREE.MeshBasicMaterial({ map: signTex });
+  const signMesh = new THREE.Mesh(new THREE.BoxGeometry(0.32, 1.35, 8.6), signMat);
+  signMesh.position.set(cx + 3.45, 4.95, cz);
+  grp.add(signMesh);
+
+  // Two illuminated fashion display pillars flanking entry
+  [-4.4, 4.4].forEach((dz) => {
+    const ped = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.5, 1.0, 12), trimMat);
+    ped.position.set(facadeX - 0.6, 0.62, cz + dz);
+    grp.add(ped);
+    const ring = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, 0.1, 12), cyanNeon);
+    ring.position.set(facadeX - 0.6, 1.14, cz + dz);
+    grp.add(ring);
+  });
+
+  moduleRef.addCityCollider(cx - 10.4, cx + 3.6, cz - 8.6, cz + 8.6, -2, 8);
+
+  if (mats?.amberPoolMat) {
+    const glow = new THREE.Mesh(new THREE.PlaneGeometry(7.2, 12.0), mats.amberPoolMat);
+    glow.rotation.x = -Math.PI / 2;
+    glow.position.set(facadeX + 1.8, 0.15, cz);
+    grp.add(glow);
+  }
+  if (!moduleRef.isSoftwareGl) {
+    const shopLight = new THREE.PointLight(0xff6ee0, 10, 26, 1.5);
+    shopLight.position.set(facadeX + 1.6, 4.2, cz);
+    grp.add(shopLight);
+    moduleRef.registerStreamLight?.(shopLight, facadeX + 1.6, cz, 52);
+  }
+  if (typeof moduleRef.createWorldTagSprite === 'function') {
+    const tag = moduleRef.createWorldTagSprite('NEON THREADS BOUTIQUE', 'Player & Partner Outfits (E)', '#ff7be8', 0.96);
+    tag.position.set(facadeX + 0.5, 6.8, cz);
+    grp.add(tag);
+  }
+
+  root.add(grp);
+  moduleRef.registerStreamChunk?.(grp, cx, cz, 145);
+
+  if (Array.isArray(moduleRef.stopZones)) {
+    moduleRef.stopZones.push({
+      kind: 'clothing_store',
+      label: 'Neon Threads Boutique',
+      shopName: 'Neon Threads Boutique',
+      minX: cx + 2.6,
+      maxX: -12.0,
+      minZ: cz - 8.5,
+      maxZ: cz + 8.5,
       pumps: []
     });
   }

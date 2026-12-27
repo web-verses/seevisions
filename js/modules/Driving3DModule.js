@@ -24,7 +24,7 @@ import {
 } from './DriveTextureLibrary.js?v=38';
 import { DriveAudioSynth } from './DriveAudioSynth.js?v=32';
 import { DriveRadioSynth } from './DriveRadioSynth.js?v=2';
-import { DrivePhoneSystem } from './DrivePhoneSystem.js?v=4';
+import { DrivePhoneSystem } from './DrivePhoneSystem.js?v=5';
 import {
   createArchitectureAssetPack,
   buildNeighborhoodHouse,
@@ -51,8 +51,9 @@ import {
   buildCityMallDistrict,
   buildHospitalDistrict,
   buildPoliceStationDistrict,
-  buildUniversityDistrict
-} from './DriveCityDistrictsBuilder.js?v=1';
+  buildUniversityDistrict,
+  buildClothingBoutiqueDistrict
+} from './DriveCityDistrictsBuilder.js?v=2';
 import {
   buildLowIncomeHoodDistrict,
   buildHomelessEncampments,
@@ -97,8 +98,30 @@ import {
   roundCurrency,
   normalizeWalletData
 } from '../services/AccountService.js?v=32';
-import { DriveFirstPersonArms, DriveIrisPassenger } from './DriveFirstPersonArms.js?v=3';
+import { DriveFirstPersonArms, DriveIrisPassenger } from './DriveFirstPersonArms.js?v=4';
 import { DriveWheelFFB } from './DriveWheelFFB.js?v=1';
+import {
+  RACE_TRACK_CATALOG,
+  loadRacePersonalBests,
+  saveRacePersonalBest,
+  formatRaceTimeMs,
+  computeMonotonicTrackProgress,
+  buildCityRaceCircuit
+} from './DriveRaceTracks.js?v=1';
+import {
+  CHARACTER_OUTFITS,
+  getOutfitSpec,
+  loadSavedOutfitState,
+  saveOutfitState
+} from './DriveOutfits.js?v=1';
+import {
+  DrivePoliceSystem,
+  HEAT_MAX_STARS,
+  getPoliceTrafficSpawnSpecs,
+  buildPoliceCruiserGroup
+} from './DrivePoliceSystem.js?v=1';
+import { DrivePedestrianSpawner } from './DrivePedestrians.js?v=1';
+import { DriveRideShareController } from './DriveRideShare.js?v=1';
 import {
   isMobileDevice,
   setFullscreenLocked,
@@ -626,10 +649,14 @@ export class Driving3DModule {
     this.customsCostEl = null;
     this.customsApplyBtnEl = null;
 
-    // Silver Ring Circuit & Solo / Online Race Mode state
+    // Racing Tracks, Time Trials & Solo / Online Race Mode state
     this.silverRingCircuit = null;
+    this.cityRaceCircuit = null;
+    this.activeRaceCircuit = null;
+    this.selectedRaceTrackId = 'silver_ring';
+    this.raceSubMode = 'solo'; // 'solo' | 'time_trial' | 'online'
     this.raceState = 'idle'; // 'idle' | 'lobby' | 'cutscene' | 'countdown' | 'racing' | 'finished'
-    this.raceModeType = 'solo'; // 'solo' | 'online'
+    this.raceModeType = 'solo'; // 'solo' | 'time_trial' | 'online'
     this.raceLapsTotal = 2;
     this.raceId = '';
     this.raceHostId = '';
@@ -639,13 +666,18 @@ export class Driving3DModule {
     this.raceCutsceneTotal = 5.1;
     this.raceStartAtMs = 0;
     this.raceElapsedSec = 0;
+    this.raceLapStartSec = 0;
+    this.raceLastLapMs = 0;
+    this.raceBestLapMs = 0;
+    this.raceNewRecord = false;
+    this.racePersonalBests = loadRacePersonalBests();
     this.raceLastBeepStep = -1;
     this.raceFlashAlpha = 0;
     this.racePendingInvite = null;
     this.raceJoinedPeers = new Map();
     this.raceParticipants = new Map();
     this.raceAiRacers = [];
-    this.raceLocalProgress = { lap: 1, lastDist: 0, totalS: 0, finished: false, finishMs: 0 };
+    this.raceLocalProgress = { lap: 1, lastDist: 0, totalS: 0, hasCrossedStart: false, passedHalf: false, finished: false, finishMs: 0 };
     this.raceLastNetBroadcastMs = 0;
     this.raceResults = [];
     this.racePanelEl = null;
@@ -656,6 +688,18 @@ export class Driving3DModule {
     this.collapsedRaceBtnEl = null;
     this._raceCamVec = null;
     this._raceCamLook = null;
+
+    // Police Pursuit & 6-Star Heat System, Walking NPCs, RideShare & Character Outfits
+    this.policeSystem = null;
+    this.pedestrianSpawner = null;
+    this.rideShare = null;
+    this.inRideShare = false;
+    this.heatHudEl = null;
+    this.heatStarEls = [];
+    this.heatStateTagEl = null;
+    this._lastHeatUiKey = '';
+    this.outfitState = loadSavedOutfitState();
+    this.boutiqueTarget = 'taleel';
 
     // Purchasable Underbody Neon Underglow VFX (zero-PointLight GPU additive projection)
     this.underglowPoolTex = null;
@@ -1630,6 +1674,18 @@ export class Driving3DModule {
       isSoundEnabled: () => this.context?.engine?.settingsManager?.getAll?.()?.soundEnabled !== false,
       getAudioContext: () => this.driveAudio?.ctx || null
     });
+    this.policeSystem = new DrivePoliceSystem();
+    this.pedestrianSpawner = null;
+    this.rideShare = null;
+    this.inRideShare = false;
+    this._lastHeatUiKey = '';
+    this.outfitState = loadSavedOutfitState();
+    this.boutiqueTarget = 'taleel';
+    this.selectedRaceTrackId = 'silver_ring';
+    this.raceSubMode = 'solo';
+    this.cityRaceCircuit = null;
+    this.activeRaceCircuit = null;
+    this.racePersonalBests = loadRacePersonalBests();
     this.isPhoneOpen = false;
     this.phoneCamBlend = 0;
     this._phoneNavCooldown = 0;
@@ -1801,15 +1857,37 @@ export class Driving3DModule {
       }
 
       await Promise.all(loadTasks);
-      if (this.phoneSystem?.phoneGroup) {
-        arms.setPhoneGroup(this.phoneSystem.phoneGroup);
-      }
       if (!this.isActive || this.launchToken !== token || this.firstPersonArms !== arms) {
         arms.dispose();
         iris?.dispose();
+        return;
       }
+      if (this.phoneSystem?.phoneGroup) {
+        arms.setPhoneGroup(this.phoneSystem.phoneGroup);
+      }
+      // Apply saved clothing outfits to player (Taleel) and partner (Iris)
+      await Promise.all([
+        arms.applyOutfit(getOutfitSpec(this.outfitState?.taleel?.equipped)).catch(() => false),
+        iris ? iris.applyOutfit(getOutfitSpec(this.outfitState?.iris?.equipped)).catch(() => false) : Promise.resolve()
+      ]);
+      // Initialize staggered sidewalk walking NPCs asynchronously using already-loaded GLTF/FBX loaders
+      this.initPedestrianSpawner(token, loader, fbxLoader);
     } catch (err) {
       console.warn('Taleel character rig load failed:', err);
+    }
+  }
+
+  async initPedestrianSpawner(token, gltfLoader, fbxLoader) {
+    if (!this.THREE || !this.scene || !this.isActive || this.launchToken !== token) return;
+    if (this.pedestrianSpawner) return;
+    try {
+      const skeletonUtilsMod = await this.importAddon('utils/SkeletonUtils.js');
+      if (!this.isActive || this.launchToken !== token || !this.scene) return;
+      const spawner = new DrivePedestrianSpawner(this.THREE);
+      this.pedestrianSpawner = spawner;
+      await spawner.init(this.scene, gltfLoader, fbxLoader, skeletonUtilsMod, this);
+    } catch (err) {
+      console.warn('Sidewalk NPC spawner failed to initialize:', err);
     }
   }
 
@@ -1876,11 +1954,11 @@ export class Driving3DModule {
 
     if (this.firstPersonArms) {
       this.firstPersonArms.update(dt, {
-        isOnFoot: this.isOnFoot,
+        isOnFoot: this.isOnFoot && !this.inRideShare,
         footThirdPerson: Boolean(this.footThirdPerson),
         isInteriorCam,
         isInCustomsGarage: this.isInCustomsGarage,
-        isInsideBuilding: this.isInsideBuilding,
+        isInsideBuilding: this.isInsideBuilding || this.inRideShare,
         isPhoneOpen: this.isPhoneOpen,
         idleOrbitBlend: this.idleOrbitBlend,
         camera: this.camera,
@@ -1905,9 +1983,9 @@ export class Driving3DModule {
     if (this.irisPassenger) {
       this.irisPassenger.update(dt, {
         isCompanionActive: this.isStoryInstance(),
-        isOnFoot: this.isOnFoot,
+        isOnFoot: this.isOnFoot && !this.inRideShare,
         isInCustomsGarage: this.isInCustomsGarage,
-        isInsideBuilding: this.isInsideBuilding,
+        isInsideBuilding: this.isInsideBuilding || this.inRideShare,
         raceState: this.raceState,
         carBodyGroup: this.carBodyGroup,
         steerWheelObj,
@@ -2278,6 +2356,19 @@ export class Driving3DModule {
         </div>
       </div>
       <div class="driving-heart-popups" id="driving-heart-popups" aria-hidden="true"></div>
+
+      <div class="driving-heat-hud is-hidden" id="driving-heat-hud" aria-label="Police Heat Level">
+        <div class="driving-heat-stars" id="driving-heat-stars">
+          ${Array.from({ length: HEAT_MAX_STARS }).map((_, idx) => `
+            <span class="driving-heat-star" data-star-idx="${idx}" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor">
+                <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon>
+              </svg>
+            </span>
+          `).join('')}
+        </div>
+        <span class="driving-heat-tag" id="driving-heat-tag">WANTED</span>
+      </div>
 
       <aside class="driving-gps-hud" id="driving-gps-hud" aria-label="GPS Minimap and Mission">
         <button type="button" class="driving-gps-map-wrap" id="driving-gps-map-wrap" title="Click to switch GPS Radar / Full City Map">
@@ -3070,6 +3161,10 @@ export class Driving3DModule {
     this.raceHudEl = document.getElementById('driving-race-hud');
     this.raceCountdownEl = document.getElementById('driving-race-countdown');
     this.raceFlashEl = document.getElementById('driving-race-flash');
+    this.heatHudEl = document.getElementById('driving-heat-hud');
+    this.heatStarEls = Array.from(document.querySelectorAll('#driving-heat-stars .driving-heat-star'));
+    this.heatStateTagEl = document.getElementById('driving-heat-tag');
+    this.syncHeatHUD();
     this.radioWidgetEl = document.getElementById('driving-radio-widget');
     this.radioToggleBtnEl = document.getElementById('btn-radio-toggle');
     this.radioPrevBtnEl = document.getElementById('btn-radio-prev');
@@ -5000,6 +5095,13 @@ export class Driving3DModule {
       getMapData: () => this.getMapsData(),
       onSetPlayerWaypoint: (poi) => this.setPlayerWaypoint(poi),
       onClearPlayerWaypoint: () => this.clearPlayerWaypoint(),
+      getRideShareState: () => {
+        const px = this.isOnFoot ? this.playerX : this.carX;
+        const pz = this.isOnFoot ? this.playerZ : this.carZ;
+        return this.rideShare?.getSnapshot(px, pz) || { state: 'idle' };
+      },
+      onRequestRideShare: (poi) => this.requestRideShareTo(poi),
+      onCancelRideShare: () => this.rideShare?.cancelRide(this),
       getMultiplayerState: () => this.getPhoneMultiplayerSnapshot(),
       onMultiplayerCommand: (cmd, arg) => {
         this.handleCrewCommand(cmd, arg);
@@ -5013,6 +5115,7 @@ export class Driving3DModule {
       getAudioContext: () => this.driveAudio?.ctx || this.driveRadio?.ctx || null
     });
     scene.add(this.phoneSystem.phoneGroup);
+    this.rideShare = new DriveRideShareController(THREE);
     if (this.firstPersonArms) {
       this.firstPersonArms.setPhoneGroup(this.phoneSystem.phoneGroup);
     }
@@ -8826,6 +8929,7 @@ export class Driving3DModule {
           this.buildCitySlabAndBuildings(root, { minX: -93, maxX: -9, minZ: -93, maxZ: -76 }, mats, 'shops_plaza');
         } else if (key === '1:2') {
           this.buildOpenRoadsideBay(root, { minX: -13, maxX: -9, minZ: 16, maxZ: 34, label: 'South Blvd Rest Bay', horizontal: false }, mats);
+          buildClothingBoutiqueDistrict(THREE, this, root, mats);
           this.buildCitySlabAndBuildings(root, { minX: -39, maxX: -14, minZ: 54, maxZ: 90 }, mats, 'park');
           // Active High-Rise Construction Zone safely inside Block 1:2 away from all roads
           buildConstructionZone(THREE, this, root, {
@@ -9757,6 +9861,13 @@ export class Driving3DModule {
       tailBrakeMat: cfg.tailBrakeMat || null,
       tailMeshes: Array.isArray(cfg.tailMeshes) ? cfg.tailMeshes : null,
       shadowMeshes: Array.isArray(cfg.shadowMeshes) ? cfg.shadowMeshes : [],
+      isPolice: Boolean(sp.isPolice || cfg.isPolice),
+      copState: cfg.copState || 'patrol',
+      policeRedMat: cfg.policeRedMat || null,
+      policeBlueMat: cfg.policeBlueMat || null,
+      chaseVelX: 0,
+      chaseVelZ: 0,
+      _heatHitCooldown: 0,
       isBraking: false,
       _shadowsOn: false,
       _hiddenDt: 0,
@@ -9854,7 +9965,35 @@ export class Driving3DModule {
     wheelGeo.rotateZ(Math.PI / 2);
     const sharedShadow = this.getTrafficContactShadowAssets();
 
-    this.getTrafficSpawnSpecs().forEach((sp, idx) => {
+    [...this.getTrafficSpawnSpecs(), ...getPoliceTrafficSpawnSpecs()].forEach((sp, idx) => {
+      if (sp.isPolice) {
+        const builtCop = buildPoliceCruiserGroup(THREE, {
+          chassisGeo: trafficBodyGeo,
+          cabinGeo,
+          headLampGeo,
+          rearLampGeo,
+          wheelGeo,
+          tireMat,
+          glassMat,
+          headMat,
+          tailIdleMat: this._trafficTailIdleMat,
+          sharedShadow,
+          isSoftwareGl: this.isSoftwareGl
+        });
+        const tc = this.createTrafficStateEntry(sp, builtCop.group, 0, {
+          isPolice: true,
+          policeRedMat: builtCop.policeRedMat,
+          policeBlueMat: builtCop.policeBlueMat,
+          tailIdleMat: this._trafficTailIdleMat,
+          tailBrakeMat: this._trafficTailBrakeMat,
+          tailMeshes: builtCop.tailMeshes,
+          shadowMeshes: builtCop.shadowMeshes
+        });
+        this.scene.add(builtCop.group);
+        this.trafficCars.push(tc);
+        return;
+      }
+
       const grp = new THREE.Group();
       const mat = trafficMats[idx % trafficMats.length];
 
@@ -9915,6 +10054,52 @@ export class Driving3DModule {
       this.applySurfaceEdit('traffic', 'body', this.textureEdits['traffic:body'], { persist: false });
     }
     this.ensureSafeTrafficSpacing();
+  }
+
+  spawnPoliceTrafficCruisers() {
+    if (!this.THREE || !this.scene) return;
+    const THREE = this.THREE;
+    const prof = new THREE.Shape();
+    prof.moveTo(-2.05, 0.24);
+    prof.lineTo(-2.1, 0.62);
+    prof.lineTo(-1.1, 0.8);
+    prof.lineTo(-0.45, 1.24);
+    prof.lineTo(0.85, 1.24);
+    prof.lineTo(1.5, 0.82);
+    prof.lineTo(2.08, 0.76);
+    prof.lineTo(2.1, 0.24);
+    prof.closePath();
+    const chassisGeo = new THREE.ExtrudeGeometry(prof, { depth: 1.72, bevelEnabled: true, bevelThickness: 0.08, bevelSize: 0.06, bevelSegments: 2 });
+    chassisGeo.center();
+    chassisGeo.rotateY(-Math.PI / 2);
+    const cabinGeo = new THREE.BoxGeometry(1.48, 0.38, 1.7);
+    const headLampGeo = new THREE.BoxGeometry(0.42, 0.14, 0.08);
+    const rearLampGeo = new THREE.BoxGeometry(0.44, 0.12, 0.08);
+    const wheelGeo = new THREE.CylinderGeometry(0.32, 0.32, 0.24, 14);
+    wheelGeo.rotateZ(Math.PI / 2);
+    const glassMat = new THREE.MeshPhysicalMaterial({ color: 0x0a0d18, roughness: 0.08, metalness: 0.2, clearcoat: 1.0 });
+    const headMat = new THREE.MeshStandardMaterial({ color: 0xfff3d4, emissive: 0xffefc4, emissiveIntensity: 1.35 });
+    const tireMat = new THREE.MeshStandardMaterial({ color: 0x0f1118, roughness: 0.8 });
+    const tailMat = this._trafficTailIdleMat || new THREE.MeshStandardMaterial({ color: 0xff2845, emissive: 0xff223d, emissiveIntensity: 1.15 });
+    const sharedShadow = this.getTrafficContactShadowAssets();
+
+    getPoliceTrafficSpawnSpecs().forEach((sp) => {
+      const builtCop = buildPoliceCruiserGroup(THREE, {
+        chassisGeo, cabinGeo, headLampGeo, rearLampGeo, wheelGeo,
+        tireMat, glassMat, headMat, tailIdleMat: tailMat, sharedShadow, isSoftwareGl: this.isSoftwareGl
+      });
+      const tc = this.createTrafficStateEntry(sp, builtCop.group, 0, {
+        isPolice: true,
+        policeRedMat: builtCop.policeRedMat,
+        policeBlueMat: builtCop.policeBlueMat,
+        tailIdleMat: tailMat,
+        tailBrakeMat: this._trafficTailBrakeMat || tailMat,
+        tailMeshes: builtCop.tailMeshes,
+        shadowMeshes: builtCop.shadowMeshes
+      });
+      this.scene.add(builtCop.group);
+      this.trafficCars.push(tc);
+    });
   }
 
   buildRain(visible = true) {
@@ -11119,6 +11304,7 @@ export class Driving3DModule {
       this.scene.add(holder);
       this.trafficCars.push(tc);
     });
+    this.spawnPoliceTrafficCruisers();
     this.ensureSafeTrafficSpacing();
   }
 
@@ -11759,6 +11945,7 @@ export class Driving3DModule {
         this.scene.add(holder);
         this.trafficCars.push(tc);
       });
+      this.spawnPoliceTrafficCruisers();
     }
   }
 
@@ -12918,13 +13105,169 @@ export class Driving3DModule {
           : 'Grab snacks & cold drinks for the road — your car is parked outside.');
     }
 
-    const sections = districtCfg
-      ? districtCfg.sections
-      : (isFoodShop ? FOOD_SHOP_SECTIONS : GAS_STATION_SECTIONS);
-    this.renderInteriorMenu(sections);
+    if (districtCfg?.isBoutique || kind === 'clothing_store') {
+      this.renderBoutiqueInterior();
+    } else {
+      const sections = districtCfg
+        ? districtCfg.sections
+        : (isFoodShop ? FOOD_SHOP_SECTIONS : GAS_STATION_SECTIONS);
+      this.renderInteriorMenu(sections);
+    }
     this.syncInteriorStats();
     this.interiorOverlayEl.classList.remove('is-hidden');
     this.syncTouchControlsVisibility();
+  }
+
+  renderBoutiqueInterior() {
+    if (!this.interiorMenuEl) return;
+    this.interiorMenuEl.innerHTML = '';
+
+    const isPartner = this.boutiqueTarget === 'iris';
+    const recipientRow = document.createElement('div');
+    recipientRow.className = 'boutique-recipient-bar';
+
+    const labelEl = document.createElement('span');
+    labelEl.className = 'boutique-recipient-label';
+    labelEl.textContent = 'Shopping For';
+    recipientRow.appendChild(labelEl);
+
+    const pills = document.createElement('div');
+    pills.className = 'boutique-recipient-pills';
+
+    [
+      { id: 'taleel', label: 'Me (Taleel)', heart: false },
+      { id: 'iris', label: 'Partner (Iris)', heart: true }
+    ].forEach((opt) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `boutique-target-btn${this.boutiqueTarget === opt.id ? ' is-active' : ''}${opt.heart ? ' is-partner' : ''}`;
+      btn.innerHTML = opt.heart
+        ? `${opt.label} <span class="boutique-heart-icon" aria-hidden="true">&#9829;</span>`
+        : opt.label;
+      btn.addEventListener('click', () => {
+        this.boutiqueTarget = opt.id;
+        this.renderBoutiqueInterior();
+      });
+      pills.appendChild(btn);
+    });
+    recipientRow.appendChild(pills);
+    this.interiorMenuEl.appendChild(recipientRow);
+
+    const secEl = document.createElement('div');
+    secEl.className = 'driving-interior-section';
+    const titleEl = document.createElement('span');
+    titleEl.className = 'driving-interior-section-title';
+    titleEl.innerHTML = isPartner
+      ? 'Partner Outfits · Buying or equipping for Iris shows <span class="boutique-heart-icon">&#9829;</span>'
+      : 'Your Outfits · Changes your 3D Character Model live';
+    secEl.appendChild(titleEl);
+
+    const gridEl = document.createElement('div');
+    gridEl.className = 'driving-interior-grid driving-boutique-grid';
+
+    const targetState = this.outfitState?.[this.boutiqueTarget] || { owned: ['original_fit'], equipped: 'original_fit' };
+    const ownedSet = new Set(targetState.owned || ['original_fit']);
+
+    CHARACTER_OUTFITS.forEach((outfit) => {
+      const isOwned = ownedSet.has(outfit.id) || outfit.price === 0;
+      const isEquipped = targetState.equipped === outfit.id;
+      const canAfford = isOwned || this.cash + 0.0001 >= outfit.price;
+
+      const card = document.createElement('button');
+      card.type = 'button';
+      card.className = `driving-shop-item driving-outfit-card${isEquipped ? ' is-equipped' : ''}${isPartner ? ' is-partner-mode' : ''}`;
+      card.disabled = !canAfford || isEquipped;
+
+      const swatches = (outfit.swatch || ['#2d354d', '#52ecff'])
+        .map((c) => `<span class="boutique-swatch" style="background:${c}"></span>`)
+        .join('');
+
+      let statusLabel = '';
+      if (isEquipped) {
+        statusLabel = isPartner ? 'Equipped ♥' : 'Equipped';
+      } else if (isOwned) {
+        statusLabel = isPartner ? 'Equip ♥' : 'Owned · Equip';
+      } else {
+        statusLabel = `${this.formatCurrency(outfit.price)}${isPartner ? ' ♥' : ''}`;
+      }
+
+      card.innerHTML = `
+        <div class="driving-shop-item-head">
+          <span class="driving-shop-item-name">
+            <span class="boutique-swatches">${swatches}</span>
+            ${outfit.name}
+          </span>
+          <span class="driving-shop-item-price${isEquipped ? ' is-equipped-badge' : ''}">${statusLabel}</span>
+        </div>
+        <span class="driving-shop-item-meta">${outfit.tagline}</span>
+      `;
+
+      card.addEventListener('click', () => {
+        this.buyOrEquipOutfit(outfit, this.boutiqueTarget);
+      });
+      gridEl.appendChild(card);
+    });
+
+    secEl.appendChild(gridEl);
+    this.interiorMenuEl.appendChild(secEl);
+  }
+
+  async buyOrEquipOutfit(outfit, targetKey = 'taleel') {
+    if (!outfit || !this.isInsideBuilding) return;
+    if (!this.outfitState) this.outfitState = loadSavedOutfitState();
+    const target = targetKey === 'iris' ? 'iris' : 'taleel';
+    const entry = this.outfitState[target] || (this.outfitState[target] = { owned: ['original_fit'], equipped: 'original_fit' });
+    const ownedSet = new Set(entry.owned || ['original_fit']);
+    const alreadyOwned = ownedSet.has(outfit.id) || outfit.price === 0;
+    const price = alreadyOwned ? 0 : Number(outfit.price || 0);
+
+    if (price > 0 && this.cash + 0.0001 < price) {
+      if (this.interiorNoteEl) {
+        this.interiorNoteEl.classList.remove('is-success');
+        this.interiorNoteEl.classList.add('is-warn');
+        this.interiorNoteEl.textContent = `Not enough cash for ${outfit.name} (${this.formatCurrency(price)}).`;
+      }
+      return;
+    }
+
+    if (price > 0) {
+      this.saveWalletCash(this.cash - price, true);
+      this.recordWalletTransaction(
+        target === 'iris' ? `Boutique Gift (Iris ♥) · ${outfit.name}` : `Boutique · ${outfit.name}`,
+        -price
+      );
+    }
+
+    ownedSet.add(outfit.id);
+    entry.owned = Array.from(ownedSet);
+    entry.equipped = outfit.id;
+    saveOutfitState(this.outfitState);
+
+    if (target === 'taleel') {
+      await this.firstPersonArms?.applyOutfit?.(outfit);
+    } else {
+      await this.irisPassenger?.applyOutfit?.(outfit);
+      this.showHeartPopup('Iris ♥');
+    }
+
+    this.context?.engine?.moduleManager?.getModule?.('audio')?.playSfx?.('choice');
+    if (this.interiorNoteEl) {
+      this.interiorNoteEl.classList.remove('is-warn');
+      this.interiorNoteEl.classList.add('is-success');
+      if (target === 'iris') {
+        this.interiorNoteEl.innerHTML = alreadyOwned
+          ? `Equipped <strong>${outfit.name}</strong> for your partner Iris <span class="boutique-heart-icon">&#9829;</span>`
+          : `Bought &amp; equipped <strong>${outfit.name}</strong> for Iris (-${this.formatCurrency(price)}) <span class="boutique-heart-icon">&#9829;</span>`;
+      } else {
+        this.interiorNoteEl.textContent = alreadyOwned
+          ? `Equipped ${outfit.name} — your 3D character style updated!`
+          : `Bought & equipped ${outfit.name} (-${this.formatCurrency(price)}) — 3D character updated!`;
+      }
+    }
+
+    this.renderBoutiqueInterior();
+    this.syncInteriorStats();
+    this.updateFuelAndStatusUI();
   }
 
   renderInteriorMenu(sections) {
@@ -13037,7 +13380,16 @@ export class Driving3DModule {
       return;
     }
 
-    const isEdibleItem = !item.isService && !item.fillVitals && !item.fillFuel && !(item.reward > 0) &&
+    if (item.clearHeat && (!this.policeSystem || this.policeSystem.heatStars <= 0)) {
+      if (this.interiorNoteEl) {
+        this.interiorNoteEl.classList.remove('is-success');
+        this.interiorNoteEl.classList.add('is-warn');
+        this.interiorNoteEl.textContent = 'You currently have no active Police Heat or citations!';
+      }
+      return;
+    }
+
+    const isEdibleItem = !item.isService && !item.fillVitals && !item.fillFuel && !item.clearHeat && !(item.reward > 0) &&
       ((item.hunger || 0) > 0 || (item.thirst || 0) > 0 || (item.hunger || 0) < 0);
 
     const reward = Number(item.reward || 0);
@@ -13048,6 +13400,10 @@ export class Driving3DModule {
     }
     if (item.cooldownSec && this.venueCooldowns) {
       this.venueCooldowns.set(item.id, now + item.cooldownSec * 1000);
+    }
+
+    if (item.clearHeat) {
+      this.clearHeat();
     }
 
     if (isEdibleItem) {
@@ -13088,7 +13444,9 @@ export class Driving3DModule {
     if (this.interiorNoteEl) {
       this.interiorNoteEl.classList.remove('is-warn');
       this.interiorNoteEl.classList.add('is-success');
-      if (reward > 0) {
+      if (item.clearHeat) {
+        this.interiorNoteEl.textContent = `Paid Bail (-${this.formatCurrency(price)}) · All Police Heat cleared!`;
+      } else if (reward > 0) {
         this.interiorNoteEl.textContent = `${item.name} completed! (+${this.formatCurrency(netDelta)} deposited to Bank)`;
       } else if (item.fillFuel) {
         this.interiorNoteEl.textContent = `${item.name} complete (-${this.formatCurrency(price)}) · Tank topped to 100%!`;
@@ -13409,8 +13767,72 @@ export class Driving3DModule {
     }
   }
 
+  addHeatPoints(points = 100, reason = '') {
+    if (!this.policeSystem) return 0;
+    const stars = this.policeSystem.addHeatPoints(points, reason);
+    this.syncHeatHUD();
+    return stars;
+  }
+
+  setHeatStars(stars = 0, reason = '') {
+    if (!this.policeSystem) return 0;
+    const res = this.policeSystem.setHeatStars(stars, reason);
+    this.syncHeatHUD();
+    return res;
+  }
+
+  clearHeat() {
+    this.policeSystem?.clearHeat?.();
+    this.syncHeatHUD();
+  }
+
+  syncHeatHUD() {
+    if (!this.heatHudEl) return;
+    const stars = this.policeSystem?.heatStars || 0;
+    const evading = Boolean(this.policeSystem?.isEvading);
+    const key = `${stars}|${evading ? 1 : 0}`;
+    if (this._lastHeatUiKey === key) return;
+    this._lastHeatUiKey = key;
+
+    // Stars ONLY appear when the player has heat (>= 1 star)
+    if (stars <= 0) {
+      this.heatHudEl.classList.add('is-hidden');
+      this.heatHudEl.classList.remove('is-evading');
+      return;
+    }
+
+    this.heatHudEl.classList.remove('is-hidden');
+    this.heatHudEl.classList.toggle('is-evading', evading);
+    if (this.heatStateTagEl) {
+      this.heatStateTagEl.textContent = evading ? 'EVADING' : `HEAT ${stars}/${HEAT_MAX_STARS}`;
+    }
+    this.heatStarEls.forEach((el, idx) => {
+      el.classList.toggle('is-lit', idx < stars);
+    });
+  }
+
+  requestRideShareTo(poi) {
+    if (!this.rideShare || !poi) return { ok: false, reason: 'unavailable' };
+    return this.rideShare.requestRide(poi, this);
+  }
+
+  exitCarToFoot() {
+    if (this.isOnFoot) return;
+    this.forwardSpeed = 0;
+    this.lateralSpeed = 0;
+    this.speed = 0;
+    this.exitCarOnFoot();
+  }
+
   toggleOnFootMode() {
     if (!this.isActive || this.isInCustomsGarage || this.isInsideBuilding) return;
+    if (this.inRideShare || this.rideShare?.state === 'enroute_dest') {
+      this.rideShare.exitRideEarly(this);
+      this.inRideShare = false;
+      this.syncFootModeUI();
+      this.updateFuelAndStatusUI();
+      return;
+    }
     this.carIdleTime = 0;
     if (this.isOnFoot) {
       this.enterCarFromFoot();
@@ -13524,10 +13946,31 @@ export class Driving3DModule {
     this.syncDriveMultiplayer(performance.now(), true);
   }
 
+  canTriggerEnterOrBoard() {
+    const px = this.isOnFoot ? this.playerX : this.carX;
+    const pz = this.isOnFoot ? this.playerZ : this.carZ;
+    if (this.rideShare?.getSnapshot(px, pz).canBoard) return true;
+    return (
+      (
+        this.nearbyZone?.kind === 'motel_lot' ||
+        this.nearbyZone?.kind === 'race_paddock' ||
+        isEnterableInteriorKind(this.nearbyZone?.kind)
+      ) &&
+      (this.isOnFoot || this.speed <= 2.6)
+    );
+  }
+
   triggerEnterBuildingAction() {
     if (!this.isActive) return;
     if (this.isInsideBuilding) {
       this.closeStoreInterior();
+      return;
+    }
+    const px = this.isOnFoot ? this.playerX : this.carX;
+    const pz = this.isOnFoot ? this.playerZ : this.carZ;
+    if (this.rideShare?.getSnapshot(px, pz).canBoard) {
+      this.rideShare.boardRide(this);
+      this.updateFuelAndStatusUI();
       return;
     }
     const canEnterSpeed = this.isOnFoot || this.speed <= 2.6;
@@ -13753,14 +14196,7 @@ export class Driving3DModule {
         this.toggleOnFootMode();
       }
     } else if (e.code === 'KeyE') {
-      if (
-        (
-          this.nearbyZone?.kind === 'motel_lot' ||
-          this.nearbyZone?.kind === 'race_paddock' ||
-          isEnterableInteriorKind(this.nearbyZone?.kind)
-        ) &&
-        (this.isOnFoot || this.speed <= 2.6)
-      ) {
+      if (this.canTriggerEnterOrBoard()) {
         e.preventDefault();
         this.triggerEnterBuildingAction();
       }
@@ -14119,13 +14555,9 @@ export class Driving3DModule {
         this.syncFootSprintUI();
       }
 
-      // Square(2) -> Enter Building / Race Paddock or Refuel parked vehicle at pump
+      // Square(2) -> Enter Building / Board RideShare / Race Paddock or Refuel parked vehicle at pump
       const squareDown = pressed(2);
-      const isBuildingNearby = (
-        this.nearbyZone?.kind === 'motel_lot' ||
-        this.nearbyZone?.kind === 'race_paddock' ||
-        isEnterableInteriorKind(this.nearbyZone?.kind)
-      );
+      const isBuildingNearby = this.canTriggerEnterOrBoard();
       if (justPressed(2)) {
         if (isBuildingNearby) {
           this.triggerEnterBuildingAction();
@@ -14182,13 +14614,9 @@ export class Driving3DModule {
       // R3(11) -> Rev Engine
       this.gamepad.rev = pressed(11);
 
-      // Square(2) -> Enter Building / Race Paddock if stopped at zone, otherwise Refuel (hold/tap)
+      // Square(2) -> Enter Building / Board RideShare / Race Paddock if stopped at zone, otherwise Refuel (hold/tap)
       const squareDown = pressed(2);
-      const atBuildingZone = (
-        this.nearbyZone?.kind === 'motel_lot' ||
-        this.nearbyZone?.kind === 'race_paddock' ||
-        isEnterableInteriorKind(this.nearbyZone?.kind)
-      ) && this.speed <= 2.6;
+      const atBuildingZone = this.canTriggerEnterOrBoard();
       if (justPressed(2)) {
         if (atBuildingZone) {
           this.triggerEnterBuildingAction();
@@ -14768,6 +15196,10 @@ export class Driving3DModule {
       }
     }
 
+    const px = this.isOnFoot ? this.playerX : this.carX;
+    const pz = this.isOnFoot ? this.playerZ : this.carZ;
+    const rideSnap = this.rideShare?.getSnapshot(px, pz) || { state: 'idle' };
+
     const parkedInMotel = Boolean(this.nearbyZone?.kind === 'motel_lot' && (this.isOnFoot || this.speed <= 2.2));
     const parkedInGasStore = Boolean(this.nearbyZone?.kind === 'gas_store' && stopOk);
     const parkedInFoodShop = Boolean(this.nearbyZone?.kind === 'food_shop' && stopOk);
@@ -14776,9 +15208,11 @@ export class Driving3DModule {
     const parkedInDistrict = Boolean(districtCfg && stopOk);
     const parkedAtMissionTarget = Boolean(this.nearbyZone && this.isMissionTargetZone(this.nearbyZone) && stopOk);
 
-    const enterHidden = !parkedInMotel && !parkedInGasStore && !parkedInFoodShop && !parkedInDistrict && !parkedInPaddock;
+    const enterHidden = !rideSnap.canBoard && !parkedInMotel && !parkedInGasStore && !parkedInFoodShop && !parkedInDistrict && !parkedInPaddock;
     let enterText = 'Go Inside (E)';
-    if (parkedAtMissionTarget) {
+    if (rideSnap.canBoard) {
+      enterText = `Board RideShare (E)`;
+    } else if (parkedAtMissionTarget) {
       enterText = 'Go Inside Restaurant (E)';
     } else if (parkedInMotel) {
       enterText = 'Enter Motel (E)';
@@ -14813,14 +15247,20 @@ export class Driving3DModule {
 
     if (this.statusBadgeEl && !this.swapDrawerOpen) {
       let badgeText = this.baseControlsHint;
-      if (this.isRefueling) {
+      if (rideSnap.isRiding) {
+        badgeText = `RideShare to ${rideSnap.destination?.label || 'Destination'} (${rideSnap.distToDest}m left) · Press [G] to exit early`;
+      } else if (rideSnap.canBoard) {
+        badgeText = `RideShare arrived (${rideSnap.driverName}) · Press [E] to board (${this.formatCurrency(rideSnap.fare)})`;
+      } else if (rideSnap.state === 'enroute_pickup') {
+        badgeText = `RideShare on the way (${rideSnap.distToPlayer}m away) -> ${rideSnap.destination?.label || 'Destination'}`;
+      } else if (this.isRefueling) {
         badgeText = `Pumping gas (${rounded}%) · Spent ${this.formatCurrency(this.sessionRefuelSpent)} at $${FUEL_PRICE_PER_GALLON.toFixed(2)}/gal`;
       } else if (parkedAtMissionTarget) {
         badgeText = `Arrived at ${this.nearbyZone.shopName || 'Restaurant'} · Press [E] or click Go Inside Restaurant`;
       } else if (parkedInMotel) {
         badgeText = `${this.isOnFoot ? 'At' : 'Parked at'} Neon Moonlight Motel · Press [E] or Enter Motel to go back inside`;
       } else if (parkedInPaddock) {
-        badgeText = `${this.isOnFoot ? 'At' : 'Parked at'} Silver Ring Race Paddock · Press [E] or Race to start a Solo or Online race`;
+        badgeText = `${this.isOnFoot ? 'At' : 'Parked at'} Silver Ring Race Paddock · Press [E] or Race to start a Race or Time Trial`;
       } else if (parkedInGasStore) {
         badgeText = `${this.isOnFoot ? 'At' : 'Parked at'} ${this.nearbyZone.stationName || 'Store'} · Press [E] to buy snacks & drinks inside`;
       } else if (parkedInFoodShop) {
@@ -14992,6 +15432,17 @@ export class Driving3DModule {
 
       let targetVx = 0;
       let targetVz = 0;
+      if (this.inRideShare) {
+        this.footSpeed = 0;
+        this.footVelX = 0;
+        this.footVelZ = 0;
+        const rsMph = Math.round((this.rideShare?.speed || 0) * 2.237);
+        if (this.speedEl) this.speedEl.textContent = String(rsMph);
+        this.wheelFfb?.updateFfbTelemetry({ isPaused: true });
+        this.updateFuelAndStatusUI();
+        return;
+      }
+
       if (moveLen > 0.04) {
         const nf = fwdRaw / Math.max(1, moveLen);
         const ns = strafeRaw / Math.max(1, moveLen);
@@ -15105,7 +15556,7 @@ export class Driving3DModule {
       }
 
       // Zone / Pump detection around on-foot position
-      const ZONE_PRIORITY = { motel_lot: 6, gas_store: 5, food_shop: 5, mall: 5, hospital: 5, police_station: 5, university: 5, mansion_estate: 5, race_paddock: 5, customs_garage: 4, gas: 2, lot: 1, bay: 1 };
+      const ZONE_PRIORITY = { motel_lot: 6, clothing_store: 5, gas_store: 5, food_shop: 5, mall: 5, hospital: 5, police_station: 5, university: 5, mansion_estate: 5, race_paddock: 5, customs_garage: 4, gas: 2, lot: 1, bay: 1 };
       let activeZone = null;
       let activePriority = -1;
       let nearbyPump = false;
@@ -15240,6 +15691,7 @@ export class Driving3DModule {
     // 1. Check active parking lots, roadside bays, food shops, gas stations, pumps, and road elevation
     const ZONE_PRIORITY = {
       motel_lot: 6,
+      clothing_store: 5,
       gas_store: 5,
       food_shop: 5,
       mall: 5,
@@ -15806,6 +16258,10 @@ export class Driving3DModule {
             this.lateralSpeed = worldVx * rightX + worldVz * rightZ;
             tc.hitTimer = Math.max(tc.hitTimer || 0, 1.55);
             tc.currentSpeed = (tc.currentSpeed || 0) * 0.25;
+            if (tc.isPolice && impact > 2.4 && (tc._heatHitCooldown || 0) <= 0) {
+              tc._heatHitCooldown = 1.8;
+              this.addHeatPoints(100, 'Hit Police Cruiser');
+            }
           }
         }
       }
@@ -16090,8 +16546,15 @@ export class Driving3DModule {
       if (tc.hitTimer > 0) {
         tc.hitTimer = Math.max(0, tc.hitTimer - dt);
       }
+      if (tc._heatHitCooldown > 0) {
+        tc._heatHitCooldown = Math.max(0, tc._heatHitCooldown - dt);
+      }
       if (tc.whooshCooldown > 0) {
         tc.whooshCooldown = Math.max(0, tc.whooshCooldown - dt);
+      }
+
+      if (tc.isPolice && tc.copState === 'chasing') {
+        continue;
       }
 
       const preDx = tc.x - focusX;
@@ -16100,7 +16563,7 @@ export class Driving3DModule {
 
       const stepDt = dt;
       tc._hiddenDt = 0;
-      if (!tc.mesh.visible) tc.mesh.visible = true;
+      if (!tc.mesh.visible && !this._raceTrafficHidden) tc.mesh.visible = true;
 
       let targetSpeed = tc.hitTimer > 0.35 ? 0 : tc.cruiseSpeed;
       let stoppedBySignal = false;
@@ -16372,6 +16835,13 @@ export class Driving3DModule {
       }
     }
 
+    // Update Police Chase & 6-Star Heat HUD, Staggered Sidewalk NPCs & RideShare AI
+    this.policeSystem?.update(dt, this);
+    this.syncHeatHUD();
+    this.pedestrianSpawner?.update(dt, focusX, focusZ, this);
+    this.rideShare?.update(dt, this);
+    this.inRideShare = this.rideShare?.state === 'enroute_dest';
+
     // Update GPU tire smoke particles
     if (this.smokeSystem && this.smokeData) {
       let anyActive = false;
@@ -16544,8 +17014,28 @@ export class Driving3DModule {
       return;
     }
 
-    if (this.raceState === 'cutscene' && this.silverRingCircuit) {
+    const activeRaceCircuit = this.getActiveRaceCircuit();
+    if (this.raceState === 'cutscene' && activeRaceCircuit) {
       this.updateRaceCutsceneCamera(dt);
+      if (this.skyDomeMesh) {
+        this.skyDomeMesh.position.set(this.camera.position.x, 0, this.camera.position.z);
+      }
+      return;
+    }
+
+    if (this.inRideShare && this.rideShare) {
+      const rs = this.rideShare;
+      const fwdX = -Math.sin(rs.yaw);
+      const fwdZ = -Math.cos(rs.yaw);
+      const camX = rs.x - fwdX * 6.8;
+      const camZ = rs.z - fwdZ * 6.8;
+      const camY = (rs.y || 0) + 2.45;
+      const blend = 1 - Math.exp(-8.5 * dt);
+      this._vecA.set(camX, camY, camZ);
+      this._vecB.set(rs.x + fwdX * 9.0, (rs.y || 0) + 1.15, rs.z + fwdZ * 9.0);
+      this.camera.position.lerp(this._vecA, blend);
+      this._camLookPos.lerp(this._vecB, blend);
+      this.camera.lookAt(this._camLookPos);
       if (this.skyDomeMesh) {
         this.skyDomeMesh.position.set(this.camera.position.x, 0, this.camera.position.z);
       }
@@ -17305,13 +17795,24 @@ export class Driving3DModule {
     this.crewModalOpen = false;
     this.clearRaceState?.(true);
     this.disposeHeroBodyMods?.();
+    this.pedestrianSpawner?.dispose?.();
+    this.pedestrianSpawner = null;
+    this.rideShare?.dispose?.();
+    this.rideShare = null;
+    this.policeSystem?.reset?.();
+    this.policeSystem = null;
     this.silverRingCircuit = null;
+    this.cityRaceCircuit = null;
+    this.activeRaceCircuit = null;
     this.racePanelEl = null;
     this.raceHudEl = null;
     this.raceCountdownEl = null;
     this.raceFlashEl = null;
     this.raceBtnEl = null;
     this.collapsedRaceBtnEl = null;
+    this.heatHudEl = null;
+    this.heatStarEls = [];
+    this.heatStateTagEl = null;
     this.clearAllRemotePlayers();
     this.slots = this.createEmptySlotsState();
   }
@@ -19946,6 +20447,7 @@ export class Driving3DModule {
 
     const kindMeta = {
       motel_lot: { category: 'Motel & Home', color: '#f2b950' },
+      clothing_store: { category: 'Clothing Boutique', color: '#ff4ad8' },
       food_shop: { category: 'Food & Noodles', color: '#ff9f43' },
       gas_store: { category: '24/7 Gas & Snacks', color: '#52ecff' },
       race_paddock: { category: 'Silver Ring Circuit', color: '#ffe14d' },
@@ -20497,6 +20999,47 @@ export class Driving3DModule {
     return this.silverRingCircuit;
   }
 
+  getActiveTrackMeta(trackId = this.selectedRaceTrackId) {
+    return RACE_TRACK_CATALOG.find((t) => t.id === trackId) || RACE_TRACK_CATALOG[0];
+  }
+
+  getActiveRaceCircuit() {
+    if (this.activeRaceCircuit) return this.activeRaceCircuit;
+    return this.selectedRaceTrackId === 'silver_ring' ? this.silverRingCircuit : this.cityRaceCircuit;
+  }
+
+  setCityTrafficHiddenForRace(hide = false) {
+    this._raceTrafficHidden = Boolean(hide);
+    (this.trafficCars || []).forEach((tc) => {
+      if (tc?.mesh) tc.mesh.visible = !hide;
+    });
+  }
+
+  async ensureCircuitForTrack(trackId = this.selectedRaceTrackId) {
+    if (trackId === 'silver_ring') {
+      const sr = await this.ensureSilverRingCircuit();
+      this.activeRaceCircuit = sr;
+      return sr;
+    }
+    if (this.cityRaceCircuit?.id === trackId) {
+      this.activeRaceCircuit = this.cityRaceCircuit;
+      return this.cityRaceCircuit;
+    }
+    if (this.cityRaceCircuit?.dispose) {
+      this.cityRaceCircuit.dispose();
+      this.cityRaceCircuit = null;
+    }
+    if (!this.THREE || !this.scene) return null;
+    const built = buildCityRaceCircuit(this.THREE, trackId, {
+      roadCurves: this.roadCurves || [],
+      sampleElevation: (x, z, fb) => this.sampleElevationAt(x, z, fb),
+      scene: this.scene
+    });
+    this.cityRaceCircuit = built;
+    this.activeRaceCircuit = built;
+    return built;
+  }
+
   async warpToRacePaddock() {
     const circuit = await this.ensureSilverRingCircuit();
     if (!circuit) {
@@ -20516,7 +21059,7 @@ export class Driving3DModule {
     this.carX = destX;
     this.carY = destY;
     this.carZ = destZ;
-    this.carYaw = Math.PI * 0.5; // Facing West toward Silver Ring straightaway
+    this.carYaw = Math.PI * 0.5;
     this.camYaw = this.carYaw;
     this.forwardSpeed = 0;
     this.lateralSpeed = 0;
@@ -20540,30 +21083,42 @@ export class Driving3DModule {
     const joinedList = Array.from(this.raceJoinedPeers.values());
     const canOnline = Boolean(this.netConnected || MultiplayerService.connected) && peersCount > 0;
     const isOnlineHosting = Boolean(this.raceId && this.raceIsHost && this.raceModeType === 'online');
-
+    const selectedTrack = this.getActiveTrackMeta(this.selectedRaceTrackId);
+    const pbMs = this.racePersonalBests?.[selectedTrack.id] || 0;
     const esc = (s) => String(s || '').replace(/[<>&"]/g, '');
 
     body.innerHTML = `
-      <div class="race-lobby-note">
-        ${this.isStoryWalletLocked()
-          ? 'Story Mode active — Solo &amp; Online races are open. Online race winnings always go strictly to your <strong>Online Balance</strong> (never Story cash or Joint Savings).'
-          : 'Race the twisting Nürburgring-style <strong>Silver Ring Circuit</strong> out past the western hills. Online prizes credit your <strong>Online Balance</strong>.'}
-      </div>
-
       ${inv ? `
         <div class="race-invite-banner">
           <div>
             <strong>${esc(inv.hostName || 'Driver')}</strong> invited you to a ${inv.laps || 2}-Lap Online Race!
           </div>
           <div class="race-invite-actions">
-            <button type="button" class="driving-btn driving-btn-sm driving-btn-enter" id="btn-race-join-invite">Join Race</button>
+            <button type="button" class="driving-btn driving-btn-sm driving-btn-enter" id="btn-race-join-invite">Join</button>
             <button type="button" class="driving-btn driving-btn-sm" id="btn-race-dismiss-invite">Dismiss</button>
           </div>
         </div>
       ` : ''}
 
+      <div class="race-track-list">
+        ${RACE_TRACK_CATALOG.map((t) => {
+          const tPb = this.racePersonalBests?.[t.id] || 0;
+          const active = this.selectedRaceTrackId === t.id;
+          return `
+            <button type="button" class="race-track-card${active ? ' is-selected' : ''}" data-race-track="${t.id}">
+              <div class="race-track-head">
+                <span class="race-track-area">${esc(t.area)}</span>
+                <span class="race-track-pb">${tPb > 0 ? `PB ${formatRaceTimeMs(tPb)}` : 'No PB'}</span>
+              </div>
+              <div class="race-track-name">${esc(t.name)}</div>
+              <div class="race-track-sub">${esc(t.subtitle)}</div>
+            </button>
+          `;
+        }).join('')}
+      </div>
+
       <div class="race-laps-row">
-        <span class="race-section-label">Race Distance</span>
+        <span class="race-section-label">Laps</span>
         <div class="race-laps-pills">
           ${[1, 2, 3].map((n) => `
             <button type="button" class="race-lap-btn${this.raceLapsTotal === n ? ' is-active' : ''}" data-race-laps="${n}">
@@ -20575,38 +21130,42 @@ export class Driving3DModule {
 
       <div class="race-mode-grid">
         <div class="race-mode-card">
-          <div class="race-mode-kicker">Single Player · Dynamic Rubber-Banding</div>
-          <h3 class="race-mode-title">Solo Championship</h3>
-          <p class="race-mode-desc">
-            Battle 3 adaptive AI rivals across banked switchbacks, sweeping hills, and the Döttinger straight. Includes 3-cam cinematic intro + 3-2-1-GO flash start.
-          </p>
+          <div class="race-mode-kicker">3 AI Rivals</div>
+          <h3 class="race-mode-title">Solo Race</h3>
+          <p class="race-mode-desc">${esc(selectedTrack.name)} · Live pack battle (${this.raceLapsTotal} lap${this.raceLapsTotal > 1 ? 's' : ''}).</p>
           <button type="button" class="driving-btn driving-btn-enter" id="btn-race-start-solo">
-            Start Solo Race (${this.raceLapsTotal} Lap${this.raceLapsTotal > 1 ? 's' : ''})
+            Start Race
           </button>
         </div>
 
         <div class="race-mode-card">
-          <div class="race-mode-kicker">Multiplayer · Global Server (${peersCount} driver${peersCount === 1 ? '' : 's'} nearby)</div>
-          <h3 class="race-mode-title">Online Race</h3>
-          <p class="race-mode-desc">
-            1st: $1,200 · 2nd: $700 · 3rd: $400 · Finish: $200<br>
-            <small>(Credits Online Balance only — blocked from Story &amp; Joint Savings)</small>
-          </p>
+          <div class="race-mode-kicker">${pbMs > 0 ? `PB: ${formatRaceTimeMs(pbMs)}` : 'No Personal Best'}</div>
+          <h3 class="race-mode-title">Time Trial</h3>
+          <p class="race-mode-desc">Solo time attack with live lap splits &amp; saved personal best.</p>
+          <button type="button" class="driving-btn driving-btn-enter" id="btn-race-start-tt">
+            Start Time Trial
+          </button>
+        </div>
+
+        <div class="race-mode-card">
+          <div class="race-mode-kicker">Online (${peersCount} nearby)</div>
+          <h3 class="race-mode-title">Multiplayer</h3>
+          <p class="race-mode-desc">1st $1,200 · 2nd $700 · 3rd $400 (Online Balance).</p>
           ${isOnlineHosting ? `
             <div class="race-joined-box">
-              Joined Grid (${1 + joinedList.length}): You (Host)${joinedList.map((p) => `, ${esc(p.name)}`).join('')}
+              Grid (${1 + joinedList.length}): You${joinedList.map((p) => `, ${esc(p.name)}`).join('')}
             </div>
             <div class="race-online-btns">
               <button type="button" class="driving-btn driving-btn-enter" id="btn-race-launch-online">
-                Start Online Race (${1 + joinedList.length} Cars)
+                Start (${1 + joinedList.length})
               </button>
               <button type="button" class="driving-btn driving-btn-sm" id="btn-race-reinvite">
-                Re-Invite
+                Invite
               </button>
             </div>
           ` : `
             <button type="button" class="driving-btn${canOnline ? ' driving-btn-enter' : ''}" id="btn-race-invite-online" ${canOnline ? '' : 'disabled'}>
-              ${canOnline ? `Invite ${peersCount} Online Driver${peersCount > 1 ? 's' : ''} to Race` : 'Waiting for Online Drivers...'}
+              ${canOnline ? `Invite ${peersCount} Driver${peersCount > 1 ? 's' : ''}` : 'No Online Drivers'}
             </button>
           `}
         </div>
@@ -20614,15 +21173,22 @@ export class Driving3DModule {
 
       <div class="race-lobby-footer">
         <button type="button" class="driving-btn driving-btn-sm" id="btn-race-warp-paddock">
-          Drive / Warp to Silver Ring Paddock
+          Warp to Paddock
         </button>
         ${this.raceState !== 'lobby' && this.raceState !== 'idle' ? `
           <button type="button" class="driving-btn driving-btn-sm driving-btn-danger" id="btn-race-abort-active">
-            End Current Race
+            Exit Active Race
           </button>
         ` : ''}
       </div>
     `;
+
+    body.querySelectorAll('[data-race-track]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.selectedRaceTrackId = btn.dataset.raceTrack || 'silver_ring';
+        this.renderRaceLobbyPanel();
+      });
+    });
 
     body.querySelectorAll('[data-race-laps]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -20633,7 +21199,10 @@ export class Driving3DModule {
     });
 
     document.getElementById('btn-race-start-solo')?.addEventListener('click', () => {
-      this.startSoloRace();
+      this.startSoloRace('solo');
+    });
+    document.getElementById('btn-race-start-tt')?.addEventListener('click', () => {
+      this.startSoloRace('time_trial');
     });
     document.getElementById('btn-race-invite-online')?.addEventListener('click', () => {
       this.inviteOnlineRace();
@@ -20661,31 +21230,36 @@ export class Driving3DModule {
     });
   }
 
-  async startSoloRace() {
+  async startSoloRace(subMode = 'solo') {
+    const trackId = this.selectedRaceTrackId || 'silver_ring';
     this.clearRaceState(false);
-    await this.ensureSilverRingCircuit();
-    if (!this.silverRingCircuit) {
+    const circuit = await this.ensureCircuitForTrack(trackId);
+    if (!circuit) {
       if (this.statusBadgeEl) {
-        this.statusBadgeEl.textContent = 'Unable to load Silver Ring Circuit — reset Road slot to Built-In.';
+        this.statusBadgeEl.textContent = 'Unable to initialize race circuit.';
       }
       return;
     }
-    this.raceModeType = 'solo';
-    this.raceId = `solo_${Date.now().toString(36)}`;
+    const mode = subMode === 'time_trial' ? 'time_trial' : 'solo';
+    this.raceModeType = mode;
+    this.raceSubMode = mode;
+    this.raceId = `${mode}_${Date.now().toString(36)}`;
     this.raceIsHost = true;
     this.raceJoinedPeers.clear();
     this.closeRaceLobby();
     this.launchRaceSequence({
-      modeType: 'solo',
+      modeType: mode,
+      trackId,
       raceId: this.raceId,
       laps: this.raceLapsTotal,
-      slotIdx: 3,
+      slotIdx: mode === 'time_trial' ? 0 : 3,
       startAtMs: performance.now() + this.raceCutsceneTotal * 1000 + 3000
     });
   }
 
   inviteOnlineRace() {
     if (!MultiplayerService.connected && !this.netConnected) return;
+    const trackId = this.selectedRaceTrackId || 'silver_ring';
     const raceId = `race_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
     this.raceModeType = 'online';
     this.raceId = raceId;
@@ -20697,13 +21271,14 @@ export class Driving3DModule {
     MultiplayerService.sendMeta({
       kind: 'race_invite',
       raceId,
+      trackId,
       hostId: this.raceHostId,
       hostName: this.raceHostName,
       laps: this.raceLapsTotal
     });
 
     if (this.statusBadgeEl) {
-      this.statusBadgeEl.textContent = 'Sent Silver Ring Online Race invite to all drivers on server.';
+      this.statusBadgeEl.textContent = `Sent ${this.getActiveTrackMeta(trackId).name} race invite.`;
     }
     this.renderRaceLobbyPanel();
   }
@@ -20712,6 +21287,7 @@ export class Driving3DModule {
     const inv = this.racePendingInvite;
     if (!inv) return;
     this.raceModeType = 'online';
+    this.selectedRaceTrackId = inv.trackId || 'silver_ring';
     this.raceId = inv.raceId;
     this.raceIsHost = false;
     this.raceHostId = inv.hostId;
@@ -20726,16 +21302,19 @@ export class Driving3DModule {
     });
 
     if (this.statusBadgeEl) {
-      this.statusBadgeEl.textContent = `Joined ${this.raceHostName}'s race — warping to Silver Ring Paddock while host launches...`;
+      this.statusBadgeEl.textContent = `Joined ${this.raceHostName}'s race — waiting for grid launch...`;
     }
     this.closeRaceLobby();
-    await this.warpToRacePaddock();
+    if (this.selectedRaceTrackId === 'silver_ring') {
+      await this.warpToRacePaddock();
+    }
   }
 
   async startOnlineRace() {
     if (!this.raceId || !this.raceIsHost) return;
-    await this.ensureSilverRingCircuit();
-    if (!this.silverRingCircuit) return;
+    const trackId = this.selectedRaceTrackId || 'silver_ring';
+    const circuit = await this.ensureCircuitForTrack(trackId);
+    if (!circuit) return;
     const localId = MultiplayerService.localPlayerId;
     const rosterIds = [localId, ...Array.from(this.raceJoinedPeers.keys())].sort();
     const mySlot = Math.max(0, rosterIds.indexOf(localId)) % 4;
@@ -20745,6 +21324,7 @@ export class Driving3DModule {
     MultiplayerService.sendMeta({
       kind: 'race_start',
       raceId: this.raceId,
+      trackId,
       laps: this.raceLapsTotal,
       rosterIds,
       syncStartEpochMs
@@ -20753,6 +21333,7 @@ export class Driving3DModule {
     this.closeRaceLobby();
     this.launchRaceSequence({
       modeType: 'online',
+      trackId,
       raceId: this.raceId,
       laps: this.raceLapsTotal,
       slotIdx: mySlot,
@@ -20763,22 +21344,35 @@ export class Driving3DModule {
 
   launchRaceSequence({
     modeType = 'solo',
+    trackId = this.selectedRaceTrackId || 'silver_ring',
     raceId = '',
     laps = 2,
     slotIdx = 0,
     rosterIds = [],
     startAtMs = 0
   } = {}) {
-    if (!this.silverRingCircuit) {
-      try {
-        if (!this.slots?.road?.isCustom) {
-          this.buildProceduralRoadLoop();
+    this.selectedRaceTrackId = trackId;
+    let circuit = this.getActiveRaceCircuit();
+    if (!circuit || circuit.id !== trackId) {
+      if (trackId === 'silver_ring') {
+        if (!this.silverRingCircuit && !this.slots?.road?.isCustom) {
+          try { this.buildProceduralRoadLoop(); } catch (_err) {}
         }
-      } catch (_err) {}
+        circuit = this.silverRingCircuit;
+      } else {
+        if (this.cityRaceCircuit?.dispose) this.cityRaceCircuit.dispose();
+        this.cityRaceCircuit = buildCityRaceCircuit(this.THREE, trackId, {
+          roadCurves: this.roadCurves || [],
+          sampleElevation: (x, z, fb) => this.sampleElevationAt(x, z, fb),
+          scene: this.scene
+        });
+        circuit = this.cityRaceCircuit;
+      }
+      this.activeRaceCircuit = circuit;
     }
-    if (!this.silverRingCircuit) {
+    if (!circuit) {
       if (this.statusBadgeEl) {
-        this.statusBadgeEl.textContent = 'Silver Ring Circuit unavailable — reset Road slot to Built-In.';
+        this.statusBadgeEl.textContent = 'Race circuit unavailable.';
       }
       return;
     }
@@ -20786,6 +21380,7 @@ export class Driving3DModule {
     if (this.isPhoneOpen) this.closePhone?.();
     if (this.isInsideBuilding) this.closeStoreInterior();
     if (this.isInCustomsGarage) this.exitCustomsGarage();
+    if (this.policeSystem?.heatStars > 0) this.clearHeat();
 
     if (this.isOnFoot) {
       this.enterCarFromFoot({ force: true });
@@ -20799,7 +21394,11 @@ export class Driving3DModule {
     this.raceResults = [];
     this.clearRaceAiOpponents();
 
-    const slots = this.silverRingCircuit.gridSlots || [];
+    if (circuit.isCityRace) {
+      this.setCityTrafficHiddenForRace(true);
+    }
+
+    const slots = circuit.gridSlots || [];
     const slot = slots[slotIdx % Math.max(1, slots.length)] || {
       x: -635,
       y: 2.6,
@@ -20808,8 +21407,8 @@ export class Driving3DModule {
       distOffset: -12
     };
 
-    const startDist = this.silverRingCircuit.startDist || 0;
-    const totalLen = this.silverRingCircuit.totalLength || 2600;
+    const startDist = circuit.startDist || 0;
+    const totalLen = circuit.totalLength || 2600;
     const initProgressDist = ((startDist + (slot.distOffset || -12)) % totalLen + totalLen) % totalLen;
 
     this.carX = slot.x;
@@ -20833,19 +21432,24 @@ export class Driving3DModule {
       lap: 1,
       lastDist: initProgressDist,
       totalS: slot.distOffset || -12,
+      hasCrossedStart: false,
       passedHalf: false,
       finished: false,
       finishMs: 0,
       prizeAwarded: false
     };
+    this.raceLapStartSec = 0;
+    this.raceLastLapMs = 0;
+    this.raceBestLapMs = this.racePersonalBests?.[trackId] || 0;
+    this.raceNewRecord = false;
 
     if (modeType === 'solo') {
       try {
-        this.spawnRaceAiOpponents(slotIdx);
+        this.spawnRaceAiOpponents(slotIdx, circuit);
       } catch (err) {
         console.error('Failed to spawn AI race opponents:', err);
       }
-    } else {
+    } else if (modeType === 'online') {
       const localId = MultiplayerService.localPlayerId;
       (rosterIds || []).forEach((pid) => {
         if (pid === localId) return;
@@ -20870,20 +21474,22 @@ export class Driving3DModule {
     this._lastRaceHudLayoutKey = '';
     this.setRaceStartLights(0, false);
 
+    // Show track name briefly (~1.55s) so it does not linger over the screen
     if (this.raceCountdownEl) {
-      this.raceCountdownEl.textContent = 'SILVER RING CIRCUIT';
+      this.raceCountdownEl.textContent = (circuit.name || this.getActiveTrackMeta(trackId).name).toUpperCase();
       this.raceCountdownEl.classList.remove('is-hidden', 'is-go');
     }
-    this.raceHudEl?.classList.remove('is-hidden');
+    // Keep HUD clean until GO! launch (except during cutscene/countdown keep it hidden)
+    this.raceHudEl?.classList.add('is-hidden');
     this.updateWorldStreaming(true);
     this.updateFuelAndStatusUI();
     this.syncDriveMultiplayer(performance.now(), true);
     this.lastTime = performance.now();
   }
 
-  spawnRaceAiOpponents(playerSlotIdx = 3) {
+  spawnRaceAiOpponents(playerSlotIdx = 3, circuitOverride = null) {
     const THREE = this.THREE;
-    const circuit = this.silverRingCircuit;
+    const circuit = circuitOverride || this.getActiveRaceCircuit();
     if (!THREE || !circuit || !this.scene) return;
 
     const aiProfiles = [
@@ -20896,7 +21502,7 @@ export class Driving3DModule {
         accentColorId: 'accent_white',
         rimColorId: 'champagne_gold',
         bodyModId: 'gt_wing',
-        baseMaxSpeed: 43.0,
+        baseMaxSpeed: circuit.isCityRace ? 34.5 : 43.0,
         accel: 18.2,
         skillBias: 0.03
       },
@@ -20909,7 +21515,7 @@ export class Driving3DModule {
         accentColorId: 'accent_cyan',
         rimColorId: 'te37_bronze',
         bodyModId: 'wide_endurance',
-        baseMaxSpeed: 42.0,
+        baseMaxSpeed: circuit.isCityRace ? 33.5 : 42.0,
         accel: 17.6,
         skillBias: 0.0
       },
@@ -20922,7 +21528,7 @@ export class Driving3DModule {
         accentColorId: 'accent_gold',
         rimColorId: 'polished_chrome',
         bodyModId: 'street_lip',
-        baseMaxSpeed: 41.2,
+        baseMaxSpeed: circuit.isCityRace ? 32.5 : 41.2,
         accel: 17.2,
         skillBias: -0.025
       }
@@ -20950,6 +21556,7 @@ export class Driving3DModule {
         slotIdx: slot.slotIdx,
         dist: ((startDist + slot.distOffset) % totalLen + totalLen) % totalLen,
         totalS: slot.distOffset,
+        hasCrossedStart: false,
         lap: 1,
         lateral: slot.lateralOffset || 0,
         targetLateral: slot.lateralOffset || 0,
@@ -21154,6 +21761,12 @@ export class Driving3DModule {
     }
     this.clearRaceAiOpponents();
     this.setRaceStartLights(0, false);
+    this.setCityTrafficHiddenForRace(false);
+    if (this.cityRaceCircuit?.dispose) {
+      this.cityRaceCircuit.dispose();
+      this.cityRaceCircuit = null;
+    }
+    this.activeRaceCircuit = null;
     this.raceState = 'idle';
     this.raceId = '';
     this.raceIsHost = false;
@@ -21168,7 +21781,7 @@ export class Driving3DModule {
   }
 
   setRaceStartLights(litCount = 0, isGreen = false) {
-    const pods = this.silverRingCircuit?.raceStartLights;
+    const pods = this.getActiveRaceCircuit()?.raceStartLights || this.silverRingCircuit?.raceStartLights;
     if (!Array.isArray(pods)) return;
     pods.forEach((mat, idx) => {
       if (!mat || !mat.emissive) return;
@@ -21215,7 +21828,7 @@ export class Driving3DModule {
 
   updateRaceCutsceneCamera(dt) {
     const THREE = this.THREE;
-    const circuit = this.silverRingCircuit;
+    const circuit = this.getActiveRaceCircuit();
     if (!THREE || !this.camera || !circuit) return;
 
     if (!this._raceCamVec) this._raceCamVec = new THREE.Vector3();
@@ -21236,21 +21849,18 @@ export class Driving3DModule {
     const carBaseY = this.carY || s0.y || 2.6;
 
     if (phaseIdx === 0) {
-      // Cam 1: Sweeping overhead gantry angle gliding above the start/finish arch toward the packed grid
       const lx = s0.x + s0.rx * (13 - smooth * 22) - s0.tx * (14 - smooth * 24);
       const ly = (s0.y || 2.6) + 9.2 - smooth * 3.0;
       const lz = s0.z + s0.rz * (13 - smooth * 22) - s0.tz * (14 - smooth * 24);
       this._raceCamVec.set(lx, ly, lz);
       this._raceCamLook.set(s0.x - s0.tx * 13, (s0.y || 2.6) + 1.2, s0.z - s0.tz * 13);
     } else if (phaseIdx === 1) {
-      // Cam 2: Low front-quarter hero sweep along the starting grid noses & headlights
       const lx = this.carX + rightX * (4.6 - smooth * 9.2) + fwdX * (5.2 - smooth * 1.4);
       const ly = carBaseY + 1.08 + Math.sin(smooth * Math.PI) * 0.25;
       const lz = this.carZ + rightZ * (4.6 - smooth * 9.2) + fwdZ * (5.2 - smooth * 1.4);
       this._raceCamVec.set(lx, ly, lz);
       this._raceCamLook.set(this.carX, carBaseY + 0.72, this.carZ);
     } else {
-      // Cam 3: Dramatic swoop behind hero car aligning directly onto race launch camera
       const arcAngle = (1 - smooth) * 0.95;
       const distBack = 8.4 - smooth * 2.0;
       const camDirX = -Math.sin(this.carYaw + arcAngle);
@@ -21275,61 +21885,11 @@ export class Driving3DModule {
   }
 
   computeTrackProgress(x, z, stateObj) {
-    const circuit = this.silverRingCircuit;
-    if (!circuit || !Array.isArray(circuit.samples) || circuit.samples.length === 0) {
-      return stateObj;
-    }
-    const samples = circuit.samples;
-    const totalLen = circuit.totalLength || 2600;
-    const startDist = circuit.startDist || 0;
-
-    // Nearest sample along circuit
-    let bestIdx = 0;
-    let bestDistSq = Infinity;
-    for (let i = 0; i < samples.length; i += 2) {
-      const s = samples[i];
-      const dx = x - s.x;
-      const dz = z - s.z;
-      const d2 = dx * dx + dz * dz;
-      if (d2 < bestDistSq) {
-        bestDistSq = d2;
-        bestIdx = i;
-      }
-    }
-    // Refine +/- 1 neighbor
-    const checkIndices = [
-      (bestIdx - 1 + samples.length) % samples.length,
-      bestIdx,
-      (bestIdx + 1) % samples.length
-    ];
-    let nearest = samples[bestIdx];
-    let minD2 = bestDistSq;
-    checkIndices.forEach((ci) => {
-      const s = samples[ci];
-      const d2 = (x - s.x) ** 2 + (z - s.z) ** 2;
-      if (d2 < minD2) {
-        minD2 = d2;
-        nearest = s;
-      }
-    });
-
-    const prevRel = ((stateObj.lastDist - startDist) % totalLen + totalLen) % totalLen;
-    const curRel = ((nearest.distAlong - startDist) % totalLen + totalLen) % totalLen;
-
-    if (curRel > totalLen * 0.42 && curRel < totalLen * 0.72) {
-      stateObj.passedHalf = true;
-    }
-    if (stateObj.passedHalf && prevRel > totalLen * 0.75 && curRel < totalLen * 0.25) {
-      stateObj.lap += 1;
-      stateObj.passedHalf = false;
-    }
-    stateObj.lastDist = nearest.distAlong;
-    stateObj.totalS = (stateObj.lap - 1) * totalLen + curRel;
-    return stateObj;
+    const circuit = this.getActiveRaceCircuit();
+    return computeMonotonicTrackProgress(circuit, x, z, stateObj);
   }
 
   updateRaceMode(dt) {
-    // Decay white launch camera flash smoothly even after race starts
     if (this.raceFlashAlpha > 0) {
       this.raceFlashAlpha = Math.max(0, this.raceFlashAlpha - dt * 2.15);
       if (this.raceFlashEl) {
@@ -21338,12 +21898,16 @@ export class Driving3DModule {
     }
 
     if (this.raceState === 'idle' || this.raceState === 'lobby') return;
-    const circuit = this.silverRingCircuit;
+    const circuit = this.getActiveRaceCircuit();
     if (!circuit) return;
 
     this.racePhaseTime += dt;
 
     if (this.raceState === 'cutscene') {
+      // Hide track title cleanly after ~1.55s so it never lingers on screen
+      if (this.racePhaseTime >= 1.55 && this.raceCountdownEl && !this.raceCountdownEl.classList.contains('is-hidden')) {
+        this.raceCountdownEl.classList.add('is-hidden');
+      }
       if (this.racePhaseTime >= (this.raceCutsceneTotal || 5.1)) {
         this.raceState = 'countdown';
         this.racePhaseTime = 0;
@@ -21366,6 +21930,8 @@ export class Driving3DModule {
       if (this.racePhaseTime >= 3.0) {
         this.raceState = 'racing';
         this.raceElapsedSec = 0;
+        this.raceLapStartSec = 0;
+        this.raceHudEl?.classList.remove('is-hidden');
         this.setRaceStartLights(5, true);
         this.playRaceTone(880, 0.34, 0.2, 'sawtooth');
         this.playRaceTone(1108.73, 0.34, 0.16, 'triangle');
@@ -21378,7 +21944,7 @@ export class Driving3DModule {
             if (this.raceState === 'racing' && this.raceCountdownEl) {
               this.raceCountdownEl.classList.add('is-hidden');
             }
-          }, 1150);
+          }, 950);
         }
       }
     }
@@ -21386,7 +21952,19 @@ export class Driving3DModule {
     if (this.raceState === 'racing' || this.raceState === 'finished') {
       if (this.raceState === 'racing') {
         this.raceElapsedSec += dt;
+        const prevLap = this.raceLocalProgress.lap;
         this.computeTrackProgress(this.carX, this.carZ, this.raceLocalProgress);
+        if (this.raceLocalProgress.lap > prevLap) {
+          const lapMs = Math.max(1000, Math.round((this.raceElapsedSec - this.raceLapStartSec) * 1000));
+          this.raceLapStartSec = this.raceElapsedSec;
+          this.raceLastLapMs = lapMs;
+          const trackId = this.selectedRaceTrackId || 'silver_ring';
+          if (saveRacePersonalBest(trackId, lapMs)) {
+            this.raceBestLapMs = lapMs;
+            this.raceNewRecord = true;
+            this.racePersonalBests = loadRacePersonalBests();
+          }
+        }
         if (!this.raceLocalProgress.finished && this.raceLocalProgress.lap > this.raceLapsTotal) {
           this.raceLocalProgress.finished = true;
           this.raceLocalProgress.finishMs = Math.round(this.raceElapsedSec * 1000);
@@ -21394,75 +21972,78 @@ export class Driving3DModule {
         }
       }
 
-      // Advance AI Racers with track curvature corner braking + proper rubber-banding
       const totalLen = circuit.totalLength || 2600;
       const startDist = circuit.startDist || 0;
       const playerS = this.raceLocalProgress.totalS || 0;
 
-      this.raceAiRacers.forEach((ai) => {
-        if (!ai.group) return;
-        const here = circuit.sampleAtDistance(ai.dist);
-        const lookNear = circuit.sampleAtDistance(ai.dist + 18);
-        const lookFar = circuit.sampleAtDistance(ai.dist + 44);
-        const curveDot = Math.max(0.2, here.tx * lookFar.tx + here.tz * lookFar.tz);
-        const apexDot = Math.max(0.2, here.tx * lookNear.tx + here.tz * lookNear.tz);
-        const cornerSharpness = 1 - Math.min(curveDot, apexDot);
+      if (this.raceModeType === 'solo') {
+        this.raceAiRacers.forEach((ai) => {
+          if (!ai.group) return;
+          const here = circuit.sampleAtDistance(ai.dist);
+          const lookNear = circuit.sampleAtDistance(ai.dist + 18);
+          const lookFar = circuit.sampleAtDistance(ai.dist + 44);
+          const curveDot = Math.max(0.2, here.tx * lookFar.tx + here.tz * lookFar.tz);
+          const apexDot = Math.max(0.2, here.tx * lookNear.tx + here.tz * lookNear.tz);
+          const cornerSharpness = 1 - Math.min(curveDot, apexDot);
 
-        // Corner speed cap + straight speed
-        let cornerCap = ai.baseMaxSpeed * Math.max(0.42, 1.0 - cornerSharpness * 1.45);
+          let cornerCap = ai.baseMaxSpeed * Math.max(0.42, 1.0 - cornerSharpness * 1.45);
+          const gapToPlayer = ai.totalS - playerS;
+          let rbMul = 1.0 + ai.skillBias;
+          if (gapToPlayer > 16) {
+            rbMul *= Math.max(0.76, 1.0 - Math.min(0.24, (gapToPlayer - 16) / 240));
+          } else if (gapToPlayer < -16) {
+            rbMul *= Math.min(1.28, 1.0 + Math.min(0.28, (-16 - gapToPlayer) / 180));
+          }
+          if (ai.finished) rbMul = 0.55;
 
-        // Dynamic rubber-banding based on track distance vs player
-        const gapToPlayer = ai.totalS - playerS;
-        let rbMul = 1.0 + ai.skillBias;
-        if (gapToPlayer > 16) {
-          // AI is ahead of player -> ease off smoothly so player can catch back up
-          rbMul *= Math.max(0.76, 1.0 - Math.min(0.24, (gapToPlayer - 16) / 240));
-        } else if (gapToPlayer < -16) {
-          // AI is behind player -> boost pace smoothly so AI catches back up
-          rbMul *= Math.min(1.28, 1.0 + Math.min(0.28, (-16 - gapToPlayer) / 180));
-        }
-        if (ai.finished) rbMul = 0.55;
+          const targetSpeed = Math.max(14, Math.min(54, cornerCap * rbMul));
+          const accelRate = targetSpeed > ai.speed ? ai.accel : ai.accel * 1.55;
+          const isBraking = targetSpeed < ai.speed - 2.2;
+          ai.speed += (targetSpeed - ai.speed) * Math.min(1, dt * (accelRate / 18));
 
-        const targetSpeed = Math.max(14, Math.min(54, cornerCap * rbMul));
-        const accelRate = targetSpeed > ai.speed ? ai.accel : ai.accel * 1.55;
-        const isBraking = targetSpeed < ai.speed - 2.2;
-        ai.speed += (targetSpeed - ai.speed) * Math.min(1, dt * (accelRate / 18));
+          const prevRel = ((ai.dist - startDist) % totalLen + totalLen) % totalLen;
+          ai.dist = (ai.dist + ai.speed * dt) % totalLen;
+          const nextRel = ((ai.dist - startDist) % totalLen + totalLen) % totalLen;
 
-        const prevRel = ((ai.dist - startDist) % totalLen + totalLen) % totalLen;
-        ai.dist = (ai.dist + ai.speed * dt) % totalLen;
-        const nextRel = ((ai.dist - startDist) % totalLen + totalLen) % totalLen;
-        if (nextRel < prevRel && prevRel > totalLen * 0.7 && nextRel < totalLen * 0.3) {
-          ai.lap += 1;
-        }
-        ai.totalS = (ai.lap - 1) * totalLen + nextRel;
-        if (!ai.finished && ai.lap > this.raceLapsTotal) {
-          ai.finished = true;
-          ai.finishMs = Math.round(this.raceElapsedSec * 1000);
-        }
+          if (!ai.hasCrossedStart && prevRel > totalLen * 0.72 && nextRel < totalLen * 0.28) {
+            ai.hasCrossedStart = true;
+          } else if (nextRel < prevRel && prevRel > totalLen * 0.72 && nextRel < totalLen * 0.28) {
+            ai.lap += 1;
+          }
 
-        // Racing line lateral shift toward apex/passing lanes
-        const crossTurn = here.tx * lookFar.tz - here.tz * lookFar.tx;
-        const idealLat = Math.max(-5.2, Math.min(5.2, crossTurn * 18));
-        ai.lateral += (idealLat - ai.lateral) * Math.min(1, dt * 1.8);
+          if (!ai.hasCrossedStart && nextRel > totalLen * 0.65) {
+            ai.totalS = nextRel - totalLen;
+          } else {
+            ai.totalS = (ai.lap - 1) * totalLen + nextRel;
+          }
 
-        const nextSample = circuit.sampleAtDistance(ai.dist);
-        ai.x = nextSample.x + nextSample.rx * ai.lateral;
-        ai.z = nextSample.z + nextSample.rz * ai.lateral;
-        ai.y = this.sampleElevationAt(ai.x, ai.z, nextSample.y);
-        ai.yaw = nextSample.yaw;
+          if (!ai.finished && ai.lap > this.raceLapsTotal) {
+            ai.finished = true;
+            ai.finishMs = Math.round(this.raceElapsedSec * 1000);
+          }
 
-        ai.group.position.set(ai.x, ai.y, ai.z);
-        ai.group.rotation.y = ai.yaw;
-        ai.wheelRotX += (ai.speed * dt) / 0.34 * (ai.wheelSpinSign || 1);
-        ai.customWheels?.forEach((w) => {
-          w.rotation.x = ai.wheelRotX;
+          const crossTurn = here.tx * lookFar.tz - here.tz * lookFar.tx;
+          const idealLat = Math.max(-4.6, Math.min(4.6, crossTurn * 16));
+          ai.lateral += (idealLat - ai.lateral) * Math.min(1, dt * 1.8);
+
+          const nextSample = circuit.sampleAtDistance(ai.dist);
+          ai.x = nextSample.x + nextSample.rx * ai.lateral;
+          ai.z = nextSample.z + nextSample.rz * ai.lateral;
+          ai.y = this.sampleElevationAt(ai.x, ai.z, nextSample.y);
+          ai.yaw = nextSample.yaw;
+
+          ai.group.position.set(ai.x, ai.y, ai.z);
+          ai.group.rotation.y = ai.yaw;
+          ai.wheelRotX += (ai.speed * dt) / 0.34 * (ai.wheelSpinSign || 1);
+          ai.customWheels?.forEach((w) => {
+            w.rotation.x = ai.wheelRotX;
+          });
+          ai.glBrakeMats?.forEach((bm) => {
+            if (bm) bm.emissiveIntensity = isBraking ? 2.45 : 1.25;
+          });
         });
-        ai.glBrakeMats?.forEach((bm) => {
-          if (bm) bm.emissiveIntensity = isBraking ? 2.45 : 1.25;
-        });
-      });
+      }
 
-      // Broadcast online race telemetry cleanly
       const nowMs = performance.now();
       if (this.raceModeType === 'online' && nowMs - this.raceLastNetBroadcastMs >= 180) {
         this.raceLastNetBroadcastMs = nowMs;
@@ -21477,11 +22058,10 @@ export class Driving3DModule {
         });
       }
 
-      // Compute Standings
       const standings = [
         {
           id: 'local',
-          name: `${this.getLocalDriverDisplayName() || 'You'} (You)`,
+          name: `${this.getLocalDriverDisplayName() || 'You'}`,
           isLocal: true,
           totalS: this.raceLocalProgress.totalS,
           lap: Math.min(this.raceLapsTotal, this.raceLocalProgress.lap),
@@ -21493,7 +22073,7 @@ export class Driving3DModule {
         this.raceAiRacers.forEach((ai) => {
           standings.push({
             id: ai.id,
-            name: `${ai.name} [AI]`,
+            name: ai.name,
             isLocal: false,
             totalS: ai.totalS,
             lap: Math.min(this.raceLapsTotal, ai.lap),
@@ -21501,7 +22081,7 @@ export class Driving3DModule {
             finishMs: ai.finishMs
           });
         });
-      } else {
+      } else if (this.raceModeType === 'online') {
         this.raceParticipants.forEach((rp) => {
           standings.push({
             id: rp.id,
@@ -21530,87 +22110,92 @@ export class Driving3DModule {
       }
 
       this.renderRaceTelemetryHud(standings, myRank);
-    } else if (this.raceState === 'cutscene' || this.raceState === 'countdown') {
-      this.renderRaceTelemetryHud([], 1);
     }
   }
 
   renderRaceTelemetryHud(standings = [], myRank = 1) {
     if (!this.raceHudEl) return;
     const ord = ['1ST', '2ND', '3RD', '4TH'][myRank - 1] || `${myRank}TH`;
-    const mins = Math.floor(this.raceElapsedSec / 60);
-    const secs = (this.raceElapsedSec % 60).toFixed(1).padStart(4, '0');
-    const timeStr = `${String(mins).padStart(2, '0')}:${secs}`;
+    const totalTimeStr = formatRaceTimeMs(Math.round(this.raceElapsedSec * 1000));
+    const curLapMs = Math.max(0, Math.round((this.raceElapsedSec - this.raceLapStartSec) * 1000));
+    const curLapStr = formatRaceTimeMs(curLapMs);
     const esc = (s) => String(s || '').replace(/[<>&"]/g, '');
+    const isTT = this.raceModeType === 'time_trial';
+    const trackMeta = this.getActiveTrackMeta(this.selectedRaceTrackId);
 
     if (this.raceState === 'finished') {
-      const finKey = `fin|${ord}|${this.raceModeType}|${standings.slice(0, 4).map((s) => `${s.id}:${s.finished ? s.finishMs : s.lap}`).join(',')}`;
+      const finKey = `fin|${ord}|${this.raceModeType}|${trackMeta.id}|${standings.slice(0, 4).map((s) => `${s.id}:${s.finished ? s.finishMs : s.lap}`).join(',')}`;
       if (this._lastRaceHudLayoutKey !== finKey) {
         this._lastRaceHudLayoutKey = finKey;
         const onlinePrize = this.raceModeType === 'online'
           ? ([1200, 700, 400][myRank - 1] || 200)
           : 0;
+        const pbText = this.raceBestLapMs > 0 ? `Best Lap ${formatRaceTimeMs(this.raceBestLapMs)}` : '';
         this.raceHudEl.innerHTML = `
           <div class="race-hud-top">
-            <span class="race-pos-badge">${ord} PLACE</span>
-            <span class="race-time-badge">${timeStr}</span>
+            <span class="race-pos-badge">${isTT ? 'TIME TRIAL' : `${ord} PLACE`}</span>
+            <span class="race-time-badge">${totalTimeStr}</span>
           </div>
           <div class="race-finish-card">
-            <div class="race-finish-title">CHECKERED FLAG</div>
+            <div class="race-finish-title">${this.raceNewRecord ? 'NEW TRACK RECORD!' : 'FINISH'}</div>
             ${this.raceModeType === 'online'
               ? `<div class="race-finish-prize">+${this.formatCurrency(onlinePrize)} Online Balance Prize</div>`
-              : `<div class="race-finish-prize">Silver Ring Solo Complete (${standings.length} Drivers)</div>`}
-            <div class="race-standings-list">
-              ${standings.slice(0, 4).map((s, i) => `
-                <div class="race-standing-row${s.isLocal ? ' is-self' : ''}">
-                  <span>#${i + 1} ${esc(s.name)}</span>
-                  <span>${s.finished ? `${(s.finishMs / 1000).toFixed(1)}s` : `Lap ${s.lap}`}</span>
-                </div>
-              `).join('')}
-            </div>
+              : `<div class="race-finish-prize">${esc(trackMeta.name)}${pbText ? ` · ${pbText}` : ''}</div>`}
+            ${!isTT ? `
+              <div class="race-standings-list">
+                ${standings.slice(0, 4).map((s, i) => `
+                  <div class="race-standing-row${s.isLocal ? ' is-self' : ''}">
+                    <span>#${i + 1} ${esc(s.name)}</span>
+                    <span>${s.finished ? formatRaceTimeMs(s.finishMs) : `Lap ${s.lap}`}</span>
+                  </div>
+                `).join('')}
+              </div>
+            ` : ''}
             <div class="race-finish-actions">
-              ${this.raceModeType === 'solo' ? '<button type="button" class="driving-btn driving-btn-sm driving-btn-enter" id="btn-race-rematch">Race Again</button>' : ''}
-              <button type="button" class="driving-btn driving-btn-sm" id="btn-race-exit-hud">Finish</button>
+              ${this.raceModeType !== 'online' ? '<button type="button" class="driving-btn driving-btn-sm driving-btn-enter" id="btn-race-rematch">Retry</button>' : ''}
+              <button type="button" class="driving-btn driving-btn-sm" id="btn-race-exit-hud">Done</button>
             </div>
           </div>
         `;
-        document.getElementById('btn-race-rematch')?.addEventListener('click', () => this.startSoloRace());
+        document.getElementById('btn-race-rematch')?.addEventListener('click', () => this.startSoloRace(this.raceModeType));
         document.getElementById('btn-race-exit-hud')?.addEventListener('click', () => this.clearRaceState(false));
-      } else {
-        const timeEl = this.raceHudEl.querySelector('.race-time-badge');
-        if (timeEl && timeEl.textContent !== timeStr) timeEl.textContent = timeStr;
       }
       return;
     }
 
-    const totalRacers = Math.max(1, standings.length || (this.raceModeType === 'solo' ? 4 : 1 + this.raceParticipants.size));
+    const totalRacers = Math.max(1, standings.length || 1);
     const lapNow = Math.min(this.raceLapsTotal, this.raceLocalProgress.lap || 1);
-    const activeKey = `act|${ord}/${totalRacers}|${lapNow}/${this.raceLapsTotal}|${standings.slice(0, 4).map((s) => `${s.id}:${s.lap}`).join(',')}`;
+    const nextIdx = Math.min(totalRacers - 1, Math.max(0, myRank - 1));
+    const activeKey = `act|${isTT ? 'tt' : 'race'}|${ord}/${totalRacers}|${lapNow}/${this.raceLapsTotal}|${this.raceBestLapMs}`;
 
     if (this._lastRaceHudLayoutKey !== activeKey) {
       this._lastRaceHudLayoutKey = activeKey;
-      this.raceHudEl.innerHTML = `
-        <div class="race-hud-top">
-          <span class="race-pos-badge">${ord} / ${totalRacers}</span>
-          <span class="race-lap-badge">LAP ${lapNow}/${this.raceLapsTotal}</span>
-          <span class="race-time-badge">${timeStr}</span>
-          <button type="button" class="driving-btn driving-btn-sm" id="btn-race-quit-hud">Exit</button>
-        </div>
-        ${standings.length > 1 ? `
-          <div class="race-standings-mini">
-            ${standings.slice(0, 4).map((s, i) => `
-              <div class="race-standing-row${s.isLocal ? ' is-self' : ''}">
-                <span>#${i + 1} ${esc(s.name)}</span>
-                <span>Lap ${s.lap}</span>
-              </div>
-            `).join('')}
+      if (isTT) {
+        const pbBadge = this.raceBestLapMs > 0 ? `PB ${formatRaceTimeMs(this.raceBestLapMs)}` : 'NO PB';
+        this.raceHudEl.innerHTML = `
+          <div class="race-hud-top">
+            <span class="race-pos-badge">TT · LAP ${lapNow}/${this.raceLapsTotal}</span>
+            <span class="race-lap-badge">${pbBadge}</span>
+            <span class="race-time-badge">${curLapStr}</span>
+            <button type="button" class="driving-btn driving-btn-sm" id="btn-race-quit-hud">Exit</button>
           </div>
-        ` : ''}
-      `;
+        `;
+      } else {
+        void nextIdx;
+        this.raceHudEl.innerHTML = `
+          <div class="race-hud-top">
+            <span class="race-pos-badge">${ord} / ${totalRacers}</span>
+            <span class="race-lap-badge">LAP ${lapNow}/${this.raceLapsTotal}</span>
+            <span class="race-time-badge">${totalTimeStr}</span>
+            <button type="button" class="driving-btn driving-btn-sm" id="btn-race-quit-hud">Exit</button>
+          </div>
+        `;
+      }
       document.getElementById('btn-race-quit-hud')?.addEventListener('click', () => this.clearRaceState(true));
     } else {
       const timeEl = this.raceHudEl.querySelector('.race-time-badge');
-      if (timeEl && timeEl.textContent !== timeStr) timeEl.textContent = timeStr;
+      const nextTime = isTT ? curLapStr : totalTimeStr;
+      if (timeEl && timeEl.textContent !== nextTime) timeEl.textContent = nextTime;
     }
   }
 
@@ -21620,6 +22205,7 @@ export class Driving3DModule {
     if (kind === 'race_invite') {
       this.racePendingInvite = {
         raceId: msg.raceId,
+        trackId: msg.trackId || 'silver_ring',
         hostId: msg.hostId || msg.playerId,
         hostName: msg.hostName || 'Driver',
         laps: Number(msg.laps) || 2
@@ -21627,7 +22213,7 @@ export class Driving3DModule {
       this.raceBtnEl?.classList.add('has-invite');
       this.collapsedRaceBtnEl?.classList.add('has-invite');
       if (this.statusBadgeEl) {
-        this.statusBadgeEl.textContent = `${this.racePendingInvite.hostName} invited you to an Online Race at Silver Ring Circuit! Click Race to join.`;
+        this.statusBadgeEl.textContent = `${this.racePendingInvite.hostName} invited you to an Online Race! Click Race to join.`;
       }
       if (this.raceState === 'lobby') this.renderRaceLobbyPanel();
       return;
@@ -21653,6 +22239,7 @@ export class Driving3DModule {
       this.closeRaceLobby();
       this.launchRaceSequence({
         modeType: 'online',
+        trackId: msg.trackId || this.selectedRaceTrackId || 'silver_ring',
         raceId: msg.raceId,
         laps: Number(msg.laps) || 2,
         slotIdx: mySlot,
@@ -22254,6 +22841,29 @@ export class Driving3DModule {
         ctx.fill();
         ctx.stroke();
       });
+
+      // Police Cruisers & RideShare Chauffeur dots on radar
+      (this.trafficCars || []).forEach((tc) => {
+        if (!tc?.isPolice) return;
+        const chasing = tc.copState === 'chasing';
+        ctx.fillStyle = chasing ? ((Math.floor(performance.now() / 160) % 2) === 0 ? '#ff3352' : '#3a9cff') : '#4472c4';
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = chasing ? 1.8 : 1.0;
+        ctx.beginPath();
+        ctx.arc(tc.x, tc.z, chasing ? 5.2 : 3.6, 0, Math.PI * 2);
+        ctx.fill();
+        if (chasing) ctx.stroke();
+      });
+
+      if (this.rideShare && this.rideShare.state !== 'idle') {
+        ctx.fillStyle = '#38f2d4';
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.arc(this.rideShare.x, this.rideShare.z, 5.4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
 
       if (this.isOnFoot) {
         ctx.save();

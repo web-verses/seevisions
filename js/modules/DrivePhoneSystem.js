@@ -199,12 +199,18 @@ export class DrivePhoneSystem {
     this.getMapData = callbacks.getMapData || (() => null);
     this.onSetPlayerWaypoint = callbacks.onSetPlayerWaypoint || (() => {});
     this.onClearPlayerWaypoint = callbacks.onClearPlayerWaypoint || (() => {});
+    this.getRideShareState = callbacks.getRideShareState || (() => ({ state: 'idle' }));
+    this.onRequestRideShare = callbacks.onRequestRideShare || (() => ({ ok: false, message: 'Unavailable' }));
+    this.onCancelRideShare = callbacks.onCancelRideShare || (() => {});
     this.onClosePhone = callbacks.onClosePhone || (() => {});
     this.onFeedback = callbacks.onFeedback || (() => {});
     this.getAudioContext = callbacks.getAudioContext || (() => null);
 
     this.state = this._loadState();
-    this.screen = 'home'; // 'home' | 'bank' | 'maps' | 'messages' | 'thread' | 'contacts' | 'contact_detail' | 'call' | 'settings' | 'radio' | 'crew'
+    this.screen = 'home'; // 'home' | 'bank' | 'maps' | 'rideshare' | 'messages' | 'thread' | 'contacts' | 'contact_detail' | 'call' | 'settings' | 'radio' | 'crew'
+    this.rideNotice = '';
+    this.rideNoticeOk = true;
+    this.rideNoticeUntil = 0;
     this.activeThreadId = 'iris';
     this.activeContactId = 'iris';
     this.scrollY = 0;
@@ -753,11 +759,12 @@ export class DrivePhoneSystem {
   // --------------------------------------------------------------------------
   update(nowMs) {
     if (this.disposed) return;
-    const refreshInterval = this.screen === 'maps' ? 320 : 900;
+    const refreshInterval = (this.screen === 'maps' || this.screen === 'rideshare') ? 320 : 900;
     if (
       this.screen === 'call' ||
       this.screen === 'radio' ||
       this.screen === 'crew' ||
+      this.screen === 'rideshare' ||
       this.dirty ||
       nowMs - this.lastRenderMs > refreshInterval
     ) {
@@ -792,6 +799,8 @@ export class DrivePhoneSystem {
       this._renderBank(ctx, wp);
     } else if (this.screen === 'maps') {
       this._renderMapsApp(ctx, wp);
+    } else if (this.screen === 'rideshare') {
+      this._renderRideShareApp(ctx, wp);
     } else if (this.screen === 'messages') {
       this._renderMessages(ctx, wp);
     } else if (this.screen === 'thread') {
@@ -1145,7 +1154,32 @@ export class DrivePhoneSystem {
       { id: 'app_contacts', label: 'Contacts', sub: `${DEFAULT_CONTACTS.length} Saved`, bg: '#5a43e8', glyph: 'TEL', onTap: () => this.navigateTo('contacts') },
       { id: 'app_radio', label: 'Car Audio', sub: radio?.enabled ? radio.station?.freq : 'Off', bg: '#b81d78', glyph: 'FM', onTap: () => this.navigateTo('radio') },
       { id: 'app_crew', label: 'Online Crew', sub: crewSub, bg: '#0a7a8f', glyph: 'CREW', badge: mp?.storyInstance ? 0 : (mp?.peers?.length || 0), onTap: () => this.navigateTo('crew') },
-      { id: 'app_settings', label: 'Settings', sub: 'Wallpaper', bg: '#3e475c', glyph: 'SET', onTap: () => this.navigateTo('settings') }
+      { id: 'app_settings', label: 'Settings', sub: 'Wallpaper', bg: '#3e475c', glyph: 'SET', onTap: () => this.navigateTo('settings') },
+      (() => {
+        const rs = this.getRideShareState?.() || { state: 'idle' };
+        let sub = 'Order Car';
+        let badge = 0;
+        if (rs.state === 'enroute_pickup') {
+          sub = `Pickup ${rs.distToPlayer || 0}m`;
+          badge = 1;
+        } else if (rs.state === 'waiting_pickup') {
+          sub = 'Arrived · [E]';
+          badge = 1;
+        } else if (rs.state === 'enroute_dest') {
+          sub = `En Route ${rs.distToDest || 0}m`;
+          badge = 1;
+        }
+        return {
+          id: 'app_rideshare',
+          label: 'RideShare',
+          sub,
+          bg: '#0d9488',
+          glyph: 'RIDE',
+          badge,
+          badgeColor: '#3cf2d6',
+          onTap: () => this.navigateTo('rideshare')
+        };
+      })()
     ];
 
     const colW = 228;
@@ -2677,6 +2711,148 @@ export class DrivePhoneSystem {
         cy += ph + 14;
       });
     }
+
+    this.maxScrollY = Math.max(0, (cy + this.scrollY) - (CANVAS_H - 124));
+    ctx.restore();
+  }
+
+  _renderRideShareApp(ctx, wp) {
+    const rs = this.getRideShareState?.() || { state: 'idle' };
+    const mapData = this.getMapData?.() || { playerX: 0, playerZ: 0, pois: [] };
+    const pois = Array.isArray(mapData.pois) ? mapData.pois : [];
+    const px = Number(mapData.playerX) || 0;
+    const pz = Number(mapData.playerZ) || 0;
+
+    let subHead = 'Pick a drop-off destination';
+    if (rs.state === 'enroute_pickup') subHead = `Driver ${rs.distToPlayer || 0}m away`;
+    else if (rs.state === 'waiting_pickup') subHead = 'Driver waiting outside · Press [E]';
+    else if (rs.state === 'enroute_dest') subHead = `${rs.distToDest || 0}m to ${rs.destination?.label || 'Dest'}`;
+
+    this._drawAppHeader(ctx, 'RideShare', subHead, wp);
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 158, CANVAS_W, CANVAS_H - 274);
+    ctx.clip();
+
+    let cy = 178 - this.scrollY;
+
+    // Active ride status card
+    if (rs.state && rs.state !== 'idle' && rs.state !== 'departing') {
+      const cardH = 166;
+      this._roundRect(ctx, 28, cy, CANVAS_W - 56, cardH, 22);
+      ctx.fillStyle = 'rgba(10, 44, 48, 0.94)';
+      ctx.fill();
+      ctx.strokeStyle = '#3cf2d6';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#5effd8';
+      ctx.font = '800 15px Inter, system-ui, sans-serif';
+      const statusLabel = rs.state === 'waiting_pickup'
+        ? 'CHAUFFEUR AT CURB · WALK UP & PRESS [E]'
+        : (rs.state === 'enroute_dest' ? 'EN ROUTE TO DESTINATION' : 'DISPATCHED · APPROACHING PICKUP');
+      ctx.fillText(statusLabel, 48, cy + 32);
+
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '800 24px Inter, system-ui, sans-serif';
+      ctx.fillText(String(rs.destination?.label || 'City Destination').slice(0, 26), 48, cy + 68);
+
+      ctx.fillStyle = 'rgba(210, 232, 245, 0.82)';
+      ctx.font = '600 17px Inter, system-ui, sans-serif';
+      const infoTxt = rs.state === 'enroute_dest'
+        ? `${rs.driverName || 'Devon'} · ${rs.distToDest || 0}m left · [G] Step Out`
+        : `${rs.driverName || 'Devon'} · ${rs.distToPlayer || 0}m · Fare $${rs.fare || 12}`;
+      ctx.fillText(infoTxt, 48, cy + 100);
+
+      // Cancel / Step Out action button
+      this._roundRect(ctx, 48, cy + 116, 200, 38, 12);
+      ctx.fillStyle = 'rgba(255, 75, 102, 0.25)';
+      ctx.fill();
+      ctx.fillStyle = '#ff9cab';
+      ctx.font = '700 16px Inter, system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(rs.state === 'enroute_dest' ? 'Exit Ride Now' : 'Cancel Ride', 148, cy + 135);
+      this._drawFocusOutline(ctx, 'ride_cancel', 48, cy + 116, 200, 38, 12, '#ff6a82');
+      this._registerHitbox('ride_cancel', 48, cy + 116, 200, 38, () => {
+        this.onCancelRideShare?.();
+        this.rideNotice = 'RideShare cancelled.';
+        this.rideNoticeOk = true;
+        this.rideNoticeUntil = performance.now() + 2600;
+        this.dirty = true;
+      });
+
+      cy += cardH + 18;
+    }
+
+    if (this.rideNotice && performance.now() < this.rideNoticeUntil) {
+      ctx.textAlign = 'left';
+      ctx.fillStyle = this.rideNoticeOk ? '#5effb2' : '#ff8a9c';
+      ctx.font = '700 16px Inter, system-ui, sans-serif';
+      ctx.fillText(this.rideNotice.slice(0, 44), 32, cy + 14);
+      cy += 34;
+    }
+
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#c8daf5';
+    ctx.font = '700 18px Inter, system-ui, sans-serif';
+    ctx.fillText('DESTINATIONS · TAP TO ORDER CAR', 32, cy + 12);
+    cy += 36;
+
+    pois.forEach((poi, idx) => {
+      const dist = Math.round(Math.hypot((poi.x || 0) - px, (poi.z || 0) - pz));
+      const fare = Math.max(8, Math.min(36, Math.round(7 + (dist / 1000) * 22)));
+      const rowH = 98;
+      this._roundRect(ctx, 28, cy, CANVAS_W - 56, rowH, 20);
+      ctx.fillStyle = 'rgba(18, 24, 42, 0.92)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255,255,255,0.08)';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(54, cy + 49, 10, 0, Math.PI * 2);
+      ctx.fillStyle = poi.color || '#3cf2d6';
+      ctx.fill();
+
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '700 21px Inter, system-ui, sans-serif';
+      ctx.fillText(String(poi.label || 'Destination').slice(0, 21), 78, cy + 36);
+
+      ctx.fillStyle = 'rgba(195, 214, 242, 0.72)';
+      ctx.font = '500 16px Inter, system-ui, sans-serif';
+      ctx.fillText(`${poi.category || 'City'} · ${dist}m`, 78, cy + 68);
+
+      // Order button pill
+      this._roundRect(ctx, CANVAS_W - 166, cy + 22, 120, 54, 15);
+      ctx.fillStyle = dist < 16 ? 'rgba(255,255,255,0.08)' : '#0f8c7e';
+      ctx.fill();
+      ctx.fillStyle = dist < 16 ? 'rgba(200,215,235,0.5)' : '#ffffff';
+      ctx.font = '800 18px Inter, system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(dist < 16 ? 'Here' : `Go $${fare}`, CANVAS_W - 106, cy + 49);
+
+      const id = `ride_poi_${idx}`;
+      this._drawFocusOutline(ctx, id, 28, cy, CANVAS_W - 56, rowH, 20, '#3cf2d6');
+      this._registerHitbox(id, 28, cy, CANVAS_W - 56, rowH, () => {
+        const res = this.onRequestRideShare?.(poi);
+        if (res?.ok) {
+          this.rideNotice = `Ride ordered ($${res.fare}) · Devon on the way!`;
+          this.rideNoticeOk = true;
+          this._playUiTone('notify');
+        } else {
+          this.rideNotice = res?.message || 'Could not order ride.';
+          this.rideNoticeOk = false;
+          this._playUiTone('back');
+        }
+        this.rideNoticeUntil = performance.now() + 3400;
+        this.dirty = true;
+      });
+
+      cy += rowH + 14;
+    });
 
     this.maxScrollY = Math.max(0, (cy + this.scrollY) - (CANVAS_H - 124));
     ctx.restore();

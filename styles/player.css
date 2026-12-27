@@ -5859,19 +5859,19 @@ html.is-mobile-device .driving-radio-bars {
 
 .driving-race-hud {
   position: absolute;
-  top: 76px;
+  top: 72px;
   left: 50%;
   transform: translateX(-50%);
-  min-width: 290px;
-  max-width: min(92vw, 440px);
-  background: rgba(9, 13, 24, 0.84);
-  border: 1px solid rgba(255, 206, 92, 0.42);
-  border-radius: 14px;
-  padding: 0.55rem 0.78rem;
-  backdrop-filter: blur(10px);
+  min-width: 248px;
+  max-width: min(92vw, 400px);
+  background: rgba(9, 13, 24, 0.78);
+  border: 1px solid rgba(255, 206, 92, 0.36);
+  border-radius: 12px;
+  padding: 0.4rem 0.68rem;
+  backdrop-filter: blur(8px);
   color: #f4f7ff;
   z-index: 34;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.42);
 }
 
 .driving-race-hud.is-hidden {
@@ -5882,75 +5882,72 @@ html.is-mobile-device .driving-radio-bars {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 0.6rem;
+  gap: 0.62rem;
 }
 
 .race-pos-badge {
   font-weight: 800;
-  font-size: 0.95rem;
+  font-size: 0.9rem;
   color: #ffd56b;
   letter-spacing: 0.05em;
 }
 
 .race-lap-badge {
   font-weight: 700;
-  font-size: 0.82rem;
+  font-size: 0.78rem;
   color: #82efff;
 }
 
 .race-time-badge {
   font-variant-numeric: tabular-nums;
   font-weight: 700;
-  font-size: 0.86rem;
+  font-size: 0.84rem;
   color: #e9effd;
 }
 
-.race-standings-mini,
-.race-standings-list {
-  margin-top: 0.42rem;
+.race-tt-split {
+  margin-top: 0.28rem;
+  padding-top: 0.24rem;
   border-top: 1px solid rgba(255, 255, 255, 0.08);
-  padding-top: 0.36rem;
   display: flex;
-  flex-direction: column;
-  gap: 0.18rem;
-  font-size: 0.75rem;
+  align-items: center;
+  justify-content: center;
+  gap: 0.7rem;
+  font-size: 0.72rem;
+  font-variant-numeric: tabular-nums;
+  color: rgba(196, 224, 255, 0.84);
 }
 
-.race-standing-row {
-  display: flex;
-  justify-content: space-between;
-  color: rgba(226, 236, 255, 0.8);
-}
-
-.race-standing-row.is-self {
-  color: #63f2ff;
-  font-weight: 700;
+.race-tt-newbest {
+  color: #5effb2;
+  font-weight: 800;
+  letter-spacing: 0.04em;
 }
 
 .race-finish-card {
-  margin-top: 0.45rem;
+  margin-top: 0.35rem;
   text-align: center;
 }
 
 .race-finish-title {
   font-weight: 800;
-  font-size: 1rem;
-  letter-spacing: 0.08em;
+  font-size: 0.98rem;
+  letter-spacing: 0.07em;
   color: #5effb2;
 }
 
 .race-finish-prize {
-  margin-top: 0.2rem;
-  font-size: 0.82rem;
+  margin-top: 0.18rem;
+  font-size: 0.8rem;
   color: #ffd56b;
   font-weight: 700;
 }
 
 .race-finish-actions {
-  margin-top: 0.55rem;
+  margin-top: 0.5rem;
   display: flex;
   justify-content: center;
-  gap: 0.5rem;
+  gap: 0.48rem;
 }
 
 .driving-race-panel {
@@ -5958,8 +5955,8 @@ html.is-mobile-device .driving-radio-bars {
   top: 50%;
   left: 50%;
   transform: translate(-50%, -50%);
-  width: min(92vw, 600px);
-  max-height: min(86vh, 660px);
+  width: min(94vw, 720px);
+  max-height: min(88vh, 700px);
   overflow-y: auto;
   background: rgba(9, 13, 24, 0.94);
   border: 1px solid rgba(255, 206, 92, 0.4);
@@ -6063,10 +6060,75 @@ html.is-mobile-device .driving-radio-bars {
   color: #fff6dc;
 }
 
+.race-track-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 0.55rem;
+  margin-bottom: 0.75rem;
+}
+
+.race-track-card {
+  text-align: left;
+  background: rgba(16, 22, 40, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 12px;
+  padding: 0.62rem 0.75rem;
+  color: #eef4ff;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 0.22rem;
+  transition: border-color 0.16s ease, background-color 0.16s ease, transform 0.12s ease;
+}
+
+.race-track-card:hover {
+  border-color: rgba(130, 239, 255, 0.55);
+  transform: translateY(-1px);
+}
+
+.race-track-card.is-selected {
+  background: rgba(24, 38, 68, 0.92);
+  border-color: #ffd466;
+  box-shadow: 0 0 0 1px rgba(255, 212, 102, 0.35), 0 8px 20px rgba(0, 0, 0, 0.35);
+}
+
+.race-track-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+}
+
+.race-track-area {
+  font-size: 0.66rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #7eeeff;
+}
+
+.race-track-pb {
+  font-size: 0.67rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: #ffd466;
+}
+
+.race-track-name {
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.race-track-sub {
+  font-size: 0.73rem;
+  color: rgba(212, 224, 248, 0.74);
+}
+
 .race-mode-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
-  gap: 0.72rem;
+  grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
+  gap: 0.68rem;
   margin-bottom: 0.82rem;
 }
 
@@ -6074,7 +6136,7 @@ html.is-mobile-device .driving-radio-bars {
   background: rgba(18, 25, 44, 0.78);
   border: 1px solid rgba(255, 255, 255, 0.1);
   border-radius: 12px;
-  padding: 0.75rem 0.82rem;
+  padding: 0.72rem 0.8rem;
   display: flex;
   flex-direction: column;
   gap: 0.42rem;
@@ -6468,6 +6530,170 @@ html.is-mobile-device .driving-race-hud {
     grid-template-columns: 1fr;
     justify-items: center;
   }
+}
+
+/* 16B. 6-Star Police Heat HUD & Clothing Boutique */
+.driving-heat-hud {
+  position: absolute;
+  top: calc(env(safe-area-inset-top, 0px) + 4.35rem);
+  right: calc(clamp(0.85rem, 2.5vw, 1.75rem) + 184px);
+  z-index: 26;
+  display: flex;
+  align-items: center;
+  gap: 0.48rem;
+  padding: 0.36rem 0.62rem;
+  border-radius: 10px;
+  background: rgba(10, 13, 24, 0.86);
+  border: 1px solid rgba(255, 72, 104, 0.52);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
+  pointer-events: none;
+  backdrop-filter: blur(8px);
+}
+
+.driving-heat-hud.is-hidden {
+  display: none;
+}
+
+.driving-heat-stars {
+  display: flex;
+  align-items: center;
+  gap: 0.14rem;
+}
+
+.driving-heat-star {
+  display: inline-flex;
+  color: rgba(255, 255, 255, 0.18);
+  transition: color 0.15s ease, filter 0.15s ease, transform 0.15s ease;
+}
+
+.driving-heat-star.is-active {
+  color: #fff6dc;
+  transform: scale(1.06);
+  animation: heatStarBeacon 0.7s infinite alternate;
+}
+
+.driving-heat-hud.is-evading .driving-heat-star.is-active {
+  animation: heatStarEvade 0.65s infinite alternate;
+}
+
+.driving-heat-tag {
+  font-size: 0.66rem;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: #ff6278;
+}
+
+.driving-heat-hud.is-evading .driving-heat-tag {
+  color: #66eeff;
+}
+
+@keyframes heatStarBeacon {
+  0% { filter: drop-shadow(0 0 6px rgba(255, 58, 92, 0.95)); }
+  100% { filter: drop-shadow(0 0 7px rgba(56, 146, 255, 0.95)); }
+}
+
+@keyframes heatStarEvade {
+  0% { opacity: 1; filter: drop-shadow(0 0 5px rgba(102, 238, 255, 0.85)); }
+  100% { opacity: 0.35; filter: none; }
+}
+
+html.is-mobile-device .driving-heat-hud {
+  top: calc(env(safe-area-inset-top, 0px) + 3.85rem);
+  right: calc(0.65rem + 128px);
+  padding: 0.28rem 0.48rem;
+  gap: 0.34rem;
+}
+
+html.is-mobile-device .driving-heat-star svg {
+  width: 14px;
+  height: 14px;
+}
+
+.boutique-recipient-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.45rem;
+}
+
+.boutique-recipient-label {
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: rgba(215, 228, 252, 0.82);
+}
+
+.boutique-recipient-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.42rem;
+}
+
+.boutique-target-btn {
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(16, 22, 38, 0.85);
+  color: #e8f0ff;
+  border-radius: 999px;
+  padding: 0.34rem 0.78rem;
+  font-size: 0.76rem;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.32rem;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.boutique-target-btn.is-active {
+  border-color: #52ecff;
+  background: rgba(28, 56, 86, 0.9);
+  color: #ffffff;
+}
+
+.boutique-target-btn.is-partner.is-active {
+  border-color: #ff69b4;
+  background: rgba(96, 26, 62, 0.88);
+  box-shadow: 0 0 14px rgba(255, 105, 180, 0.28);
+}
+
+.boutique-heart-icon {
+  color: #ff5e9e;
+  font-size: 0.92em;
+  text-shadow: 0 0 8px rgba(255, 94, 158, 0.75);
+}
+
+.boutique-hint {
+  font-size: 0.73rem;
+  color: rgba(212, 224, 245, 0.76);
+  margin-bottom: 0.55rem;
+}
+
+.driving-outfit-card.is-equipped {
+  border-color: rgba(82, 236, 255, 0.82);
+  background: rgba(20, 42, 64, 0.95);
+}
+
+.driving-outfit-card.is-partner-mode.is-equipped {
+  border-color: rgba(255, 105, 180, 0.85);
+  background: rgba(66, 22, 50, 0.92);
+}
+
+.boutique-swatches {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.26rem;
+  margin-top: 0.22rem;
+}
+
+.boutique-swatch {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.35);
 }
 
 /* 17. Reduced Motion Accessibility */
