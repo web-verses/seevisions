@@ -24,7 +24,7 @@ import {
 } from './DriveTextureLibrary.js?v=38';
 import { DriveAudioSynth } from './DriveAudioSynth.js?v=32';
 import { DriveRadioSynth } from './DriveRadioSynth.js?v=1';
-import { DrivePhoneSystem } from './DrivePhoneSystem.js?v=2';
+import { DrivePhoneSystem } from './DrivePhoneSystem.js?v=3';
 import {
   createArchitectureAssetPack,
   buildNeighborhoodHouse,
@@ -84,8 +84,13 @@ import {
   attachLivreaShaderHook,
   buildCustomsGarageLocation
 } from './DriveCustomsBuilder.js?v=6';
-import { MultiplayerService } from '../services/MultiplayerService.js?v=34';
-import { AccountService } from '../services/AccountService.js?v=31';
+import { MultiplayerService } from '../services/MultiplayerService.js?v=35';
+import {
+  AccountService,
+  DEFAULT_STARTING_STORY_CASH,
+  roundCurrency,
+  normalizeWalletData
+} from '../services/AccountService.js?v=32';
 import { DriveFirstPersonArms } from './DriveFirstPersonArms.js?v=2';
 import {
   isMobileDevice,
@@ -145,12 +150,10 @@ const RAIN_COUNT = 520;
 const SMOKE_COUNT = 180;
 const BACKFIRE_SPARK_COUNT = 54;
 
-const DEFAULT_STARTING_CASH = 3500;
+const DEFAULT_STARTING_CASH = DEFAULT_STARTING_STORY_CASH;
 const FUEL_TANK_GALLONS = 15.0;
 const FUEL_PRICE_PER_GALLON = 4.20;
 const RESERVE_CAN_COST = 15.0;
-const WALLET_STORAGE_KEY = 'vespera_drive_wallet_v2';
-const LEGACY_WALLET_STORAGE_KEY = 'vespera_drive_wallet_v1';
 const FUEL_STORAGE_KEY = 'vespera_drive_fuel_v1';
 const VITALS_STORAGE_KEY = 'vespera_drive_vitals_v1';
 const CUSTOMS_STORAGE_KEY = 'vespera_drive_customs_v1';
@@ -545,8 +548,10 @@ export class Driving3DModule {
     this.idleOrbitAngle = 0;
     this.idleBreathPhase = 0;
     this.fuel = 100;
-    this.cash = DEFAULT_STARTING_CASH;
+    this.wallet = AccountService.getWallet();
+    this.walletAccountUnsub = null;
     this.cashUiText = '';
+    this.cashLabelText = '';
     this.sessionRefuelSpent = 0;
     this.isParked = true;
     this.isRefueling = false;
@@ -656,6 +661,7 @@ export class Driving3DModule {
     this.fuelFillEl = null;
     this.fuelReadoutEl = null;
     this.cashEl = null;
+    this.cashLabelEl = null;
     this.cashReadoutEl = null;
     this.vitalsHudEl = null;
     this.hungerRowEl = null;
@@ -857,7 +863,13 @@ export class Driving3DModule {
   }
 
   onReset() {
-    this.saveWalletCash(DEFAULT_STARTING_CASH);
+    const currentWallet = AccountService.getWallet();
+    // Reset Story balance on story restart while preserving Online balance & locked Joint Savings
+    this.wallet = AccountService.saveWallet({
+      ...currentWallet,
+      storyBalance: DEFAULT_STARTING_CASH
+    }, { immediate: true });
+    this.syncWalletToStateManager(false);
     this.customsAppliedState = this.loadSavedCustomsState();
     this.customsDraftState = this.cloneCustomsState(this.customsAppliedState);
     const activeUg = CUSTOMS_UNDERGLOW_COLORS.find((c) => c.id === this.customsAppliedState.underglowColorId) || CUSTOMS_UNDERGLOW_COLORS[0];
@@ -990,78 +1002,173 @@ export class Driving3DModule {
     return clean;
   }
 
-  loadWalletCash() {
-    const sm = this.context?.stateManager;
-    const modWallet = sm?.state?.modules?.wallet;
-    if (modWallet && Number.isFinite(Number(modWallet.cash))) {
-      const modVal = Math.max(0, Math.round(Number(modWallet.cash) * 100) / 100);
-      if (modWallet.v === 2 || modVal !== 1000) {
-        try {
-          localStorage.setItem(WALLET_STORAGE_KEY, String(modVal));
-        } catch (_err) {}
-        return modVal;
-      }
-    }
-    try {
-      const rawV2 = localStorage.getItem(WALLET_STORAGE_KEY);
-      if (rawV2 !== null) {
-        const parsed = Number(rawV2);
-        if (Number.isFinite(parsed)) {
-          const clean = Math.max(0, Math.round(parsed * 100) / 100);
-          if (sm && typeof sm.getModuleState === 'function') {
-            const w = sm.getModuleState('wallet', { cash: clean, v: 2 });
-            w.cash = clean;
-            w.v = 2;
-          }
-          return clean;
-        }
-      }
-      const rawLegacy = localStorage.getItem(LEGACY_WALLET_STORAGE_KEY);
-      if (rawLegacy !== null) {
-        const parsed = Number(rawLegacy);
-        if (Number.isFinite(parsed) && parsed !== 1000) {
-          const clean = Math.max(0, Math.round(parsed * 100) / 100);
-          localStorage.setItem(WALLET_STORAGE_KEY, String(clean));
-          if (sm && typeof sm.getModuleState === 'function') {
-            const w = sm.getModuleState('wallet', { cash: clean, v: 2 });
-            w.cash = clean;
-            w.v = 2;
-          }
-          return clean;
-        }
-      }
-    } catch (_err) {
-      // Ignore storage access errors
-    }
-    if (sm && typeof sm.getModuleState === 'function') {
-      const w = sm.getModuleState('wallet', { cash: DEFAULT_STARTING_CASH, v: 2 });
-      w.cash = DEFAULT_STARTING_CASH;
-      w.v = 2;
-    }
-    try {
-      localStorage.setItem(WALLET_STORAGE_KEY, String(DEFAULT_STARTING_CASH));
-    } catch (_err) {}
-    return DEFAULT_STARTING_CASH;
+  get cash() {
+    const w = this.wallet || AccountService.getWallet();
+    return w.activeMode === 'online' ? w.onlineBalance : w.storyBalance;
   }
 
-  saveWalletCash(nextCash, persistStory = false) {
-    const clean = Math.max(0, Math.round((Number(nextCash) || 0) * 100) / 100);
-    this.cash = clean;
+  set cash(val) {
+    const w = this.wallet ? { ...this.wallet } : AccountService.getWallet();
+    const clean = roundCurrency(val, 0);
+    if (w.activeMode === 'online') {
+      w.onlineBalance = clean;
+    } else {
+      w.storyBalance = clean;
+    }
+    this.wallet = w;
+  }
+
+  syncWalletToStateManager(persistStory = false) {
     const sm = this.context?.stateManager;
-    if (sm && typeof sm.getModuleState === 'function') {
-      const wallet = sm.getModuleState('wallet', { cash: clean, v: 2 });
-      wallet.cash = clean;
-      wallet.v = 2;
-      if (persistStory && typeof sm.saveProgress === 'function') {
-        sm.saveProgress();
+    if (!sm || typeof sm.getModuleState !== 'function') return;
+    const w = this.wallet || AccountService.getWallet();
+    const walletBucket = sm.getModuleState('wallet', {});
+    walletBucket.v = 3;
+    walletBucket.activeMode = w.activeMode;
+    walletBucket.cash = w.activeMode === 'online' ? w.onlineBalance : w.storyBalance;
+    walletBucket.onlineBalance = w.onlineBalance;
+    walletBucket.storyBalance = w.storyBalance;
+    walletBucket.jointSavings = w.jointSavings;
+    walletBucket.jointGoal = w.jointGoal;
+    walletBucket.jointContributedOnline = w.jointContributedOnline;
+    walletBucket.jointContributedStory = w.jointContributedStory;
+    walletBucket.updatedAtMs = w.updatedAtMs || Date.now();
+    if (persistStory && typeof sm.saveProgress === 'function') {
+      sm.saveProgress();
+    }
+  }
+
+  loadWalletCash(config = this.activeConfig) {
+    let wallet = AccountService.getWallet();
+    const sm = this.context?.stateManager;
+    const modWallet = sm?.state?.modules?.wallet;
+
+    // Restore newer Story balance from story save only if it is actually newer than synced wallet
+    if (modWallet && typeof modWallet === 'object') {
+      const modTime = Number(modWallet.updatedAtMs || 0);
+      if (modWallet.v === 3 && Number.isFinite(Number(modWallet.storyBalance)) && modTime > (wallet.updatedAtMs || 0)) {
+        wallet = AccountService.saveWallet({
+          ...wallet,
+          storyBalance: roundCurrency(modWallet.storyBalance, wallet.storyBalance)
+        }, { immediate: false });
       }
     }
-    try {
-      localStorage.setItem(WALLET_STORAGE_KEY, String(clean));
-    } catch (_err) {
-      // Ignore storage access errors
+
+    let preferredMode = wallet.activeMode;
+    if (config?.walletMode === 'online' || config?.walletMode === 'story') {
+      preferredMode = config.walletMode;
+    } else if (config?.mission) {
+      preferredMode = 'story';
+    } else if (config && config.enabled !== undefined && !config.mission) {
+      preferredMode = 'online';
     }
-    return clean;
+
+    if (preferredMode !== wallet.activeMode) {
+      wallet = AccountService.saveWallet({
+        ...wallet,
+        activeMode: preferredMode
+      }, { immediate: false });
+    }
+
+    this.wallet = wallet;
+    this.syncWalletToStateManager(false);
+    return this.cash;
+  }
+
+  saveWalletCash(nextCash, persistStory = false, { immediate = false } = {}) {
+    const clean = roundCurrency(nextCash, 0);
+    const current = AccountService.getWallet();
+    const activeMode = this.wallet?.activeMode === 'online' || this.wallet?.activeMode === 'story'
+      ? this.wallet.activeMode
+      : current.activeMode;
+    const balKey = activeMode === 'online' ? 'onlineBalance' : 'storyBalance';
+    const nextWallet = {
+      ...current,
+      activeMode,
+      [balKey]: clean
+    };
+    this.wallet = AccountService.saveWallet(nextWallet, {
+      immediate: Boolean(persistStory || immediate)
+    });
+    this.syncWalletToStateManager(persistStory);
+    this.phoneSystem?.markDirty();
+    return this.cash;
+  }
+
+  recordWalletTransaction(label, amount, account = null) {
+    const delta = Number(amount);
+    if (!Number.isFinite(delta) || Math.abs(delta) < 0.01) return;
+    const current = AccountService.getWallet();
+    const acct = account === 'online' || account === 'story' || account === 'joint'
+      ? account
+      : (this.wallet?.activeMode === 'online' ? 'online' : 'story');
+    let time = 'Tonight';
+    try {
+      time = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    } catch (_err) {}
+    const tx = {
+      id: `tx_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+      label: String(label || 'Card Purchase').slice(0, 80),
+      amount: Math.round(delta * 100) / 100,
+      account: acct,
+      time
+    };
+    const nextTx = [tx, ...(current.transactions || [])].slice(0, 24);
+    this.wallet = AccountService.saveWallet({
+      ...current,
+      activeMode: this.wallet?.activeMode || current.activeMode,
+      onlineBalance: this.wallet?.onlineBalance ?? current.onlineBalance,
+      storyBalance: this.wallet?.storyBalance ?? current.storyBalance,
+      transactions: nextTx
+    }, { immediate: true });
+    this.syncWalletToStateManager(true);
+    this.phoneSystem?.markDirty();
+  }
+
+  setWalletMode(nextMode) {
+    const mode = nextMode === 'online' ? 'online' : 'story';
+    const current = AccountService.getWallet();
+    this.wallet = AccountService.saveWallet({
+      ...current,
+      activeMode: mode
+    }, { immediate: true });
+    this.syncWalletToStateManager(false);
+    this.updateFuelAndStatusUI();
+    this.syncInteriorStats();
+    if (this.isInCustomsGarage) {
+      this.renderCustomsUI();
+    }
+    this.phoneSystem?.markDirty();
+    return this.wallet;
+  }
+
+  depositToJointSavings(amount, sourceAccount = null) {
+    const src = sourceAccount === 'online' || sourceAccount === 'story'
+      ? sourceAccount
+      : (this.wallet?.activeMode || 'story');
+    const res = AccountService.depositToJointSavings(amount, src);
+    this.wallet = res.wallet;
+    if (res.ok) {
+      this.syncWalletToStateManager(true);
+      this.context?.engine?.moduleManager?.getModule?.('audio')?.playSfx?.('choice');
+    }
+    this.updateFuelAndStatusUI();
+    this.syncInteriorStats();
+    if (this.isInCustomsGarage) {
+      this.renderCustomsUI();
+    }
+    this.phoneSystem?.markDirty();
+    return res;
+  }
+
+  getWalletSnapshot() {
+    const acc = AccountService.getState?.();
+    const w = this.wallet || AccountService.getWallet();
+    return {
+      ...w,
+      isSignedIn: Boolean(acc?.user),
+      cloudSynced: Boolean(acc?.user && !acc?.walletRulesPending)
+    };
   }
 
   formatCurrency(amount) {
@@ -1247,8 +1354,27 @@ export class Driving3DModule {
     this.hungerUiRounded = -1;
     this.thirstUiRounded = -1;
     this.lastSavedVitalsHash = `${Math.round(this.hunger)}:${Math.round(this.thirst)}`;
-    this.cash = this.loadWalletCash();
+    this.loadWalletCash(config);
     this.cashUiText = '';
+    this.cashLabelText = '';
+    if (typeof this.walletAccountUnsub === 'function') {
+      this.walletAccountUnsub();
+      this.walletAccountUnsub = null;
+    }
+    this.walletAccountUnsub = AccountService.onChange((acc) => {
+      if (!this.isActive) return;
+      const incoming = acc?.wallet || AccountService.getWallet();
+      if (!this.wallet || JSON.stringify(this.wallet) !== JSON.stringify(incoming)) {
+        this.wallet = normalizeWalletData(incoming);
+        this.syncWalletToStateManager(false);
+        this.updateFuelAndStatusUI();
+        this.syncInteriorStats();
+        if (this.isInCustomsGarage) {
+          this.renderCustomsUI();
+        }
+        this.phoneSystem?.markDirty();
+      }
+    });
     this.sessionRefuelSpent = 0;
     this.isParked = true;
     this.isRefueling = false;
@@ -2053,10 +2179,10 @@ export class Driving3DModule {
                 <div class="driving-fuel-fill" id="driving-fuel-fill"></div>
               </div>
             </div>
-            <div class="driving-cash-readout" id="driving-cash-readout" title="Available Cash">
-              <span class="driving-cash-label">CASH</span>
+            <button type="button" class="driving-cash-readout ${this.wallet?.activeMode === 'online' ? 'is-online' : 'is-story'}" id="driving-cash-readout" title="Click to switch between Online Balance and Story Balance">
+              <span class="driving-cash-label" id="driving-cash-label">${this.wallet?.activeMode === 'online' ? 'ONLINE' : 'STORY'} &middot; &#8644;</span>
               <span class="driving-cash-value" id="driving-cash-value">${this.formatCurrency(this.cash)}</span>
-            </div>
+            </button>
             <div class="driving-radio-widget" id="driving-radio-widget" title="Spatial Car Radio (M Power · N Station · B Bass Boost)">
               <button type="button" class="driving-radio-step" id="btn-radio-prev" aria-label="Previous station">&lsaquo;</button>
               <button type="button" class="driving-radio-power" id="btn-radio-toggle" aria-label="Toggle car radio">
@@ -2072,7 +2198,7 @@ export class Driving3DModule {
                 <span></span><span></span><span></span><span></span><span></span>
               </div>
             </div>
-            <button type="button" class="driving-online-badge is-offline" id="driving-online-badge" title="Online Crew, Room Code &amp; Cloud Sign-In">
+            <button type="button" class="driving-online-badge is-offline" id="driving-online-badge" title="Global Server &amp; Online Drivers">
               <span class="driving-online-dot" aria-hidden="true"></span>
               <span id="driving-online-count">Connecting...</span>
             </button>
@@ -2312,7 +2438,15 @@ export class Driving3DModule {
     this.fuelFillEl = document.getElementById('driving-fuel-fill');
     this.fuelReadoutEl = document.getElementById('driving-fuel-readout');
     this.cashEl = document.getElementById('driving-cash-value');
+    this.cashLabelEl = document.getElementById('driving-cash-label');
     this.cashReadoutEl = document.getElementById('driving-cash-readout');
+    if (this.cashReadoutEl) {
+      this.cashReadoutEl.addEventListener('click', () => {
+        const nextMode = this.wallet?.activeMode === 'online' ? 'story' : 'online';
+        this.setWalletMode(nextMode);
+        this.cashReadoutEl.blur();
+      });
+    }
     this.vitalsHudEl = document.getElementById('driving-vitals-hud');
     this.hungerRowEl = document.getElementById('driving-hunger-row');
     this.hungerValEl = document.getElementById('driving-hunger-val');
@@ -4114,8 +4248,13 @@ export class Driving3DModule {
 
     this.phoneSystem = new DrivePhoneSystem(THREE, {
       getCash: () => this.cash,
-      addCash: (amt) => {
-        this.saveWalletCash(this.cash + amt, true);
+      getWalletState: () => this.getWalletSnapshot(),
+      onSetWalletMode: (mode) => this.setWalletMode(mode),
+      onDepositJointSavings: (amt, src) => this.depositToJointSavings(amt, src),
+      addCash: (amt, label = 'Night Courier') => {
+        const delta = Number(amt) || 0;
+        this.saveWalletCash(this.cash + delta, true, { immediate: true });
+        this.recordWalletTransaction(label, delta);
         this.updateFuelAndStatusUI();
       },
       getRadioState: () => this.driveRadio?.getState() || null,
@@ -12080,7 +12219,7 @@ export class Driving3DModule {
     const netDelta = reward - price;
     if (Math.abs(netDelta) > 0.001) {
       this.saveWalletCash(this.cash + netDelta, true);
-      this.phoneSystem?.recordTransaction?.(item.name || 'City Service', netDelta);
+      this.recordWalletTransaction(item.name || 'City Service', netDelta);
     }
     if (item.cooldownSec && this.venueCooldowns) {
       this.venueCooldowns.set(item.id, now + item.cooldownSec * 1000);
@@ -12147,7 +12286,8 @@ export class Driving3DModule {
     const roundedFuel = Math.max(0, Math.min(100, Math.round(this.fuel)));
     const hRound = Math.max(0, Math.min(100, Math.round(this.hunger)));
     const tRound = Math.max(0, Math.min(100, Math.round(this.thirst)));
-    this.interiorStatsEl.textContent = `${this.formatCurrency(this.cash)} · Hunger ${hRound}% · Thirst ${tRound}% · Tank ${roundedFuel}%`;
+    const modeTag = this.wallet?.activeMode === 'online' ? 'Online' : 'Story';
+    this.interiorStatsEl.textContent = `${modeTag} ${this.formatCurrency(this.cash)} · Hunger ${hRound}% · Thirst ${tRound}% · Tank ${roundedFuel}%`;
   }
 
   isMissionTargetZone(zone) {
@@ -12476,7 +12616,7 @@ export class Driving3DModule {
         this.saveWalletCash(0, true);
       }
       if (reserveSpent > 0.01) {
-        this.phoneSystem?.recordTransaction?.('Reserve Fuel Can', -reserveSpent);
+        this.recordWalletTransaction('Reserve Fuel Can', -reserveSpent);
       }
       this.fuel = 25;
       this.lowFuelWarned = false;
@@ -13436,13 +13576,23 @@ export class Driving3DModule {
       this.fuelReadoutEl.classList.toggle('is-refueling', this.isRefueling);
     }
 
+    const isOnlineWallet = this.wallet?.activeMode === 'online';
+    const cashLabelNext = isOnlineWallet ? 'ONLINE · ⇄' : 'STORY · ⇄';
+    if (this.cashLabelEl && this.cashLabelText !== cashLabelNext) {
+      this.cashLabelText = cashLabelNext;
+      this.cashLabelEl.textContent = cashLabelNext;
+    }
     const cashFormatted = this.formatCurrency(this.cash);
     if (this.cashEl && this.cashUiText !== cashFormatted) {
       this.cashUiText = cashFormatted;
       this.cashEl.textContent = cashFormatted;
     }
     if (this.cashReadoutEl) {
+      this.cashReadoutEl.classList.toggle('is-online', isOnlineWallet);
+      this.cashReadoutEl.classList.toggle('is-story', !isOnlineWallet);
       this.cashReadoutEl.classList.toggle('is-low', this.cash < 20);
+      const jSaved = this.formatCurrency(this.wallet?.jointSavings || 0);
+      this.cashReadoutEl.title = `Active: ${isOnlineWallet ? 'Online' : 'Story'} (${cashFormatted}) · Click to switch · Taleel & Iris Joint Savings: ${jSaved} / $10,000`;
     }
 
     const missingGallons = Math.max(0, ((100 - this.fuel) / 100) * FUEL_TANK_GALLONS);
@@ -13873,7 +14023,7 @@ export class Driving3DModule {
           this.saveWalletCash(0, true);
           this.autoRefuelLatch = false;
           if (this.sessionRefuelSpent > 0.01) {
-            this.phoneSystem?.recordTransaction?.('CoreLite Gas Pump', -this.sessionRefuelSpent);
+            this.recordWalletTransaction('CoreLite Gas Pump', -this.sessionRefuelSpent);
             this.sessionRefuelSpent = 0;
           }
         } else if (prevFuel < 99.9 && this.fuel >= 99.9) {
@@ -13881,7 +14031,7 @@ export class Driving3DModule {
           this.autoRefuelLatch = false;
           this.saveWalletCash(this.cash, true);
           if (this.sessionRefuelSpent > 0.01) {
-            this.phoneSystem?.recordTransaction?.('CoreLite Gas Pump', -this.sessionRefuelSpent);
+            this.recordWalletTransaction('CoreLite Gas Pump', -this.sessionRefuelSpent);
             this.sessionRefuelSpent = 0;
           }
           this.context?.engine?.moduleManager?.getModule?.('audio')?.playSfx?.('choice');
@@ -13889,7 +14039,7 @@ export class Driving3DModule {
       } else if (this.sessionRefuelSpent > 0 && !wantRefuelFoot) {
         this.saveWalletCash(this.cash, true);
         if (this.sessionRefuelSpent > 0.01) {
-          this.phoneSystem?.recordTransaction?.('CoreLite Gas Pump', -this.sessionRefuelSpent);
+          this.recordWalletTransaction('CoreLite Gas Pump', -this.sessionRefuelSpent);
         }
         this.sessionRefuelSpent = 0;
       }
@@ -14069,7 +14219,7 @@ export class Driving3DModule {
         this.saveWalletCash(0, true);
         this.autoRefuelLatch = false;
         if (this.sessionRefuelSpent > 0.01) {
-          this.phoneSystem?.recordTransaction?.('CoreLite Gas Pump', -this.sessionRefuelSpent);
+          this.recordWalletTransaction('CoreLite Gas Pump', -this.sessionRefuelSpent);
           this.sessionRefuelSpent = 0;
         }
       } else if (prevFuel < 99.9 && this.fuel >= 99.9) {
@@ -14077,7 +14227,7 @@ export class Driving3DModule {
         this.autoRefuelLatch = false;
         this.saveWalletCash(this.cash, true);
         if (this.sessionRefuelSpent > 0.01) {
-          this.phoneSystem?.recordTransaction?.('CoreLite Gas Pump', -this.sessionRefuelSpent);
+          this.recordWalletTransaction('CoreLite Gas Pump', -this.sessionRefuelSpent);
           this.sessionRefuelSpent = 0;
         }
         const audio = this.context?.engine?.moduleManager?.getModule?.('audio');
@@ -14089,7 +14239,7 @@ export class Driving3DModule {
       if (this.sessionRefuelSpent > 0 && !wantRefuel) {
         this.saveWalletCash(this.cash, true);
         if (this.sessionRefuelSpent > 0.01) {
-          this.phoneSystem?.recordTransaction?.('CoreLite Gas Pump', -this.sessionRefuelSpent);
+          this.recordWalletTransaction('CoreLite Gas Pump', -this.sessionRefuelSpent);
         }
         this.sessionRefuelSpent = 0;
       }
@@ -15576,6 +15726,10 @@ export class Driving3DModule {
   }
 
   disposeThreeScene() {
+    if (typeof this.walletAccountUnsub === 'function') {
+      this.walletAccountUnsub();
+      this.walletAccountUnsub = null;
+    }
     this.clearAllRemotePlayers();
     GARAGE_SLOTS.forEach((slot) => {
       if (this.slots[slot]?.template) {
@@ -15844,6 +15998,7 @@ export class Driving3DModule {
     this._cachedPerfSrc = null;
     this.gearEl = null;
     this.cashEl = null;
+    this.cashLabelEl = null;
     this.cashReadoutEl = null;
     this.vitalsHudEl = null;
     this.hungerRowEl = null;
@@ -16248,7 +16403,7 @@ export class Driving3DModule {
           const curX = this.isOnFoot ? this.playerX : this.carX;
           const curZ = this.isOnFoot ? this.playerZ : this.carZ;
           const dist = Math.max(1, Math.round(Math.hypot((p.x ?? 0) - curX, (p.z ?? 0) - curZ)));
-          this.statusBadgeEl.textContent = `${p.name || 'Driver'} joined room "${this.activeRoomId}" (${dist}m away)`;
+          this.statusBadgeEl.textContent = `${p.name || 'Driver'} joined the Global Server (${dist}m away)`;
         }
       }),
       MultiplayerService.on('drive:state', (msg) => {
@@ -17330,7 +17485,7 @@ export class Driving3DModule {
     const nextCash = Math.max(0, this.cash - quote.total);
     this.saveWalletCash(nextCash, true);
     if (quote.total > 0.01) {
-      this.phoneSystem?.recordTransaction?.('CoreLite Customs', -quote.total);
+      this.recordWalletTransaction('CoreLite Customs', -quote.total);
     }
 
     const nextOwned = this.cloneCustomsState(this.customsAppliedState).ownedUpgrades;
@@ -17383,7 +17538,8 @@ export class Driving3DModule {
     if (!this.customsPanelEl) return;
 
     if (this.customsCashEl) {
-      this.customsCashEl.textContent = this.formatCurrency(this.cash);
+      const modeTag = this.wallet?.activeMode === 'online' ? 'Online' : 'Story';
+      this.customsCashEl.textContent = `${modeTag} ${this.formatCurrency(this.cash)}`;
     }
 
     this.syncCustomsCameraButtons();

@@ -2769,12 +2769,26 @@ body[data-font-size='large'] .choice-btn {
   display: flex;
   flex-direction: column;
   justify-content: center;
+  align-items: flex-start;
   gap: 0.14rem;
   padding: 0.34rem 0.65rem;
   background: rgba(14, 34, 28, 0.9);
   border: 1px solid rgba(94, 255, 178, 0.38);
   border-radius: var(--radius-sm);
+  font-family: inherit;
   font-variant-numeric: tabular-nums;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color var(--transition-fast), background-color var(--transition-fast), transform var(--transition-fast);
+}
+
+.driving-cash-readout:hover {
+  border-color: rgba(255, 255, 255, 0.45);
+}
+
+.driving-cash-readout.is-online {
+  background: rgba(11, 29, 44, 0.92);
+  border-color: rgba(75, 232, 255, 0.46);
 }
 
 .driving-cash-readout.is-low {
@@ -2789,11 +2803,19 @@ body[data-font-size='large'] .choice-btn {
   color: rgba(183, 255, 221, 0.75);
 }
 
+.driving-cash-readout.is-online .driving-cash-label {
+  color: rgba(142, 239, 255, 0.85);
+}
+
 .driving-cash-value {
   font-size: 0.86rem;
   font-weight: 700;
   line-height: 1;
   color: #5effb2;
+}
+
+.driving-cash-readout.is-online .driving-cash-value {
+  color: #4be8ff;
 }
 
 .driving-cash-readout.is-low .driving-cash-value {

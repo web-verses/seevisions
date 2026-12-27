@@ -42,7 +42,7 @@
           "slot": "left",
           "framing": "waistUp",
           "frames": {
-            "idle": "stories/room-114/images/taleel-idle.png"
+            "idle": "public/assets/aistudio/Faceless_Braided_Character_in_Streetwear__1__ad4a0280.png"
           }
         }
       ],
@@ -62,7 +62,7 @@
               "slot": "left",
               "framing": "waistUp",
               "frames": {
-                "idle": "stories/room-114/images/taleel-idle.png"
+                "idle": "public/assets/aistudio/Faceless_Braided_Character_in_Streetwear__1__ad4a0280.png"
               }
             },
             {
@@ -88,7 +88,7 @@
               "slot": "left",
               "framing": "waistUp",
               "frames": {
-                "idle": "stories/room-114/images/taleel-idle.png"
+                "idle": "public/assets/aistudio/Faceless_Braided_Character_in_Streetwear__1__ad4a0280.png"
               }
             },
             {
@@ -114,7 +114,7 @@
               "slot": "left",
               "framing": "waistUp",
               "frames": {
-                "idle": "stories/room-114/images/taleel-idle.png"
+                "idle": "public/assets/aistudio/Faceless_Braided_Character_in_Streetwear__1__ad4a0280.png"
               }
             },
             {
@@ -140,7 +140,7 @@
               "slot": "left",
               "framing": "waistUp",
               "frames": {
-                "idle": "stories/room-114/images/taleel-idle.png"
+                "idle": "public/assets/aistudio/Faceless_Braided_Character_in_Streetwear__1__ad4a0280.png"
               }
             },
             {
@@ -211,7 +211,7 @@
           "slot": "left",
           "framing": "seated",
           "frames": {
-            "idle": "stories/room-114/images/taleel-sitting.png"
+            "idle": "public/assets/aistudio/Faceless_Braided_Anime_Character_Portrait__1__b135667d.png"
           }
         },
         {
@@ -290,7 +290,7 @@
           "slot": "left",
           "framing": "seated",
           "frames": {
-            "idle": "stories/room-114/images/taleel-sitting.png"
+            "idle": "public/assets/aistudio/Faceless_Braided_Anime_Character_Portrait__1__b135667d.png"
           }
         },
         {
@@ -359,7 +359,7 @@
           "slot": "left",
           "framing": "seated",
           "frames": {
-            "idle": "stories/room-114/images/taleel-sitting.png"
+            "idle": "public/assets/aistudio/Faceless_Braided_Anime_Character_Portrait__1__b135667d.png"
           }
         },
         {
@@ -441,7 +441,7 @@
           "slot": "left",
           "framing": "waistUp",
           "frames": {
-            "idle": "stories/room-114/images/taleel-idle.png"
+            "idle": "public/assets/aistudio/Faceless_Braided_Character_in_Streetwear__1__ad4a0280.png"
           }
         },
         {
@@ -499,7 +499,7 @@
           "slot": "left",
           "framing": "waistUp",
           "frames": {
-            "idle": "stories/room-114/images/taleel-idle.png"
+            "idle": "public/assets/aistudio/Faceless_Braided_Character_in_Streetwear__1__ad4a0280.png"
           }
         },
         {

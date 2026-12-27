@@ -27,3 +27,8 @@
 3. `/driveRooms/{roomId}/peers/{peerId}` requires the parent room (`hasParentRoom(roomId)`) on create, enforces `ownerUid == request.auth.uid`, and allows mutations/deletes strictly by the owning `ownerUid` with bounded coordinates/strings and server `request.time`.
 4. `/driveRooms/{roomId}/signals/{signalId}` is immutable (`allow update: if false`), requires both `fromPeerId` (owned by `request.auth.uid`) and `toPeerId` (owned by `recipientUid`) to exist in the room, and restricts `get`/`list`/`delete` strictly to `senderUid == request.auth.uid || recipientUid == request.auth.uid`.
 
+## 4. Dual Wallet & Locked Joint Savings Invariants (`/users/{userId}/wallet/main`)
+1. Only verified authenticated owner (`isVerifiedUser() && isOwner(userId)`) can read/create/update `/users/{userId}/wallet/main`; listing and deletion (`allow list: if false`, `allow delete: if false`) are denied so locked vault balances cannot be wiped.
+2. Separate `onlineBalance` and `storyBalance` numeric fields are strictly bounded (`0 <= val <= 100000000`), and `activeMode` must be `'online'` or `'story'`.
+3. Taleel & Iris Joint Savings (`jointSavings`, `jointContributedOnline`, `jointContributedStory`) enforces monotonic non-decreasing updates (`incoming().jointSavings >= existing().jointSavings`, etc.) so deposited money can never be withdrawn via client tampering, with `jointGoal >= 10000`.
+

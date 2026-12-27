@@ -9,6 +9,150 @@ const SAVE_PREFIX = 'vespera_save_';
 const ENDINGS_PREFIX = 'vespera_endings_';
 const SETTINGS_KEY = 'vespera_settings';
 
+export const WALLET_STORAGE_KEY = 'vespera_drive_wallet_v3';
+export const LEGACY_WALLET_V2_KEY = 'vespera_drive_wallet_v2';
+export const LEGACY_WALLET_V1_KEY = 'vespera_drive_wallet_v1';
+export const DEFAULT_STARTING_ONLINE_CASH = 3500;
+export const DEFAULT_STARTING_STORY_CASH = 3500;
+export const JOINT_SAVINGS_FIRST_GOAL = 10000;
+const WALLET_MIRROR_STORY_ID = 'corelite_wallet';
+
+export function roundCurrency(val, fallback = 0) {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return Math.max(0, Math.round((Number(fallback) || 0) * 100) / 100);
+  return Math.max(0, Math.min(100000000, Math.round(n * 100) / 100));
+}
+
+function formatShortTimeNow() {
+  try {
+    return new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  } catch (_err) {
+    return 'Just now';
+  }
+}
+
+export function sanitizeWalletTransactions(list) {
+  if (!Array.isArray(list)) return [];
+  const out = [];
+  const seen = new Set();
+  for (let i = 0; i < list.length && out.length < 24; i += 1) {
+    const item = list[i];
+    if (!item || typeof item !== 'object') continue;
+    const id = String(item.id || `tx_${i}_${item.label || ''}`).slice(0, 48);
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const rawAmt = Number(item.amount);
+    const amount = Number.isFinite(rawAmt)
+      ? Math.max(-100000000, Math.min(100000000, Math.round(rawAmt * 100) / 100))
+      : 0;
+    const account = item.account === 'online' || item.account === 'joint' ? item.account : 'story';
+    out.push({
+      id,
+      label: String(item.label || 'Bank Entry').slice(0, 80),
+      amount,
+      account,
+      time: String(item.time || 'Tonight').slice(0, 24)
+    });
+  }
+  return out;
+}
+
+export function createDefaultWalletTransactions() {
+  return [
+    { id: 'init_story_0', label: 'Night Shift Deposit', amount: 450, account: 'story', time: '9:10 PM' },
+    { id: 'init_online_0', label: 'Online Street Stakes', amount: 3500, account: 'online', time: 'Tonight' }
+  ];
+}
+
+export function normalizeWalletData(raw, fallback = null) {
+  const fb = fallback && typeof fallback === 'object' ? fallback : {};
+  const activeMode = raw?.activeMode === 'online' || raw?.activeMode === 'story'
+    ? raw.activeMode
+    : (fb.activeMode === 'online' ? 'online' : 'story');
+
+  const onlineBalance = roundCurrency(
+    raw?.onlineBalance,
+    fb.onlineBalance !== undefined ? fb.onlineBalance : DEFAULT_STARTING_ONLINE_CASH
+  );
+  const storyBalance = roundCurrency(
+    raw?.storyBalance,
+    fb.storyBalance !== undefined ? fb.storyBalance : DEFAULT_STARTING_STORY_CASH
+  );
+  const jointSavings = roundCurrency(
+    raw?.jointSavings,
+    fb.jointSavings !== undefined ? fb.jointSavings : 0
+  );
+  const jointGoal = Math.max(
+    JOINT_SAVINGS_FIRST_GOAL,
+    roundCurrency(raw?.jointGoal, fb.jointGoal !== undefined ? fb.jointGoal : JOINT_SAVINGS_FIRST_GOAL)
+  );
+  const jointContributedOnline = roundCurrency(
+    raw?.jointContributedOnline,
+    fb.jointContributedOnline !== undefined ? fb.jointContributedOnline : 0
+  );
+  const jointContributedStory = roundCurrency(
+    raw?.jointContributedStory,
+    fb.jointContributedStory !== undefined ? fb.jointContributedStory : 0
+  );
+  const txSource = Array.isArray(raw?.transactions)
+    ? raw.transactions
+    : (Array.isArray(fb.transactions) ? fb.transactions : createDefaultWalletTransactions());
+  const transactions = sanitizeWalletTransactions(txSource);
+  const rawUpdated = Number(raw?.updatedAtMs ?? fb.updatedAtMs ?? 0);
+  const updatedAtMs = Number.isFinite(rawUpdated) && rawUpdated > 0
+    ? Math.min(9999999999999, Math.floor(rawUpdated))
+    : 0;
+
+  return {
+    v: 3,
+    activeMode,
+    onlineBalance,
+    storyBalance,
+    jointSavings,
+    jointGoal,
+    jointContributedOnline,
+    jointContributedStory,
+    transactions,
+    updatedAtMs
+  };
+}
+
+export function mergeWalletSnapshots(cloudRaw, localRaw) {
+  const local = normalizeWalletData(localRaw);
+  if (!cloudRaw || typeof cloudRaw !== 'object') {
+    return local;
+  }
+  const cloud = normalizeWalletData(cloudRaw);
+
+  // Deposit-only invariant: Joint Savings NEVER goes down across devices
+  const jointSavings = Math.max(cloud.jointSavings, local.jointSavings);
+  const jointContributedOnline = Math.max(cloud.jointContributedOnline, local.jointContributedOnline);
+  const jointContributedStory = Math.max(cloud.jointContributedStory, local.jointContributedStory);
+  const jointGoal = Math.max(JOINT_SAVINGS_FIRST_GOAL, cloud.jointGoal, local.jointGoal);
+
+  const cloudWins = cloud.updatedAtMs >= local.updatedAtMs || local.updatedAtMs === 0;
+  const primary = cloudWins ? cloud : local;
+  const secondary = cloudWins ? local : cloud;
+
+  const mergedTx = sanitizeWalletTransactions([
+    ...(primary.transactions || []),
+    ...(secondary.transactions || [])
+  ]);
+
+  return {
+    v: 3,
+    activeMode: primary.activeMode,
+    onlineBalance: primary.onlineBalance,
+    storyBalance: primary.storyBalance,
+    jointSavings,
+    jointGoal,
+    jointContributedOnline,
+    jointContributedStory,
+    transactions: mergedTx,
+    updatedAtMs: Math.max(cloud.updatedAtMs, local.updatedAtMs)
+  };
+}
+
 export const OperationType = {
   CREATE: 'create',
   UPDATE: 'update',
@@ -106,11 +250,15 @@ class AccountServiceClass {
     this.savesByStory = {};
     this.endingsByStory = {};
     this.preferences = null;
+    this.wallet = null;
+    this.walletRulesPending = false;
+    this.walletUnsub = null;
 
     this.knownDocs = {
       profile: false,
       privateAccount: false,
       preferences: false,
+      wallet: false,
       saves: new Set(),
       endings: new Set()
     };
@@ -123,6 +271,9 @@ class AccountServiceClass {
     this.pendingSaveTimers = new Map();
     this.pendingSavePayloads = new Map();
     this.lastSyncedSaveHash = new Map();
+    this.pendingWalletTimer = null;
+    this.pendingWalletPayload = null;
+    this.lastSyncedWalletHash = '';
     this.lastError = '';
   }
 
@@ -135,6 +286,8 @@ class AccountServiceClass {
       savesByStory: { ...this.savesByStory },
       endingsByStory: { ...this.endingsByStory },
       preferences: this.preferences,
+      wallet: this.getWallet(),
+      walletRulesPending: this.walletRulesPending,
       lastError: this.lastError
     };
   }
@@ -333,6 +486,21 @@ class AccountServiceClass {
   }
 
   resetCloudCache() {
+    if (typeof this.walletUnsub === 'function') {
+      try {
+        this.walletUnsub();
+      } catch (_err) {}
+    }
+    this.walletUnsub = null;
+    if (this.pendingWalletTimer) {
+      clearTimeout(this.pendingWalletTimer);
+      this.pendingWalletTimer = null;
+    }
+    this.pendingWalletPayload = null;
+    this.lastSyncedWalletHash = '';
+    this.wallet = null;
+    this.walletRulesPending = false;
+
     this.profile = null;
     this.savesByStory = {};
     this.endingsByStory = {};
@@ -340,6 +508,7 @@ class AccountServiceClass {
     this.knownDocs.profile = false;
     this.knownDocs.privateAccount = false;
     this.knownDocs.preferences = false;
+    this.knownDocs.wallet = false;
     this.knownDocs.saves.clear();
     this.knownDocs.endings.clear();
     this.lastSyncedSaveHash.clear();
@@ -414,7 +583,8 @@ class AccountServiceClass {
       this.syncPrivateInfo(user),
       this.syncPreferences(user),
       this.syncSaves(user),
-      this.syncEndings(user)
+      this.syncEndings(user),
+      this.syncWallet(user)
     ]);
   }
 
@@ -549,6 +719,7 @@ class AccountServiceClass {
       snap.forEach((docSnap) => {
         const data = docSnap.data();
         const storyId = sanitizeId(data.storyId || docSnap.id);
+        if (storyId === WALLET_MIRROR_STORY_ID) return;
         this.knownDocs.saves.add(storyId);
 
         const updatedAtIso = data.updatedAt?.toDate
@@ -588,7 +759,7 @@ class AccountServiceClass {
       const localKeys = this.getLocalStorageKeysWithPrefix(SAVE_PREFIX);
       for (const key of localKeys) {
         const storyId = sanitizeId(key.slice(SAVE_PREFIX.length), '');
-        if (!storyId || this.knownDocs.saves.has(storyId)) continue;
+        if (!storyId || storyId === WALLET_MIRROR_STORY_ID || this.knownDocs.saves.has(storyId)) continue;
         try {
           const parsed = JSON.parse(localStorage.getItem(key) || 'null');
           if (parsed && parsed.currentSceneId) {
@@ -825,6 +996,16 @@ class AccountServiceClass {
       }
     });
     this.pendingSaveTimers.clear();
+
+    if (this.pendingWalletTimer) {
+      clearTimeout(this.pendingWalletTimer);
+      this.pendingWalletTimer = null;
+    }
+    if (this.pendingWalletPayload && this.user) {
+      const payload = this.pendingWalletPayload;
+      this.pendingWalletPayload = null;
+      this.writeWalletNow(payload).catch(() => {});
+    }
   }
 
   async writeSaveNow(storyId, saveData) {
@@ -953,6 +1134,360 @@ class AccountServiceClass {
     } catch (error) {
       this.handleFirestoreError(error, OperationType.WRITE, path);
     }
+  }
+
+  // --------------------------------------------------------------------------
+  // DUAL BALANCES (ONLINE / STORY) & TALEEL & IRIS JOINT SAVINGS SYNC
+  // --------------------------------------------------------------------------
+  readLocalWallet() {
+    try {
+      const rawV3 = localStorage.getItem(WALLET_STORAGE_KEY);
+      if (rawV3) {
+        const parsed = JSON.parse(rawV3);
+        if (parsed && typeof parsed === 'object') {
+          return normalizeWalletData(parsed);
+        }
+      }
+
+      // Migrate legacy single-balance wallet into Story Balance (Joint Savings always starts at $0)
+      const rawV2 = localStorage.getItem(LEGACY_WALLET_V2_KEY);
+      const rawV1 = localStorage.getItem(LEGACY_WALLET_V1_KEY);
+      let migratedStory = DEFAULT_STARTING_STORY_CASH;
+      if (rawV2 !== null && Number.isFinite(Number(rawV2))) {
+        migratedStory = roundCurrency(rawV2, DEFAULT_STARTING_STORY_CASH);
+      } else if (rawV1 !== null && Number.isFinite(Number(rawV1)) && Number(rawV1) !== 1000) {
+        migratedStory = roundCurrency(rawV1, DEFAULT_STARTING_STORY_CASH);
+      }
+
+      const initial = normalizeWalletData({
+        activeMode: 'story',
+        onlineBalance: DEFAULT_STARTING_ONLINE_CASH,
+        storyBalance: migratedStory,
+        jointSavings: 0,
+        jointGoal: JOINT_SAVINGS_FIRST_GOAL,
+        jointContributedOnline: 0,
+        jointContributedStory: 0,
+        transactions: createDefaultWalletTransactions(),
+        updatedAtMs: 0
+      });
+      this.writeLocalWallet(initial);
+      return initial;
+    } catch (_err) {
+      return normalizeWalletData({
+        activeMode: 'story',
+        onlineBalance: DEFAULT_STARTING_ONLINE_CASH,
+        storyBalance: DEFAULT_STARTING_STORY_CASH,
+        jointSavings: 0,
+        jointGoal: JOINT_SAVINGS_FIRST_GOAL,
+        updatedAtMs: 0
+      });
+    }
+  }
+
+  writeLocalWallet(walletData) {
+    const clean = normalizeWalletData(walletData);
+    try {
+      localStorage.setItem(WALLET_STORAGE_KEY, JSON.stringify(clean));
+      localStorage.setItem(LEGACY_WALLET_V2_KEY, String(clean.storyBalance));
+    } catch (_err) {}
+    return clean;
+  }
+
+  getWallet() {
+    const current = this.wallet || this.readLocalWallet();
+    return normalizeWalletData(current);
+  }
+
+  buildWalletCloudPayload(uid, walletData) {
+    const clean = normalizeWalletData(walletData);
+    return {
+      userId: sanitizeId(uid),
+      activeMode: clean.activeMode,
+      onlineBalance: clean.onlineBalance,
+      storyBalance: clean.storyBalance,
+      jointSavings: clean.jointSavings,
+      jointGoal: clean.jointGoal,
+      jointContributedOnline: clean.jointContributedOnline,
+      jointContributedStory: clean.jointContributedStory,
+      transactions: clean.transactions.slice(0, 24),
+      updatedAtMs: clean.updatedAtMs || Date.now()
+    };
+  }
+
+  async syncWallet(user) {
+    if (!user || !user.uid || !this.db || !this.sdk) return;
+    const { doc, getDoc, onSnapshot } = this.sdk.fsMod;
+    const uid = sanitizeId(user.uid);
+    const walletPath = `users/${uid}/wallet/main`;
+    const walletRef = doc(this.db, 'users', uid, 'wallet', 'main');
+    const mirrorRef = doc(this.db, 'users', uid, 'saves', WALLET_MIRROR_STORY_ID);
+
+    const localWallet = this.readLocalWallet();
+    let cloudWallet = null;
+    let useMirror = false;
+
+    try {
+      const snap = await getDoc(walletRef);
+      if (snap.exists()) {
+        this.knownDocs.wallet = true;
+        cloudWallet = normalizeWalletData(snap.data());
+      }
+      this.walletRulesPending = false;
+    } catch (error) {
+      const msg = String(error?.code || error?.message || '').toLowerCase();
+      if (msg.includes('permission') || msg.includes('denied')) {
+        this.walletRulesPending = true;
+        useMirror = true;
+        try {
+          const mirrorSnap = await getDoc(mirrorRef);
+          if (mirrorSnap.exists()) {
+            const mData = mirrorSnap.data()?.modules?.wallet;
+            if (mData && typeof mData === 'object') {
+              cloudWallet = normalizeWalletData(mData);
+            }
+          }
+        } catch (_mirrorErr) {}
+      } else {
+        this.handleFirestoreError(error, OperationType.GET, walletPath);
+      }
+    }
+
+    const merged = mergeWalletSnapshots(cloudWallet, localWallet);
+    if (!merged.updatedAtMs) {
+      merged.updatedAtMs = Date.now();
+    }
+    this.wallet = this.writeLocalWallet(merged);
+    this.lastSyncedWalletHash = cloudWallet
+      ? JSON.stringify(this.buildWalletCloudPayload(uid, cloudWallet))
+      : '';
+
+    const mergedHash = JSON.stringify(this.buildWalletCloudPayload(uid, merged));
+    if (!cloudWallet || mergedHash !== this.lastSyncedWalletHash) {
+      await this.writeWalletNow(merged).catch(() => {});
+    }
+
+    if (typeof this.walletUnsub === 'function') {
+      try {
+        this.walletUnsub();
+      } catch (_err) {}
+    }
+
+    const watchRef = useMirror ? mirrorRef : walletRef;
+    this.walletUnsub = onSnapshot(
+      watchRef,
+      (snap) => {
+        if (!snap.exists() || snap.metadata?.hasPendingWrites) return;
+        const raw = useMirror ? snap.data()?.modules?.wallet : snap.data();
+        if (!raw || typeof raw !== 'object') return;
+        if (!useMirror) this.knownDocs.wallet = true;
+        const remote = normalizeWalletData(raw);
+        const current = this.getWallet();
+        const reconciled = mergeWalletSnapshots(remote, current);
+        const currentSig = JSON.stringify(current);
+        const reconciledSig = JSON.stringify(reconciled);
+        if (currentSig !== reconciledSig) {
+          this.wallet = this.writeLocalWallet(reconciled);
+          this.lastSyncedWalletHash = JSON.stringify(this.buildWalletCloudPayload(uid, reconciled));
+          this.notify();
+        }
+      },
+      (err) => {
+        console.warn('Wallet live sync listener paused:', err?.code || err?.message || err);
+      }
+    );
+  }
+
+  saveWallet(nextWallet, { immediate = false } = {}) {
+    const prev = this.getWallet();
+    const clean = normalizeWalletData(nextWallet, prev);
+
+    // Enforce deposit-only invariant: Joint Savings can never decrease
+    if (clean.jointSavings < prev.jointSavings) {
+      clean.jointSavings = prev.jointSavings;
+    }
+    if (clean.jointContributedOnline < prev.jointContributedOnline) {
+      clean.jointContributedOnline = prev.jointContributedOnline;
+    }
+    if (clean.jointContributedStory < prev.jointContributedStory) {
+      clean.jointContributedStory = prev.jointContributedStory;
+    }
+    clean.updatedAtMs = Math.max(Date.now(), (prev.updatedAtMs || 0) + 1);
+
+    this.wallet = this.writeLocalWallet(clean);
+    this.notify();
+
+    if (!this.user || !this.db || !this.sdk) {
+      return this.wallet;
+    }
+
+    this.pendingWalletPayload = this.wallet;
+
+    if (immediate) {
+      if (this.pendingWalletTimer) {
+        clearTimeout(this.pendingWalletTimer);
+        this.pendingWalletTimer = null;
+      }
+      const payload = this.pendingWalletPayload;
+      this.pendingWalletPayload = null;
+      this.writeWalletNow(payload).catch(() => {});
+      return this.wallet;
+    }
+
+    if (this.pendingWalletTimer) {
+      clearTimeout(this.pendingWalletTimer);
+    }
+    this.pendingWalletTimer = setTimeout(() => {
+      this.pendingWalletTimer = null;
+      const latest = this.pendingWalletPayload;
+      this.pendingWalletPayload = null;
+      if (latest && this.user) {
+        this.writeWalletNow(latest).catch(() => {});
+      }
+    }, 550);
+
+    return this.wallet;
+  }
+
+  async writeWalletNow(walletData) {
+    if (!this.user || !this.db || !this.sdk) return;
+    if (!this.knownDocs.profile) {
+      await this.ensureUserProfile(this.user);
+    }
+
+    const uid = sanitizeId(this.user.uid);
+    const payload = this.buildWalletCloudPayload(uid, walletData);
+    const hash = JSON.stringify(payload);
+    if (this.lastSyncedWalletHash === hash) return;
+
+    const { doc, getDoc, setDoc, updateDoc, serverTimestamp } = this.sdk.fsMod;
+    const path = `users/${uid}/wallet/main`;
+    const ref = doc(this.db, 'users', uid, 'wallet', 'main');
+
+    if (!this.walletRulesPending) {
+      try {
+        if (!this.knownDocs.wallet) {
+          const snap = await getDoc(ref);
+          if (snap.exists()) {
+            this.knownDocs.wallet = true;
+          }
+        }
+
+        if (this.knownDocs.wallet) {
+          const { userId: _u, ...updatable } = payload;
+          await updateDoc(ref, {
+            ...updatable,
+            updatedAt: serverTimestamp()
+          });
+        } else {
+          await setDoc(ref, {
+            ...payload,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp()
+          });
+          this.knownDocs.wallet = true;
+        }
+
+        this.lastSyncedWalletHash = hash;
+        return;
+      } catch (error) {
+        const msg = String(error?.code || error?.message || '').toLowerCase();
+        if (msg.includes('permission') || msg.includes('denied')) {
+          this.walletRulesPending = true;
+        } else {
+          this.handleFirestoreError(error, OperationType.WRITE, path);
+        }
+      }
+    }
+
+    // Mirror fallback when /wallet rules are pending deployment in Firebase Console
+    const mirrorPath = `users/${uid}/saves/${WALLET_MIRROR_STORY_ID}`;
+    const mirrorRef = doc(this.db, 'users', uid, 'saves', WALLET_MIRROR_STORY_ID);
+    try {
+      const mirrorPayload = buildSavePayload(uid, WALLET_MIRROR_STORY_ID, {
+        storyTitle: 'CoreLite Wallet Sync',
+        sceneTitle: 'Cloud Bank Vault',
+        currentSceneId: 'wallet_sync',
+        lineIndex: 0,
+        flags: {},
+        visitedScenes: ['wallet_sync'],
+        history: [],
+        modules: { wallet: payload }
+      });
+      const snap = await getDoc(mirrorRef);
+      if (snap.exists()) {
+        const { userId: _u, storyId: _s, ...updatable } = mirrorPayload;
+        await updateDoc(mirrorRef, {
+          ...updatable,
+          updatedAt: serverTimestamp()
+        });
+      } else {
+        await setDoc(mirrorRef, {
+          ...mirrorPayload,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp()
+        });
+      }
+      this.lastSyncedWalletHash = hash;
+    } catch (mirrorErr) {
+      this.handleFirestoreError(mirrorErr, OperationType.WRITE, mirrorPath);
+    }
+  }
+
+  depositToJointSavings(amount, sourceAccount = null) {
+    const current = this.getWallet();
+    const source = sourceAccount === 'online' || sourceAccount === 'story'
+      ? sourceAccount
+      : current.activeMode;
+    const balanceKey = source === 'online' ? 'onlineBalance' : 'storyBalance';
+    const contribKey = source === 'online' ? 'jointContributedOnline' : 'jointContributedStory';
+    const available = roundCurrency(current[balanceKey], 0);
+    const requested = roundCurrency(amount, 0);
+
+    // Deposit-only: reject zero, negative, or missing-fund amounts
+    if (requested <= 0 || available <= 0.005) {
+      return {
+        ok: false,
+        reason: available <= 0.005
+          ? `No funds in ${source === 'online' ? 'Online' : 'Story'} balance.`
+          : 'Enter a valid deposit amount.',
+        wallet: current
+      };
+    }
+
+    const depositAmt = Math.min(available, requested);
+    if (depositAmt <= 0) {
+      return { ok: false, reason: 'Insufficient funds.', wallet: current };
+    }
+
+    const prevGoalReached = current.jointSavings >= current.jointGoal;
+    const nextJoint = roundCurrency(current.jointSavings + depositAmt);
+    const nextSourceBalance = roundCurrency(Math.max(0, available - depositAmt));
+    const sourceLabel = source === 'online' ? 'Online' : 'Story';
+
+    const txEntry = {
+      id: `tx_joint_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+      label: `Taleel & Iris Vault (${sourceLabel})`,
+      amount: depositAmt,
+      account: 'joint',
+      time: formatShortTimeNow()
+    };
+
+    const nextWallet = {
+      ...current,
+      [balanceKey]: nextSourceBalance,
+      jointSavings: nextJoint,
+      [contribKey]: roundCurrency(current[contribKey] + depositAmt),
+      transactions: [txEntry, ...(current.transactions || [])].slice(0, 24)
+    };
+
+    const saved = this.saveWallet(nextWallet, { immediate: true });
+    return {
+      ok: true,
+      deposited: depositAmt,
+      source,
+      goalReachedNow: !prevGoalReached && saved.jointSavings >= saved.jointGoal,
+      wallet: saved
+    };
   }
 }
 

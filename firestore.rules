@@ -148,6 +148,37 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidUserWallet(data, userId) {
+      return data.keys().hasAll([
+        'userId', 'activeMode', 'onlineBalance', 'storyBalance', 'jointSavings',
+        'jointGoal', 'jointContributedOnline', 'jointContributedStory',
+        'transactions', 'updatedAtMs', 'createdAt', 'updatedAt'
+      ])
+        && data.keys().hasOnly([
+          'userId', 'activeMode', 'onlineBalance', 'storyBalance', 'jointSavings',
+          'jointGoal', 'jointContributedOnline', 'jointContributedStory',
+          'transactions', 'updatedAtMs', 'createdAt', 'updatedAt'
+        ])
+        && data.userId == request.auth.uid
+        && data.userId == userId
+        && isValidId(data.userId)
+        && data.activeMode is string
+        && data.activeMode.size() <= 16
+        && data.activeMode in ['online', 'story']
+        && isValidNumberInRange(data.onlineBalance, 0, 100000000)
+        && isValidNumberInRange(data.storyBalance, 0, 100000000)
+        && isValidNumberInRange(data.jointSavings, 0, 100000000)
+        && isValidNumberInRange(data.jointGoal, 10000, 100000000)
+        && isValidNumberInRange(data.jointContributedOnline, 0, 100000000)
+        && isValidNumberInRange(data.jointContributedStory, 0, 100000000)
+        && data.transactions is list
+        && data.transactions.size() <= 25
+        && (data.transactions.size() == 0 || data.transactions[0] is map)
+        && isValidNumberInRange(data.updatedAtMs, 0, 9999999999999)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     function isValidDriveRoom(data, roomId) {
       return data.keys().hasAll(['roomId', 'hostUid', 'name', 'isPublic', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly(['roomId', 'hostUid', 'name', 'isPublic', 'createdAt', 'updatedAt'])
@@ -356,6 +387,38 @@ service cloud.firestore {
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly(['endingIds', 'updatedAt']);
         allow delete: if isVerifiedUser() && isOwner(userId) && isValidId(userId) && isValidId(storyId);
+      }
+
+      // Synced dual checking balances (online/story) and deposit-only Taleel & Iris joint savings
+      match /wallet/{docId} {
+        allow get: if isValidId(userId) && isValidId(docId) && docId == 'main' && isOwner(userId);
+        allow list: if false;
+        allow create: if isVerifiedUser()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(docId)
+          && docId == 'main'
+          && isValidUserWallet(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasParentUser(userId);
+        allow update: if isVerifiedUser()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(docId)
+          && docId == 'main'
+          && isValidUserWallet(incoming(), userId)
+          && incoming().userId == existing().userId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().jointSavings >= existing().jointSavings
+          && incoming().jointContributedOnline >= existing().jointContributedOnline
+          && incoming().jointContributedStory >= existing().jointContributedStory
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'activeMode', 'onlineBalance', 'storyBalance', 'jointSavings', 'jointGoal',
+            'jointContributedOnline', 'jointContributedStory', 'transactions', 'updatedAtMs', 'updatedAt'
+          ]);
+        allow delete: if false;
       }
     }
 

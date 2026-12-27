@@ -187,6 +187,9 @@ export class DrivePhoneSystem {
     this.THREE = THREE;
     this.getCash = callbacks.getCash || (() => 3500);
     this.addCash = callbacks.addCash || (() => {});
+    this.getWalletState = callbacks.getWalletState || null;
+    this.onSetWalletMode = callbacks.onSetWalletMode || (() => {});
+    this.onDepositJointSavings = callbacks.onDepositJointSavings || (() => ({ ok: false }));
     this.getRadioState = callbacks.getRadioState || (() => null);
     this.onRadioCommand = callbacks.onRadioCommand || (() => {});
     this.getMultiplayerState = callbacks.getMultiplayerState || (() => null);
@@ -210,6 +213,9 @@ export class DrivePhoneSystem {
     this.dirty = true;
     this.disposed = false;
     this.callStartedAt = 0;
+    this.bankNotice = '';
+    this.bankNoticeOk = true;
+    this.bankNoticeUntil = 0;
 
     // 2D offscreen canvas + THREE texture
     this.canvas = document.createElement('canvas');
@@ -425,14 +431,57 @@ export class DrivePhoneSystem {
     return PHONE_WALLPAPERS.find((w) => w.id === this.state.wallpaperId) || PHONE_WALLPAPERS[0];
   }
 
-  recordTransaction(label, amount) {
+  _resolveWalletSnapshot() {
+    if (typeof this.getWalletState === 'function') {
+      const snap = this.getWalletState();
+      if (snap && typeof snap === 'object') {
+        return {
+          activeMode: snap.activeMode === 'online' ? 'online' : 'story',
+          onlineBalance: Math.max(0, Number(snap.onlineBalance) || 0),
+          storyBalance: Math.max(0, Number(snap.storyBalance) || 0),
+          jointSavings: Math.max(0, Number(snap.jointSavings) || 0),
+          jointGoal: Math.max(10000, Number(snap.jointGoal) || 10000),
+          jointContributedOnline: Math.max(0, Number(snap.jointContributedOnline) || 0),
+          jointContributedStory: Math.max(0, Number(snap.jointContributedStory) || 0),
+          transactions: Array.isArray(snap.transactions) ? snap.transactions : this.state.transactions,
+          isSignedIn: Boolean(snap.isSignedIn),
+          cloudSynced: Boolean(snap.cloudSynced)
+        };
+      }
+    }
+    const fallbackCash = Math.max(0, Number(this.getCash()) || 0);
+    return {
+      activeMode: 'story',
+      onlineBalance: 3500,
+      storyBalance: fallbackCash,
+      jointSavings: 0,
+      jointGoal: 10000,
+      jointContributedOnline: 0,
+      jointContributedStory: 0,
+      transactions: this.state.transactions || [],
+      isSignedIn: false,
+      cloudSynced: false
+    };
+  }
+
+  _formatUsd(val) {
+    const n = Math.max(0, Number(val) || 0);
+    return `$${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  }
+
+  recordTransaction(label, amount, account = null) {
     if (!Number.isFinite(Number(amount)) || Math.abs(amount) < 0.01) return;
     const now = new Date();
     const time = now.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    const w = this._resolveWalletSnapshot();
+    const acct = account === 'online' || account === 'story' || account === 'joint'
+      ? account
+      : w.activeMode;
     this.state.transactions.unshift({
       id: `tx_${Date.now()}_${Math.floor(Math.random() * 999)}`,
-      label: String(label || 'Card Purchase').slice(0, 28),
+      label: String(label || 'Card Purchase').slice(0, 48),
       amount: Math.round(Number(amount) * 100) / 100,
+      account: acct,
       time
     });
     if (this.state.transactions.length > 24) {
@@ -994,42 +1043,64 @@ export class DrivePhoneSystem {
   }
 
   _renderHome(ctx, wp) {
-    const cash = Number(this.getCash() || 0);
+    const w = this._resolveWalletSnapshot();
+    const isOnline = w.activeMode === 'online';
+    const activeBalance = isOnline ? w.onlineBalance : w.storyBalance;
     const radio = this.getRadioState();
     const unread = this.getUnreadCount();
 
-    // Top Clock & Cash Glance Card
-    this._roundRect(ctx, 28, 92, CANVAS_W - 56, 178, 30);
-    ctx.fillStyle = 'rgba(10, 14, 28, 0.62)';
+    // Top Clock & Dual Balance Glance Card
+    this._roundRect(ctx, 28, 92, CANVAS_W - 56, 186, 30);
+    ctx.fillStyle = 'rgba(10, 14, 28, 0.68)';
     ctx.fill();
     ctx.strokeStyle = 'rgba(255,255,255,0.16)';
     ctx.lineWidth = 2;
     ctx.stroke();
 
     ctx.fillStyle = wp.accent;
-    ctx.font = '700 18px Inter, system-ui, sans-serif';
+    ctx.font = '700 17px Inter, system-ui, sans-serif';
     ctx.textAlign = 'left';
-    ctx.fillText('CORELITE MOBILE OS', 54, 130);
+    ctx.fillText('CORELITE MOBILE OS', 52, 126);
 
+    // Active mode pill
+    const pillText = isOnline ? 'ONLINE BAL' : 'STORY BAL';
+    this._roundRect(ctx, CANVAS_W - 186, 108, 134, 34, 14);
+    ctx.fillStyle = isOnline ? 'rgba(75, 232, 255, 0.18)' : 'rgba(94, 255, 178, 0.18)';
+    ctx.fill();
+    ctx.fillStyle = isOnline ? '#4be8ff' : '#5effb2';
+    ctx.font = '800 15px Inter, system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(pillText, CANVAS_W - 119, 126);
+
+    ctx.textAlign = 'left';
     ctx.fillStyle = '#ffffff';
-    ctx.font = '800 50px Inter, system-ui, sans-serif';
-    ctx.fillText(`$${cash.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, 54, 192);
+    ctx.font = activeBalance >= 100000 ? '800 42px Inter, system-ui, sans-serif' : '800 48px Inter, system-ui, sans-serif';
+    ctx.fillText(this._formatUsd(activeBalance), 52, 182);
 
-    ctx.fillStyle = 'rgba(215, 228, 250, 0.8)';
-    ctx.font = '600 19px Inter, system-ui, sans-serif';
+    ctx.fillStyle = '#ffcf86';
+    ctx.font = '700 16px Inter, system-ui, sans-serif';
+    const jointShort = `$${Math.round(w.jointSavings).toLocaleString('en-US')}/$10k`;
+    ctx.fillText(
+      `Online $${Math.round(w.onlineBalance).toLocaleString('en-US')}  ·  Story $${Math.round(w.storyBalance).toLocaleString('en-US')}  ·  Vault ${jointShort}`,
+      52,
+      224
+    );
+
+    ctx.fillStyle = 'rgba(215, 228, 250, 0.78)';
+    ctx.font = '600 17px Inter, system-ui, sans-serif';
     const rText = radio?.enabled && radio?.station
       ? `FM ${radio.station.freq} · ${radio.station.name}`
       : 'Car Radio: Off';
-    ctx.fillText(rText, 54, 238);
+    ctx.fillText(rText, 52, 254);
 
     // App Grid
     const mp = this.getMultiplayerState();
     const onlineCount = mp ? (1 + (mp.peers?.length || 0)) : 1;
     const crewSub = mp?.connected
       ? `${onlineCount} Online · ${mp.webrtcPeerCount > 0 ? 'P2P' : 'Live'}`
-      : (mp?.needsSignIn ? 'Sign In / Join' : 'Connect');
+      : (mp?.connecting ? 'Connecting...' : (mp?.needsSignIn ? 'Sign In / Join' : 'Reconnect'));
     const apps = [
-      { id: 'app_bank', label: 'Bank', sub: 'Balance & Pay', bg: '#0c7c59', glyph: '$', onTap: () => this.navigateTo('bank') },
+      { id: 'app_bank', label: 'Bank', sub: `Vault $${Math.round(w.jointSavings).toLocaleString('en-US')}/$10k`, bg: '#0c7c59', glyph: '$', onTap: () => this.navigateTo('bank') },
       { id: 'app_messages', label: 'Messages', sub: unread > 0 ? `${unread} Unread` : 'Inbox', bg: '#1677ff', glyph: 'MSG', badge: unread, onTap: () => this.navigateTo('messages') },
       { id: 'app_contacts', label: 'Contacts', sub: `${DEFAULT_CONTACTS.length} Saved`, bg: '#5a43e8', glyph: 'TEL', onTap: () => this.navigateTo('contacts') },
       { id: 'app_settings', label: 'Settings', sub: 'Wallpaper', bg: '#3e475c', glyph: 'SET', onTap: () => this.navigateTo('settings') },
@@ -1095,8 +1166,11 @@ export class DrivePhoneSystem {
   }
 
   _renderBank(ctx, wp) {
-    const cash = Number(this.getCash() || 0);
-    this._drawAppHeader(ctx, 'CoreLite Bank', 'Checking · **** 8842', wp);
+    const w = this._resolveWalletSnapshot();
+    const activeIsOnline = w.activeMode === 'online';
+    const activeBalance = activeIsOnline ? w.onlineBalance : w.storyBalance;
+    const syncLabel = w.isSignedIn ? 'Cloud Synced' : 'Local Save';
+    this._drawAppHeader(ctx, 'CoreLite Bank', `2 Balances · ${syncLabel}`, wp);
 
     ctx.save();
     ctx.beginPath();
@@ -1104,87 +1178,291 @@ export class DrivePhoneSystem {
     ctx.clip();
 
     const sy = this.scrollY;
-    let cy = 180 - sy;
+    let cy = 176 - sy;
 
-    // Virtual Black Card
-    const cardGrad = ctx.createLinearGradient(28, cy, CANVAS_W - 28, cy + 210);
-    cardGrad.addColorStop(0, '#102938');
-    cardGrad.addColorStop(0.55, '#0b1826');
-    cardGrad.addColorStop(1, '#1f1035');
-    this._roundRect(ctx, 28, cy, CANVAS_W - 56, 204, 26);
-    ctx.fillStyle = cardGrad;
+    // 1. Dual Checking Cards (Online vs Story — tap either to switch active spending account)
+    const cardW = 234;
+    const cardH = 142;
+    const accounts = [
+      {
+        id: 'bank_mode_online',
+        mode: 'online',
+        title: 'ONLINE BALANCE',
+        sub: 'Free Drive & Crew',
+        bal: w.onlineBalance,
+        active: activeIsOnline,
+        accent: '#4be8ff',
+        bgTop: '#0d2638',
+        bgBot: '#091524',
+        x: 28
+      },
+      {
+        id: 'bank_mode_story',
+        mode: 'story',
+        title: 'STORY BALANCE',
+        sub: 'Room 114 Story',
+        bal: w.storyBalance,
+        active: !activeIsOnline,
+        accent: '#5effb2',
+        bgTop: '#0e2d24',
+        bgBot: '#081814',
+        x: 278
+      }
+    ];
+
+    accounts.forEach((acc) => {
+      const g = ctx.createLinearGradient(acc.x, cy, acc.x + cardW, cy + cardH);
+      g.addColorStop(0, acc.bgTop);
+      g.addColorStop(1, acc.bgBot);
+      this._roundRect(ctx, acc.x, cy, cardW, cardH, 22);
+      ctx.fillStyle = g;
+      ctx.fill();
+      ctx.strokeStyle = acc.active ? acc.accent : 'rgba(255,255,255,0.16)';
+      ctx.lineWidth = acc.active ? 3 : 1.5;
+      ctx.stroke();
+
+      ctx.textAlign = 'left';
+      ctx.fillStyle = acc.accent;
+      ctx.font = '800 14px Inter, system-ui, sans-serif';
+      ctx.fillText(acc.title, acc.x + 16, cy + 28);
+
+      // Active or Tap badge
+      this._roundRect(ctx, acc.x + cardW - 88, cy + 14, 74, 24, 10);
+      ctx.fillStyle = acc.active ? acc.accent : 'rgba(255,255,255,0.1)';
+      ctx.fill();
+      ctx.textAlign = 'center';
+      ctx.fillStyle = acc.active ? '#061219' : 'rgba(220,234,250,0.75)';
+      ctx.font = '800 12px Inter, system-ui, sans-serif';
+      ctx.fillText(acc.active ? 'ACTIVE' : 'SELECT', acc.x + cardW - 51, cy + 27);
+
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#ffffff';
+      ctx.font = acc.bal >= 100000 ? '800 24px Inter, system-ui, sans-serif' : '800 29px Inter, system-ui, sans-serif';
+      ctx.fillText(this._formatUsd(acc.bal), acc.x + 16, cy + 78);
+
+      ctx.fillStyle = 'rgba(205, 222, 245, 0.72)';
+      ctx.font = '600 15px Inter, system-ui, sans-serif';
+      ctx.fillText(acc.sub, acc.x + 16, cy + 116);
+
+      this._drawFocusOutline(ctx, acc.id, acc.x, cy, cardW, cardH, 22, acc.accent);
+      this._registerHitbox(acc.id, acc.x, cy, cardW, cardH, () => {
+        this.onSetWalletMode(acc.mode);
+        this.bankNotice = `Active wallet set to ${acc.mode === 'online' ? 'Online' : 'Story'} Balance`;
+        this.bankNoticeOk = true;
+        this.bankNoticeUntil = performance.now() + 2600;
+        this.dirty = true;
+      });
+    });
+
+    cy += cardH + 18;
+
+    // 2. Taleel & Iris Joint Savings Account (Deposit-Only Vault, Goal #1: $10,000)
+    const goal = Math.max(10000, w.jointGoal || 10000);
+    const savedAmt = Math.max(0, w.jointSavings || 0);
+    const pctRaw = (savedAmt / goal) * 100;
+    const pctDisplay = Math.min(100, Math.floor(pctRaw));
+    const goalMet = savedAmt >= goal;
+    const hasNotice = this.bankNotice && performance.now() < this.bankNoticeUntil;
+    const vaultH = hasNotice ? 344 : 308;
+
+    const vaultGrad = ctx.createLinearGradient(28, cy, CANVAS_W - 28, cy + vaultH);
+    vaultGrad.addColorStop(0, '#221436');
+    vaultGrad.addColorStop(0.55, '#131d32');
+    vaultGrad.addColorStop(1, '#1a2722');
+    this._roundRect(ctx, 28, cy, CANVAS_W - 56, vaultH, 26);
+    ctx.fillStyle = vaultGrad;
     ctx.fill();
-    ctx.strokeStyle = 'rgba(94, 255, 178, 0.45)';
-    ctx.lineWidth = 2;
+    ctx.strokeStyle = goalMet ? '#5effb2' : 'rgba(255, 186, 102, 0.72)';
+    ctx.lineWidth = 2.4;
     ctx.stroke();
 
-    ctx.fillStyle = '#5effb2';
-    ctx.font = '700 17px Inter, system-ui, sans-serif';
     ctx.textAlign = 'left';
-    ctx.fillText('AVAILABLE BALANCE', 56, cy + 44);
+    ctx.fillStyle = '#ffba66';
+    ctx.font = '800 15px Inter, system-ui, sans-serif';
+    ctx.fillText('JOINT SAVINGS · TALEEL & IRIS', 48, cy + 32);
 
+    // Deposit-Only Lock Pill
+    this._roundRect(ctx, CANVAS_W - 208, cy + 16, 162, 28, 12);
+    ctx.fillStyle = 'rgba(255, 186, 102, 0.18)';
+    ctx.fill();
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#ffd699';
+    ctx.font = '800 12px Inter, system-ui, sans-serif';
+    ctx.fillText('DEPOSIT ONLY · LOCKED', CANVAS_W - 127, cy + 31);
+
+    ctx.textAlign = 'left';
     ctx.fillStyle = '#ffffff';
-    ctx.font = '800 48px Inter, system-ui, sans-serif';
-    ctx.fillText(`$${cash.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, 56, cy + 106);
+    ctx.font = '800 42px Inter, system-ui, sans-serif';
+    ctx.fillText(this._formatUsd(savedAmt), 48, cy + 84);
 
-    ctx.fillStyle = 'rgba(220, 234, 250, 0.78)';
-    ctx.font = '600 19px Inter, system-ui, sans-serif';
-    ctx.fillText('CORELITE BLACK DEBIT · MIAMI NIGHTS', 56, cy + 166);
-    cy += 224;
+    ctx.fillStyle = 'rgba(255, 214, 153, 0.85)';
+    ctx.font = '600 15px Inter, system-ui, sans-serif';
+    ctx.fillText('Locked vault — deposits cannot be withdrawn', 48, cy + 114);
 
-    // Claim Night Courier Payout button
+    // Goal #1 ($10k) Progress Bar
+    ctx.fillStyle = goalMet ? '#5effb2' : '#ffffff';
+    ctx.font = '700 16px Inter, system-ui, sans-serif';
+    ctx.fillText(goalMet ? 'FIRST GOAL REACHED ($10k)!' : 'FIRST GOAL: $10,000.00', 48, cy + 146);
+
+    ctx.textAlign = 'right';
+    ctx.fillStyle = goalMet ? '#5effb2' : '#ffba66';
+    ctx.font = '800 16px Inter, system-ui, sans-serif';
+    ctx.fillText(`${pctDisplay}%  (${this._formatUsd(savedAmt)} / $10k)`, CANVAS_W - 48, cy + 146);
+
+    const barX = 48;
+    const barY = cy + 162;
+    const barW = CANVAS_W - 96;
+    const barH = 14;
+    this._roundRect(ctx, barX, barY, barW, barH, 7);
+    ctx.fillStyle = 'rgba(255,255,255,0.12)';
+    ctx.fill();
+
+    const fillW = Math.max(savedAmt > 0 ? 14 : 0, Math.min(barW, (savedAmt / goal) * barW));
+    if (fillW > 0) {
+      const fillGrad = ctx.createLinearGradient(barX, barY, barX + barW, barY);
+      fillGrad.addColorStop(0, '#ffba66');
+      fillGrad.addColorStop(1, '#5effb2');
+      this._roundRect(ctx, barX, barY, fillW, barH, 7);
+      ctx.fillStyle = fillGrad;
+      ctx.fill();
+    }
+
+    ctx.textAlign = 'left';
+    ctx.fillStyle = 'rgba(202, 220, 245, 0.72)';
+    ctx.font = '600 14px Inter, system-ui, sans-serif';
+    ctx.fillText(
+      `Deposited: Online $${Math.round(w.jointContributedOnline).toLocaleString('en-US')}  ·  Story $${Math.round(w.jointContributedStory).toLocaleString('en-US')}`,
+      48,
+      cy + 196
+    );
+
+    const sourceLabel = activeIsOnline ? 'Online' : 'Story';
+    ctx.fillStyle = activeIsOnline ? '#4be8ff' : '#5effb2';
+    ctx.font = '700 15px Inter, system-ui, sans-serif';
+    ctx.fillText(`Deposit from ${sourceLabel} (${this._formatUsd(activeBalance)}):`, 48, cy + 224);
+
+    // Deposit Preset Buttons (NO withdraw buttons — deposit only)
+    const depPresets = [
+      { id: 'bank_dep_100', label: '+$100', amount: 100 },
+      { id: 'bank_dep_500', label: '+$500', amount: 500 },
+      { id: 'bank_dep_1000', label: '+$1K', amount: 1000 },
+      { id: 'bank_dep_all', label: 'All', amount: activeBalance }
+    ];
+    const dBtnW = 104;
+    const dGap = 10;
+    const dStartX = 48;
+    const dBtnY = cy + 240;
+    const dBtnH = 52;
+
+    depPresets.forEach((btn, idx) => {
+      const bx = dStartX + idx * (dBtnW + dGap);
+      const canDeposit = btn.amount > 0.005 && activeBalance + 0.0001 >= btn.amount;
+
+      this._roundRect(ctx, bx, dBtnY, dBtnW, dBtnH, 14);
+      ctx.fillStyle = canDeposit ? 'rgba(255, 186, 102, 0.22)' : 'rgba(255, 255, 255, 0.06)';
+      ctx.fill();
+      ctx.strokeStyle = canDeposit ? '#ffba66' : 'rgba(255,255,255,0.12)';
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+
+      ctx.textAlign = 'center';
+      ctx.fillStyle = canDeposit ? '#ffffff' : 'rgba(200,215,235,0.42)';
+      ctx.font = '800 19px Inter, system-ui, sans-serif';
+      ctx.fillText(btn.label, bx + dBtnW * 0.5, dBtnY + 27);
+
+      this._drawFocusOutline(ctx, btn.id, bx, dBtnY, dBtnW, dBtnH, 14, '#ffba66');
+      this._registerHitbox(btn.id, bx, dBtnY, dBtnW, dBtnH, () => {
+        const res = this.onDepositJointSavings(btn.amount, w.activeMode);
+        if (res?.ok) {
+          this.bankNotice = res.goalReachedNow
+            ? `Goal #1 ($10k) reached! +${this._formatUsd(res.deposited)} locked in Vault`
+            : `Locked +${this._formatUsd(res.deposited)} from ${sourceLabel} into Joint Savings`;
+          this.bankNoticeOk = true;
+          this._playUiTone('notify');
+        } else {
+          this.bankNotice = res?.reason || `Insufficient ${sourceLabel} funds`;
+          this.bankNoticeOk = false;
+          this._playUiTone('back');
+        }
+        this.bankNoticeUntil = performance.now() + 3400;
+        this.dirty = true;
+      });
+    });
+
+    if (hasNotice) {
+      ctx.textAlign = 'left';
+      ctx.fillStyle = this.bankNoticeOk ? '#5effb2' : '#ff8a9c';
+      ctx.font = '700 14px Inter, system-ui, sans-serif';
+      ctx.fillText(this.bankNotice.slice(0, 52), 48, cy + 322);
+    }
+
+    cy += vaultH + 18;
+
+    // 3. Claim Night Courier Payout button (credits active checking balance: Online or Story)
     const cooldownLeft = Math.max(0, Math.ceil((45000 - (Date.now() - this.state.lastBonusAt)) / 1000));
     const ready = cooldownLeft <= 0;
-    this._roundRect(ctx, 28, cy, CANVAS_W - 56, 76, 20);
+    this._roundRect(ctx, 28, cy, CANVAS_W - 56, 72, 20);
     ctx.fillStyle = ready ? 'rgba(22, 118, 82, 0.92)' : 'rgba(255,255,255,0.08)';
     ctx.fill();
     ctx.fillStyle = ready ? '#ffffff' : 'rgba(200,215,235,0.65)';
-    ctx.font = '700 22px Inter, system-ui, sans-serif';
+    ctx.font = '700 20px Inter, system-ui, sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText(
-      ready ? 'Claim Night Courier Bonus (+$250.00)' : `Next Courier Payout Ready in ${cooldownLeft}s`,
+      ready
+        ? `Courier Bonus (+$250 -> ${sourceLabel})`
+        : `Next Courier Payout Ready in ${cooldownLeft}s`,
       CANVAS_W * 0.5,
-      cy + 40
+      cy + 37
     );
-    this._drawFocusOutline(ctx, 'bank_bonus', 28, cy, CANVAS_W - 56, 76, 20, '#5effb2');
-    this._registerHitbox('bank_bonus', 28, cy, CANVAS_W - 56, 76, () => {
+    this._drawFocusOutline(ctx, 'bank_bonus', 28, cy, CANVAS_W - 56, 72, 20, '#5effb2');
+    this._registerHitbox('bank_bonus', 28, cy, CANVAS_W - 56, 72, () => {
       const rem = 45000 - (Date.now() - this.state.lastBonusAt);
       if (rem > 0) return;
       this.state.lastBonusAt = Date.now();
-      this.addCash(250);
-      this.recordTransaction('Night Courier Payout', 250);
+      this._saveState();
+      this.addCash(250, `Night Courier (${sourceLabel})`);
+      this.bankNotice = `+$250.00 added to ${sourceLabel} Balance`;
+      this.bankNoticeOk = true;
+      this.bankNoticeUntil = performance.now() + 2800;
       this._playUiTone('notify');
       this.dirty = true;
     });
-    cy += 98;
+    cy += 92;
 
     ctx.textAlign = 'left';
     ctx.fillStyle = '#c8daf5';
-    ctx.font = '700 20px Inter, system-ui, sans-serif';
-    ctx.fillText('RECENT TRANSACTIONS', 32, cy + 16);
-    cy += 38;
+    ctx.font = '700 19px Inter, system-ui, sans-serif';
+    ctx.fillText('RECENT TRANSACTIONS', 32, cy + 14);
+    cy += 34;
 
-    const list = this.state.transactions || [];
+    const list = w.transactions || [];
     list.forEach((tx, idx) => {
       const ty = cy + idx * 88;
       this._roundRect(ctx, 28, ty, CANVAS_W - 56, 76, 18);
       ctx.fillStyle = 'rgba(20, 27, 46, 0.88)';
       ctx.fill();
 
+      const acctTag = tx.account === 'online' ? 'ONLINE' : (tx.account === 'joint' ? 'JOINT' : 'STORY');
+      const acctColor = tx.account === 'online' ? '#4be8ff' : (tx.account === 'joint' ? '#ffba66' : '#5effb2');
+
       ctx.fillStyle = '#ffffff';
-      ctx.font = '700 22px Inter, system-ui, sans-serif';
+      ctx.font = '700 20px Inter, system-ui, sans-serif';
       ctx.textAlign = 'left';
-      ctx.fillText(tx.label, 48, ty + 29);
+      ctx.fillText(String(tx.label || 'Transaction').slice(0, 26), 46, ty + 28);
+
+      ctx.fillStyle = acctColor;
+      ctx.font = '800 14px Inter, system-ui, sans-serif';
+      ctx.fillText(acctTag, 46, ty + 54);
 
       ctx.fillStyle = 'rgba(186, 202, 226, 0.68)';
-      ctx.font = '500 17px Inter, system-ui, sans-serif';
-      ctx.fillText(tx.time || 'Tonight', 48, ty + 55);
+      ctx.font = '500 16px Inter, system-ui, sans-serif';
+      ctx.fillText(`· ${tx.time || 'Tonight'}`, 114, ty + 54);
 
-      const pos = tx.amount >= 0;
+      const pos = Number(tx.amount) >= 0;
       ctx.textAlign = 'right';
-      ctx.fillStyle = pos ? '#5effb2' : '#ff8a9c';
-      ctx.font = '800 23px Inter, system-ui, sans-serif';
-      ctx.fillText(`${pos ? '+' : '-'}$${Math.abs(tx.amount).toFixed(2)}`, CANVAS_W - 48, ty + 40);
+      ctx.fillStyle = tx.account === 'joint' ? '#ffba66' : (pos ? '#5effb2' : '#ff8a9c');
+      ctx.font = '800 22px Inter, system-ui, sans-serif';
+      ctx.fillText(`${pos ? '+' : '-'}$${Math.abs(Number(tx.amount) || 0).toFixed(2)}`, CANVAS_W - 46, ty + 40);
     });
 
     const totalH = (cy + sy) + list.length * 88 + 20;

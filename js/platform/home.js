@@ -12,7 +12,7 @@ import {
   getSavedProgress,
   getUnlockedEndings
 } from './catalog.js';
-import { AccountService } from '../services/AccountService.js?v=31';
+import { AccountService } from '../services/AccountService.js?v=32';
 
 let allStories = [];
 let activeGenre = 'All Stories';
@@ -270,6 +270,9 @@ function renderAccountUI(state) {
   const statSaves = document.getElementById('stat-saves-count');
   const statEndings = document.getElementById('stat-endings-count');
   const statWishlist = document.getElementById('stat-wishlist-count');
+  const statOnlineCash = document.getElementById('stat-online-cash');
+  const statStoryCash = document.getElementById('stat-story-cash');
+  const statJointSavings = document.getElementById('stat-joint-savings');
 
   const signedIn = Boolean(state.user);
   const displayName = state.profile?.displayName || state.user?.displayName || 'Traveler';
@@ -318,6 +321,14 @@ function renderAccountUI(state) {
     if (statEndings) statEndings.textContent = String(totalEndings);
     if (statWishlist) {
       statWishlist.textContent = String((state.profile?.wishlistStoryIds || []).length);
+    }
+    const wallet = state.wallet || AccountService.getWallet();
+    const fmtWholeUsd = (val) => `$${Math.round(Number(val) || 0).toLocaleString('en-US')}`;
+    if (statOnlineCash) statOnlineCash.textContent = fmtWholeUsd(wallet.onlineBalance);
+    if (statStoryCash) statStoryCash.textContent = fmtWholeUsd(wallet.storyBalance);
+    if (statJointSavings) {
+      const goalK = Math.round((wallet.jointGoal || 10000) / 1000);
+      statJointSavings.textContent = `${fmtWholeUsd(wallet.jointSavings)} / $${goalK}k`;
     }
   }
 
