@@ -6126,7 +6126,397 @@ html.is-mobile-device .driving-race-hud {
   padding: 0.42rem 0.6rem;
 }
 
-/* 16. Reduced Motion Accessibility */
+/* 16. Thrustmaster T300 RS Wheel & Force Feedback Studio + Sim HUD Meters */
+.driving-sim-meters {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: 100%;
+  margin-top: 0.28rem;
+}
+
+.driving-sim-meter-track {
+  position: relative;
+  width: 100%;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+
+.driving-sim-meter-fill {
+  width: 100%;
+  height: 100%;
+  transform-origin: left center;
+  transform: scaleX(0);
+  transition: transform 0.05s linear;
+}
+
+.driving-sim-meter-fill.is-rpm {
+  background: linear-gradient(90deg, #52ecff 0%, #5effb2 65%, #ffcf52 88%, #ff466e 100%);
+}
+
+.driving-sim-meter-fill.is-rpm.is-redline {
+  background: linear-gradient(90deg, #ff9946 0%, #ff2e6e 100%);
+  box-shadow: 0 0 8px rgba(255, 46, 110, 0.75);
+}
+
+.driving-sim-meter-fill.is-ffb {
+  background: linear-gradient(90deg, #43b8ff 0%, #d26bff 82%);
+}
+
+.driving-sim-meter-fill.is-ffb.is-clipping {
+  background: #ff3e62;
+  box-shadow: 0 0 8px rgba(255, 62, 98, 0.85);
+}
+
+.driving-btn-wheel {
+  background: rgba(20, 30, 56, 0.9);
+  border-color: rgba(112, 186, 255, 0.42);
+  color: #cfe6ff;
+}
+
+.driving-btn-wheel.is-wheel-active {
+  background: rgba(16, 48, 66, 0.95);
+  border-color: rgba(82, 236, 255, 0.75);
+  color: #7df3ff;
+  box-shadow: 0 0 12px rgba(82, 236, 255, 0.24);
+}
+
+.driving-gamepad-badge {
+  cursor: pointer;
+}
+
+.driving-wheel-panel {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: min(94vw, 760px);
+  max-height: min(88dvh, 720px);
+  overflow-y: auto;
+  z-index: 46;
+  background: rgba(9, 13, 24, 0.96);
+  border: 1px solid rgba(82, 236, 255, 0.42);
+  border-radius: 18px;
+  padding: 1.05rem 1.2rem;
+  box-shadow: 0 26px 70px rgba(0, 0, 0, 0.78);
+  backdrop-filter: blur(16px);
+  color: #eef4ff;
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+.driving-wheel-panel.is-hidden {
+  display: none;
+}
+
+.wheel-panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.wheel-panel-kicker {
+  display: block;
+  font-size: 0.66rem;
+  font-weight: 700;
+  letter-spacing: 0.13em;
+  text-transform: uppercase;
+  color: #52ecff;
+}
+
+.wheel-panel-title {
+  margin: 0.12rem 0 0;
+  font-size: 1.2rem;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.wheel-status-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  padding: 0.68rem 0.85rem;
+  background: rgba(16, 24, 42, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 12px;
+}
+
+.wheel-status-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 0.18rem;
+  min-width: 210px;
+  flex: 1 1 240px;
+}
+
+.wheel-status-title {
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: #9ff7ff;
+}
+
+.wheel-status-sub {
+  font-size: 0.73rem;
+  color: rgba(214, 228, 248, 0.8);
+}
+
+.wheel-status-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.wheel-live-strip {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 1rem;
+  padding: 0.72rem 0.88rem;
+  background: rgba(14, 20, 36, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 12px;
+}
+
+.wheel-dial-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.wheel-dial-ring {
+  position: relative;
+  width: 62px;
+  height: 62px;
+  border-radius: 50%;
+  border: 3px solid rgba(82, 236, 255, 0.55);
+  background: radial-gradient(circle, rgba(22, 34, 58, 0.9) 0%, rgba(10, 14, 24, 0.95) 100%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.wheel-dial-spoke {
+  position: relative;
+  width: 48px;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.26);
+  transition: transform 0.04s linear;
+}
+
+.wheel-dial-spoke::after {
+  content: '';
+  position: absolute;
+  top: -19px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 6px;
+  height: 16px;
+  border-radius: 3px;
+  background: #ffcf52;
+  box-shadow: 0 0 8px rgba(255, 207, 82, 0.8);
+}
+
+.wheel-dial-deg {
+  font-size: 0.74rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: #e4f5ff;
+}
+
+.wheel-pedal-bars {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 0.75rem;
+  height: 76px;
+}
+
+.wheel-bar-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.22rem;
+  font-size: 0.65rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  color: rgba(210, 224, 246, 0.8);
+}
+
+.wheel-bar-track {
+  width: 14px;
+  height: 54px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.09);
+  overflow: hidden;
+  display: flex;
+  align-items: flex-end;
+}
+
+.wheel-bar-fill {
+  width: 100%;
+  height: 0%;
+  transition: height 0.04s linear;
+}
+
+.wheel-bar-fill.is-clutch {
+  background: #6ea8ff;
+}
+
+.wheel-bar-fill.is-brake {
+  background: #ff566e;
+}
+
+.wheel-bar-fill.is-gas {
+  background: #5effb2;
+}
+
+.wheel-bar-fill.is-ffb {
+  background: #d26bff;
+}
+
+.wheel-telem-readout {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(92px, 1fr));
+  gap: 0.28rem 0.7rem;
+  font-size: 0.73rem;
+  color: rgba(206, 222, 248, 0.82);
+  font-variant-numeric: tabular-nums;
+}
+
+.wheel-telem-readout strong {
+  color: #ffffff;
+}
+
+.wheel-telem-readout strong.is-clip {
+  color: #ff4c6e;
+}
+
+.wheel-grid-two {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(270px, 1fr));
+  gap: 0.78rem;
+}
+
+.wheel-section-box {
+  background: rgba(16, 22, 38, 0.84);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 12px;
+  padding: 0.78rem 0.88rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.52rem;
+}
+
+.wheel-sec-title {
+  margin: 0 0 0.15rem;
+  font-size: 0.84rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: #ffd466;
+}
+
+.wheel-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.24rem;
+  font-size: 0.74rem;
+  color: rgba(222, 234, 252, 0.88);
+}
+
+.wheel-slider-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.wheel-check-row {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: 0.76rem;
+  color: #e4eeff;
+  cursor: pointer;
+}
+
+.wheel-calib-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.wheel-preset-btns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.wheel-bind-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(215px, 1fr));
+  gap: 0.45rem;
+}
+
+.wheel-bind-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem;
+  padding: 0.42rem 0.56rem;
+  background: rgba(8, 12, 22, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 8px;
+  font-size: 0.73rem;
+}
+
+.wheel-bind-row strong {
+  color: #82efff;
+}
+
+.wheel-bind-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.7rem;
+}
+
+[data-wheel-bind].is-capturing {
+  background: rgba(255, 198, 66, 0.25);
+  border-color: #ffd466;
+  color: #fff3cc;
+}
+
+.wheel-raw-axes,
+.wheel-hid-diag {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.69rem;
+  line-height: 1.4;
+  color: rgba(188, 224, 248, 0.85);
+  background: rgba(6, 9, 18, 0.85);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 8px;
+  padding: 0.42rem 0.6rem;
+  word-break: break-word;
+}
+
+@media (max-width: 640px) {
+  .wheel-live-strip {
+    grid-template-columns: 1fr;
+    justify-items: center;
+  }
+}
+
+/* 17. Reduced Motion Accessibility */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
