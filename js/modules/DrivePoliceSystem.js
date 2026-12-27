@@ -41,6 +41,7 @@ export function getPoliceTrafficSpawnSpecs() {
 export function buildPoliceCruiserGroup(THREE, assets) {
   const {
     trafficBodyGeo,
+    chassisGeo,
     cabinGeo,
     headLampGeo,
     rearLampGeo,
@@ -76,7 +77,7 @@ export function buildPoliceCruiserGroup(THREE, assets) {
     metalness: 0.9
   });
 
-  const chassis = new THREE.Mesh(trafficBodyGeo, blackMat);
+  const chassis = new THREE.Mesh(trafficBodyGeo || chassisGeo, blackMat);
   chassis.position.y = 0.72;
   chassis.receiveShadow = !isSoftwareGl;
   grp.add(chassis);
@@ -159,6 +160,7 @@ export function buildPoliceCruiserGroup(THREE, assets) {
   });
 
   return {
+    group: grp,
     grp,
     tailMeshes,
     shadowMeshes: isSoftwareGl ? [] : [chassis, cabin],
