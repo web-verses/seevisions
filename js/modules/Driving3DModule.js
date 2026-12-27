@@ -2270,11 +2270,11 @@ export class Driving3DModule {
         </div>
       </section>
 
-      <section class="driving-crew-panel is-hidden" id="driving-crew-panel" role="dialog" aria-modal="true" aria-label="Online Crew and Multiplayer Room">
+      <section class="driving-crew-panel is-hidden" id="driving-crew-panel" role="dialog" aria-modal="true" aria-label="Global 3D Drive Server">
         <div class="crew-panel-header">
           <div>
-            <span class="crew-panel-kicker">Shared 3D Drive</span>
-            <h2 class="crew-panel-title">Online Crew &amp; Room</h2>
+            <span class="crew-panel-kicker">Open Public World</span>
+            <h2 class="crew-panel-title">Global Server</h2>
           </div>
           <button type="button" class="driving-btn driving-btn-sm" id="btn-crew-close">Close</button>
         </div>
@@ -2282,32 +2282,20 @@ export class Driving3DModule {
         <div class="crew-status-banner" id="crew-status-banner">
           <div class="crew-status-main">
             <span class="crew-status-mode" id="crew-status-mode">Connecting...</span>
-            <span class="crew-status-sub" id="crew-status-sub">Checking Cloud P2P &amp; room relay...</span>
+            <span class="crew-status-sub" id="crew-status-sub">Joining global public server...</span>
           </div>
-          <button type="button" class="driving-btn driving-btn-sm driving-btn-enter is-hidden" id="btn-crew-signin">
-            Sign In with Google
-          </button>
-        </div>
-
-        <div class="crew-room-controls">
-          <label class="crew-room-label" for="input-crew-room">Room Code</label>
           <div class="crew-room-row">
-            <input type="text" id="input-crew-room" class="crew-room-input" maxlength="48" placeholder="night-boulevard" value="night-boulevard">
-            <button type="button" class="driving-btn driving-btn-sm driving-btn-meet" id="btn-crew-join-room">Join</button>
-            <button type="button" class="driving-btn driving-btn-sm" id="btn-crew-copy-invite" title="Copy direct invite link with ?room=">Copy Link</button>
-            <button type="button" class="driving-btn driving-btn-sm" id="btn-crew-retry">Retry</button>
-          </div>
-          <div class="crew-room-presets" id="crew-room-presets">
-            <button type="button" class="crew-preset-btn" data-crew-room="night-boulevard">Midnight Blvd</button>
-            <button type="button" class="crew-preset-btn" data-crew-room="miami-meets">Miami Meets</button>
-            <button type="button" class="crew-preset-btn" data-crew-room="vip-drift">VIP Drift</button>
+            <button type="button" class="driving-btn driving-btn-sm driving-btn-enter is-hidden" id="btn-crew-signin">
+              Sign In with Google
+            </button>
+            <button type="button" class="driving-btn driving-btn-sm" id="btn-crew-retry">Reconnect</button>
           </div>
         </div>
 
         <div class="crew-drivers-wrap">
           <div class="crew-drivers-head">
             <span>Active Drivers</span>
-            <span id="crew-drivers-count">1 in room</span>
+            <span id="crew-drivers-count">1 in server</span>
           </div>
           <div class="crew-drivers-list" id="crew-drivers-list"></div>
         </div>
@@ -15958,39 +15946,17 @@ export class Driving3DModule {
       this.renderCrewPanel();
       return;
     }
-    if (cmd === 'copy_invite') {
-      this.copyRoomInviteLink();
-      return;
-    }
     if (cmd === 'warp') {
       if (arg) this.meetDriverById(arg);
       else this.meetNearestDriver();
     }
   }
 
-  copyRoomInviteLink() {
-    try {
-      const url = new URL(window.location.href);
-      const room = MultiplayerService.activeDriveSession?.roomId || this.activeRoomId || 'night-boulevard';
-      url.searchParams.set('room', room);
-      const invite = url.toString();
-      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-        navigator.clipboard.writeText(invite).catch(() => {});
-      }
-      if (this.statusBadgeEl) {
-        this.statusBadgeEl.textContent = `Invite link copied for room "${room}"! Share with a friend or open in another tab.`;
-      }
-    } catch (_err) {}
-  }
-
   bindCrewPanelEvents() {
     if (!this.crewPanelEl) return;
     const closeBtn = document.getElementById('btn-crew-close');
     const signInBtn = document.getElementById('btn-crew-signin');
-    const joinRoomBtn = document.getElementById('btn-crew-join-room');
-    const copyBtn = document.getElementById('btn-crew-copy-invite');
     const retryBtn = document.getElementById('btn-crew-retry');
-    const roomInput = document.getElementById('input-crew-room');
 
     if (closeBtn) {
       closeBtn.addEventListener('click', () => this.toggleCrewPanel(false));
@@ -15998,30 +15964,9 @@ export class Driving3DModule {
     if (signInBtn) {
       signInBtn.addEventListener('click', () => this.handleCrewCommand('signin'));
     }
-    if (joinRoomBtn && roomInput) {
-      joinRoomBtn.addEventListener('click', () => {
-        this.handleCrewCommand('room', roomInput.value);
-      });
-      roomInput.addEventListener('keydown', (e) => {
-        if (e.code === 'Enter') {
-          e.preventDefault();
-          this.handleCrewCommand('room', roomInput.value);
-        }
-      });
-    }
-    if (copyBtn) {
-      copyBtn.addEventListener('click', () => this.copyRoomInviteLink());
-    }
     if (retryBtn) {
       retryBtn.addEventListener('click', () => this.handleCrewCommand('retry'));
     }
-    this.crewPanelEl.querySelectorAll('[data-crew-room]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const rm = btn.dataset.crewRoom;
-        if (roomInput) roomInput.value = rm;
-        this.handleCrewCommand('room', rm);
-      });
-    });
   }
 
   toggleCrewPanel(forceState = null) {
@@ -16041,39 +15986,40 @@ export class Driving3DModule {
     const modeEl = document.getElementById('crew-status-mode');
     const subEl = document.getElementById('crew-status-sub');
     const signInBtn = document.getElementById('btn-crew-signin');
-    const roomInput = document.getElementById('input-crew-room');
     const driversCountEl = document.getElementById('crew-drivers-count');
     const listEl = document.getElementById('crew-drivers-list');
 
     if (modeEl) {
-      modeEl.textContent = st.connected ? `Connected · ${st.modeLabel}` : st.modeLabel || 'Offline';
+      modeEl.textContent = st.connected
+        ? `Connected · ${st.modeLabel}`
+        : (st.connecting ? 'Connecting to Global Server...' : (st.modeLabel || 'Offline'));
     }
     if (subEl) {
-      if (st.needsSignIn) {
-        subEl.textContent = 'Sign in with Google for Cross-Device Cloud P2P (currently using local/server link).';
+      if (st.connecting) {
+        subEl.textContent = 'Joining the shared global server automatically...';
       } else if (st.cloudRulesPending) {
-        subEl.textContent = 'Firestore rules for /driveRooms are pending deploy — running on Server Relay.';
+        subEl.textContent = st.cloudError || 'Firestore rules for /driveRooms are pending deploy — running on Server Relay.';
+      } else if (st.needsSignIn) {
+        subEl.textContent = st.connected
+          ? 'Connected on Global Server. Sign in with Google for Cross-Device Cloud P2P across different URLs.'
+          : 'Sign in with Google for Cross-Device Cloud P2P, or click Reconnect.';
       } else if (st.webrtcPeerCount > 0) {
-        subEl.textContent = `Direct WebRTC mesh active with ${st.webrtcPeerCount} driver(s) in room "${st.roomId}".`;
+        subEl.textContent = `Direct WebRTC mesh active with ${st.webrtcPeerCount} driver(s) on the Global Server.`;
       } else if (st.peers && st.peers.length > 0) {
-        subEl.textContent = `Synced with ${st.peers.length} driver(s) in room "${st.roomId}" via live Cloud/Tab relay.`;
+        subEl.textContent = `Synced with ${st.peers.length} driver(s) on the Global Server.`;
+      } else if (st.connected) {
+        subEl.textContent = 'You are live on the Global Server — anyone who enters 3D Drive joins here automatically.';
       } else {
-        subEl.textContent = `You're online & synced in room "${st.roomId}" — open a 2nd tab or share Copy Link to drive together.`;
+        subEl.textContent = st.cloudError || 'Connection lost — tap Reconnect to rejoin the Global Server.';
       }
     }
     if (signInBtn) {
       signInBtn.classList.toggle('is-hidden', !st.needsSignIn);
     }
-    if (roomInput && document.activeElement !== roomInput) {
-      roomInput.value = st.roomId || 'night-boulevard';
-    }
-    this.crewPanelEl.querySelectorAll('[data-crew-room]').forEach((btn) => {
-      btn.classList.toggle('is-active', btn.dataset.crewRoom === st.roomId);
-    });
 
     const total = 1 + (st.peers?.length || 0);
     if (driversCountEl) {
-      driversCountEl.textContent = `${total} driver${total === 1 ? '' : 's'} in room`;
+      driversCountEl.textContent = `${total} driver${total === 1 ? '' : 's'} online`;
     }
     if (!listEl) return;
 
@@ -16192,7 +16138,9 @@ export class Driving3DModule {
     if (!isConnected) {
       this.onlineBadgeEl.classList.add('is-offline');
       this.onlineBadgeEl.classList.remove('is-p2p');
-      const offText = st.needsSignIn ? 'Offline · Sign In' : 'Offline · Retry';
+      const offText = st.connecting
+        ? 'Connecting...'
+        : (st.needsSignIn ? 'Offline · Sign In' : 'Offline · Retry');
       if (this.lastOnlineText !== offText) {
         this.onlineCountEl.textContent = offText;
         this.lastOnlineText = offText;
@@ -16225,11 +16173,8 @@ export class Driving3DModule {
     this.cleanupDriveMultiplayerListeners();
     this.lastOnlineText = '';
 
-    let urlRoom = '';
-    try {
-      urlRoom = new URLSearchParams(window.location.search).get('room') || '';
-    } catch (_err) {}
-    const roomId = (config.driveRoomId || urlRoom || 'night-boulevard').trim() || 'night-boulevard';
+    // Always join the single shared global public server (no invite/room codes)
+    const roomId = 'night-boulevard';
     this.activeRoomId = roomId;
 
     this.netConnected = Boolean(MultiplayerService.connected);

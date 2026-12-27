@@ -70,6 +70,7 @@ class MultiplayerServiceClass {
     this.ws = null;
     this.transport = null; // 'cloud' | 'ws' | 'http' | null
     this.connected = false;
+    this.connecting = false;
     this.connectPromise = null;
     this.reconnectTimer = null;
 
@@ -142,21 +143,25 @@ class MultiplayerServiceClass {
         }
       } else if (this.transport === 'ws') {
         mode = 'server_ws';
-        modeLabel = 'Server WebSocket';
+        modeLabel = 'Global Server (WS)';
       } else if (this.transport === 'http') {
         mode = 'server_http';
-        modeLabel = 'Server Relay';
+        modeLabel = 'Global Server (Relay)';
       }
+    } else if (this.connecting) {
+      mode = 'connecting';
+      modeLabel = 'Connecting...';
     } else if (!isSignedIn && this.bcPeers.size > 0) {
       mode = 'tab_mesh';
       modeLabel = 'Local Tab Link';
     } else if (!isSignedIn) {
       mode = 'needs_auth';
-      modeLabel = 'Guest · Sign In for Cloud';
+      modeLabel = 'Guest · Sign In for Cross-Device';
     }
 
     return {
       connected: Boolean(this.connected || this.bcPeers.size > 0),
+      connecting: Boolean(this.connecting && !this.connected),
       transport: this.transport,
       mode,
       modeLabel,
@@ -241,12 +246,14 @@ class MultiplayerServiceClass {
     });
   }
 
-  setConnected(next) {
+  setConnected(next, connecting = false) {
     const boolVal = Boolean(next);
-    const changed = this.connected !== boolVal;
+    const connVal = boolVal ? false : Boolean(connecting);
+    const changed = this.connected !== boolVal || this.connecting !== connVal;
     this.connected = boolVal;
+    this.connecting = connVal;
     if (changed) {
-      this.emit('connection', { connected: boolVal, transport: this.transport });
+      this.emit('connection', { connected: boolVal, connecting: connVal, transport: this.transport });
     }
     this.emit('status', this.getStatusSnapshot());
   }
@@ -547,11 +554,12 @@ class MultiplayerServiceClass {
 
   async startCloudSession(seq) {
     if (!this.activeDriveSession || this.sessionSeq !== seq) return false;
+    this.setConnected(false, true);
 
-    const acc = await AccountService.waitForInitialSync(1800);
+    const acc = await AccountService.waitForInitialSync(3200);
     if (!this.activeDriveSession || this.sessionSeq !== seq) return false;
 
-    const user = acc?.user;
+    const user = acc?.user || AccountService.auth?.currentUser || null;
     if (!AccountService.available || !AccountService.db || !AccountService.sdk?.fsMod || !user?.uid || user.emailVerified === false) {
       // Guest / signed out -> drop seamlessly to Server Fallback + BroadcastChannel
       return this.startServerFallback(seq);
@@ -1120,9 +1128,11 @@ class MultiplayerServiceClass {
           finish(false);
           if (wasCurrent && this.transport === 'ws' && !this.cloudActive) {
             this.transport = null;
-            this.setConnected(false);
             if (this.activeDriveSession) {
+              this.setConnected(false, true);
               this.startHttpSession(this.sessionSeq);
+            } else {
+              this.setConnected(false, false);
             }
           }
         });
@@ -1297,7 +1307,7 @@ class MultiplayerServiceClass {
     } catch (_err) {
       this.httpFailures += 1;
       if (this.httpFailures >= 2) {
-        this.setConnected(false);
+        this.setConnected(false, false);
       }
       if (this.activeDriveSession && this.sessionSeq === seq && this.transport === 'http' && !this.cloudActive) {
         this.httpPollTimer = setTimeout(() => {
@@ -1417,7 +1427,7 @@ class MultiplayerServiceClass {
     this.remotePlayerIds.clear();
     this.httpFailures = 0;
     this.transport = null;
-    this.setConnected(false);
+    this.setConnected(false, true);
 
     // Start zero-latency BroadcastChannel tab link immediately
     this.startBroadcastChannel();

@@ -1737,6 +1737,7 @@ export class DrivePhoneSystem {
   _renderCrewApp(ctx, wp) {
     const mp = this.getMultiplayerState() || {
       connected: false,
+      connecting: true,
       modeLabel: 'Connecting...',
       roomId: 'night-boulevard',
       needsSignIn: false,
@@ -1744,7 +1745,7 @@ export class DrivePhoneSystem {
       peers: []
     };
     const total = 1 + (mp.peers?.length || 0);
-    this._drawAppHeader(ctx, 'Online Crew', `${mp.modeLabel || 'Lobby'} · ${total} Active`, wp);
+    this._drawAppHeader(ctx, 'Global Server', `${mp.modeLabel || 'Lobby'} · ${total} Online`, wp);
 
     ctx.save();
     ctx.beginPath();
@@ -1753,7 +1754,7 @@ export class DrivePhoneSystem {
 
     let cy = 180 - this.scrollY;
 
-    // Room status card
+    // Global server status card
     this._roundRect(ctx, 28, cy, CANVAS_W - 56, 134, 22);
     ctx.fillStyle = mp.connected ? 'rgba(12, 46, 54, 0.92)' : 'rgba(26, 22, 40, 0.92)';
     ctx.fill();
@@ -1764,7 +1765,7 @@ export class DrivePhoneSystem {
     ctx.textAlign = 'left';
     ctx.fillStyle = mp.connected ? '#5effb2' : '#ffba66';
     ctx.font = '700 17px Inter, system-ui, sans-serif';
-    ctx.fillText(`ROOM: ${String(mp.roomId || 'night-boulevard').toUpperCase()}`, 50, cy + 36);
+    ctx.fillText('GLOBAL PUBLIC SERVER', 50, cy + 36);
 
     ctx.fillStyle = '#ffffff';
     ctx.font = '800 28px Inter, system-ui, sans-serif';
@@ -1772,9 +1773,11 @@ export class DrivePhoneSystem {
 
     ctx.fillStyle = 'rgba(205, 220, 245, 0.78)';
     ctx.font = '500 17px Inter, system-ui, sans-serif';
-    const subHint = mp.needsSignIn
-      ? 'Sign in with Google for Cross-Device Cloud P2P'
-      : (mp.cloudRulesPending ? 'Cloud Rules pending · Using Server Relay' : 'Share room code to cruise together');
+    const subHint = mp.connecting
+      ? 'Joining global server automatically...'
+      : mp.needsSignIn
+        ? 'Sign in with Google for Cross-Device Cloud P2P'
+        : (mp.cloudRulesPending ? 'Cloud Rules pending · Using Server Relay' : 'Everyone joins this server automatically');
     ctx.fillText(subHint, 50, cy + 108);
     cy += 152;
 
@@ -1794,61 +1797,17 @@ export class DrivePhoneSystem {
       cy += 94;
     }
 
-    // Room Switcher Presets
-    const rooms = [
-      { id: 'night-boulevard', label: 'Midnight Blvd' },
-      { id: 'miami-meets', label: 'Miami Meets' },
-      { id: 'vip-drift', label: 'VIP Drift' }
-    ];
-    const pillW = Math.floor((CANVAS_W - 76) / 3);
-    rooms.forEach((rm, idx) => {
-      const rx = 28 + idx * (pillW + 10);
-      const isCur = mp.roomId === rm.id;
-      this._roundRect(ctx, rx, cy, pillW, 64, 16);
-      ctx.fillStyle = isCur ? '#0e6e88' : 'rgba(255,255,255,0.08)';
-      ctx.fill();
-      ctx.strokeStyle = isCur ? '#4be8ff' : 'rgba(255,255,255,0.1)';
-      ctx.lineWidth = 2;
-      ctx.stroke();
-
-      ctx.fillStyle = '#ffffff';
-      ctx.font = '700 17px Inter, system-ui, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText(rm.label, rx + pillW * 0.5, cy + 33);
-
-      const id = `crew_rm_${rm.id}`;
-      this._drawFocusOutline(ctx, id, rx, cy, pillW, 64, 16, wp.accent);
-      this._registerHitbox(id, rx, cy, pillW, 64, () => {
-        this.onMultiplayerCommand('room', rm.id);
-        this.dirty = true;
-      });
-    });
-    cy += 84;
-
-    // Action row: Reconnect + Open Room Panel
-    const halfW = (CANVAS_W - 68) * 0.5;
-    this._roundRect(ctx, 28, cy, halfW, 70, 18);
+    // Reconnect button
+    this._roundRect(ctx, 28, cy, CANVAS_W - 56, 70, 18);
     ctx.fillStyle = 'rgba(255,255,255,0.1)';
     ctx.fill();
     ctx.fillStyle = '#ffffff';
     ctx.font = '700 20px Inter, system-ui, sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText('Reconnect', 28 + halfW * 0.5, cy + 35);
-    this._drawFocusOutline(ctx, 'crew_retry', 28, cy, halfW, 70, 18, wp.accent);
-    this._registerHitbox('crew_retry', 28, cy, halfW, 70, () => {
+    ctx.fillText('Reconnect to Global Server', CANVAS_W * 0.5, cy + 35);
+    this._drawFocusOutline(ctx, 'crew_retry', 28, cy, CANVAS_W - 56, 70, 18, wp.accent);
+    this._registerHitbox('crew_retry', 28, cy, CANVAS_W - 56, 70, () => {
       this.onMultiplayerCommand('retry');
-      this.dirty = true;
-    });
-
-    const rx2 = 40 + halfW;
-    this._roundRect(ctx, rx2, cy, halfW, 70, 18);
-    ctx.fillStyle = 'rgba(94, 255, 178, 0.22)';
-    ctx.fill();
-    ctx.fillStyle = '#9cffd0';
-    ctx.fillText('Copy Invite Link', rx2 + halfW * 0.5, cy + 35);
-    this._drawFocusOutline(ctx, 'crew_copy', rx2, cy, halfW, 70, 18, '#5effb2');
-    this._registerHitbox('crew_copy', rx2, cy, halfW, 70, () => {
-      this.onMultiplayerCommand('copy_invite');
       this.dirty = true;
     });
     cy += 92;
@@ -1868,10 +1827,10 @@ export class DrivePhoneSystem {
       ctx.fillStyle = 'rgba(205, 220, 245, 0.78)';
       ctx.font = '600 19px Inter, system-ui, sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText('No other drivers in this room yet.', CANVAS_W * 0.5, cy + 46);
+      ctx.fillText('No other drivers online yet.', CANVAS_W * 0.5, cy + 46);
       ctx.fillStyle = wp.accent;
       ctx.font = '500 16px Inter, system-ui, sans-serif';
-      ctx.fillText('Open another tab or share your ?room= link!', CANVAS_W * 0.5, cy + 78);
+      ctx.fillText('Anyone who enters 3D Drive joins here automatically!', CANVAS_W * 0.5, cy + 78);
       cy += 134;
     } else {
       peers.forEach((p, idx) => {
