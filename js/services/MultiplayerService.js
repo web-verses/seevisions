@@ -209,7 +209,7 @@ class MultiplayerServiceClass {
 
   reconcileTransportOnAuthChange(nextUid) {
     if (!this.activeDriveSession) return;
-    const seq = this.sessionSeq;
+    const seq = ++this.sessionSeq;
     if (nextUid && this.transport !== 'cloud') {
       this.stopServerFallback();
       this.startCloudSession(seq);
@@ -688,7 +688,6 @@ class MultiplayerServiceClass {
       sigCol,
       where('roomId', '==', this.cloudRoomId),
       where('recipientUid', '==', uid),
-      where('toPeerId', '==', this.cloudPeerId),
       limit(40)
     );
 
@@ -699,6 +698,8 @@ class MultiplayerServiceClass {
         snapshot.docChanges().forEach((change) => {
           if (change.type !== 'added') return;
           const sigId = change.doc.id;
+          const sig = change.doc.data();
+          if (!sig || sig.toPeerId !== this.cloudPeerId) return;
           if (this.processedSignalIds.has(sigId)) return;
           this.processedSignalIds.add(sigId);
           if (this.processedSignalIds.size > 400) {
@@ -706,7 +707,6 @@ class MultiplayerServiceClass {
             this.processedSignalIds.delete(first);
           }
 
-          const sig = change.doc.data();
           this.handleIncomingSignal(sig);
 
           // Delete processed signal document so subcollection remains clean

@@ -16055,8 +16055,10 @@ export class Driving3DModule {
         subEl.textContent = 'Firestore rules for /driveRooms are pending deploy — running on Server Relay.';
       } else if (st.webrtcPeerCount > 0) {
         subEl.textContent = `Direct WebRTC mesh active with ${st.webrtcPeerCount} driver(s) in room "${st.roomId}".`;
+      } else if (st.peers && st.peers.length > 0) {
+        subEl.textContent = `Synced with ${st.peers.length} driver(s) in room "${st.roomId}" via live Cloud/Tab relay.`;
       } else {
-        subEl.textContent = `Signed in & synced in room "${st.roomId}". Waiting for another driver to join.`;
+        subEl.textContent = `You're online & synced in room "${st.roomId}" — open a 2nd tab or share Copy Link to drive together.`;
       }
     }
     if (signInBtn) {
