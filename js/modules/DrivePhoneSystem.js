@@ -10,6 +10,8 @@
    - Unified input: 3D Raycaster UV (mouse/touch) AND PS5 DualSense / Keyboard
    ========================================================================== */
 
+import { RADIO_STATIONS } from './DriveRadioSynth.js?v=2';
+
 const PHONE_STORAGE_KEY = 'vespera_drive_phone_v1';
 const CANVAS_W = 540;
 const CANVAS_H = 1140;
@@ -1996,16 +1998,10 @@ export class DrivePhoneSystem {
     });
     cy += 104;
 
-    const stations = [
-      { freq: '88.5', name: 'NIGHTWAVE FM', genre: 'Synthwave', accent: '#ff49c1' },
-      { freq: '94.7', name: 'MIAMI 808', genre: 'Midnight Bass', accent: '#4be8ff' },
-      { freq: '101.3', name: 'NEON CLUB', genre: 'Night House', accent: '#63ffb8' },
-      { freq: '106.9', name: 'LO-FI RAIN', genre: 'Chill Midnight', accent: '#ffba66' }
-    ];
-
-    stations.forEach((st, idx) => {
+    RADIO_STATIONS.forEach((st, idx) => {
       const active = r.stationIndex === idx && r.enabled;
-      const sh = 104;
+      const hasTracks = Array.isArray(st.tracks) && st.tracks.length > 0;
+      const sh = active && hasTracks ? 132 : 104;
       this._roundRect(ctx, 28, cy, CANVAS_W - 56, sh, 20);
       ctx.fillStyle = active ? 'rgba(24, 44, 72, 0.94)' : 'rgba(18, 24, 42, 0.88)';
       ctx.fill();
@@ -2024,14 +2020,38 @@ export class DrivePhoneSystem {
 
       ctx.fillStyle = 'rgba(205, 220, 245, 0.72)';
       ctx.font = '500 18px Inter, system-ui, sans-serif';
-      ctx.fillText(st.genre, 148, cy + 72);
+      const subText = active && hasTracks
+        ? `${st.genre} · Playing Track ${(r.trackIndex || 0) + 1}/${st.tracks.length}`
+        : (hasTracks ? `${st.genre} · ${st.tracks.length} Tracks` : st.genre);
+      ctx.fillText(subText, 148, cy + 72);
 
       const id = `rad_st_${idx}`;
-      this._drawFocusOutline(ctx, id, 28, cy, CANVAS_W - 56, sh, 20, st.accent);
-      this._registerHitbox(id, 28, cy, CANVAS_W - 56, sh, () => {
+      this._drawFocusOutline(ctx, id, 28, cy, CANVAS_W - 56, active && hasTracks ? 92 : sh, 20, st.accent);
+      this._registerHitbox(id, 28, cy, CANVAS_W - 56, active && hasTracks ? 92 : sh, () => {
         this.onRadioCommand('station', idx);
         this.dirty = true;
       });
+
+      if (active && hasTracks) {
+        const skipId = `rad_next_track_${idx}`;
+        const skipX = 148;
+        const skipY = cy + 92;
+        const skipW = 190;
+        const skipH = 30;
+        this._roundRect(ctx, skipX, skipY, skipW, skipH, 10);
+        ctx.fillStyle = 'rgba(255, 122, 56, 0.24)';
+        ctx.fill();
+        ctx.fillStyle = '#ffd6bf';
+        ctx.font = '700 15px Inter, system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('Next Song  >>', skipX + skipW * 0.5, skipY + 15);
+        this._drawFocusOutline(ctx, skipId, skipX, skipY, skipW, skipH, 10, st.accent);
+        this._registerHitbox(skipId, skipX, skipY, skipW, skipH, () => {
+          this.onRadioCommand('nextTrack');
+          this.dirty = true;
+        });
+      }
+
       cy += sh + 14;
     });
 

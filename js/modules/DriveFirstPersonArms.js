@@ -12,6 +12,9 @@
 
 const DEFAULT_CHARACTER_URL = 'assets/character___rigged.glb';
 const DEFAULT_IDLE_FBX_URL = 'assets/Breathing Idle.fbx';
+const DEFAULT_WALK_FBX_URL = 'assets/Walking.fbx';
+const DEFAULT_RUN_FBX_URL = 'assets/Fast Run.fbx';
+const DEFAULT_IRIS_URL = 'assets/fashioncharacter___rigged.glb';
 
 function dampAlpha(rate, dt) {
   return 1 - Math.exp(-Math.max(0.001, rate) * Math.min(0.1, Math.max(0.001, dt)));
@@ -41,9 +44,16 @@ export class DriveFirstPersonArms {
     this.sides = { left: null, right: null };
     this.idleMixer = null;
     this.idleAction = null;
+    this.idleClip = null;
     this.idleClipLoaded = false;
+    this.walkAction = null;
+    this.walkClip = null;
+    this.walkClipLoaded = false;
+    this.runAction = null;
+    this.runClip = null;
+    this.runClipLoaded = false;
 
-    this.currentMode = 'none'; // 'none' | 'foot_fp' | 'foot_tp' | 'car_interior' | 'car_exterior'
+    this.currentMode = 'none'; // 'none' | 'foot_fp' | 'foot_tp' | 'car_interior' | 'car_exterior' | 'car_passenger'
 
     // Smoothed camera / look inertia
     this.prevYaw = 0;
@@ -60,6 +70,7 @@ export class DriveFirstPersonArms {
     this.hasInitializedTargets = false;
     this.smoothedReachRight = 0;
     this.walkBlend = 0;
+    this.runBlend = 0;
     this.phoneBlend = 0;
     this.phoneGroup = null;
 
@@ -133,7 +144,9 @@ export class DriveFirstPersonArms {
     scene,
     url = DEFAULT_CHARACTER_URL,
     fbxLoader = null,
-    idleUrl = DEFAULT_IDLE_FBX_URL
+    idleUrl = DEFAULT_IDLE_FBX_URL,
+    walkUrl = DEFAULT_WALK_FBX_URL,
+    runUrl = DEFAULT_RUN_FBX_URL
   ) {
     if (this.loading || this.ready || this.disposed || !gltfLoader || !scene) return false;
     this.loading = true;
@@ -149,18 +162,68 @@ export class DriveFirstPersonArms {
 
       this._setupModel(gltf.scene, scene);
 
-      // Load and bake Breathing Idle.fbx asynchronously onto Taleel's Mixamo skeleton
-      if (fbxLoader && idleUrl && this.ready && !this.disposed) {
-        try {
-          const encodedIdleUrl = encodeURI(idleUrl);
-          const fbx = await new Promise((resolve, reject) => {
-            fbxLoader.load(encodedIdleUrl, resolve, undefined, reject);
+      // Load and bake Breathing Idle, Walking, and Fast Run FBX clips onto Taleel's Mixamo skeleton
+      if (fbxLoader && this.ready && !this.disposed) {
+        const loadFbx = (fbxUrl) => {
+          if (!fbxUrl) return Promise.resolve(null);
+          return new Promise((resolve, reject) => {
+            fbxLoader.load(encodeURI(fbxUrl), resolve, undefined, reject);
           });
-          if (!this.disposed && fbx?.animations?.length) {
-            this._bakeAndBindFbxIdleClip(fbx, fbx.animations[0]);
+        };
+
+        const [idleRes, walkRes, runRes] = await Promise.allSettled([
+          loadFbx(idleUrl),
+          loadFbx(walkUrl),
+          loadFbx(runUrl)
+        ]);
+
+        if (!this.disposed) {
+          const THREE = this.THREE;
+          if (!this.idleMixer) {
+            this.idleMixer = new THREE.AnimationMixer(this.modelRoot);
           }
-        } catch (fbxErr) {
-          console.warn('Could not load Breathing Idle FBX animation:', fbxErr);
+
+          if (idleRes.status === 'fulfilled' && idleRes.value?.animations?.length) {
+            const clip = this._bakeFbxClip(idleRes.value, idleRes.value.animations[0], 'taleel_breathing_idle');
+            if (clip) {
+              this.idleClip = clip;
+              this.idleAction = this.idleMixer.clipAction(clip);
+              this.idleAction.setLoop(THREE.LoopRepeat);
+              this.idleAction.setEffectiveWeight(1);
+              this.idleAction.play();
+              this.idleClipLoaded = true;
+            }
+          } else if (idleRes.status === 'rejected') {
+            console.warn('Could not load Breathing Idle FBX animation:', idleRes.reason);
+          }
+
+          if (walkRes.status === 'fulfilled' && walkRes.value?.animations?.length) {
+            const clip = this._bakeFbxClip(walkRes.value, walkRes.value.animations[0], 'taleel_walking');
+            if (clip) {
+              this.walkClip = clip;
+              this.walkAction = this.idleMixer.clipAction(clip);
+              this.walkAction.setLoop(THREE.LoopRepeat);
+              this.walkAction.setEffectiveWeight(0);
+              this.walkAction.play();
+              this.walkClipLoaded = true;
+            }
+          } else if (walkRes.status === 'rejected') {
+            console.warn('Could not load Walking FBX animation:', walkRes.reason);
+          }
+
+          if (runRes.status === 'fulfilled' && runRes.value?.animations?.length) {
+            const clip = this._bakeFbxClip(runRes.value, runRes.value.animations[0], 'taleel_fast_run');
+            if (clip) {
+              this.runClip = clip;
+              this.runAction = this.idleMixer.clipAction(clip);
+              this.runAction.setLoop(THREE.LoopRepeat);
+              this.runAction.setEffectiveWeight(0);
+              this.runAction.play();
+              this.runClipLoaded = true;
+            }
+          } else if (runRes.status === 'rejected') {
+            console.warn('Could not load Fast Run FBX animation:', runRes.reason);
+          }
         }
       }
 
@@ -353,11 +416,11 @@ export class DriveFirstPersonArms {
     sideRig.anatToLowerRestQuat.copy(anatWorldQuat).invert().multiply(lowerWorldRest);
   }
 
-  // Retargets Mixamo Breathing Idle.fbx via world-space delta quaternions onto a baked
-  // Three.js AnimationClip directly keyed to character___rigged.glb bone names.
-  _bakeAndBindFbxIdleClip(fbxRoot, fbxClip) {
+  // Retargets a Mixamo FBX clip via world-space delta quaternions & scaled vertical hip bounce
+  // onto a baked Three.js AnimationClip directly keyed to character___rigged.glb bone names.
+  _bakeFbxClip(fbxRoot, fbxClip, clipName = 'retargeted_clip') {
     const THREE = this.THREE;
-    if (!this.modelRoot || !fbxRoot || !fbxClip) return;
+    if (!this.modelRoot || !fbxRoot || !fbxClip) return null;
 
     this.modelRoot.position.set(0, 0, 0);
     this.modelRoot.rotation.set(0, Math.PI, 0);
@@ -393,10 +456,10 @@ export class DriveFirstPersonArms {
         matchedKeys.push(obj.name);
       }
     });
-    if (!matchedKeys.length) return;
+    if (!matchedKeys.length) return null;
 
-    const sampleFps = 28;
-    const duration = Math.max(0.5, fbxClip.duration || 4.0);
+    const sampleFps = 36;
+    const duration = Math.max(0.25, fbxClip.duration || 1.2);
     const frameCount = Math.max(8, Math.ceil(duration * sampleFps) + 1);
     const times = new Float32Array(frameCount);
     const quatBuffers = new Map();
@@ -404,11 +467,23 @@ export class DriveFirstPersonArms {
       quatBuffers.set(k, new Float32Array(frameCount * 4));
     });
 
+    const fbxHipBone = fbxBones.get('mixamorigHips') || null;
+    const glbHipBone = this.bones.mixamorigHips || null;
+    const restHipPos = this.restLocalPositions.get('mixamorigHips') || null;
+    const fbxHipRestPos = new THREE.Vector3();
+    if (fbxHipBone) {
+      fbxHipBone.getWorldPosition(fbxHipRestPos);
+    }
+    const useHipPosTrack = Boolean(fbxHipBone && glbHipBone && restHipPos && fbxHipRestPos.y > 1e-3);
+    const hipPosBuffer = useHipPosTrack ? new Float32Array(frameCount * 3) : null;
+    const hipScaleY = useHipPosTrack ? (this.hipsRestLocalY / fbxHipRestPos.y) : 1.0;
+
     const fbxMixer = new THREE.AnimationMixer(fbxRoot);
     const fbxAction = fbxMixer.clipAction(fbxClip);
     fbxAction.play();
 
     const qFbx = new THREE.Quaternion();
+    const pFbxHip = new THREE.Vector3();
     const deltaW = new THREE.Quaternion();
     const targetW = new THREE.Quaternion();
     const parentWorldInv = new THREE.Quaternion();
@@ -419,6 +494,14 @@ export class DriveFirstPersonArms {
       times[f] = t;
       fbxMixer.setTime(t);
       fbxRoot.updateMatrixWorld(true);
+
+      if (hipPosBuffer && fbxHipBone) {
+        fbxHipBone.getWorldPosition(pFbxHip);
+        const hOff = f * 3;
+        hipPosBuffer[hOff] = restHipPos.x;
+        hipPosBuffer[hOff + 1] = pFbxHip.y * hipScaleY;
+        hipPosBuffer[hOff + 2] = restHipPos.z;
+      }
 
       for (let i = 0; i < matchedKeys.length; i += 1) {
         const k = matchedKeys[i];
@@ -444,19 +527,31 @@ export class DriveFirstPersonArms {
       }
     }
 
-    // Restore rest pose on Taleel after baking
+    // Restore rest pose on character after baking
     this._resetAllBonesToRest();
 
     const tracks = matchedKeys.map(
       (k) => new THREE.QuaternionKeyframeTrack(`${k}.quaternion`, times, quatBuffers.get(k))
     );
-    const retargetedClip = new THREE.AnimationClip('taleel_breathing_idle', duration, tracks);
+    if (hipPosBuffer) {
+      tracks.push(new THREE.VectorKeyframeTrack('mixamorigHips.position', times, hipPosBuffer));
+    }
+    return new THREE.AnimationClip(clipName, duration, tracks);
+  }
 
-    this.idleMixer = new THREE.AnimationMixer(this.modelRoot);
-    this.idleAction = this.idleMixer.clipAction(retargetedClip);
-    this.idleAction.setLoop(THREE.LoopRepeat);
-    this.idleAction.play();
-    this.idleClipLoaded = true;
+  _setClipWeights(idleW, walkW, runW, walkScale = 1, runScale = 1) {
+    if (this.idleAction) {
+      this.idleAction.setEffectiveWeight(idleW);
+      this.idleAction.setEffectiveTimeScale(1.0);
+    }
+    if (this.walkAction) {
+      this.walkAction.setEffectiveWeight(walkW);
+      this.walkAction.setEffectiveTimeScale(walkScale);
+    }
+    if (this.runAction) {
+      this.runAction.setEffectiveWeight(runW);
+      this.runAction.setEffectiveTimeScale(runScale);
+    }
   }
 
   _resetAllBonesToRest() {
@@ -616,7 +711,7 @@ export class DriveFirstPersonArms {
   }
 
   // --------------------------------------------------------------------------
-  // MODE 1: 3RD-PERSON ON FOOT (Full Taleel Body + Breathing Idle + Walk Stride)
+  // MODE 1: 3RD-PERSON ON FOOT (Full Taleel Body + Idle / Walking / Fast Run)
   // --------------------------------------------------------------------------
   _updateThirdPersonFoot(dt, state) {
     const {
@@ -626,6 +721,7 @@ export class DriveFirstPersonArms {
       playerYaw = 0,
       footSpeed = 0,
       footBobPhase = 0,
+      isSprinting = false,
       isRefueling = false
     } = state;
 
@@ -638,76 +734,109 @@ export class DriveFirstPersonArms {
     this._euler.set(0, playerYaw, 0, 'YXZ');
     this.rigRoot.quaternion.setFromEuler(this._euler);
 
-    // Advance Breathing Idle animation mixer cleanly
-    if (this.idleMixer && this.idleClipLoaded) {
-      this.idleMixer.update(dt);
+    const walkTarget = Math.max(0, Math.min(1, (footSpeed - 0.12) / 1.0));
+    this.walkBlend += (walkTarget - this.walkBlend) * dampAlpha(14, dt);
+    if (this.walkBlend < 0.004 && walkTarget === 0) this.walkBlend = 0;
+
+    const wantRun = (Boolean(isSprinting) && footSpeed > 4.8) || footSpeed > 5.7;
+    const runTarget = wantRun ? Math.max(0, Math.min(1, (footSpeed - 4.7) / 2.1)) : 0;
+    this.runBlend += (runTarget - this.runBlend) * dampAlpha(12, dt);
+    if (this.runBlend < 0.004 && runTarget === 0) this.runBlend = 0;
+
+    const hasFbxLocomotion = Boolean(this.walkClipLoaded || this.runClipLoaded);
+
+    if (this.idleMixer && (this.idleClipLoaded || hasFbxLocomotion)) {
+      if (hasFbxLocomotion) {
+        const wMove = this.walkBlend;
+        const prevRunW = this.runAction ? this.runAction.getEffectiveWeight() : 0;
+        const prevWalkW = this.walkAction ? this.walkAction.getEffectiveWeight() : 0;
+        const wRun = this.runClipLoaded ? wMove * this.runBlend : 0;
+        const wWalk = this.walkClipLoaded ? Math.max(0, wMove - wRun) : 0;
+        const wIdle = this.idleClipLoaded ? Math.max(0, 1 - wWalk - wRun) : 0;
+
+        // Keep stride phase aligned when crossfading between Walk and Fast Run
+        if (this.walkAction && this.runAction && this.walkClip && this.runClip) {
+          if (wRun > 0.01 && prevRunW <= 0.01 && this.walkClip.duration > 0) {
+            this.runAction.time = ((this.walkAction.time % this.walkClip.duration) / this.walkClip.duration) * this.runClip.duration;
+          } else if (wWalk > 0.01 && prevWalkW <= 0.01 && this.runClip.duration > 0) {
+            this.walkAction.time = ((this.runAction.time % this.runClip.duration) / this.runClip.duration) * this.walkClip.duration;
+          }
+        }
+
+        const walkSpeedScale = Math.max(0.65, Math.min(1.45, footSpeed / 4.4));
+        const runSpeedScale = Math.max(0.75, Math.min(1.35, footSpeed / 8.0));
+        this._setClipWeights(wIdle, wWalk, wRun, walkSpeedScale, runSpeedScale);
+        this.idleMixer.update(dt);
+        this.modelRoot.position.set(0, 0, 0);
+        this.rigRoot.updateMatrixWorld(true);
+      } else {
+        this._setClipWeights(1, 0, 0, 1, 1);
+        this.idleMixer.update(dt);
+      }
     } else {
       this._resetAllBonesToRest();
     }
 
-    const walkTarget = Math.max(0, Math.min(1, (footSpeed - 0.15) / 1.4));
-    this.walkBlend += (walkTarget - this.walkBlend) * dampAlpha(12, dt);
-    const runRatio = Math.max(0, Math.min(1, (footSpeed - 4.2) / 3.4));
-    const moveAmp = this.walkBlend;
+    if (!hasFbxLocomotion) {
+      const runRatio = Math.max(0, Math.min(1, (footSpeed - 4.2) / 3.4));
+      const moveAmp = this.walkBlend;
 
-    // Ground feet cleanly during Breathing Idle (ankle stays ~4cm above rest pose unless grounded)
-    const bounceY = Math.abs(Math.sin(footBobPhase)) * (0.025 + runRatio * 0.032) * moveAmp;
-    const idleGroundDrop = -0.042 * (1 - moveAmp);
-    this.modelRoot.position.set(0, idleGroundDrop + bounceY, 0);
-    this.rigRoot.updateMatrixWorld(true);
-
-    if (moveAmp > 0.01) {
-      const swing = Math.sin(footBobPhase);
-      const cosSwing = Math.cos(footBobPhase);
-      const legMax = 0.46 + runRatio * 0.34;
-
-      const walkPoseBones = this._walkBoneNames;
-      const idleQuats = this._walkIdleQuats;
-      for (let i = 0; i < walkPoseBones.length; i += 1) {
-        const bName = walkPoseBones[i];
-        const b = this.bones[bName];
-        if (b) {
-          idleQuats[i].copy(b.quaternion);
-          const restQ = this.restLocalQuats.get(bName);
-          if (restQ) b.quaternion.copy(restQ);
-        }
-      }
+      // Ground feet cleanly when using procedural stride fallback
+      const bounceY = Math.abs(Math.sin(footBobPhase)) * (0.025 + runRatio * 0.032) * moveAmp;
+      const idleGroundDrop = this.idleClipLoaded ? 0 : (-0.042 * (1 - moveAmp));
+      this.modelRoot.position.set(0, idleGroundDrop + bounceY, 0);
       this.rigRoot.updateMatrixWorld(true);
 
-      // Build clean target walk/run pose starting from neutral T-pose rest
-      this._applyWorldBoneOffset('mixamorigSpine', 0.05 + runRatio * 0.14, 0, swing * -0.04, 1.0);
-      this._applyWorldBoneOffset('mixamorigSpine1', 0.03 + runRatio * 0.06, swing * 0.06, 0, 1.0);
+      if (moveAmp > 0.01) {
+        const swing = Math.sin(footBobPhase);
+        const cosSwing = Math.cos(footBobPhase);
+        const legMax = 0.46 + runRatio * 0.34;
 
-      const lThighPitch = swing * legMax;
-      const rThighPitch = -swing * legMax;
-      const lKneeFlex = -(0.14 + Math.max(0, -cosSwing * 0.65 + Math.max(0, -swing) * 0.40) * (0.56 + runRatio * 0.42));
-      const rKneeFlex = -(0.14 + Math.max(0, cosSwing * 0.65 + Math.max(0, swing) * 0.40) * (0.56 + runRatio * 0.42));
-
-      this._applyWorldBoneOffset('mixamorigLeftUpLeg', lThighPitch, 0, 0, 1.0);
-      this._applyWorldBoneOffset('mixamorigRightUpLeg', rThighPitch, 0, 0, 1.0);
-      this._applyWorldBoneOffset('mixamorigLeftLeg', lKneeFlex, 0, 0, 1.0);
-      this._applyWorldBoneOffset('mixamorigRightLeg', rKneeFlex, 0, 0, 1.0);
-
-      // Drop both arms cleanly down from T-pose beside hips, then swing opposite the legs
-      const armDropAngle = 1.24;
-      const armSwing = 0.34 + runRatio * 0.34;
-      this._applyWorldBoneOffset('mixamorigLeftArm', 0.08 - swing * armSwing, 0, armDropAngle, 1.0);
-      this._applyWorldBoneOffset('mixamorigRightArm', 0.08 + swing * armSwing, 0, -armDropAngle, 1.0);
-
-      const elbowBend = 0.28 + runRatio * 0.52;
-      this._applyWorldBoneOffset('mixamorigLeftForeArm', elbowBend + Math.max(0, -swing) * 0.22, 0, 0, 1.0);
-      this._applyWorldBoneOffset('mixamorigRightForeArm', elbowBend + Math.max(0, swing) * 0.22, 0, 0, 1.0);
-
-      // Smoothly slerp from Breathing Idle into target stride pose by moveAmp
-      if (moveAmp < 0.999) {
+        const walkPoseBones = this._walkBoneNames;
+        const idleQuats = this._walkIdleQuats;
         for (let i = 0; i < walkPoseBones.length; i += 1) {
-          const b = this.bones[walkPoseBones[i]];
+          const bName = walkPoseBones[i];
+          const b = this.bones[bName];
           if (b) {
-            this._q1.copy(b.quaternion);
-            b.quaternion.copy(idleQuats[i]).slerp(this._q1, moveAmp);
+            idleQuats[i].copy(b.quaternion);
+            const restQ = this.restLocalQuats.get(bName);
+            if (restQ) b.quaternion.copy(restQ);
           }
         }
         this.rigRoot.updateMatrixWorld(true);
+
+        this._applyWorldBoneOffset('mixamorigSpine', 0.05 + runRatio * 0.14, 0, swing * -0.04, 1.0);
+        this._applyWorldBoneOffset('mixamorigSpine1', 0.03 + runRatio * 0.06, swing * 0.06, 0, 1.0);
+
+        const lThighPitch = swing * legMax;
+        const rThighPitch = -swing * legMax;
+        const lKneeFlex = -(0.14 + Math.max(0, -cosSwing * 0.65 + Math.max(0, -swing) * 0.40) * (0.56 + runRatio * 0.42));
+        const rKneeFlex = -(0.14 + Math.max(0, cosSwing * 0.65 + Math.max(0, swing) * 0.40) * (0.56 + runRatio * 0.42));
+
+        this._applyWorldBoneOffset('mixamorigLeftUpLeg', lThighPitch, 0, 0, 1.0);
+        this._applyWorldBoneOffset('mixamorigRightUpLeg', rThighPitch, 0, 0, 1.0);
+        this._applyWorldBoneOffset('mixamorigLeftLeg', lKneeFlex, 0, 0, 1.0);
+        this._applyWorldBoneOffset('mixamorigRightLeg', rKneeFlex, 0, 0, 1.0);
+
+        const armDropAngle = 1.24;
+        const armSwing = 0.34 + runRatio * 0.34;
+        this._applyWorldBoneOffset('mixamorigLeftArm', 0.08 - swing * armSwing, 0, armDropAngle, 1.0);
+        this._applyWorldBoneOffset('mixamorigRightArm', 0.08 + swing * armSwing, 0, -armDropAngle, 1.0);
+
+        const elbowBend = 0.28 + runRatio * 0.52;
+        this._applyWorldBoneOffset('mixamorigLeftForeArm', elbowBend + Math.max(0, -swing) * 0.22, 0, 0, 1.0);
+        this._applyWorldBoneOffset('mixamorigRightForeArm', elbowBend + Math.max(0, swing) * 0.22, 0, 0, 1.0);
+
+        if (moveAmp < 0.999) {
+          for (let i = 0; i < walkPoseBones.length; i += 1) {
+            const b = this.bones[walkPoseBones[i]];
+            if (b) {
+              this._q1.copy(b.quaternion);
+              b.quaternion.copy(idleQuats[i]).slerp(this._q1, moveAmp);
+            }
+          }
+          this.rigRoot.updateMatrixWorld(true);
+        }
       }
     }
 
@@ -764,7 +893,12 @@ export class DriveFirstPersonArms {
     } = state;
 
     if (this.idleMixer && this.idleClipLoaded) {
+      this._setClipWeights(1, 0, 0, 1, 1);
       this.idleMixer.update(dt);
+      const restHip = this.restLocalPositions.get('mixamorigHips');
+      if (this.bones.mixamorigHips && restHip) {
+        this.bones.mixamorigHips.position.copy(restHip);
+      }
     } else {
       this._resetAllBonesToRest();
     }
@@ -1015,6 +1149,7 @@ export class DriveFirstPersonArms {
       steerAngle = 0
     } = state;
 
+    carBodyGroup.parent?.updateMatrixWorld?.(true);
     carBodyGroup.updateMatrixWorld(true);
     this._carRight.setFromMatrixColumn(carBodyGroup.matrixWorld, 0).normalize();
     this._carUp.setFromMatrixColumn(carBodyGroup.matrixWorld, 1).normalize();
@@ -1025,6 +1160,7 @@ export class DriveFirstPersonArms {
 
     // Apply subtle breathing on upper chest while keeping legs seated cleanly in bucket seat
     if (this.idleMixer && this.idleClipLoaded) {
+      this._setClipWeights(1, 0, 0, 1, 1);
       this.idleMixer.update(dt);
     }
     this._resetAllBonesToRest();
@@ -1079,25 +1215,20 @@ export class DriveFirstPersonArms {
     this._v1.copy(this._wheelCenterW);
     carBodyGroup.worldToLocal(this._v1);
 
-    const latLean = Math.max(-0.024, Math.min(0.024, -lateralSpeed * 0.004 - steerAngle * 0.025));
-    const lonLean = Math.max(-0.018, Math.min(0.018, -forwardSpeed * 0.00045));
-
-    const shoulderCarX = this._v1.x + latLean;
-    const shoulderCarY = hideHeadForInterior
-      ? Math.max(this._v1.y + 0.045, eye.y - 0.205)
-      : Math.min(eye.y - 0.175, Math.max(0.86, this._v1.y + 0.055));
-    const shoulderCarZ = Math.max(eye.z + 0.05, this._v1.z + 0.44) + lonLean + (hideHeadForInterior ? 0.045 : 0);
+    const shoulderCarX = this._v1.x;
+    const shoulderCarY = Math.min(eye.y - 0.175, Math.max(0.86, this._v1.y + 0.055));
+    const shoulderCarZ = Math.max(eye.z + 0.05, this._v1.z + 0.44);
 
     this.rigRoot.position.set(shoulderCarX, shoulderCarY, shoulderCarZ).applyMatrix4(carBodyGroup.matrixWorld);
     this.rigRoot.quaternion.copy(this._q3);
     this.rigRoot.updateMatrixWorld(true);
 
-    // Pose Taleel in seated driving posture (legs tucked inside footwell, subtle spine recline & breath)
-    const chestBreath = Math.sin(this.breathTime * 2.1) * 0.018;
-    this._applyWorldBoneOffset('mixamorigSpine', -0.14 + chestBreath, 0, -latLean * 1.1, 1.0);
+    // Pose Taleel firmly in the driver seat (legs tucked inside footwell, fixed torso)
+    const chestBreath = Math.sin(this.breathTime * 2.1) * 0.014;
+    this._applyWorldBoneOffset('mixamorigSpine', -0.14 + chestBreath, 0, 0, 1.0);
     this._applyWorldBoneOffset('mixamorigSpine1', -0.04 + chestBreath * 0.7, 0, 0, 1.0);
     if (!hideHeadForInterior) {
-      this._applyWorldBoneOffset('mixamorigNeck', 0.10, steerAngle * 0.28, -steerAngle * 0.12, 1.0);
+      this._applyWorldBoneOffset('mixamorigNeck', 0.10, steerAngle * 0.22, -steerAngle * 0.08, 1.0);
     }
 
     this._applyWorldBoneOffset('mixamorigLeftUpLeg', 1.48, 0.04, -0.03, 1.0);
@@ -1115,13 +1246,13 @@ export class DriveFirstPersonArms {
     this._gripRightW.addScaledVector(this._radialW, 0.016).addScaledVector(this._wheelAxisW, 0.046);
 
     const elbowLeftW = this._v4.copy(this.rigRoot.position)
-      .addScaledVector(this._carRight, -0.32 + latLean * 0.8)
+      .addScaledVector(this._carRight, -0.32)
       .addScaledVector(this._carUp, -0.28)
       .addScaledVector(this._carFwd, 0.10);
     this._buildWheelHandQuat(this._gripLeftW, -1, elbowLeftW, this._qLeftGoal);
 
     const elbowRightW = this._v5.copy(this.rigRoot.position)
-      .addScaledVector(this._carRight, 0.32 + latLean * 0.8)
+      .addScaledVector(this._carRight, 0.32)
       .addScaledVector(this._carUp, -0.28)
       .addScaledVector(this._carFwd, 0.10);
     this._buildWheelHandQuat(this._gripRightW, 1, elbowRightW, this._qRightGoal);
@@ -1157,13 +1288,13 @@ export class DriveFirstPersonArms {
     this._qRightGoal.multiplyQuaternions(this._q3, this.rightTargetQuat);
 
     this._polePos.copy(this.rigRoot.position)
-      .addScaledVector(this._carRight, -0.32 + latLean * 0.8)
+      .addScaledVector(this._carRight, -0.32)
       .addScaledVector(this._carUp, -0.30)
       .addScaledVector(this._carFwd, -0.10);
     this._solveArmIK(this.sides.left, this._gripLeftW, this._qLeftGoal, this._polePos, 0.78);
 
     this._polePos.copy(this.rigRoot.position)
-      .addScaledVector(this._carRight, (0.32 - this.phoneBlend * 0.08) + latLean * 0.8)
+      .addScaledVector(this._carRight, 0.32 - this.phoneBlend * 0.08)
       .addScaledVector(this._carUp, -0.30 + this.phoneBlend * 0.04)
       .addScaledVector(this._carFwd, -0.10 + this.phoneBlend * 0.06);
     this._solveArmIK(this.sides.right, this._gripRightW, this._qRightGoal, this._polePos, 0.78);
@@ -1337,6 +1468,14 @@ export class DriveFirstPersonArms {
       this.idleMixer = null;
     }
     this.idleAction = null;
+    this.idleClip = null;
+    this.idleClipLoaded = false;
+    this.walkAction = null;
+    this.walkClip = null;
+    this.walkClipLoaded = false;
+    this.runAction = null;
+    this.runClip = null;
+    this.runClipLoaded = false;
     if (this.rigRoot?.parent) {
       this.rigRoot.parent.remove(this.rigRoot);
     }
@@ -1347,5 +1486,152 @@ export class DriveFirstPersonArms {
     this.restWorldQuats.clear();
     this.sides = { left: null, right: null };
     this.modelRoot = null;
+  }
+}
+
+/* ==========================================================================
+   IRIS PASSENGER CHARACTER RIG (assets/fashioncharacter___rigged.glb)
+   Sits cleanly in the front passenger seat during the Kitsune Noodles mission.
+   ========================================================================== */
+export class DriveIrisPassenger extends DriveFirstPersonArms {
+  constructor(THREE) {
+    super(THREE);
+    this.rigRoot.name = 'IrisPassengerRig';
+  }
+
+  async load(gltfLoader, scene, url = DEFAULT_IRIS_URL) {
+    return super.load(gltfLoader, scene, url, null, null, null, null);
+  }
+
+  _buildLapHandQuatLocal(sideSign, outQuat) {
+    this._handY.set(-sideSign * 0.24, -0.22, -0.94).normalize();
+    this._handZ.set(-sideSign * 0.34, -0.91, 0.16);
+    this._handZ.addScaledVector(this._handY, -this._handY.dot(this._handZ));
+    if (this._handZ.lengthSq() < 1e-5) {
+      this._handZ.set(0, -1, 0);
+    }
+    this._handZ.normalize();
+    this._handX.crossVectors(this._handY, this._handZ).normalize();
+    this._handZ.crossVectors(this._handX, this._handY).normalize();
+    this._mat4.makeBasis(this._handX, this._handY, this._handZ);
+    outQuat.setFromRotationMatrix(this._mat4);
+  }
+
+  update(dt, state) {
+    if (!this.ready || this.disposed || !state) return;
+
+    const {
+      isKitsuneMissionActive = false,
+      isOnFoot = false,
+      isInCustomsGarage = false,
+      isInsideBuilding = false,
+      raceState = 'idle',
+      carBodyGroup = null,
+      steerWheelObj = null,
+      interiorEyeOffset = null
+    } = state;
+
+    const shouldShow = Boolean(
+      isKitsuneMissionActive &&
+      !isOnFoot &&
+      !isInCustomsGarage &&
+      !isInsideBuilding &&
+      (!raceState || raceState === 'idle') &&
+      carBodyGroup
+    );
+
+    if (!shouldShow) {
+      this.hide();
+      return;
+    }
+
+    this.currentMode = 'car_passenger';
+    this.breathTime = (this.breathTime + dt) % 1000;
+    this.rigRoot.visible = true;
+
+    carBodyGroup.parent?.updateMatrixWorld?.(true);
+    carBodyGroup.updateMatrixWorld(true);
+    this._carRight.setFromMatrixColumn(carBodyGroup.matrixWorld, 0).normalize();
+    this._carUp.setFromMatrixColumn(carBodyGroup.matrixWorld, 1).normalize();
+    this._carFwd.setFromMatrixColumn(carBodyGroup.matrixWorld, 2).multiplyScalar(-1).normalize();
+    carBodyGroup.getWorldQuaternion(this._q3);
+
+    const eye = interiorEyeOffset || { x: -0.19, y: 1.14, z: 0.05 };
+
+    this._resetAllBonesToRest();
+    const seatScale = 0.85;
+    this._setHeadHidden(false);
+    this.modelRoot.scale.setScalar(seatScale);
+    this.modelRoot.rotation.set(0, Math.PI, 0);
+    this.modelRoot.position.set(
+      0,
+      -this.shoulderMidLocalY * seatScale,
+      -this.shoulderMidLocalZ * seatScale
+    );
+
+    if (steerWheelObj) {
+      steerWheelObj.updateMatrixWorld(true);
+      const metrics = this._getWheelMetrics(steerWheelObj, carBodyGroup);
+      this._wheelCenterW.copy(metrics.centerLocal).applyMatrix4(steerWheelObj.matrixWorld);
+      this._v1.copy(this._wheelCenterW);
+      carBodyGroup.worldToLocal(this._v1);
+    } else {
+      const driverX = Math.abs(eye.x) > 0.14 ? eye.x : -0.34;
+      this._v1.set(driverX, eye.y - 0.22, eye.z - 0.38);
+    }
+
+    const driverX = Math.abs(this._v1.x) > 0.10 ? this._v1.x : -0.355;
+    const passengerCarX = -driverX;
+    const passengerCarY = Math.min(eye.y - 0.19, Math.max(0.84, this._v1.y + 0.04));
+    const passengerCarZ = Math.max(eye.z + 0.06, this._v1.z + 0.45);
+
+    this.rigRoot.position
+      .set(passengerCarX, passengerCarY, passengerCarZ)
+      .applyMatrix4(carBodyGroup.matrixWorld);
+    this.rigRoot.quaternion.copy(this._q3);
+    this.rigRoot.updateMatrixWorld(true);
+
+    // Relaxed seated posture in passenger bucket seat
+    const chestBreath = Math.sin(this.breathTime * 2.0 + 0.7) * 0.014;
+    this._applyWorldBoneOffset('mixamorigSpine', -0.15 + chestBreath, 0, 0, 1.0);
+    this._applyWorldBoneOffset('mixamorigSpine1', -0.05 + chestBreath * 0.7, 0, 0, 1.0);
+    const driverGlanceYaw = (passengerCarX >= 0 ? 1 : -1) * (0.09 + Math.sin(this.breathTime * 0.42) * 0.08);
+    this._applyWorldBoneOffset('mixamorigNeck', 0.08, driverGlanceYaw, 0, 1.0);
+
+    this._applyWorldBoneOffset('mixamorigLeftUpLeg', 1.48, 0.02, -0.015, 1.0);
+    this._applyWorldBoneOffset('mixamorigRightUpLeg', 1.48, -0.02, 0.015, 1.0);
+    this._applyWorldBoneOffset('mixamorigLeftLeg', -1.42, 0, 0, 1.0);
+    this._applyWorldBoneOffset('mixamorigRightLeg', -1.42, 0, 0, 1.0);
+
+    this._resetClavicles();
+
+    // Left & right hands resting naturally on her lap / thighs
+    this._gripLeftW
+      .set(passengerCarX - 0.145, passengerCarY - 0.345 + chestBreath * 0.3, passengerCarZ - 0.255)
+      .applyMatrix4(carBodyGroup.matrixWorld);
+    this._gripRightW
+      .set(passengerCarX + 0.145, passengerCarY - 0.345 + chestBreath * 0.3, passengerCarZ - 0.255)
+      .applyMatrix4(carBodyGroup.matrixWorld);
+
+    this._buildLapHandQuatLocal(-1, this._qLeftGoal);
+    this._buildLapHandQuatLocal(1, this._qRightGoal);
+    this._qLeftGoal.premultiply(this._q3);
+    this._qRightGoal.premultiply(this._q3);
+
+    this._polePos
+      .copy(this.rigRoot.position)
+      .addScaledVector(this._carRight, -0.27)
+      .addScaledVector(this._carUp, -0.28)
+      .addScaledVector(this._carFwd, -0.04);
+    this._solveArmIK(this.sides.left, this._gripLeftW, this._qLeftGoal, this._polePos, 0.72);
+
+    this._polePos
+      .copy(this.rigRoot.position)
+      .addScaledVector(this._carRight, 0.27)
+      .addScaledVector(this._carUp, -0.28)
+      .addScaledVector(this._carFwd, -0.04);
+    this._solveArmIK(this.sides.right, this._gripRightW, this._qRightGoal, this._polePos, 0.72);
+
+    this.rigRoot.updateMatrixWorld(true);
   }
 }

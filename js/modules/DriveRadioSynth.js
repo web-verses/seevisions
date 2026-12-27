@@ -41,6 +41,18 @@ export const RADIO_STATIONS = [
     bassPattern: [0, -1, 0, 7, -1, 0, -1, 12, 0, -1, 3, -1, 7, -1, 10, 7]
   },
   {
+    id: 'hiphop',
+    freq: '97.9',
+    name: 'HIP HOP FM',
+    genre: 'Hip Hop',
+    accent: '#ff7a38',
+    tracks: [
+      { title: 'Track 1', url: 'assets/1.m4a' },
+      { title: 'Track 2', url: 'assets/2.m4a' },
+      { title: 'Track 3', url: 'assets/3.m4a' }
+    ]
+  },
+  {
     id: 'neonclub',
     freq: '101.3',
     name: 'NEON CLUB',
@@ -84,6 +96,7 @@ export class DriveRadioSynth {
     const saved = this._loadPrefs();
     this.enabled = saved.enabled;
     this.stationIndex = saved.stationIndex;
+    this.trackIndex = saved.trackIndex;
     this.volume = saved.volume;
     this.bassBoost = saved.bassBoost;
 
@@ -91,6 +104,16 @@ export class DriveRadioSynth {
     this.noiseBuffer = null;
     this.initialized = false;
     this.disposed = false;
+
+    // Audio element & routing for track-based stations (e.g. HIP HOP FM)
+    this.audioEl = null;
+    this.mediaSource = null;
+    this._loadedTrackUrl = '';
+    this._audioErrorCount = 0;
+    this._isPaused = false;
+    this._lastShouldPlayAudio = false;
+    this._boundOnTrackEnded = () => this._handleTrackEnded();
+    this._boundOnTrackError = () => this._handleTrackError();
 
     // Audio routing nodes
     this.dryBus = null;
@@ -132,6 +155,7 @@ export class DriveRadioSynth {
           stationIndex: Number.isInteger(p.stationIndex)
             ? ((p.stationIndex % RADIO_STATIONS.length) + RADIO_STATIONS.length) % RADIO_STATIONS.length
             : 1, // Default to MIAMI 808 so user hears rich bass immediately
+          trackIndex: Number.isInteger(p.trackIndex) && p.trackIndex >= 0 ? p.trackIndex : 0,
           volume: Number.isFinite(Number(p.volume)) ? Math.max(0, Math.min(1, Number(p.volume))) : 0.72,
           bassBoost: p.bassBoost !== undefined ? Boolean(p.bassBoost) : true
         };
@@ -140,6 +164,7 @@ export class DriveRadioSynth {
     return {
       enabled: true,
       stationIndex: 1,
+      trackIndex: 0,
       volume: 0.72,
       bassBoost: true
     };
@@ -152,6 +177,7 @@ export class DriveRadioSynth {
         JSON.stringify({
           enabled: this.enabled,
           stationIndex: this.stationIndex,
+          trackIndex: this.trackIndex,
           volume: this.volume,
           bassBoost: this.bassBoost
         })
@@ -164,10 +190,17 @@ export class DriveRadioSynth {
   }
 
   getState() {
+    const station = this.getStation();
+    const tracks = Array.isArray(station?.tracks) ? station.tracks : null;
+    const trackCount = tracks ? tracks.length : 0;
+    const trackIndex = trackCount > 0 ? (this.trackIndex % trackCount) : 0;
     return {
       enabled: this.enabled,
       stationIndex: this.stationIndex,
-      station: this.getStation(),
+      station,
+      trackIndex,
+      trackCount,
+      trackTitle: trackCount > 0 ? tracks[trackIndex]?.title || null : null,
       volume: this.volume,
       bassBoost: this.bassBoost,
       acousticMode: this._lastAcousticMode,
@@ -183,6 +216,7 @@ export class DriveRadioSynth {
     if (this.ctx && this.ctx.state === 'suspended') {
       this.ctx.resume().catch(() => {});
     }
+    this._syncTrackPlayback(false);
   }
 
   _ensureNodes() {
@@ -328,13 +362,100 @@ export class DriveRadioSynth {
       this.analyser = analyser;
       this.masterGain = masterGain;
 
+      // Connect HTMLAudioElement source into dryBus for real-track stations (Hip Hop FM)
+      if (typeof document !== 'undefined') {
+        const audio = document.createElement('audio');
+        audio.preload = 'auto';
+        audio.loop = false;
+        audio.crossOrigin = 'anonymous';
+        audio.volume = 1.0;
+        audio.addEventListener('ended', this._boundOnTrackEnded);
+        audio.addEventListener('error', this._boundOnTrackError);
+        const mediaSource = ctx.createMediaElementSource(audio);
+        mediaSource.connect(dryBus);
+        this.audioEl = audio;
+        this.mediaSource = mediaSource;
+      }
+
       this.initialized = true;
       this.nextStepTime = ctx.currentTime + 0.05;
       this._startScheduler();
+      this._syncTrackPlayback(false);
       return true;
     } catch (err) {
       console.warn('DriveRadioSynth init error:', err);
       return false;
+    }
+  }
+
+  _handleTrackEnded() {
+    if (this.disposed) return;
+    const st = this.getStation();
+    const tracks = Array.isArray(st?.tracks) ? st.tracks : null;
+    if (!tracks || !tracks.length) return;
+    this._audioErrorCount = 0;
+    this.trackIndex = (this.trackIndex + 1) % tracks.length;
+    this._savePrefs();
+    this._syncTrackPlayback(true);
+  }
+
+  _handleTrackError() {
+    if (this.disposed) return;
+    const st = this.getStation();
+    const tracks = Array.isArray(st?.tracks) ? st.tracks : null;
+    if (!tracks || !tracks.length) return;
+    this._audioErrorCount += 1;
+    if (this._audioErrorCount >= tracks.length) return;
+    this.trackIndex = (this.trackIndex + 1) % tracks.length;
+    this._syncTrackPlayback(true);
+  }
+
+  _syncTrackPlayback(forceReload = false) {
+    if (this.disposed) return;
+    const st = this.getStation();
+    const tracks = Array.isArray(st?.tracks) ? st.tracks : null;
+    const shouldPlay = Boolean(
+      this.enabled &&
+      this.isSoundEnabled() &&
+      !this._isPaused &&
+      tracks &&
+      tracks.length > 0
+    );
+    this._lastShouldPlayAudio = shouldPlay;
+
+    if (!tracks || !tracks.length) {
+      if (this.audioEl && !this.audioEl.paused) {
+        this.audioEl.pause();
+      }
+      return;
+    }
+
+    if (!this.initialized && shouldPlay) {
+      this._ensureNodes();
+    }
+    if (!this.audioEl) return;
+
+    const safeIdx = ((this.trackIndex % tracks.length) + tracks.length) % tracks.length;
+    this.trackIndex = safeIdx;
+    const track = tracks[safeIdx];
+    const targetUrl = track?.url ? encodeURI(track.url) : '';
+    if (!targetUrl) return;
+
+    if (forceReload || this._loadedTrackUrl !== targetUrl) {
+      this._loadedTrackUrl = targetUrl;
+      this.audioEl.src = targetUrl;
+      this.audioEl.currentTime = 0;
+    }
+
+    if (shouldPlay) {
+      if (this.ctx && this.ctx.state === 'suspended') {
+        this.ctx.resume().catch(() => {});
+      }
+      if (this.audioEl.paused) {
+        this.audioEl.play().catch(() => {});
+      }
+    } else if (!this.audioEl.paused) {
+      this.audioEl.pause();
     }
   }
 
@@ -364,6 +485,7 @@ export class DriveRadioSynth {
       }
       this._playStaticBurst(0.14);
     }
+    this._syncTrackPlayback(false);
   }
 
   toggle() {
@@ -376,9 +498,11 @@ export class DriveRadioSynth {
     this.enabled = true;
     this.stepIndex = 0;
     this.chordIndex = 0;
+    this._audioErrorCount = 0;
     this._savePrefs();
     this.unlock();
     this._playStaticBurst(0.22);
+    this._syncTrackPlayback(false);
     return this.getStation();
   }
 
@@ -387,9 +511,11 @@ export class DriveRadioSynth {
     this.enabled = true;
     this.stepIndex = 0;
     this.chordIndex = 0;
+    this._audioErrorCount = 0;
     this._savePrefs();
     this.unlock();
     this._playStaticBurst(0.22);
+    this._syncTrackPlayback(false);
     return this.getStation();
   }
 
@@ -399,9 +525,37 @@ export class DriveRadioSynth {
     this.enabled = true;
     this.stepIndex = 0;
     this.chordIndex = 0;
+    this._audioErrorCount = 0;
     this._savePrefs();
     this.unlock();
     this._playStaticBurst(0.18);
+    this._syncTrackPlayback(false);
+  }
+
+  nextTrack() {
+    const st = this.getStation();
+    const tracks = Array.isArray(st?.tracks) ? st.tracks : null;
+    if (!tracks || !tracks.length) return null;
+    this.trackIndex = (this.trackIndex + 1) % tracks.length;
+    this._audioErrorCount = 0;
+    this.enabled = true;
+    this._savePrefs();
+    this.unlock();
+    this._syncTrackPlayback(true);
+    return tracks[this.trackIndex];
+  }
+
+  prevTrack() {
+    const st = this.getStation();
+    const tracks = Array.isArray(st?.tracks) ? st.tracks : null;
+    if (!tracks || !tracks.length) return null;
+    this.trackIndex = (this.trackIndex - 1 + tracks.length) % tracks.length;
+    this._audioErrorCount = 0;
+    this.enabled = true;
+    this._savePrefs();
+    this.unlock();
+    this._syncTrackPlayback(true);
+    return tracks[this.trackIndex];
   }
 
   toggleBassBoost() {
@@ -446,12 +600,12 @@ export class DriveRadioSynth {
 
   _scheduleAhead() {
     if (this.disposed || !this.initialized || !this.ctx) return;
-    if (!this.enabled || !this.isSoundEnabled() || this.ctx.state !== 'running') {
+    const station = this.getStation();
+    if (!this.enabled || !this.isSoundEnabled() || this.ctx.state !== 'running' || (station?.tracks && station.tracks.length > 0)) {
       this.nextStepTime = this.ctx.currentTime + 0.04;
       return;
     }
 
-    const station = this.getStation();
     const stepDur = 60 / station.bpm / 4; // 16th note
     const lookahead = 0.13;
 
@@ -708,6 +862,7 @@ export class DriveRadioSynth {
 
   updateSpatialAndAcoustics(params = {}) {
     if (this.disposed) return;
+    this._isPaused = Boolean(params.isPaused);
     if (!this.initialized) {
       if (!this.enabled || !this.isSoundEnabled()) return;
       if (!this._ensureNodes()) return;
@@ -717,6 +872,12 @@ export class DriveRadioSynth {
     if (!ctx) return;
     const now = ctx.currentTime;
     const soundOk = Boolean(this.isSoundEnabled()) && this.enabled && !params.isPaused;
+    const station = this.getStation();
+    const isTrackStation = Boolean(station?.tracks && station.tracks.length > 0);
+    const wantPlayTrack = Boolean(soundOk && isTrackStation);
+    if (wantPlayTrack !== this._lastShouldPlayAudio) {
+      this._syncTrackPlayback(false);
+    }
 
     const {
       listenerPos = { x: 0, y: 1.5, z: 0 },
@@ -841,13 +1002,14 @@ export class DriveRadioSynth {
 
     this._lastAcousticMode = modeLabel;
 
+    const trackGainScale = isTrackStation ? 0.68 : 1.0;
     this.muffleFilter?.frequency.setTargetAtTime(targetCutoff, now, 0.06);
     this.mufflePeak?.gain.setTargetAtTime(targetPeakGain, now, 0.06);
     this.subGain?.gain.setTargetAtTime(targetSubLevel, now, 0.05);
     this.midGain?.gain.setTargetAtTime(targetMidLevel, now, 0.05);
     this.cabinGain?.gain.setTargetAtTime(targetCabinMix, now, 0.06);
     this.spatialGain?.gain.setTargetAtTime(targetSpatialMix, now, 0.06);
-    this.masterGain?.gain.setTargetAtTime(soundOk ? targetOutVol : 0.0, now, 0.06);
+    this.masterGain?.gain.setTargetAtTime(soundOk ? targetOutVol * trackGainScale : 0.0, now, 0.06);
 
     // 4. Sample real-time bass energy for HUD meter
     if (this.analyser && this.freqBins && soundOk) {
@@ -878,6 +1040,16 @@ export class DriveRadioSynth {
     this.disposed = true;
     this._stopScheduler();
     try {
+      if (this.audioEl) {
+        this.audioEl.removeEventListener('ended', this._boundOnTrackEnded);
+        this.audioEl.removeEventListener('error', this._boundOnTrackError);
+        this.audioEl.pause();
+        this.audioEl.removeAttribute('src');
+        this.audioEl.load();
+        this.audioEl = null;
+      }
+      this.mediaSource?.disconnect();
+      this.mediaSource = null;
       if (this.masterGain && this.ctx) {
         this.masterGain.gain.setValueAtTime(0, this.ctx.currentTime);
       }

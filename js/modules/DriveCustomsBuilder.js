@@ -860,19 +860,28 @@ export function generateLiveryCanvasTexture(THREE, liveryId, accentHex = '#f4f6f
  * without altering original UVs (preserving normal/metallicRoughness textures).
  */
 export function attachLivreaShaderHook(mat, sharedState) {
-  if (!mat || mat.userData?.livreaHooked) return;
+  if (!mat) return;
   mat.userData = mat.userData || {};
+  if (mat.userData.livreaHookedUuid === mat.uuid) {
+    if (sharedState) mat.userData.liveryUniforms = sharedState;
+    return;
+  }
+  mat.userData.livreaHookedUuid = mat.uuid;
   mat.userData.livreaHooked = true;
   mat.userData.liveryUniforms = sharedState;
   mat.customProgramCacheKey = () => 'corelite_livrea_proj_v1';
 
-  const prevCompile = mat.onBeforeCompile;
-  mat.onBeforeCompile = (shader, renderer) => {
+  const prevCompile = mat.onBeforeCompile?.__isLivreaHook
+    ? (mat.onBeforeCompile.__baseCompile || null)
+    : mat.onBeforeCompile;
+
+  const hookedCompile = (shader, renderer) => {
     if (typeof prevCompile === 'function') {
       prevCompile.call(mat, shader, renderer);
     }
-    shader.uniforms.uLiveryMap = sharedState.uLiveryMap;
-    shader.uniforms.uUseLivery = sharedState.uUseLivery;
+    const activeState = mat.userData?.liveryUniforms || sharedState;
+    shader.uniforms.uLiveryMap = activeState.uLiveryMap;
+    shader.uniforms.uUseLivery = activeState.uUseLivery;
 
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -914,6 +923,9 @@ export function attachLivreaShaderHook(mat, sharedState) {
         }`
       );
   };
+  hookedCompile.__isLivreaHook = true;
+  hookedCompile.__baseCompile = prevCompile;
+  mat.onBeforeCompile = hookedCompile;
   mat.needsUpdate = true;
 }
 

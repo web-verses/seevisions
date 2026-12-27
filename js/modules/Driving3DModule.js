@@ -23,8 +23,8 @@ import {
   createAaaSkyShaderMaterial
 } from './DriveTextureLibrary.js?v=38';
 import { DriveAudioSynth } from './DriveAudioSynth.js?v=32';
-import { DriveRadioSynth } from './DriveRadioSynth.js?v=1';
-import { DrivePhoneSystem } from './DrivePhoneSystem.js?v=3';
+import { DriveRadioSynth } from './DriveRadioSynth.js?v=2';
+import { DrivePhoneSystem } from './DrivePhoneSystem.js?v=4';
 import {
   createArchitectureAssetPack,
   buildNeighborhoodHouse,
@@ -97,7 +97,7 @@ import {
   roundCurrency,
   normalizeWalletData
 } from '../services/AccountService.js?v=32';
-import { DriveFirstPersonArms } from './DriveFirstPersonArms.js?v=2';
+import { DriveFirstPersonArms, DriveIrisPassenger } from './DriveFirstPersonArms.js?v=3';
 import {
   isMobileDevice,
   setFullscreenLocked,
@@ -480,6 +480,7 @@ export class Driving3DModule {
     this.interiorSteerWheel = null;
     this.customSteerWheelObj = null;
     this.firstPersonArms = null;
+    this.irisPassenger = null;
     this._interiorEyeOffset = { x: -0.19, y: 1.14, z: 0.05 };
     this._interiorGlassCache = [];
     this.carSlopePitch = 0;
@@ -850,6 +851,7 @@ export class Driving3DModule {
       walkY: 0,
       handbrake: false,
       boost: false,
+      sprint: false,
       refuel: false,
       lookX: 0,
       lookY: 0,
@@ -1474,6 +1476,7 @@ export class Driving3DModule {
     this.interiorSteerWheel = null;
     this.customSteerWheelObj = null;
     this.firstPersonArms = null;
+    this.irisPassenger = null;
     this._interiorEyeOffset = { x: -0.19, y: 1.14, z: 0.05 };
     this._interiorGlassCache = [];
     this.carSlopePitch = 0;
@@ -1659,6 +1662,17 @@ export class Driving3DModule {
     });
   }
 
+  isKitsuneMissionActive() {
+    const m = this.mission;
+    if (!m) return false;
+    return Boolean(
+      m.id === 'eat_at_restaurant' ||
+      /kitsune/i.test(String(m.targetShopName || '')) ||
+      /kitsune/i.test(String(m.title || '')) ||
+      /kitsune/i.test(String(m.objective || ''))
+    );
+  }
+
   async initFirstPersonArms(token) {
     if (!this.THREE || !this.scene || !this.isActive || this.launchToken !== token) return;
     if (this.firstPersonArms) return;
@@ -1667,6 +1681,13 @@ export class Driving3DModule {
       arms.setPhoneGroup(this.phoneSystem.phoneGroup);
     }
     this.firstPersonArms = arms;
+
+    let iris = null;
+    if (this.isKitsuneMissionActive()) {
+      iris = new DriveIrisPassenger(this.THREE);
+      this.irisPassenger = iris;
+    }
+
     try {
       const [loader, fbxLoader] = await Promise.all([
         this.ensureConfiguredGltfLoader(),
@@ -1674,20 +1695,37 @@ export class Driving3DModule {
       ]);
       if (!this.isActive || this.launchToken !== token || this.firstPersonArms !== arms) {
         arms.dispose();
+        iris?.dispose();
         return;
       }
-      await arms.load(
-        loader,
-        this.scene,
-        'assets/character___rigged.glb',
-        fbxLoader,
-        'assets/Breathing Idle.fbx'
-      );
+
+      const loadTasks = [
+        arms.load(
+          loader,
+          this.scene,
+          'assets/character___rigged.glb',
+          fbxLoader,
+          'assets/Breathing Idle.fbx',
+          'assets/Walking.fbx',
+          'assets/Fast Run.fbx'
+        )
+      ];
+      if (iris) {
+        loadTasks.push(
+          iris.load(loader, this.scene, 'assets/fashioncharacter___rigged.glb').catch((err) => {
+            console.warn('Iris passenger character rig load failed:', err);
+            return false;
+          })
+        );
+      }
+
+      await Promise.all(loadTasks);
       if (this.phoneSystem?.phoneGroup) {
         arms.setPhoneGroup(this.phoneSystem.phoneGroup);
       }
       if (!this.isActive || this.launchToken !== token || this.firstPersonArms !== arms) {
         arms.dispose();
+        iris?.dispose();
       }
     } catch (err) {
       console.warn('Taleel character rig load failed:', err);
@@ -1695,38 +1733,56 @@ export class Driving3DModule {
   }
 
   updateFirstPersonArms(dt) {
-    if (!this.firstPersonArms) return;
     const mode = CAMERA_MODES[this.cameraModeIndex];
     const isInteriorCam = mode === 'interior';
     const showProceduralCockpit = Boolean(this.interiorCockpitGroup?.visible);
     const steerWheelObj = this.customSteerWheelObj && !showProceduralCockpit
       ? this.customSteerWheelObj
       : (showProceduralCockpit ? this.interiorSteerWheel : null);
+    const isSprinting = Boolean(
+      this.keys.boost || this.touch.boost || this.touch.sprint || this.gamepad?.sprint
+    );
 
-    this.firstPersonArms.update(dt, {
-      isOnFoot: this.isOnFoot,
-      footThirdPerson: Boolean(this.footThirdPerson),
-      isInteriorCam,
-      isInCustomsGarage: this.isInCustomsGarage,
-      isInsideBuilding: this.isInsideBuilding,
-      isPhoneOpen: this.isPhoneOpen,
-      idleOrbitBlend: this.idleOrbitBlend,
-      camera: this.camera,
-      playerX: this.playerX,
-      playerY: this.playerY,
-      playerZ: this.playerZ,
-      playerYaw: this.playerYaw,
-      playerPitch: this.playerPitch,
-      footSpeed: this.footSpeed,
-      footBobPhase: this.footBobPhase,
-      isRefueling: this.isRefueling,
-      carBodyGroup: this.carBodyGroup,
-      steerWheelObj,
-      interiorEyeOffset: this._interiorEyeOffset,
-      forwardSpeed: this.forwardSpeed,
-      lateralSpeed: this.lateralSpeed,
-      steerAngle: this.steerAngle
-    });
+    if (this.firstPersonArms) {
+      this.firstPersonArms.update(dt, {
+        isOnFoot: this.isOnFoot,
+        footThirdPerson: Boolean(this.footThirdPerson),
+        isInteriorCam,
+        isInCustomsGarage: this.isInCustomsGarage,
+        isInsideBuilding: this.isInsideBuilding,
+        isPhoneOpen: this.isPhoneOpen,
+        idleOrbitBlend: this.idleOrbitBlend,
+        camera: this.camera,
+        playerX: this.playerX,
+        playerY: this.playerY,
+        playerZ: this.playerZ,
+        playerYaw: this.playerYaw,
+        playerPitch: this.playerPitch,
+        footSpeed: this.footSpeed,
+        footBobPhase: this.footBobPhase,
+        isSprinting,
+        isRefueling: this.isRefueling,
+        carBodyGroup: this.carBodyGroup,
+        steerWheelObj,
+        interiorEyeOffset: this._interiorEyeOffset,
+        forwardSpeed: this.forwardSpeed,
+        lateralSpeed: this.lateralSpeed,
+        steerAngle: this.steerAngle
+      });
+    }
+
+    if (this.irisPassenger) {
+      this.irisPassenger.update(dt, {
+        isKitsuneMissionActive: this.isKitsuneMissionActive(),
+        isOnFoot: this.isOnFoot,
+        isInCustomsGarage: this.isInCustomsGarage,
+        isInsideBuilding: this.isInsideBuilding,
+        raceState: this.raceState,
+        carBodyGroup: this.carBodyGroup,
+        steerWheelObj,
+        interiorEyeOffset: this._interiorEyeOffset
+      });
+    }
   }
 
   async restoreSavedAndConfiguredModels(config = {}, token) {
@@ -1889,6 +1945,7 @@ export class Driving3DModule {
       try {
         const prewarmTargets = [
           this.firstPersonArms?.rigRoot,
+          this.irisPassenger?.rigRoot,
           this.phoneSystem?.phoneGroup,
           this.rainLines,
           this.underglowPoolMesh,
@@ -3390,7 +3447,7 @@ export class Driving3DModule {
 
   syncFootSprintUI() {
     if (!this.footSprintBtnEl) return;
-    const active = Boolean(this.touch?.sprint);
+    const active = Boolean(this.touch?.sprint || this.gamepad?.sprint);
     this.footSprintBtnEl.classList.toggle('is-active', active);
     this.footSprintBtnEl.setAttribute('aria-pressed', String(active));
     this.footSprintBtnEl.textContent = active ? 'Sprint: ON' : 'Sprint';
@@ -4545,6 +4602,8 @@ export class Driving3DModule {
         if (cmd === 'toggle') this.driveRadio?.toggle();
         else if (cmd === 'next') this.driveRadio?.nextStation();
         else if (cmd === 'prev') this.driveRadio?.prevStation();
+        else if (cmd === 'nextTrack') this.driveRadio?.nextTrack();
+        else if (cmd === 'prevTrack') this.driveRadio?.prevTrack();
         else if (cmd === 'bass') this.driveRadio?.toggleBassBoost();
         else if (cmd === 'station') this.driveRadio?.setStationByIndex(arg);
         this.syncRadioHUD();
@@ -12796,13 +12855,18 @@ export class Driving3DModule {
       bassBoost: true,
       acousticMode: this.isOnFoot ? 'OUTSIDE MUFFLED' : 'CABIN CLEAR'
     };
-    const key = `${state.enabled}|${state.station?.freq}|${state.station?.name}|${state.bassBoost}|${state.acousticMode}`;
+    const key = `${state.enabled}|${state.station?.freq}|${state.station?.name}|${state.trackIndex || 0}|${state.trackCount || 0}|${state.bassBoost}|${state.acousticMode}`;
     if (this._lastRadioUiKey !== key) {
       this._lastRadioUiKey = key;
       this.radioWidgetEl.classList.toggle('is-off', !state.enabled);
       this.radioWidgetEl.style.setProperty('--radio-accent', state.station?.accent || '#4be8ff');
       if (this.radioFreqEl) this.radioFreqEl.textContent = state.station?.freq || '94.7';
-      if (this.radioNameEl) this.radioNameEl.textContent = state.station?.name || 'MIAMI 808';
+      if (this.radioNameEl) {
+        const baseName = state.station?.name || 'MIAMI 808';
+        this.radioNameEl.textContent = state.trackCount > 0
+          ? `${baseName} · ${(state.trackIndex || 0) + 1}/${state.trackCount}`
+          : baseName;
+      }
       if (this.radioAcousticsEl) {
         this.radioAcousticsEl.textContent = state.enabled ? (state.acousticMode || 'CABIN CLEAR') : 'RADIO OFF';
       }
@@ -12907,15 +12971,17 @@ export class Driving3DModule {
     this.syncDriveMultiplayer(performance.now(), true);
   }
 
-  enterCarFromFoot() {
+  enterCarFromFoot({ force = false } = {}) {
     if (!this.isActive || !this.isOnFoot) return;
-    const distToCar = Math.hypot(this.playerX - this.carX, this.playerZ - this.carZ);
-    const dy = Math.abs((this.playerY || 0) - (this.carY || 0));
-    if (distToCar > 5.0 || dy > 2.8) {
-      if (this.statusBadgeEl) {
-        this.statusBadgeEl.textContent = `Walk closer to your parked car (${Math.round(distToCar)}m away) and press [G] to get in.`;
+    if (!force) {
+      const distToCar = Math.hypot(this.playerX - this.carX, this.playerZ - this.carZ);
+      const dy = Math.abs((this.playerY || 0) - (this.carY || 0));
+      if (distToCar > 5.0 || dy > 2.8) {
+        if (this.statusBadgeEl) {
+          this.statusBadgeEl.textContent = `Walk closer to your parked car (${Math.round(distToCar)}m away) and press [G] / △ to get in.`;
+        }
+        return;
       }
-      return;
     }
 
     if (document.pointerLockElement && typeof document.exitPointerLock === 'function') {
@@ -13213,11 +13279,13 @@ export class Driving3DModule {
       this.gamepad.walkY = 0;
       this.gamepad.handbrake = false;
       this.gamepad.boost = false;
+      this.gamepad.sprint = false;
       this.gamepad.refuel = false;
       this.gamepad.rev = false;
       this.gamepad.lookX = 0;
       this.gamepad.lookY = 0;
     }
+    this.syncFootSprintUI();
   }
 
   getActiveGamepad() {
@@ -13322,12 +13390,30 @@ export class Driving3DModule {
     }
 
     // PS5 DualSense Touchpad click (button 17) toggles 3D phone anywhere outside menus
-    if (!this.isInCustomsGarage && !this.isInsideBuilding && justPressed(17)) {
+    if (!this.isInCustomsGarage && !this.isInsideBuilding && this.raceState !== 'lobby' && justPressed(17)) {
       this.togglePhone();
     }
 
     // PS5 DualSense / Standard Gamepad single-press actions
-    if (this.isInCustomsGarage) {
+    if (this.raceState === 'lobby') {
+      if (justPressed(1) || justPressed(9)) {
+        this.closeRaceLobby();
+      } else if (justPressed(0)) {
+        if (this.racePendingInvite) this.joinOnlineRace();
+        else this.startSoloRace();
+      }
+      this.gamepad.steer = 0;
+      this.gamepad.gas = 0;
+      this.gamepad.brake = 0;
+      this.gamepad.walkX = 0;
+      this.gamepad.walkY = 0;
+      this.gamepad.handbrake = false;
+      this.gamepad.boost = false;
+      this.gamepad.sprint = false;
+      this.gamepad.refuel = false;
+      this.gamepad.lookX = 0;
+      this.gamepad.lookY = 0;
+    } else if (this.isInCustomsGarage) {
       if (justPressed(1) || justPressed(2) || justPressed(9)) {
         // Circle, Square, or Options exits Customs Garage
         this.exitCustomsGarage();
@@ -13347,6 +13433,7 @@ export class Driving3DModule {
       this.gamepad.walkY = 0;
       this.gamepad.handbrake = false;
       this.gamepad.boost = false;
+      this.gamepad.sprint = false;
       this.gamepad.refuel = false;
       this.gamepad.lookX = 0;
       this.gamepad.lookY = 0;
@@ -13362,6 +13449,7 @@ export class Driving3DModule {
       this.gamepad.walkY = 0;
       this.gamepad.handbrake = false;
       this.gamepad.boost = false;
+      this.gamepad.sprint = false;
       this.gamepad.refuel = false;
       this.gamepad.lookX = 0;
       this.gamepad.lookY = 0;
@@ -13374,6 +13462,7 @@ export class Driving3DModule {
       this.gamepad.walkY = 0;
       this.gamepad.handbrake = false;
       this.gamepad.boost = false;
+      this.gamepad.sprint = false;
       this.gamepad.refuel = false;
       this.gamepad.rev = false;
       this.gamepad.lookX = 0;
@@ -13432,6 +13521,7 @@ export class Driving3DModule {
       this.gamepad.gas = 0;
       this.gamepad.brake = 0;
       this.gamepad.handbrake = false;
+      this.gamepad.boost = false;
 
       // D-Pad Up(12) -> Open 3D Phone; D-Pad Left(14)/Right(15)/Down(13) + L1(4) -> Car Radio
       if (justPressed(12)) {
@@ -13454,13 +13544,17 @@ export class Driving3DModule {
         this.phoneSystem?.markDirty();
       }
 
-      // Cross(0) -> Sprint while walking
-      this.gamepad.boost = pressed(0);
+      // L3(10) -> Press Left Stick down to turn Sprint ON/OFF on foot
+      if (justPressed(10)) {
+        this.gamepad.sprint = !this.gamepad.sprint;
+        this.syncFootSprintUI();
+      }
 
-      // Square(2) -> Enter Building or Refuel parked vehicle at pump
+      // Square(2) -> Enter Building / Race Paddock or Refuel parked vehicle at pump
       const squareDown = pressed(2);
       const isBuildingNearby = (
         this.nearbyZone?.kind === 'motel_lot' ||
+        this.nearbyZone?.kind === 'race_paddock' ||
         isEnterableInteriorKind(this.nearbyZone?.kind)
       );
       if (justPressed(2)) {
@@ -13472,9 +13566,13 @@ export class Driving3DModule {
       }
       this.gamepad.refuel = squareDown && !isBuildingNearby;
 
-      // L3(10) -> Get back in car
-      if (justPressed(10)) {
+      // Triangle(3) -> Get back in car
+      if (justPressed(3)) {
         this.toggleOnFootMode();
+      }
+      // R3(11) or Touchpad(17) -> Toggle 1st / 3rd Person On Foot
+      if (justPressed(11) || justPressed(17)) {
+        this.cycleCameraMode();
       }
       // Create/Share(8) -> Cycle Sky / Weather
       if (justPressed(8)) {
@@ -13493,6 +13591,7 @@ export class Driving3DModule {
       // Left Stick X + D-Pad Left(14)/Right(15) -> Analog Steering
       this.gamepad.walkX = 0;
       this.gamepad.walkY = 0;
+      this.gamepad.sprint = false;
       const stickSteer = -this.applyStickDeadzone(axes[0] || 0, 0.10, 1.35);
       const dpadSteer = (pressed(14) ? 1 : 0) - (pressed(15) ? 1 : 0);
       this.gamepad.steer = Math.max(-1, Math.min(1, Math.abs(dpadSteer) > 0 ? dpadSteer : stickSteer));
@@ -13514,10 +13613,11 @@ export class Driving3DModule {
       // R3(11) -> Rev Engine
       this.gamepad.rev = pressed(11);
 
-      // Square(2) -> Enter Building if stopped/on foot at zone, otherwise Refuel (hold/tap)
+      // Square(2) -> Enter Building / Race Paddock if stopped at zone, otherwise Refuel (hold/tap)
       const squareDown = pressed(2);
       const atBuildingZone = (
         this.nearbyZone?.kind === 'motel_lot' ||
+        this.nearbyZone?.kind === 'race_paddock' ||
         isEnterableInteriorKind(this.nearbyZone?.kind)
       ) && this.speed <= 2.6;
       if (justPressed(2)) {
@@ -13529,12 +13629,12 @@ export class Driving3DModule {
       }
       this.gamepad.refuel = squareDown && !atBuildingZone;
 
-      // L3(10) -> Exit / Enter Vehicle
-      if (justPressed(10)) {
+      // Triangle(3) -> Exit / Enter Vehicle
+      if (justPressed(3)) {
         this.toggleOnFootMode();
       }
-      // Triangle(3) -> Cycle Camera Mode
-      if (justPressed(3)) {
+      // L3(10) -> Cycle Camera Mode
+      if (justPressed(10)) {
         this.cycleCameraMode();
       }
       // L1(4) -> Cycle Car Paint
@@ -13808,168 +13908,180 @@ export class Driving3DModule {
   tick(timestamp) {
     if (!this.isActive || !this.renderer || !this.scene || !this.camera) return;
 
-    const dt = Math.min(0.1, Math.max(0.001, (timestamp - this.lastTime) / 1000));
-    this.lastTime = timestamp;
+    try {
+      const dt = Math.min(0.1, Math.max(0.001, (timestamp - this.lastTime) / 1000));
+      this.lastTime = timestamp;
 
-    // Adaptive FPS guard: quietly shed heavy screen-space DoF / excess DPR on strained GPUs
-    if (!this.isSoftwareGl) {
-      this._perfSampleTimer += dt;
-      this._perfSampleFrames += 1;
-      if (this._perfSampleTimer >= 2.2) {
-        const avgFps = this._perfSampleFrames / this._perfSampleTimer;
-        if (avgFps < 32 && this._perfTier < 1) {
-          this._perfTier = 1;
-          if (this.dofPass) this.dofPass.enabled = false;
+      // Adaptive FPS guard: quietly shed heavy screen-space DoF / excess DPR on strained GPUs
+      if (!this.isSoftwareGl) {
+        this._perfSampleTimer += dt;
+        this._perfSampleFrames += 1;
+        if (this._perfSampleTimer >= 2.2) {
+          const avgFps = this._perfSampleFrames / this._perfSampleTimer;
+          if (avgFps < 32 && this._perfTier < 1) {
+            this._perfTier = 1;
+            if (this.dofPass) this.dofPass.enabled = false;
+          }
+          if (avgFps < 23 && this._perfTier < 2) {
+            this._perfTier = 2;
+            if (this.renderer.getPixelRatio() > 1.0) {
+              this.renderer.setPixelRatio(1.0);
+              this.handleResize();
+            }
+          }
+          this._perfSampleTimer = 0;
+          this._perfSampleFrames = 0;
         }
-        if (avgFps < 23 && this._perfTier < 2) {
-          this._perfTier = 2;
-          if (this.renderer.getPixelRatio() > 1.0) {
-            this.renderer.setPixelRatio(1.0);
-            this.handleResize();
+      }
+
+      this.pollGamepad(dt);
+      this.updateRaceMode(dt);
+      this.updatePhysics(dt);
+      this.updateRemotePlayers(dt);
+      this.updateWorld(dt);
+      if (this.isPhoneOpen || this.phoneCamBlend > 0.002) {
+        // Update arms & 3D phone transform BEFORE camera zoom so zero 1-frame screen jitter occurs
+        this.updateFirstPersonArms(dt);
+        this.updateCamera(dt);
+      } else {
+        this.updateCamera(dt);
+        this.updateFirstPersonArms(dt);
+      }
+
+      if (this.phoneSystem) {
+        this.phoneSystem.update(timestamp);
+        if ((Math.floor(timestamp / 250) !== this._lastPhoneBadgeTick)) {
+          this._lastPhoneBadgeTick = Math.floor(timestamp / 250);
+          const unread = this.phoneSystem.getUnreadCount();
+          if (this.phoneBadgeEl) {
+            this.phoneBadgeEl.classList.toggle('is-hidden', unread <= 0);
+            const nextTxt = unread > 0 ? String(unread) : '';
+            if (this.phoneBadgeEl.textContent !== nextTxt) this.phoneBadgeEl.textContent = nextTxt;
           }
         }
-        this._perfSampleTimer = 0;
-        this._perfSampleFrames = 0;
       }
-    }
 
-    this.pollGamepad(dt);
-    this.updateRaceMode(dt);
-    this.updatePhysics(dt);
-    this.updateRemotePlayers(dt);
-    this.updateWorld(dt);
-    if (this.isPhoneOpen || this.phoneCamBlend > 0.002) {
-      // Update arms & 3D phone transform BEFORE camera zoom so zero 1-frame screen jitter occurs
-      this.updateFirstPersonArms(dt);
-      this.updateCamera(dt);
-    } else {
-      this.updateCamera(dt);
-      this.updateFirstPersonArms(dt);
-    }
+      if (this.driveRadio) {
+        this.camera.updateMatrixWorld();
+        this._radioListenerPos.x = this.camera.position.x;
+        this._radioListenerPos.y = this.camera.position.y;
+        this._radioListenerPos.z = this.camera.position.z;
+        this.camera.getWorldDirection(this._vecA);
+        this._radioListenerFwd.x = this._vecA.x;
+        this._radioListenerFwd.y = this._vecA.y;
+        this._radioListenerFwd.z = this._vecA.z;
+        this._vecB.setFromMatrixColumn(this.camera.matrixWorld, 1).normalize();
+        this._radioListenerUp.x = this._vecB.x;
+        this._radioListenerUp.y = this._vecB.y;
+        this._radioListenerUp.z = this._vecB.z;
+        this._radioCarPos.x = this.carX;
+        this._radioCarPos.y = (this.carY || 0) + 0.92;
+        this._radioCarPos.z = this.carZ;
 
-    if (this.phoneSystem) {
-      this.phoneSystem.update(timestamp);
-      if ((Math.floor(timestamp / 250) !== this._lastPhoneBadgeTick)) {
-        this._lastPhoneBadgeTick = Math.floor(timestamp / 250);
-        const unread = this.phoneSystem.getUnreadCount();
-        if (this.phoneBadgeEl) {
-          this.phoneBadgeEl.classList.toggle('is-hidden', unread <= 0);
-          const nextTxt = unread > 0 ? String(unread) : '';
-          if (this.phoneBadgeEl.textContent !== nextTxt) this.phoneBadgeEl.textContent = nextTxt;
+        const camMode = CAMERA_MODES[this.cameraModeIndex];
+        this.driveRadio.updateSpatialAndAcoustics({
+          listenerPos: this._radioListenerPos,
+          listenerFwd: this._radioListenerFwd,
+          listenerUp: this._radioListenerUp,
+          carPos: this._radioCarPos,
+          isOnFoot: this.isOnFoot,
+          isInteriorCam: !this.isOnFoot && (camMode === 'interior' || this.phoneCamBlend > 0.25),
+          isHoodOrBumper: !this.isOnFoot && (camMode === 'hood' || camMode === 'bumper'),
+          isInsideBuilding: this.isInsideBuilding,
+          isInCustomsGarage: this.isInCustomsGarage
+        });
+        this.syncRadioHUD();
+      }
+
+      this.syncDriveMultiplayer(timestamp);
+
+      if (this.dofPass?.uniforms) {
+        const mode = CAMERA_MODES[this.cameraModeIndex];
+        const u = this.dofPass.uniforms;
+        u.uNear.value = this.camera.near;
+        u.uFar.value = this.camera.far;
+        if (this.phoneCamBlend > 0.35 && !this.isInCustomsGarage && !this.isInsideBuilding) {
+          u.uFocusDist.value = 0.25;
+          u.uFarStart.value = 0.85;
+          u.uFarEnd.value = 7.5;
+          u.uNearBlurScale.value = 0.0;
+          u.uMaxBlur.value = 1.9;
+        } else if (this.isInCustomsGarage) {
+          u.uFocusDist.value = Math.max(2.5, this.customsOrbitRadius || 5.4);
+          u.uFarStart.value = 18.0;
+          u.uFarEnd.value = 52.0;
+          u.uNearBlurScale.value = 0.10;
+          u.uMaxBlur.value = 2.0;
+        } else if (mode === 'interior') {
+          u.uFocusDist.value = 20.0;
+          u.uFarStart.value = 88.0;
+          u.uFarEnd.value = 290.0;
+          u.uNearBlurScale.value = 0.0;
+          u.uMaxBlur.value = 1.5;
+        } else if (mode === 'chase') {
+          u.uFocusDist.value = 8.0;
+          u.uFarStart.value = 85.0;
+          u.uFarEnd.value = 280.0;
+          u.uNearBlurScale.value = 0.04;
+          u.uMaxBlur.value = 1.65;
+        } else {
+          u.uFocusDist.value = 22.0;
+          u.uFarStart.value = 88.0;
+          u.uFarEnd.value = 290.0;
+          u.uNearBlurScale.value = 0.0;
+          u.uMaxBlur.value = 1.55;
         }
       }
-    }
 
-    if (this.driveRadio) {
-      this.camera.updateMatrixWorld();
-      this._radioListenerPos.x = this.camera.position.x;
-      this._radioListenerPos.y = this.camera.position.y;
-      this._radioListenerPos.z = this.camera.position.z;
-      this.camera.getWorldDirection(this._vecA);
-      this._radioListenerFwd.x = this._vecA.x;
-      this._radioListenerFwd.y = this._vecA.y;
-      this._radioListenerFwd.z = this._vecA.z;
-      this._vecB.setFromMatrixColumn(this.camera.matrixWorld, 1).normalize();
-      this._radioListenerUp.x = this._vecB.x;
-      this._radioListenerUp.y = this._vecB.y;
-      this._radioListenerUp.z = this._vecB.z;
-      this._radioCarPos.x = this.carX;
-      this._radioCarPos.y = (this.carY || 0) + 0.92;
-      this._radioCarPos.z = this.carZ;
-
-      const camMode = CAMERA_MODES[this.cameraModeIndex];
-      this.driveRadio.updateSpatialAndAcoustics({
-        listenerPos: this._radioListenerPos,
-        listenerFwd: this._radioListenerFwd,
-        listenerUp: this._radioListenerUp,
-        carPos: this._radioCarPos,
-        isOnFoot: this.isOnFoot,
-        isInteriorCam: !this.isOnFoot && (camMode === 'interior' || this.phoneCamBlend > 0.25),
-        isHoodOrBumper: !this.isOnFoot && (camMode === 'hood' || camMode === 'bumper'),
-        isInsideBuilding: this.isInsideBuilding,
-        isInCustomsGarage: this.isInCustomsGarage
-      });
-      this.syncRadioHUD();
-    }
-
-    this.syncDriveMultiplayer(timestamp);
-
-    if (this.dofPass?.uniforms) {
-      const mode = CAMERA_MODES[this.cameraModeIndex];
-      const u = this.dofPass.uniforms;
-      u.uNear.value = this.camera.near;
-      u.uFar.value = this.camera.far;
-      if (this.phoneCamBlend > 0.35 && !this.isInCustomsGarage && !this.isInsideBuilding) {
-        u.uFocusDist.value = 0.25;
-        u.uFarStart.value = 0.85;
-        u.uFarEnd.value = 7.5;
-        u.uNearBlurScale.value = 0.0;
-        u.uMaxBlur.value = 1.9;
-      } else if (this.isInCustomsGarage) {
-        u.uFocusDist.value = Math.max(2.5, this.customsOrbitRadius || 5.4);
-        u.uFarStart.value = 18.0;
-        u.uFarEnd.value = 52.0;
-        u.uNearBlurScale.value = 0.10;
-        u.uMaxBlur.value = 2.0;
-      } else if (mode === 'interior') {
-        u.uFocusDist.value = 20.0;
-        u.uFarStart.value = 88.0;
-        u.uFarEnd.value = 290.0;
-        u.uNearBlurScale.value = 0.0;
-        u.uMaxBlur.value = 1.5;
-      } else if (mode === 'chase') {
-        u.uFocusDist.value = 8.0;
-        u.uFarStart.value = 85.0;
-        u.uFarEnd.value = 280.0;
-        u.uNearBlurScale.value = 0.04;
-        u.uMaxBlur.value = 1.65;
-      } else {
-        u.uFocusDist.value = 22.0;
-        u.uFarStart.value = 88.0;
-        u.uFarEnd.value = 290.0;
-        u.uNearBlurScale.value = 0.0;
-        u.uMaxBlur.value = 1.55;
+      if (this.cinematicPass?.uniforms) {
+        this._cinematicTime = (this._cinematicTime + dt) % 1000;
+        const speedRatio = this.isInCustomsGarage ? 0 : Math.max(0, Math.min(1, (this.speed - 6) / 38));
+        const boosting = Boolean((this.keys.boost || this.touch.boost || this.gamepad?.boost) && this.fuel > 0 && !this.isInCustomsGarage);
+        this.cinematicPass.uniforms.uTime.value = this._cinematicTime;
+        this.cinematicPass.uniforms.uSpeedRatio.value = speedRatio;
+        this.cinematicPass.uniforms.uChromaticAmount.value = this.isInCustomsGarage
+          ? 0.00065
+          : (0.00095 + speedRatio * 0.00085 + (boosting ? 0.00035 : 0));
       }
-    }
 
-    if (this.cinematicPass?.uniforms) {
-      this._cinematicTime = (this._cinematicTime + dt) % 1000;
-      const speedRatio = this.isInCustomsGarage ? 0 : Math.max(0, Math.min(1, (this.speed - 6) / 38));
-      const boosting = Boolean((this.keys.boost || this.touch.boost || this.gamepad?.boost) && this.fuel > 0 && !this.isInCustomsGarage);
-      this.cinematicPass.uniforms.uTime.value = this._cinematicTime;
-      this.cinematicPass.uniforms.uSpeedRatio.value = speedRatio;
-      this.cinematicPass.uniforms.uChromaticAmount.value = this.isInCustomsGarage
-        ? 0.00065
-        : (0.00095 + speedRatio * 0.00085 + (boosting ? 0.00035 : 0));
+      this.renderFrame();
+    } catch (err) {
+      console.error('Driving3DModule tick error:', err);
+    } finally {
+      this.scheduleNextFrame();
     }
-
-    this.renderFrame();
-    this.scheduleNextFrame();
   }
 
   afterDraw(cb) {
     const gl = this.gl;
     if (gl && typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext && gl.fenceSync) {
-      const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
-      gl.flush();
-      const poll = () => {
-        if (!this.isActive) {
-          try { gl.deleteSync(sync); } catch (_err) {}
-          return;
-        }
-        const status = gl.clientWaitSync(sync, 0, 0);
-        if (status === gl.WAIT_FAILED) {
-          try { gl.deleteSync(sync); } catch (_err) {}
-          this.timeoutId = setTimeout(() => cb(performance.now()), 24);
-        } else if (status === gl.TIMEOUT_EXPIRED) {
-          this.timeoutId = setTimeout(poll, 16);
-        } else {
-          try { gl.deleteSync(sync); } catch (_err) {}
-          this.timeoutId = setTimeout(() => cb(performance.now()), 24);
-        }
-      };
-      this.timeoutId = setTimeout(poll, 16);
-      return;
+      try {
+        const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+        gl.flush();
+        const poll = () => {
+          if (!this.isActive) {
+            try { gl.deleteSync(sync); } catch (_err) {}
+            return;
+          }
+          try {
+            const status = gl.clientWaitSync(sync, 0, 0);
+            if (status === gl.WAIT_FAILED) {
+              try { gl.deleteSync(sync); } catch (_err) {}
+              this.timeoutId = setTimeout(() => cb(performance.now()), 24);
+            } else if (status === gl.TIMEOUT_EXPIRED) {
+              this.timeoutId = setTimeout(poll, 16);
+            } else {
+              try { gl.deleteSync(sync); } catch (_err) {}
+              this.timeoutId = setTimeout(() => cb(performance.now()), 24);
+            }
+          } catch (_err) {
+            try { gl.deleteSync(sync); } catch (_err2) {}
+            this.timeoutId = setTimeout(() => cb(performance.now()), 24);
+          }
+        };
+        this.timeoutId = setTimeout(poll, 16);
+        return;
+      } catch (_err) {}
     }
     this.timeoutId = setTimeout(() => cb(performance.now()), 24);
   }
@@ -14153,8 +14265,8 @@ export class Driving3DModule {
         }
       } else if (this.isOnFoot) {
         badgeText = distToCar <= 5
-          ? 'On Foot · WASD Walk · Shift Run · Drag/Click Look · Press [G] to Get in Car'
-          : `On Foot · Car parked ${distToCar}m away · Walk back & press [G] to drive`;
+          ? 'On Foot · WASD Walk · Shift / L3 Sprint · Drag/Click Look · Press [G] / △ to Get in Car'
+          : `On Foot · Car parked ${distToCar}m away · Walk back & press [G] / △ to drive`;
       } else if (this.fuel <= 0.1) {
         badgeText = 'Out of fuel! Click Reserve Can or pull beside a Gas Pump.';
       } else if (this.isParked && this.nearbyZone) {
@@ -14220,6 +14332,7 @@ export class Driving3DModule {
         this.playerCar.rotation.y = this.carYaw;
         this.carBodyGroup.rotation.z *= Math.exp(-8 * dt);
         this.carBodyGroup.rotation.x *= Math.exp(-8 * dt);
+        this.playerCar.updateMatrixWorld(true);
       }
       if (this.bmwTailMat) this.bmwTailMat.emissiveIntensity = 2.2;
       if (this.bmwReverseMat) this.bmwReverseMat.emissiveIntensity = 0.0;
@@ -14294,7 +14407,7 @@ export class Driving3DModule {
       const fwdRaw = Math.max(-1, Math.min(1, keyFwd + (this.touch.walkY || 0) + (this.gamepad?.walkY || 0)));
       const strafeRaw = Math.max(-1, Math.min(1, keyStrafe + (this.touch.walkX || 0) + (this.gamepad?.walkX || 0)));
       const moveLen = Math.hypot(fwdRaw, strafeRaw);
-      const running = Boolean(this.keys.boost || this.touch.boost || this.touch.sprint || this.gamepad?.boost) && moveLen > 0.05;
+      const running = Boolean(this.keys.boost || this.touch.boost || this.touch.sprint || this.gamepad?.sprint) && moveLen > 0.05;
       const targetWalkSpeed = running ? 8.4 : 4.6;
 
       const pySin = Math.sin(this.playerYaw);
@@ -15213,6 +15326,7 @@ export class Driving3DModule {
       const targetPitch = slopePitch + dynamicPitch;
       this.carBodyGroup.rotation.z += (targetRoll - this.carBodyGroup.rotation.z) * (1 - Math.exp(-7.5 * dt));
       this.carBodyGroup.rotation.x += (targetPitch - this.carBodyGroup.rotation.x) * (1 - Math.exp(-10.5 * dt));
+      this.playerCar.updateMatrixWorld(true);
     }
 
     const wheelSpinDelta = (this.forwardSpeed / 0.35) * dt;
@@ -15834,7 +15948,7 @@ export class Driving3DModule {
     }
 
     if (this.isOnFoot) {
-      const running = Boolean(this.keys.boost || this.touch.boost || this.touch.sprint || this.gamepad?.boost) && this.footSpeed > 5.0;
+      const running = Boolean(this.keys.boost || this.touch.boost || this.touch.sprint || this.gamepad?.sprint) && this.footSpeed > 5.0;
       const targetFootFov = this.footThirdPerson ? (running ? 64 : 58) : (running ? 70 : 66);
       if (Math.abs(targetFootFov - this.camera.fov) > 0.05) {
         this.camera.fov += (targetFootFov - this.camera.fov) * (1 - Math.exp(-7.0 * dt));
@@ -16310,6 +16424,10 @@ export class Driving3DModule {
       this.firstPersonArms.dispose();
       this.firstPersonArms = null;
     }
+    if (this.irisPassenger) {
+      this.irisPassenger.dispose();
+      this.irisPassenger = null;
+    }
     if (this.phoneSystem) {
       this.phoneSystem.dispose();
       this.phoneSystem = null;
@@ -16340,6 +16458,11 @@ export class Driving3DModule {
     if (Array.isArray(this._trafficSharedBodyMats)) {
       this._trafficSharedBodyMats.forEach((m) => m?.dispose?.());
       this._trafficSharedBodyMats = [];
+    }
+    if (this._aiSharedBeamAssets) {
+      this._aiSharedBeamAssets.geo?.dispose?.();
+      this._aiSharedBeamAssets.mat?.dispose?.();
+      this._aiSharedBeamAssets = null;
     }
     if (this._trafficTailIdleMat) {
       this._trafficTailIdleMat.dispose();
@@ -16472,6 +16595,7 @@ export class Driving3DModule {
     this.interiorSteerWheel = null;
     this.customSteerWheelObj = null;
     this.firstPersonArms = null;
+    this.irisPassenger = null;
     this._interiorGlassCache = [];
     this.customWheelMeshes = [];
     this.bmwPaintMat = null;
@@ -16802,7 +16926,7 @@ export class Driving3DModule {
     const rightZ = -Math.sin(yaw);
 
     if (this.isOnFoot) {
-      this.enterCarFromFoot();
+      this.enterCarFromFoot({ force: true });
       this.isOnFoot = false;
     }
 
@@ -19167,11 +19291,11 @@ export class Driving3DModule {
 
   openRaceLobby() {
     if (!this.racePanelEl) return;
-    if (this.phoneOpen) this.closePhone?.();
+    if (this.isPhoneOpen) this.closePhone?.();
     if (this.crewModalOpen) this.toggleCrewPanel(false);
-    if (this.interiorOpen) this.closeStoreInterior();
+    if (this.isInsideBuilding) this.closeStoreInterior();
     if (this.swapDrawerOpen) this.toggleSwapDrawer(false);
-    if (this.customsOpen) this.closeCustomsGarage();
+    if (this.isInCustomsGarage) this.exitCustomsGarage();
 
     this.resetInputs();
     if (this.raceState === 'idle' || this.raceState === 'finished') {
@@ -19193,13 +19317,33 @@ export class Driving3DModule {
     this.syncTouchControlsVisibility();
   }
 
-  warpToRacePaddock() {
-    if (!this.silverRingCircuit) return;
+  async ensureSilverRingCircuit() {
+    if (this.silverRingCircuit) return this.silverRingCircuit;
+    try {
+      if (this.slots?.road?.isCustom) {
+        await this.resetSlotToBuiltIn('road', { silent: true });
+      } else {
+        this.buildProceduralRoadLoop();
+      }
+    } catch (err) {
+      console.error('Failed to initialize Silver Ring Circuit:', err);
+    }
+    return this.silverRingCircuit;
+  }
+
+  async warpToRacePaddock() {
+    const circuit = await this.ensureSilverRingCircuit();
+    if (!circuit) {
+      if (this.statusBadgeEl) {
+        this.statusBadgeEl.textContent = 'Silver Ring Circuit track unavailable — reset Road slot to Built-In.';
+      }
+      return;
+    }
     if (this.isOnFoot) {
-      this.enterCarFromFoot();
+      this.enterCarFromFoot({ force: true });
       this.isOnFoot = false;
     }
-    const pad = this.silverRingCircuit.paddockCenter || [-614, 2.58, -110];
+    const pad = circuit.paddockCenter || [-614, 2.58, -110];
     const destX = pad[0];
     const destZ = pad[2];
     const destY = this.sampleElevationAt(destX, destZ, pad[1] || 2.58);
@@ -19215,6 +19359,7 @@ export class Driving3DModule {
     if (this.playerCar) {
       this.playerCar.position.set(this.carX, this.carY, this.carZ);
       this.playerCar.rotation.y = this.carYaw;
+      this.playerCar.updateMatrixWorld(true);
     }
     this.updateWorldStreaming(true);
     this.updateFuelAndStatusUI();
@@ -19350,8 +19495,15 @@ export class Driving3DModule {
     });
   }
 
-  startSoloRace() {
+  async startSoloRace() {
     this.clearRaceState(false);
+    await this.ensureSilverRingCircuit();
+    if (!this.silverRingCircuit) {
+      if (this.statusBadgeEl) {
+        this.statusBadgeEl.textContent = 'Unable to load Silver Ring Circuit — reset Road slot to Built-In.';
+      }
+      return;
+    }
     this.raceModeType = 'solo';
     this.raceId = `solo_${Date.now().toString(36)}`;
     this.raceIsHost = true;
@@ -19390,7 +19542,7 @@ export class Driving3DModule {
     this.renderRaceLobbyPanel();
   }
 
-  joinOnlineRace() {
+  async joinOnlineRace() {
     const inv = this.racePendingInvite;
     if (!inv) return;
     this.raceModeType = 'online';
@@ -19411,11 +19563,13 @@ export class Driving3DModule {
       this.statusBadgeEl.textContent = `Joined ${this.raceHostName}'s race — warping to Silver Ring Paddock while host launches...`;
     }
     this.closeRaceLobby();
-    this.warpToRacePaddock();
+    await this.warpToRacePaddock();
   }
 
-  startOnlineRace() {
+  async startOnlineRace() {
     if (!this.raceId || !this.raceIsHost) return;
+    await this.ensureSilverRingCircuit();
+    if (!this.silverRingCircuit) return;
     const localId = MultiplayerService.localPlayerId;
     const rosterIds = [localId, ...Array.from(this.raceJoinedPeers.keys())].sort();
     const mySlot = Math.max(0, rosterIds.indexOf(localId)) % 4;
@@ -19449,11 +19603,26 @@ export class Driving3DModule {
     rosterIds = [],
     startAtMs = 0
   } = {}) {
-    if (!this.silverRingCircuit) return;
+    if (!this.silverRingCircuit) {
+      try {
+        if (!this.slots?.road?.isCustom) {
+          this.buildProceduralRoadLoop();
+        }
+      } catch (_err) {}
+    }
+    if (!this.silverRingCircuit) {
+      if (this.statusBadgeEl) {
+        this.statusBadgeEl.textContent = 'Silver Ring Circuit unavailable — reset Road slot to Built-In.';
+      }
+      return;
+    }
     this.driveAudio?.unlock();
+    if (this.isPhoneOpen) this.closePhone?.();
+    if (this.isInsideBuilding) this.closeStoreInterior();
+    if (this.isInCustomsGarage) this.exitCustomsGarage();
 
     if (this.isOnFoot) {
-      this.enterCarFromFoot();
+      this.enterCarFromFoot({ force: true });
       this.isOnFoot = false;
     }
     this.fuel = Math.max(this.fuel, 45);
@@ -19491,6 +19660,7 @@ export class Driving3DModule {
     if (this.playerCar) {
       this.playerCar.position.set(this.carX, this.carY, this.carZ);
       this.playerCar.rotation.set(0, this.carYaw, 0);
+      this.playerCar.updateMatrixWorld(true);
     }
 
     this.raceLocalProgress = {
@@ -19504,7 +19674,11 @@ export class Driving3DModule {
     };
 
     if (modeType === 'solo') {
-      this.spawnRaceAiOpponents(slotIdx);
+      try {
+        this.spawnRaceAiOpponents(slotIdx);
+      } catch (err) {
+        console.error('Failed to spawn AI race opponents:', err);
+      }
     } else {
       const localId = MultiplayerService.localPlayerId;
       (rosterIds || []).forEach((pid) => {
@@ -19527,6 +19701,7 @@ export class Driving3DModule {
     this.raceElapsedSec = 0;
     this.raceLastBeepStep = -1;
     this.raceLastNetBroadcastMs = 0;
+    this._lastRaceHudLayoutKey = '';
     this.setRaceStartLights(0, false);
 
     if (this.raceCountdownEl) {
@@ -19537,6 +19712,7 @@ export class Driving3DModule {
     this.updateWorldStreaming(true);
     this.updateFuelAndStatusUI();
     this.syncDriveMultiplayer(performance.now(), true);
+    this.lastTime = performance.now();
   }
 
   spawnRaceAiOpponents(playerSlotIdx = 3) {
@@ -19550,9 +19726,9 @@ export class Driving3DModule {
         name: 'Viper',
         bodyColor: '#d91c3c',
         finishId: 'metallic',
-        liveryId: 'dual_racing',
+        liveryId: 'gt_stripes',
         accentColorId: 'accent_white',
-        rimColorId: 'gold_champagne',
+        rimColorId: 'champagne_gold',
         bodyModId: 'gt_wing',
         baseMaxSpeed: 43.0,
         accel: 18.2,
@@ -19562,11 +19738,11 @@ export class Driving3DModule {
         id: 'ai_kuro',
         name: 'Kuro',
         bodyColor: '#12151f',
-        finishId: 'satin_matte',
-        liveryId: 'japanese_drift',
+        finishId: 'satin',
+        liveryId: 'drift_sunburst',
         accentColorId: 'accent_cyan',
-        rimColorId: 'bronze_te37',
-        bodyModId: 'widebody_pro',
+        rimColorId: 'te37_bronze',
+        bodyModId: 'wide_endurance',
         baseMaxSpeed: 42.0,
         accel: 17.6,
         skillBias: 0.0
@@ -19575,11 +19751,11 @@ export class Driving3DModule {
         id: 'ai_nova',
         name: 'Nova',
         bodyColor: '#1e50ff',
-        finishId: 'pearlescent',
-        liveryId: 'neon_circuit',
+        finishId: 'pearl',
+        liveryId: 'cyber_circuit',
         accentColorId: 'accent_gold',
         rimColorId: 'polished_chrome',
-        bodyModId: 'street_aero',
+        bodyModId: 'street_lip',
         baseMaxSpeed: 41.2,
         accel: 17.2,
         skillBias: -0.025
@@ -19589,6 +19765,15 @@ export class Driving3DModule {
     const availableSlots = (circuit.gridSlots || []).filter((g) => g.slotIdx !== playerSlotIdx);
     const totalLen = circuit.totalLength || 2600;
     const startDist = circuit.startDist || 0;
+    const sharedShadow = this.getTrafficContactShadowAssets();
+    if (!this._aiSharedBeamAssets) {
+      const bGeo = new THREE.ConeGeometry(2.4, 14.0, 12, 1, true);
+      bGeo.translate(0, -7.0, 0);
+      bGeo.rotateX(Math.PI / 2);
+      const bMat = this.createVolumetricHeadlightMat(0.92, 0.94, 0.98, 0.075);
+      this._aiSharedBeamAssets = { geo: bGeo, mat: bMat };
+    }
+    const { geo: sharedBeamGeo, mat: sharedBeamMat } = this._aiSharedBeamAssets;
 
     aiProfiles.forEach((prof, idx) => {
       const slot = availableSlots[idx % Math.max(1, availableSlots.length)] || circuit.gridSlots[idx];
@@ -19751,41 +19936,25 @@ export class Driving3DModule {
 
       if (prof.bodyModId && prof.bodyModId !== 'stock') {
         const modBuilt = buildCarBodyModsGroup(THREE, prof.bodyModId, prof.bodyColor, finishSpec, accentSpec.hex);
-        if (modBuilt?.group) {
-          bodyGroup.add(modBuilt.group);
-          modBuilt.ownedGeometries.forEach((g) => ai.ownedGeometries.push(g));
-          modBuilt.ownedMaterials.forEach((m) => ai.ownedMaterials.push(m));
+        if (modBuilt) {
+          bodyGroup.add(modBuilt);
+          modBuilt.userData?.ownedGeometries?.forEach((g) => ai.ownedGeometries.push(g));
+          modBuilt.userData?.ownedMaterials?.forEach((m) => ai.ownedMaterials.push(m));
         }
       }
 
-      const shadowGeo = new THREE.PlaneGeometry(3.0, 5.4);
-      const shadowMat = new THREE.MeshBasicMaterial({
-        map: this.shadowTex,
-        transparent: true,
-        depthWrite: false,
-        polygonOffset: true,
-        polygonOffsetFactor: -2
-      });
-      const shadow = new THREE.Mesh(shadowGeo, shadowMat);
+      const shadow = new THREE.Mesh(sharedShadow.geo, sharedShadow.mat);
       shadow.rotation.x = -Math.PI / 2;
       shadow.position.y = 0.03;
       group.add(shadow);
-      ai.ownedGeometries.push(shadowGeo);
-      ai.ownedMaterials.push(shadowMat);
 
-      const beamGeo = new THREE.ConeGeometry(2.4, 14.0, 16, 1, true);
-      beamGeo.translate(0, -7.0, 0);
-      beamGeo.rotateX(Math.PI / 2);
-      const beamMat = this.createVolumetricHeadlightMat(0.92, 0.94, 0.98, 0.075);
       [-0.66, 0.66].forEach((hx) => {
-        const beam = new THREE.Mesh(beamGeo, beamMat);
+        const beam = new THREE.Mesh(sharedBeamGeo, sharedBeamMat);
         beam.position.set(hx, 0.56, -2.20);
         beam.rotation.x = -0.055;
         beam.renderOrder = 4;
         bodyGroup.add(beam);
       });
-      ai.ownedGeometries.push(beamGeo);
-      ai.ownedMaterials.push(beamMat);
 
       const { sprite, tex, mat } = this.createRemoteNameTag(`${prof.name} [AI]`);
       sprite.position.set(0, 2.45, 0);
@@ -20209,59 +20378,74 @@ export class Driving3DModule {
     const esc = (s) => String(s || '').replace(/[<>&"]/g, '');
 
     if (this.raceState === 'finished') {
-      const onlinePrize = this.raceModeType === 'online'
-        ? ([1200, 700, 400][myRank - 1] || 200)
-        : 0;
-      this.raceHudEl.innerHTML = `
-        <div class="race-hud-top">
-          <span class="race-pos-badge">${ord} PLACE</span>
-          <span class="race-time-badge">${timeStr}</span>
-        </div>
-        <div class="race-finish-card">
-          <div class="race-finish-title">CHECKERED FLAG</div>
-          ${this.raceModeType === 'online'
-            ? `<div class="race-finish-prize">+${this.formatCurrency(onlinePrize)} Online Balance Prize</div>`
-            : `<div class="race-finish-prize">Silver Ring Solo Complete (${standings.length} Drivers)</div>`}
-          <div class="race-standings-list">
-            ${standings.slice(0, 4).map((s, i) => `
-              <div class="race-standing-row${s.isLocal ? ' is-self' : ''}">
-                <span>#${i + 1} ${esc(s.name)}</span>
-                <span>${s.finished ? `${(s.finishMs / 1000).toFixed(1)}s` : `Lap ${s.lap}`}</span>
-              </div>
-            `).join('')}
+      const finKey = `fin|${ord}|${this.raceModeType}|${standings.slice(0, 4).map((s) => `${s.id}:${s.finished ? s.finishMs : s.lap}`).join(',')}`;
+      if (this._lastRaceHudLayoutKey !== finKey) {
+        this._lastRaceHudLayoutKey = finKey;
+        const onlinePrize = this.raceModeType === 'online'
+          ? ([1200, 700, 400][myRank - 1] || 200)
+          : 0;
+        this.raceHudEl.innerHTML = `
+          <div class="race-hud-top">
+            <span class="race-pos-badge">${ord} PLACE</span>
+            <span class="race-time-badge">${timeStr}</span>
           </div>
-          <div class="race-finish-actions">
-            ${this.raceModeType === 'solo' ? '<button type="button" class="driving-btn driving-btn-sm driving-btn-enter" id="btn-race-rematch">Race Again</button>' : ''}
-            <button type="button" class="driving-btn driving-btn-sm" id="btn-race-exit-hud">Finish</button>
+          <div class="race-finish-card">
+            <div class="race-finish-title">CHECKERED FLAG</div>
+            ${this.raceModeType === 'online'
+              ? `<div class="race-finish-prize">+${this.formatCurrency(onlinePrize)} Online Balance Prize</div>`
+              : `<div class="race-finish-prize">Silver Ring Solo Complete (${standings.length} Drivers)</div>`}
+            <div class="race-standings-list">
+              ${standings.slice(0, 4).map((s, i) => `
+                <div class="race-standing-row${s.isLocal ? ' is-self' : ''}">
+                  <span>#${i + 1} ${esc(s.name)}</span>
+                  <span>${s.finished ? `${(s.finishMs / 1000).toFixed(1)}s` : `Lap ${s.lap}`}</span>
+                </div>
+              `).join('')}
+            </div>
+            <div class="race-finish-actions">
+              ${this.raceModeType === 'solo' ? '<button type="button" class="driving-btn driving-btn-sm driving-btn-enter" id="btn-race-rematch">Race Again</button>' : ''}
+              <button type="button" class="driving-btn driving-btn-sm" id="btn-race-exit-hud">Finish</button>
+            </div>
           </div>
-        </div>
-      `;
-      document.getElementById('btn-race-rematch')?.addEventListener('click', () => this.startSoloRace());
-      document.getElementById('btn-race-exit-hud')?.addEventListener('click', () => this.clearRaceState(false));
+        `;
+        document.getElementById('btn-race-rematch')?.addEventListener('click', () => this.startSoloRace());
+        document.getElementById('btn-race-exit-hud')?.addEventListener('click', () => this.clearRaceState(false));
+      } else {
+        const timeEl = this.raceHudEl.querySelector('.race-time-badge');
+        if (timeEl && timeEl.textContent !== timeStr) timeEl.textContent = timeStr;
+      }
       return;
     }
 
     const totalRacers = Math.max(1, standings.length || (this.raceModeType === 'solo' ? 4 : 1 + this.raceParticipants.size));
     const lapNow = Math.min(this.raceLapsTotal, this.raceLocalProgress.lap || 1);
-    this.raceHudEl.innerHTML = `
-      <div class="race-hud-top">
-        <span class="race-pos-badge">${ord} / ${totalRacers}</span>
-        <span class="race-lap-badge">LAP ${lapNow}/${this.raceLapsTotal}</span>
-        <span class="race-time-badge">${timeStr}</span>
-        <button type="button" class="driving-btn driving-btn-sm" id="btn-race-quit-hud">Exit</button>
-      </div>
-      ${standings.length > 1 ? `
-        <div class="race-standings-mini">
-          ${standings.slice(0, 4).map((s, i) => `
-            <div class="race-standing-row${s.isLocal ? ' is-self' : ''}">
-              <span>#${i + 1} ${esc(s.name)}</span>
-              <span>Lap ${s.lap}</span>
-            </div>
-          `).join('')}
+    const activeKey = `act|${ord}/${totalRacers}|${lapNow}/${this.raceLapsTotal}|${standings.slice(0, 4).map((s) => `${s.id}:${s.lap}`).join(',')}`;
+
+    if (this._lastRaceHudLayoutKey !== activeKey) {
+      this._lastRaceHudLayoutKey = activeKey;
+      this.raceHudEl.innerHTML = `
+        <div class="race-hud-top">
+          <span class="race-pos-badge">${ord} / ${totalRacers}</span>
+          <span class="race-lap-badge">LAP ${lapNow}/${this.raceLapsTotal}</span>
+          <span class="race-time-badge">${timeStr}</span>
+          <button type="button" class="driving-btn driving-btn-sm" id="btn-race-quit-hud">Exit</button>
         </div>
-      ` : ''}
-    `;
-    document.getElementById('btn-race-quit-hud')?.addEventListener('click', () => this.clearRaceState(true));
+        ${standings.length > 1 ? `
+          <div class="race-standings-mini">
+            ${standings.slice(0, 4).map((s, i) => `
+              <div class="race-standing-row${s.isLocal ? ' is-self' : ''}">
+                <span>#${i + 1} ${esc(s.name)}</span>
+                <span>Lap ${s.lap}</span>
+              </div>
+            `).join('')}
+          </div>
+        ` : ''}
+      `;
+      document.getElementById('btn-race-quit-hud')?.addEventListener('click', () => this.clearRaceState(true));
+    } else {
+      const timeEl = this.raceHudEl.querySelector('.race-time-badge');
+      if (timeEl && timeEl.textContent !== timeStr) timeEl.textContent = timeStr;
+    }
   }
 
   handleRaceMetaEvent(msg) {
