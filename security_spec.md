@@ -32,3 +32,15 @@
 2. Separate `onlineBalance` and `storyBalance` numeric fields are strictly bounded (`0 <= val <= 100000000`), and `activeMode` must be `'online'` or `'story'`.
 3. Taleel & Iris Joint Savings (`jointSavings`, `jointContributedOnline`, `jointContributedStory`) enforces monotonic non-decreasing updates (`incoming().jointSavings >= existing().jointSavings`, etc.) so deposited money can never be withdrawn via client tampering, with `jointGoal >= 10000`.
 
+## 5. Published World Builder Layout Invariants (`/worldLayouts/{layoutId}`)
+1. Public read (`allow get`) is scoped strictly to `layoutId == 'default'` so every player (including guests) automatically spawns into the creator-published city layout, while collection scraping (`allow list: if false`) and non-default layout reads remain blocked.
+2. Zero PII (`email`, etc.) is ever stored in `/worldLayouts/default` (only `updatedByUid`, `updatedByName` display label, version counter, and geometry transforms/placements/road specs).
+3. All writes (`create`, `update`, `delete`) require `isAdmin()`: both `request.auth != null`, `request.auth.token.email_verified == true`, AND `request.auth.token.email == 'jamesboom9o1@gmail.com'`.
+4. Strict bounds prevent payload bloat or DoS: `removedIds.size() <= 300`, `overrides.keys().size() <= 200`, `placedItems.size() <= 300`, `customRoads.size() <= 200`, immutable `layoutId`/`createdAt`, and server `request.time`.
+5. **WorldLayout Dirty Dozen**:
+   - Unverified admin email spoof (`email_verified: false`) -> rejected by `isAdmin()`.
+   - Non-admin verified user write -> rejected by `isAdmin()`.
+   - Collection `list` scrape on `/worldLayouts` -> rejected (`allow list: if false`).
+   - Ghost field (`isApproved: true`) or `JSON.stringify` blob spoofing -> rejected by `keys().hasOnly(...)` / `affectedKeys().hasOnly(...)` + type checks.
+   - Oversized arrays (`placedItems.size() > 300`) or invalid `layoutId != 'default'` -> rejected.
+

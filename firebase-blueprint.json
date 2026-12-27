@@ -560,6 +560,67 @@
         "fromPeerId", "toPeerId", "kind", "sdp",
         "candidate", "sdpMid", "sdpMLineIndex", "createdAt"
       ]
+    },
+    "WorldLayout": {
+      "title": "WorldLayout",
+      "description": "Creator-published 3D city builder layout defining default road and building overrides, removals, placed structures, and custom roads for all players.",
+      "type": "object",
+      "properties": {
+        "layoutId": {
+          "type": "string",
+          "description": "World layout identifier matching document ID ('default').",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "version": {
+          "type": "integer",
+          "description": "Monotonically incremented published layout revision number."
+        },
+        "updatedByUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the creator who published this layout.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedByName": {
+          "type": "string",
+          "description": "Creator display name label (zero PII).",
+          "maxLength": 80
+        },
+        "removedIds": {
+          "type": "array",
+          "description": "Bounded list of built-in road or building builderIds removed from the default world."
+        },
+        "overrides": {
+          "type": "object",
+          "description": "Map keyed by built-in builderId storing { x, y, z, rotY, sx, sy, sz } transform overrides."
+        },
+        "placedItems": {
+          "type": "array",
+          "description": "Bounded list of custom-placed buildings, landmarks, and props in the world."
+        },
+        "customRoads": {
+          "type": "array",
+          "description": "Bounded list of custom-placed road segments, boulevards, intersections, and ramps."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp."
+        }
+      },
+      "required": [
+        "layoutId", "version", "updatedByUid", "updatedByName",
+        "removedIds", "overrides", "placedItems", "customRoads",
+        "createdAt", "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -598,6 +659,10 @@
     "/driveRooms/{roomId}/signals/{signalId}": {
       "schema": { "$ref": "#/entities/DriveSignal" },
       "description": "Ephemeral WebRTC SDP and ICE signaling documents addressed between peers in a DriveRoom."
+    },
+    "/worldLayouts/{layoutId}": {
+      "schema": { "$ref": "#/entities/WorldLayout" },
+      "description": "Creator-published default 3D world layout readable at /worldLayouts/default and writable solely by verified creator admin."
     }
   }
 }

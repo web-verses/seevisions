@@ -24,6 +24,10 @@ service cloud.firestore {
       return isSignedIn() && request.auth.token.email_verified == true;
     }
 
+    function isAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'jamesboom9o1@gmail.com';
+    }
+
     function isOwner(userId) {
       return isSignedIn() && request.auth.uid == userId;
     }
@@ -274,6 +278,39 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidWorldLayout(data, layoutId) {
+      return data.keys().hasAll([
+        'layoutId', 'version', 'updatedByUid', 'updatedByName',
+        'removedIds', 'overrides', 'placedItems', 'customRoads',
+        'createdAt', 'updatedAt'
+      ])
+        && data.keys().hasOnly([
+          'layoutId', 'version', 'updatedByUid', 'updatedByName',
+          'removedIds', 'overrides', 'placedItems', 'customRoads',
+          'createdAt', 'updatedAt'
+        ])
+        && data.layoutId == layoutId
+        && data.layoutId == 'default'
+        && isValidId(data.layoutId)
+        && data.version is int
+        && data.version >= 1
+        && data.version <= 10000
+        && data.updatedByUid == request.auth.uid
+        && isValidId(data.updatedByUid)
+        && isValidString(data.updatedByName, 0, 80)
+        && isValidStringList(data.removedIds, 300)
+        && data.overrides is map
+        && data.overrides.keys().size() <= 200
+        && data.placedItems is list
+        && data.placedItems.size() <= 300
+        && (data.placedItems.size() == 0 || data.placedItems[0] is map)
+        && data.customRoads is list
+        && data.customRoads.size() <= 200
+        && (data.customRoads.size() == 0 || data.customRoads[0] is map)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // User profile documents (PII excluded)
     match /users/{userId} {
       allow get: if isValidId(userId) && isOwner(userId);
@@ -508,6 +545,30 @@ service cloud.firestore {
           && isValidId(signalId)
           && (existing().recipientUid == request.auth.uid || existing().senderUid == request.auth.uid);
       }
+    }
+
+    // Creator-published global 3D Drive city layout (/worldLayouts/default)
+    match /worldLayouts/{layoutId} {
+      allow get: if isValidId(layoutId) && layoutId == 'default';
+      allow list: if false;
+      allow create: if isAdmin()
+        && isValidId(layoutId)
+        && layoutId == 'default'
+        && isValidWorldLayout(incoming(), layoutId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(layoutId)
+        && layoutId == 'default'
+        && isValidWorldLayout(incoming(), layoutId)
+        && incoming().layoutId == existing().layoutId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'version', 'updatedByUid', 'updatedByName',
+          'removedIds', 'overrides', 'placedItems', 'customRoads', 'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(layoutId) && layoutId == 'default';
     }
   }
 }

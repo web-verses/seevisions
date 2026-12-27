@@ -1,0 +1,2823 @@
+/* ==========================================================================
+   3D DRIVE — ROBLOX-STYLE FREE-CAM WORLD BUILDER & FULL ROAD/CITY EDITOR
+   Allows free-cam flying, placing buildings/roads/props, moving/rotating/
+   scaling both built-in and custom objects with TransformControls, removing
+   or restoring existing roads & districts, saving locally, and publishing
+   the default world layout globally to Firestore (/worldLayouts/default).
+   ========================================================================== */
+
+import {
+  AccountService,
+  WORLD_BUILDER_ADMIN_EMAIL,
+  createEmptyWorldLayout,
+  normalizeWorldLayout
+} from '../services/AccountService.js';
+import {
+  createArchitectureAssetPack,
+  buildNeighborhoodHouse,
+  buildShopBuilding,
+  buildRestaurantBuilding,
+  buildDetailedMidriseTower
+} from './DriveArchitectureBuilder.js';
+
+export const BUILDER_PALETTE = [
+  // --- Buildings ---
+  {
+    id: 'city_condo_glb',
+    kind: 'building',
+    category: 'buildings',
+    label: 'Miami Condo (.glb)',
+    desc: 'High-detail coastal condo model',
+    w: 18,
+    l: 18,
+    h: 22,
+    color: '#d8e4ff'
+  },
+  {
+    id: 'vizcayne_tower_glb',
+    kind: 'building',
+    category: 'buildings',
+    label: 'Vizcayne Tower (.glb)',
+    desc: 'Waterfront luxury high-rise',
+    w: 22,
+    l: 22,
+    h: 34,
+    color: '#cfe3ff'
+  },
+  {
+    id: 'coastal_house',
+    kind: 'building',
+    category: 'buildings',
+    label: 'Coastal Home',
+    desc: '2-story Miami neighborhood home',
+    w: 11,
+    l: 9,
+    h: 7.5,
+    color: '#48608a'
+  },
+  {
+    id: 'corner_shop',
+    kind: 'building',
+    category: 'buildings',
+    label: 'Neon Corner Store',
+    desc: 'Lit retail shopfront & awning',
+    w: 14,
+    l: 10,
+    h: 7.5,
+    color: '#34486e'
+  },
+  {
+    id: 'diner_restaurant',
+    kind: 'building',
+    category: 'buildings',
+    label: 'Neon Bistro / Diner',
+    desc: 'Illuminated cafe & patio facade',
+    w: 16,
+    l: 11,
+    h: 6.5,
+    color: '#ff52c4'
+  },
+  {
+    id: 'midrise_tower',
+    kind: 'building',
+    category: 'buildings',
+    label: 'Art Deco Tower',
+    desc: 'Illuminated urban mid-rise block',
+    w: 17,
+    l: 15,
+    h: 20,
+    color: '#38f2e8'
+  },
+  {
+    id: 'office_plaza',
+    kind: 'building',
+    category: 'buildings',
+    label: 'Glass Skyscraper',
+    desc: 'Curtain-wall downtown tower',
+    w: 20,
+    l: 20,
+    h: 38,
+    color: '#2a4572'
+  },
+  {
+    id: 'parking_deck',
+    kind: 'building',
+    category: 'buildings',
+    label: 'Garage Structure',
+    desc: 'Open multi-bay concrete deck',
+    w: 22,
+    l: 18,
+    h: 9,
+    color: '#3f4b66'
+  },
+
+  // --- Roads & Transit ---
+  {
+    id: 'straight_2lane',
+    kind: 'road',
+    category: 'roads',
+    label: '2-Lane Road (32m)',
+    desc: 'Standard city asphalt strip',
+    length: 32,
+    width: 12,
+    elevationEnd: 0,
+    color: '#242b3d'
+  },
+  {
+    id: 'boulevard_4lane',
+    kind: 'road',
+    category: 'roads',
+    label: '4-Lane Neon Blvd (40m)',
+    desc: 'Wide avenue with neon curbs',
+    length: 40,
+    width: 16,
+    elevationEnd: 0,
+    color: '#52ecff'
+  },
+  {
+    id: 'intersection_4way',
+    kind: 'road',
+    category: 'roads',
+    label: '4-Way Crossroad',
+    desc: '20m x 20m intersection + crosswalks',
+    length: 20,
+    width: 20,
+    elevationEnd: 0,
+    color: '#2b3347'
+  },
+  {
+    id: 'curve_turn_90',
+    kind: 'road',
+    category: 'roads',
+    label: '90° Curved Road',
+    desc: 'Smooth sweeping turn segment',
+    length: 28,
+    width: 14,
+    elevationEnd: 0,
+    color: '#242b3d'
+  },
+  {
+    id: 'elevated_ramp',
+    kind: 'road',
+    category: 'roads',
+    label: 'Overpass Ramp / Bridge',
+    desc: 'Drivable elevated ramp with pillars',
+    length: 36,
+    width: 14,
+    elevationEnd: 6.5,
+    color: '#3b485e'
+  },
+  {
+    id: 'asphalt_lot',
+    kind: 'road',
+    category: 'roads',
+    label: 'Parking Lot Pad',
+    desc: '24m x 24m open paved lot',
+    length: 24,
+    width: 24,
+    elevationEnd: 0,
+    color: '#1b202e'
+  },
+  {
+    id: 'sidewalk_block',
+    kind: 'road',
+    category: 'roads',
+    label: 'Limestone Sidewalk',
+    desc: 'Curbed pedestrian plaza slab',
+    length: 16,
+    width: 8,
+    elevationEnd: 0,
+    color: '#d0c6b6'
+  },
+
+  // --- Street Props ---
+  {
+    id: 'street_lamp',
+    kind: 'prop',
+    category: 'props',
+    label: 'Streetlight Pole',
+    desc: 'Warm LED boulevard mast',
+    w: 1.2,
+    l: 1.2,
+    h: 7.4,
+    color: '#ffe6b0'
+  },
+  {
+    id: 'palm_tree',
+    kind: 'prop',
+    category: 'props',
+    label: 'Royal Palm Tree',
+    desc: 'Tall Miami coastal palm',
+    w: 2.2,
+    l: 2.2,
+    h: 9.5,
+    color: '#1d5448'
+  },
+  {
+    id: 'neon_arch',
+    kind: 'prop',
+    category: 'props',
+    label: 'Neon Street Arch',
+    desc: 'Overhead glowing portal gantry',
+    w: 18,
+    l: 1.6,
+    h: 8.6,
+    color: '#ff52c4'
+  },
+  {
+    id: 'barrier_wall',
+    kind: 'prop',
+    category: 'props',
+    label: 'Jersey Barrier',
+    desc: 'Concrete road safety block',
+    w: 4.5,
+    l: 0.9,
+    h: 1.15,
+    color: '#737d94'
+  },
+  {
+    id: 'gas_pump_island',
+    kind: 'prop',
+    category: 'props',
+    label: 'Fuel Pump Island',
+    desc: 'Neon fuel kiosk & bollards',
+    w: 1.8,
+    l: 3.6,
+    h: 2.4,
+    color: '#5effb2'
+  }
+];
+
+function cloneLayout(layout) {
+  return normalizeWorldLayout(JSON.parse(JSON.stringify(layout || createEmptyWorldLayout())));
+}
+
+function makeShortId(prefix) {
+  return `${prefix}_${Date.now().toString(36).slice(-5)}_${Math.random().toString(36).slice(2, 6)}`;
+}
+
+export class DriveWorldBuilder {
+  constructor(host) {
+    this.host = host;
+    this.isActive = false;
+
+    this.layout = createEmptyWorldLayout();
+    this.publishedVersion = 0;
+    this.hasPublishedLayout = false;
+    this.layoutDirty = false;
+    this.undoStack = [];
+    this.redoStack = [];
+
+    // Built-in world targets keyed by builderId
+    this.builtInTargets = new Map();
+    // Custom placed scene groups keyed by id
+    this.customItemGroups = new Map();
+    this.customRoadGroups = new Map();
+    this.customGroupRoot = null;
+    this.customRoadRoot = null;
+    this.customRoadSegments = [];
+    this.customRoadCorridorSamples = [];
+
+    // Selection + Gizmo state
+    this.selectedRef = null; // { kind: 'builtin'|'item'|'road', id, group }
+    this.gizmo = null;
+    this.gizmoHelper = null;
+    this.gizmoMode = 'translate'; // 'translate' | 'rotate' | 'scale' | 'select'
+    this.gizmoSpace = 'world'; // 'world' | 'local'
+    this.gridSnap = 2; // meters (0 = free)
+    this.rotSnapDeg = 15; // degrees (0 = free)
+    this.isGizmoDragging = false;
+    this.selectionOutline = null;
+
+    // Click-to-place stamp mode
+    this.stampPresetId = null;
+
+    // Free-cam state
+    this.camPos = { x: 0, y: 24, z: 32 };
+    this.camYaw = 0;
+    this.camPitch = -0.35;
+    this.flySpeed = 42;
+    this.keys = {
+      fwd: false,
+      back: false,
+      left: false,
+      right: false,
+      up: false,
+      down: false,
+      fast: false
+    };
+    this.mouseLookDragging = false;
+    this.mouseLookPointerId = null;
+    this.lastMouse = { x: 0, y: 0 };
+    this._savedCamState = null;
+
+    // DOM UI refs
+    this.overlayEl = null;
+    this.paletteFilter = 'all';
+    this.explorerTab = 'placed';
+    this.statusEl = null;
+    this.inspectorBodyEl = null;
+    this.explorerListEl = null;
+    this.paletteGridEl = null;
+    this.publishBtnEl = null;
+    this.authNoticeEl = null;
+    this.archPack = null;
+    this._boundAccountUnsub = null;
+    this._publishedUnsub = null;
+    this._gizmoSnapshotBeforeDrag = null;
+  }
+
+  getTHREE() {
+    return this.host?.THREE || null;
+  }
+
+  registerBuiltInTarget(builderId, group, meta = {}) {
+    if (!builderId || !group) return;
+    const label = String(meta.label || builderId).slice(0, 80);
+    const kind = meta.kind === 'road' ? 'road' : meta.kind === 'prop' ? 'prop' : 'building';
+
+    group.userData = {
+      ...(group.userData || {}),
+      builderId,
+      builderKind: kind,
+      builderLabel: label,
+      builderSource: 'builtin'
+    };
+
+    const defaultPos = {
+      x: group.position.x,
+      y: group.position.y,
+      z: group.position.z
+    };
+    const defaultRotY = group.rotation.y || 0;
+    const defaultScale = {
+      x: group.scale.x || 1,
+      y: group.scale.y || 1,
+      z: group.scale.z || 1
+    };
+
+    this.builtInTargets.set(builderId, {
+      id: builderId,
+      kind,
+      label,
+      group,
+      defaultPos,
+      defaultRotY,
+      defaultScale,
+      colliderTag: meta.colliderTag || builderId,
+      roadMeta: meta.roadMeta || null
+    });
+  }
+
+  clearBuiltInTargets() {
+    this.builtInTargets.clear();
+  }
+
+  isBuiltInRemoved(builderId) {
+    return Array.isArray(this.layout?.removedIds) && this.layout.removedIds.includes(builderId);
+  }
+
+  async loadInitialLayout() {
+    const cloudRes = await AccountService.fetchPublishedWorldLayout();
+    const localDraft = AccountService.getLocalDraftWorldLayout();
+    if (cloudRes?.exists) {
+      this.hasPublishedLayout = true;
+      this.publishedVersion = cloudRes.layout.version || 1;
+    } else {
+      this.hasPublishedLayout = false;
+      this.publishedVersion = 0;
+    }
+
+    // Use local draft if the user saved edits locally on top of or newer than published
+    if (localDraft) {
+      this.layout = normalizeWorldLayout(localDraft);
+      this.layoutDirty = true;
+    } else {
+      this.layout = normalizeWorldLayout(cloudRes?.layout || createEmptyWorldLayout());
+      this.layoutDirty = false;
+    }
+    this.applyLayout({ rebuildMinimap: false });
+
+    // Live updates when the creator publishes from another tab/session (unless editing locally)
+    if (!this._publishedUnsub) {
+      this._publishedUnsub = AccountService.subscribePublishedWorldLayout((evt) => {
+        if (!this.host?.isActive) return;
+        this.hasPublishedLayout = Boolean(evt.exists);
+        this.publishedVersion = evt.exists ? (evt.layout.version || 1) : 0;
+        if (!this.isActive && !this.layoutDirty && !AccountService.getLocalDraftWorldLayout()) {
+          this.layout = normalizeWorldLayout(evt.layout);
+          this.applyLayout({ rebuildMinimap: true });
+        } else {
+          this.syncAuthAndPublishUI();
+        }
+      });
+    }
+  }
+
+  ensureSceneRoots() {
+    const THREE = this.getTHREE();
+    const scene = this.host?.scene;
+    if (!THREE || !scene) return;
+
+    if (!this.customGroupRoot || this.customGroupRoot.parent !== scene) {
+      this.customGroupRoot = new THREE.Group();
+      this.customGroupRoot.name = 'builder_custom_items';
+      scene.add(this.customGroupRoot);
+    }
+    if (!this.customRoadRoot || this.customRoadRoot.parent !== scene) {
+      this.customRoadRoot = new THREE.Group();
+      this.customRoadRoot.name = 'builder_custom_roads';
+      scene.add(this.customRoadRoot);
+    }
+  }
+
+  async ensureTransformControls() {
+    const THREE = this.getTHREE();
+    const host = this.host;
+    if (!THREE || !host?.camera || !host?.renderer?.domElement || !host?.scene) return null;
+    if (this.gizmo) return this.gizmo;
+
+    try {
+      const mod = await host.importAddon('controls/TransformControls.js');
+      const TransformControls = mod?.TransformControls;
+      if (!TransformControls) return null;
+      const tc = new TransformControls(host.camera, host.renderer.domElement);
+      tc.setSize(0.92);
+      this.applySnapSettings(tc);
+
+      tc.addEventListener('dragging-changed', (evt) => {
+        this.isGizmoDragging = Boolean(evt.value);
+        if (evt.value) {
+          this._gizmoSnapshotBeforeDrag = cloneLayout(this.layout);
+        } else if (this._gizmoSnapshotBeforeDrag) {
+          this.commitSelectedTransformFromObject({
+            pushUndoFrom: this._gizmoSnapshotBeforeDrag
+          });
+          this._gizmoSnapshotBeforeDrag = null;
+        }
+      });
+
+      tc.addEventListener('objectChange', () => {
+        if (this.isGizmoDragging) {
+          this.syncInspectorValues();
+        }
+      });
+
+      const helper = typeof tc.getHelper === 'function' ? tc.getHelper() : tc;
+      helper.traverse((child) => {
+        child.userData = { ...(child.userData || {}), isBuilderGizmo: true };
+      });
+      helper.userData = { ...(helper.userData || {}), isBuilderGizmo: true };
+      helper.visible = false;
+      host.scene.add(helper);
+
+      this.gizmo = tc;
+      this.gizmoHelper = helper;
+      return tc;
+    } catch (err) {
+      console.warn('TransformControls failed to load:', err);
+      return null;
+    }
+  }
+
+  applySnapSettings(tc = this.gizmo) {
+    if (!tc) return;
+    const tSnap = this.gridSnap > 0 ? this.gridSnap : null;
+    const rSnap = this.rotSnapDeg > 0 ? (this.rotSnapDeg * Math.PI) / 180 : null;
+    const sSnap = this.gridSnap > 0 ? 0.05 : null;
+    tc.setTranslationSnap(tSnap);
+    tc.setRotationSnap(rSnap);
+    tc.setScaleSnap(sSnap);
+    tc.setSpace(this.gizmoSpace);
+    if (this.gizmoMode !== 'select') {
+      tc.setMode(this.gizmoMode);
+    }
+  }
+
+  ensureSelectionOutline() {
+    const THREE = this.getTHREE();
+    const scene = this.host?.scene;
+    if (!THREE || !scene) return null;
+    if (!this.selectionOutline || this.selectionOutline.parent !== scene) {
+      const dummyBox = new THREE.Box3(
+        new THREE.Vector3(-1, 0, -1),
+        new THREE.Vector3(1, 2, 1)
+      );
+      this.selectionOutline = new THREE.Box3Helper(dummyBox, 0x52ecff);
+      this.selectionOutline.visible = false;
+      this.selectionOutline.userData = { isBuilderGizmo: true };
+      scene.add(this.selectionOutline);
+    }
+    return this.selectionOutline;
+  }
+
+  updateSelectionOutline() {
+    const THREE = this.getTHREE();
+    if (!THREE || !this.selectionOutline) return;
+    if (!this.isActive || !this.selectedRef?.group || !this.selectedRef.group.visible) {
+      this.selectionOutline.visible = false;
+      return;
+    }
+    this.selectedRef.group.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(this.selectedRef.group);
+    if (box.isEmpty()) {
+      this.selectionOutline.visible = false;
+      return;
+    }
+    this.selectionOutline.box.copy(box);
+    this.selectionOutline.visible = true;
+  }
+
+  // --------------------------------------------------------------------------
+  // ENTER / EXIT FREE-CAM WORLD EDITOR
+  // --------------------------------------------------------------------------
+
+  async enter() {
+    if (this.isActive || !this.host?.scene || !this.host?.camera) return;
+    if (this.host.isInCustomsGarage) {
+      this.host.exitCustomsGarage?.();
+    }
+    if (this.host.isInsideBuilding) {
+      this.host.closeStoreInterior?.();
+    }
+    if (this.host.isPhoneOpen) {
+      this.host.closePhone?.();
+    }
+    if (this.host.swapDrawerOpen) {
+      this.host.toggleSwapDrawer?.(false);
+    }
+    if (document.pointerLockElement && typeof document.exitPointerLock === 'function') {
+      try { document.exitPointerLock(); } catch (_err) {}
+    }
+
+    this.isActive = true;
+    this.host.resetInputs?.();
+
+    const cam = this.host.camera;
+    this._savedCamState = {
+      fov: cam.fov,
+      pos: cam.position.clone(),
+      quat: cam.quaternion.clone()
+    };
+
+    // Place free-cam cleanly elevated behind the player/car looking at the city
+    const focusX = this.host.isOnFoot ? this.host.playerX : this.host.carX;
+    const focusY = (this.host.isOnFoot ? this.host.playerY : this.host.carY) || 0;
+    const focusZ = this.host.isOnFoot ? this.host.playerZ : this.host.carZ;
+    const yaw = this.host.isOnFoot ? this.host.playerYaw : this.host.carYaw;
+    const fwdX = -Math.sin(yaw);
+    const fwdZ = -Math.cos(yaw);
+
+    this.camPos.x = focusX - fwdX * 22;
+    this.camPos.y = Math.max(12, focusY + 18);
+    this.camPos.z = focusZ - fwdZ * 22;
+    this.camYaw = yaw;
+    this.camPitch = -0.42;
+
+    if (cam.fov !== 64) {
+      cam.fov = 64;
+      cam.updateProjectionMatrix();
+    }
+
+    // Re-reveal all built-in chunks while editing so the builder sees the whole city cleanly
+    this.ensureSceneRoots();
+    this.ensureSelectionOutline();
+    await this.ensureTransformControls();
+    this.buildDOM();
+
+    this.overlayEl?.classList.remove('is-hidden');
+    this.host.hudDockEl?.classList.add('is-hidden');
+    this.host.touchRowEl?.classList.add('is-hidden');
+    this.host.footTouchRowEl?.classList.add('is-hidden');
+    this.host.vitalsHudEl?.classList.add('is-hidden');
+    this.host.gpsHudEl?.classList.add('is-hidden');
+    const gpsHud = document.getElementById('driving-gps-hud');
+    gpsHud?.classList.add('is-hidden');
+
+    if (!this._boundAccountUnsub) {
+      this._boundAccountUnsub = AccountService.onChange(() => {
+        if (this.isActive) this.syncAuthAndPublishUI();
+      });
+    }
+
+    this.refreshPalette();
+    this.refreshExplorer();
+    this.syncInspectorValues();
+    this.syncAuthAndPublishUI();
+    this.setStatus('Free-Cam Builder ready — WASD + Q/E to fly, click any building or road to edit.');
+  }
+
+  exit() {
+    if (!this.isActive) return;
+    this.isActive = false;
+    this.stampPresetId = null;
+    this.mouseLookDragging = false;
+    this.mouseLookPointerId = null;
+    Object.keys(this.keys).forEach((k) => { this.keys[k] = false; });
+
+    this.deselect();
+    if (this.selectionOutline) {
+      this.selectionOutline.visible = false;
+    }
+    this.overlayEl?.classList.add('is-hidden');
+    this.host.hudDockEl?.classList.remove('is-hidden');
+    this.host.vitalsHudEl?.classList.remove('is-hidden');
+    const gpsHud = document.getElementById('driving-gps-hud');
+    gpsHud?.classList.remove('is-hidden');
+    this.host.syncControlModeUI?.();
+
+    if (this._savedCamState && this.host?.camera) {
+      this.host.camera.fov = this._savedCamState.fov || 56;
+      this.host.camera.updateProjectionMatrix();
+    }
+    this._savedCamState = null;
+
+    // Ensure world streaming & ground height snap cleanly after exiting builder
+    if (this.host) {
+      const cy = this.host.sampleElevationAt(this.host.carX, this.host.carZ, this.host.carY);
+      this.host.carY = cy;
+      this.host.updateWorldStreaming?.(true);
+    }
+  }
+
+  toggle() {
+    if (this.isActive) this.exit();
+    else this.enter();
+  }
+
+  dispose() {
+    this.exit();
+    if (typeof this._boundAccountUnsub === 'function') {
+      this._boundAccountUnsub();
+      this._boundAccountUnsub = null;
+    }
+    if (typeof this._publishedUnsub === 'function') {
+      this._publishedUnsub();
+      this._publishedUnsub = null;
+    }
+    if (this.gizmo) {
+      try {
+        this.gizmo.detach();
+        this.gizmo.dispose?.();
+      } catch (_err) {}
+      if (this.gizmoHelper) {
+        this.host?.scene?.remove(this.gizmoHelper);
+      }
+      this.gizmo = null;
+      this.gizmoHelper = null;
+    }
+    if (this.selectionOutline) {
+      this.host?.scene?.remove(this.selectionOutline);
+      this.selectionOutline.geometry?.dispose?.();
+      this.selectionOutline.material?.dispose?.();
+      this.selectionOutline = null;
+    }
+    this.builtInTargets.clear();
+    this.customItemGroups.clear();
+    this.customRoadGroups.clear();
+    this.customRoadSegments = [];
+    this.customRoadCorridorSamples = [];
+    if (this.overlayEl && this.overlayEl.parentNode) {
+      this.overlayEl.parentNode.removeChild(this.overlayEl);
+    }
+    this.overlayEl = null;
+  }
+
+  // --------------------------------------------------------------------------
+  // ROBLOX STUDIO DOM OVERLAY & PANEL INTERACTIONS
+  // --------------------------------------------------------------------------
+
+  buildDOM() {
+    if (this.overlayEl && this.overlayEl.parentNode) return;
+    const stageEl = this.host?.stageEl;
+    if (!stageEl) return;
+
+    const wrap = document.createElement('div');
+    wrap.id = 'driving-builder-overlay';
+    wrap.className = 'builder-overlay is-hidden';
+    wrap.innerHTML = `
+      <header class="builder-topbar">
+        <div class="builder-topbar-left">
+          <span class="builder-brand-badge">WORLD BUILDER</span>
+          <div class="builder-tool-group" role="group" aria-label="Transform Tools">
+            <button type="button" class="builder-tool-btn" data-btool="select" title="Select Only (V)">Select</button>
+            <button type="button" class="builder-tool-btn is-active" data-btool="translate" title="Move Gizmo (1)">Move</button>
+            <button type="button" class="builder-tool-btn" data-btool="rotate" title="Rotate Gizmo (2)">Rotate</button>
+            <button type="button" class="builder-tool-btn" data-btool="scale" title="Scale Gizmo (3)">Scale</button>
+            <button type="button" class="builder-tool-btn" id="btn-builder-space" title="Toggle World / Local Space (T)">World</button>
+          </div>
+          <div class="builder-snap-group">
+            <label class="builder-snap-pill">
+              <span>Grid</span>
+              <select id="select-builder-grid" class="builder-mini-select">
+                <option value="0">Off</option>
+                <option value="0.5">0.5m</option>
+                <option value="1">1m</option>
+                <option value="2" selected>2m</option>
+                <option value="4">4m</option>
+                <option value="8">8m</option>
+              </select>
+            </label>
+            <label class="builder-snap-pill">
+              <span>Rot</span>
+              <select id="select-builder-rot" class="builder-mini-select">
+                <option value="0">Free</option>
+                <option value="15" selected>15&deg;</option>
+                <option value="45">45&deg;</option>
+                <option value="90">90&deg;</option>
+              </select>
+            </label>
+          </div>
+        </div>
+
+        <div class="builder-topbar-right">
+          <button type="button" class="builder-act-btn" id="btn-builder-undo" title="Undo (Ctrl+Z)">Undo</button>
+          <button type="button" class="builder-act-btn" id="btn-builder-redo" title="Redo (Ctrl+Y)">Redo</button>
+          <button type="button" class="builder-act-btn" id="btn-builder-dup" title="Duplicate Selected (Ctrl+D)">Dup</button>
+          <button type="button" class="builder-act-btn builder-act-danger" id="btn-builder-del" title="Delete / Hide Selected (Del)">Delete</button>
+          <button type="button" class="builder-act-btn" id="btn-builder-tp-car" title="Teleport Hero Car to Camera View">TP Car</button>
+          <span class="builder-divider"></span>
+          <button type="button" class="builder-act-btn" id="btn-builder-save-local" title="Save draft to this browser">Save Draft</button>
+          <button type="button" class="builder-act-btn builder-act-publish" id="btn-builder-publish" title="Publish so this world stays the global default for everyone">Publish Default</button>
+          <button type="button" class="builder-act-btn" id="btn-builder-reset-world" title="Revert all custom world edits back to stock city">Reset City</button>
+          <button type="button" class="builder-act-btn builder-act-exit" id="btn-builder-exit" title="Return to Drive (F2)">Done (F2)</button>
+        </div>
+      </header>
+
+      <div class="builder-auth-banner is-hidden" id="builder-auth-banner">
+        <span id="builder-auth-text">Sign in with creator account to publish for everyone.</span>
+        <button type="button" class="builder-act-btn builder-act-publish is-hidden" id="btn-builder-signin">Sign In (Google)</button>
+      </div>
+
+      <aside class="builder-panel builder-toolbox" aria-label="Builder Toolbox">
+        <div class="builder-panel-head">
+          <span class="builder-panel-title">Toolbox</span>
+          <span class="builder-panel-sub" id="builder-stamp-status">Click item to place</span>
+        </div>
+        <div class="builder-cat-tabs" id="builder-cat-tabs">
+          <button type="button" class="builder-cat-btn is-active" data-bcat="all">All</button>
+          <button type="button" class="builder-cat-btn" data-bcat="buildings">Buildings</button>
+          <button type="button" class="builder-cat-btn" data-bcat="roads">Roads</button>
+          <button type="button" class="builder-cat-btn" data-bcat="props">Props</button>
+        </div>
+        <div class="builder-palette-grid" id="builder-palette-grid"></div>
+      </aside>
+
+      <aside class="builder-panel builder-inspector" aria-label="Inspector and Explorer">
+        <div class="builder-panel-head">
+          <span class="builder-panel-title">Properties</span>
+          <span class="builder-panel-sub" id="builder-version-badge">Stock City</span>
+        </div>
+        <div class="builder-inspector-body" id="builder-inspector-body"></div>
+
+        <div class="builder-explorer-head">
+          <span class="builder-panel-title">Explorer</span>
+          <div class="builder-cat-tabs builder-exp-tabs" id="builder-exp-tabs">
+            <button type="button" class="builder-cat-btn is-active" data-bexp="placed">Placed</button>
+            <button type="button" class="builder-cat-btn" data-bexp="builtin">City</button>
+            <button type="button" class="builder-cat-btn" data-bexp="removed">Removed</button>
+          </div>
+        </div>
+        <div class="builder-explorer-list" id="builder-explorer-list"></div>
+      </aside>
+
+      <footer class="builder-footer-bar">
+        <span class="builder-status-text" id="builder-status-text">Free-Cam Builder Active</span>
+        <span class="builder-hotkeys-hint">WASD Fly · Space/E Up · Q/C Down · Shift Fast · Drag Look · Click Select · 1 Move · 2 Rot · 3 Scale · F Focus · Del Remove</span>
+      </footer>
+    `;
+
+    stageEl.appendChild(wrap);
+    this.overlayEl = wrap;
+    this.statusEl = wrap.querySelector('#builder-status-text');
+    this.inspectorBodyEl = wrap.querySelector('#builder-inspector-body');
+    this.explorerListEl = wrap.querySelector('#builder-explorer-list');
+    this.paletteGridEl = wrap.querySelector('#builder-palette-grid');
+    this.publishBtnEl = wrap.querySelector('#btn-builder-publish');
+    this.authNoticeEl = wrap.querySelector('#builder-auth-banner');
+
+    // Stop propagation of keyboard/pointer events from HUD panels to canvas
+    wrap.addEventListener('pointerdown', (e) => {
+      if (e.target.closest('.builder-topbar, .builder-panel, .builder-auth-banner, .builder-footer-bar')) {
+        e.stopPropagation();
+      }
+    });
+
+    wrap.querySelectorAll('[data-btool]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.setGizmoMode(btn.dataset.btool);
+        btn.blur();
+      });
+    });
+
+    wrap.querySelector('#btn-builder-space')?.addEventListener('click', (e) => {
+      this.gizmoSpace = this.gizmoSpace === 'world' ? 'local' : 'world';
+      this.applySnapSettings();
+      e.currentTarget.textContent = this.gizmoSpace === 'world' ? 'World' : 'Local';
+      e.currentTarget.blur();
+    });
+
+    wrap.querySelector('#select-builder-grid')?.addEventListener('change', (e) => {
+      this.gridSnap = parseFloat(e.target.value) || 0;
+      this.applySnapSettings();
+      e.target.blur();
+    });
+
+    wrap.querySelector('#select-builder-rot')?.addEventListener('change', (e) => {
+      this.rotSnapDeg = parseFloat(e.target.value) || 0;
+      this.applySnapSettings();
+      e.target.blur();
+    });
+
+    wrap.querySelector('#btn-builder-undo')?.addEventListener('click', (e) => {
+      this.undo();
+      e.currentTarget.blur();
+    });
+    wrap.querySelector('#btn-builder-redo')?.addEventListener('click', (e) => {
+      this.redo();
+      e.currentTarget.blur();
+    });
+    wrap.querySelector('#btn-builder-dup')?.addEventListener('click', (e) => {
+      this.duplicateSelected();
+      e.currentTarget.blur();
+    });
+    wrap.querySelector('#btn-builder-del')?.addEventListener('click', (e) => {
+      this.deleteSelected();
+      e.currentTarget.blur();
+    });
+    wrap.querySelector('#btn-builder-tp-car')?.addEventListener('click', (e) => {
+      this.teleportCarToCamera();
+      e.currentTarget.blur();
+    });
+    wrap.querySelector('#btn-builder-save-local')?.addEventListener('click', (e) => {
+      this.saveLocalDraft();
+      e.currentTarget.blur();
+    });
+    wrap.querySelector('#btn-builder-publish')?.addEventListener('click', (e) => {
+      this.handlePublishClick();
+      e.currentTarget.blur();
+    });
+    wrap.querySelector('#btn-builder-signin')?.addEventListener('click', async (e) => {
+      const btn = e.currentTarget;
+      btn.disabled = true;
+      try {
+        await AccountService.signInWithGoogle();
+        this.syncAuthAndPublishUI();
+      } catch (err) {
+        this.setStatus(err?.message || 'Sign-in cancelled.');
+      } finally {
+        btn.disabled = false;
+        btn.blur();
+      }
+    });
+    wrap.querySelector('#btn-builder-reset-world')?.addEventListener('click', (e) => {
+      this.resetWholeWorld();
+      e.currentTarget.blur();
+    });
+    wrap.querySelector('#btn-builder-exit')?.addEventListener('click', (e) => {
+      this.exit();
+      e.currentTarget.blur();
+    });
+
+    wrap.querySelectorAll('[data-bcat]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.paletteFilter = btn.dataset.bcat || 'all';
+        wrap.querySelectorAll('[data-bcat]').forEach((b) => {
+          b.classList.toggle('is-active', b === btn);
+        });
+        this.refreshPalette();
+        btn.blur();
+      });
+    });
+
+    wrap.querySelectorAll('[data-bexp]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.explorerTab = btn.dataset.bexp || 'placed';
+        wrap.querySelectorAll('[data-bexp]').forEach((b) => {
+          b.classList.toggle('is-active', b === btn);
+        });
+        this.refreshExplorer();
+        btn.blur();
+      });
+    });
+  }
+
+  setStatus(msg) {
+    if (this.statusEl) {
+      this.statusEl.textContent = msg;
+    }
+  }
+
+  setGizmoMode(mode) {
+    this.gizmoMode = mode || 'translate';
+    if (this.overlayEl) {
+      this.overlayEl.querySelectorAll('[data-btool]').forEach((b) => {
+        b.classList.toggle('is-active', b.dataset.btool === this.gizmoMode);
+      });
+    }
+    if (this.gizmo) {
+      if (this.gizmoMode === 'select') {
+        if (this.gizmoHelper) this.gizmoHelper.visible = false;
+      } else {
+        this.gizmo.setMode(this.gizmoMode);
+        if (this.selectedRef?.group && this.gizmoHelper) {
+          this.gizmo.attach(this.selectedRef.group);
+          this.gizmoHelper.visible = true;
+        }
+      }
+    }
+  }
+
+  syncAuthAndPublishUI() {
+    if (!this.overlayEl) return;
+    const isSignedIn = Boolean(AccountService.user);
+    const isAdmin = AccountService.isWorldBuilderAdmin();
+    const versionBadge = this.overlayEl.querySelector('#builder-version-badge');
+    if (versionBadge) {
+      const placedCount = (this.layout.placedItems?.length || 0) + (this.layout.customRoads?.length || 0);
+      const removedCount = this.layout.removedIds?.length || 0;
+      const baseTxt = this.hasPublishedLayout ? `Default v${this.publishedVersion}` : 'Stock City';
+      versionBadge.textContent = `${baseTxt} · +${placedCount} / -${removedCount}`;
+    }
+
+    const authBanner = this.authNoticeEl;
+    const authText = this.overlayEl.querySelector('#builder-auth-text');
+    const signInBtn = this.overlayEl.querySelector('#btn-builder-signin');
+
+    if (authBanner && authText && signInBtn) {
+      if (!isSignedIn) {
+        authBanner.classList.remove('is-hidden');
+        authText.textContent = `Local Draft Mode — Sign in as creator (${WORLD_BUILDER_ADMIN_EMAIL}) to Publish as Global Default for all players.`;
+        signInBtn.classList.remove('is-hidden');
+      } else if (!isAdmin) {
+        authBanner.classList.remove('is-hidden');
+        authText.textContent = `Signed in as ${AccountService.user.email || 'guest'} — Only ${WORLD_BUILDER_ADMIN_EMAIL} can overwrite the global default (you can still Save Draft locally).`;
+        signInBtn.classList.add('is-hidden');
+      } else {
+        authBanner.classList.add('is-hidden');
+        signInBtn.classList.add('is-hidden');
+      }
+    }
+
+    if (this.publishBtnEl) {
+      this.publishBtnEl.textContent = isAdmin
+        ? (this.layoutDirty ? 'Publish Default*' : 'Publish Default')
+        : 'Publish (Admin)';
+    }
+  }
+
+  refreshPalette() {
+    if (!this.paletteGridEl) return;
+    const items = BUILDER_PALETTE.filter(
+      (p) => this.paletteFilter === 'all' || p.category === this.paletteFilter
+    );
+    this.paletteGridEl.innerHTML = items.map((p) => {
+      const badge = p.category === 'roads' ? 'ROAD' : p.category === 'props' ? 'PROP' : 'BLDG';
+      const activeStamp = this.stampPresetId === p.id ? ' is-stamping' : '';
+      return `
+        <div class="builder-pal-card${activeStamp}" data-palette-id="${p.id}">
+          <div class="builder-pal-top">
+            <span class="builder-pal-tag is-${p.category}">${badge}</span>
+            <span class="builder-pal-name">${p.label}</span>
+          </div>
+          <span class="builder-pal-desc">${p.desc}</span>
+          <div class="builder-pal-actions">
+            <button type="button" class="builder-pal-spawn" data-spawn-id="${p.id}">Drop Here</button>
+            <button type="button" class="builder-pal-stamp" data-stamp-id="${p.id}">Click-Place</button>
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    this.paletteGridEl.querySelectorAll('[data-spawn-id]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.stampPresetId = null;
+        this.updateStampBanner();
+        this.spawnPresetInFrontOfCamera(btn.dataset.spawnId);
+        btn.blur();
+      });
+    });
+
+    this.paletteGridEl.querySelectorAll('[data-stamp-id]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const id = btn.dataset.stampId;
+        this.stampPresetId = this.stampPresetId === id ? null : id;
+        this.updateStampBanner();
+        this.refreshPalette();
+        if (this.stampPresetId) {
+          this.setStatus(`Click anywhere on the map to place "${id}" (Esc or click button again to stop).`);
+        }
+        btn.blur();
+      });
+    });
+  }
+
+  updateStampBanner() {
+    const el = this.overlayEl?.querySelector('#builder-stamp-status');
+    if (!el) return;
+    if (this.stampPresetId) {
+      const spec = BUILDER_PALETTE.find((p) => p.id === this.stampPresetId);
+      el.textContent = `Stamp: ${spec?.label || this.stampPresetId}`;
+      el.classList.add('is-stamping');
+    } else {
+      el.textContent = 'Drop or Click-Place';
+      el.classList.remove('is-stamping');
+    }
+  }
+
+  refreshExplorer() {
+    if (!this.explorerListEl) return;
+    const rows = [];
+
+    if (this.explorerTab === 'placed') {
+      (this.layout.customRoads || []).forEach((rd) => {
+        const isSel = this.selectedRef?.kind === 'road' && this.selectedRef?.id === rd.id;
+        rows.push({
+          kind: 'road',
+          id: rd.id,
+          badge: 'ROAD',
+          label: rd.label,
+          meta: `${Math.round(rd.x)}, ${Math.round(rd.z)}`,
+          isSel
+        });
+      });
+      (this.layout.placedItems || []).forEach((it) => {
+        const isSel = this.selectedRef?.kind === 'item' && this.selectedRef?.id === it.id;
+        rows.push({
+          kind: 'item',
+          id: it.id,
+          badge: it.kind === 'prop' ? 'PROP' : 'BLDG',
+          label: it.label,
+          meta: `${Math.round(it.x)}, ${Math.round(it.z)}`,
+          isSel
+        });
+      });
+    } else if (this.explorerTab === 'builtin') {
+      this.builtInTargets.forEach((tgt) => {
+        if (this.isBuiltInRemoved(tgt.id)) return;
+        const isSel = this.selectedRef?.kind === 'builtin' && this.selectedRef?.id === tgt.id;
+        const moved = Boolean(this.layout.overrides?.[tgt.id]);
+        rows.push({
+          kind: 'builtin',
+          id: tgt.id,
+          badge: tgt.kind === 'road' ? 'ROAD' : 'CITY',
+          label: tgt.label + (moved ? ' *' : ''),
+          meta: `${Math.round(tgt.group.position.x)}, ${Math.round(tgt.group.position.z)}`,
+          isSel
+        });
+      });
+    } else if (this.explorerTab === 'removed') {
+      (this.layout.removedIds || []).forEach((rid) => {
+        const tgt = this.builtInTargets.get(rid);
+        rows.push({
+          kind: 'removed',
+          id: rid,
+          badge: tgt?.kind === 'road' ? 'ROAD' : 'CITY',
+          label: tgt?.label || rid,
+          meta: 'Removed',
+          isSel: false
+        });
+      });
+    }
+
+    if (rows.length === 0) {
+      this.explorerListEl.innerHTML = `<div class="builder-empty-msg">No items in this list yet.</div>`;
+      return;
+    }
+
+    this.explorerListEl.innerHTML = rows.map((r) => `
+      <div class="builder-exp-row${r.isSel ? ' is-selected' : ''}" data-exp-kind="${r.kind}" data-exp-id="${r.id}">
+        <span class="builder-exp-badge">${r.badge}</span>
+        <span class="builder-exp-label">${r.label}</span>
+        <span class="builder-exp-meta">${r.meta}</span>
+        ${r.kind === 'removed'
+          ? `<button type="button" class="builder-exp-restore" data-restore-id="${r.id}">Restore</button>`
+          : `<button type="button" class="builder-exp-focus" data-focus-kind="${r.kind}" data-focus-id="${r.id}" title="Fly Camera Here">Go</button>`}
+      </div>
+    `).join('');
+
+    this.explorerListEl.querySelectorAll('.builder-exp-row').forEach((row) => {
+      row.addEventListener('click', (e) => {
+        if (e.target.closest('button')) return;
+        const k = row.dataset.expKind;
+        const id = row.dataset.expId;
+        if (k === 'removed') return;
+        this.selectByRef(k, id);
+      });
+    });
+
+    this.explorerListEl.querySelectorAll('[data-focus-id]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.selectByRef(btn.dataset.focusKind, btn.dataset.focusId);
+        this.focusCameraOnSelected();
+        btn.blur();
+      });
+    });
+
+    this.explorerListEl.querySelectorAll('[data-restore-id]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.restoreBuiltIn(btn.dataset.restoreId);
+        btn.blur();
+      });
+    });
+  }
+
+  syncInspectorValues() {
+    if (!this.inspectorBodyEl) return;
+    if (!this.selectedRef || !this.selectedRef.group) {
+      this.inspectorBodyEl.innerHTML = `
+        <div class="builder-empty-msg">
+          Click any building, street, bridge, or placed object in the 3D viewport to move, rotate, scale, or remove it.
+        </div>
+      `;
+      return;
+    }
+
+    const { kind, id, group } = this.selectedRef;
+    const label = group.userData?.builderLabel || id;
+    const degY = Math.round(((group.rotation.y * 180) / Math.PI) * 10) / 10;
+    const itemRec = kind === 'item'
+      ? (this.layout.placedItems || []).find((it) => it.id === id)
+      : null;
+    const roadRec = kind === 'road'
+      ? (this.layout.customRoads || []).find((rd) => rd.id === id)
+      : null;
+
+    const scaleAvg = Math.round(((group.scale.x + group.scale.y + group.scale.z) / 3) * 100) / 100;
+
+    this.inspectorBodyEl.innerHTML = `
+      <div class="builder-sel-header">
+        <span class="builder-sel-name" title="${id}">${label}</span>
+        <span class="builder-sel-type">${kind === 'builtin' ? 'Stock City' : kind === 'road' ? 'Custom Road' : 'Placed Object'}</span>
+      </div>
+
+      <div class="builder-prop-grid">
+        <label class="builder-prop-cell"><span>X</span><input type="number" step="0.5" data-bprop="x" value="${group.position.x.toFixed(2)}"></label>
+        <label class="builder-prop-cell"><span>Y</span><input type="number" step="0.25" data-bprop="y" value="${group.position.y.toFixed(2)}"></label>
+        <label class="builder-prop-cell"><span>Z</span><input type="number" step="0.5" data-bprop="z" value="${group.position.z.toFixed(2)}"></label>
+        <label class="builder-prop-cell"><span>Rot Y&deg;</span><input type="number" step="5" data-bprop="rotDeg" value="${degY}"></label>
+        <label class="builder-prop-cell"><span>Scale</span><input type="number" step="0.1" min="0.1" max="10" data-bprop="scale" value="${scaleAvg}"></label>
+      </div>
+
+      ${roadRec ? `
+        <div class="builder-prop-grid builder-prop-grid-road">
+          <label class="builder-prop-cell"><span>Len</span><input type="number" step="2" min="4" max="240" data-broad="length" value="${roadRec.length}"></label>
+          <label class="builder-prop-cell"><span>Width</span><input type="number" step="1" min="4" max="48" data-broad="width" value="${roadRec.width}"></label>
+          <label class="builder-prop-cell"><span>End Y</span><input type="number" step="0.5" min="-40" max="120" data-broad="elevationEnd" value="${roadRec.elevationEnd}"></label>
+        </div>
+      ` : ''}
+
+      <div class="builder-inspector-actions">
+        <button type="button" class="builder-act-btn" id="btn-binsp-ground">Drop to Ground</button>
+        <button type="button" class="builder-act-btn" id="btn-binsp-focus">Focus (F)</button>
+        ${kind === 'builtin'
+          ? `<button type="button" class="builder-act-btn" id="btn-binsp-reset-xf">Reset Pos</button>`
+          : `<label class="builder-color-pill" title="Accent / Paint Color"><input type="color" id="input-bprop-color" value="${(itemRec?.color || roadRec?.color || '#52ecff').startsWith('#') ? (itemRec?.color || roadRec?.color || '#52ecff') : '#52ecff'}"></label>`}
+        <button type="button" class="builder-act-btn builder-act-danger" id="btn-binsp-remove">${kind === 'builtin' ? 'Remove From City' : 'Delete'}</button>
+      </div>
+    `;
+
+    this.inspectorBodyEl.querySelectorAll('[data-bprop]').forEach((inp) => {
+      inp.addEventListener('change', () => {
+        const val = parseFloat(inp.value);
+        if (!Number.isFinite(val)) return;
+        const prop = inp.dataset.bprop;
+        const before = cloneLayout(this.layout);
+        if (prop === 'x') group.position.x = val;
+        else if (prop === 'y') group.position.y = val;
+        else if (prop === 'z') group.position.z = val;
+        else if (prop === 'rotDeg') group.rotation.y = (val * Math.PI) / 180;
+        else if (prop === 'scale') {
+          const s = Math.max(0.1, Math.min(10, val));
+          group.scale.set(s, s, s);
+        }
+        this.commitSelectedTransformFromObject({ pushUndoFrom: before });
+      });
+    });
+
+    if (roadRec) {
+      this.inspectorBodyEl.querySelectorAll('[data-broad]').forEach((inp) => {
+        inp.addEventListener('change', () => {
+          const val = parseFloat(inp.value);
+          if (!Number.isFinite(val)) return;
+          const field = inp.dataset.broad;
+          this.pushUndoSnapshot();
+          if (field === 'length') roadRec.length = Math.max(4, Math.min(240, val));
+          else if (field === 'width') roadRec.width = Math.max(4, Math.min(48, val));
+          else if (field === 'elevationEnd') roadRec.elevationEnd = Math.max(-40, Math.min(120, val));
+          this.markDirtyAndSaveDraft();
+          this.applyLayout({ rebuildMinimap: true });
+          this.selectByRef('road', roadRec.id);
+        });
+      });
+    }
+
+    const colorInp = this.inspectorBodyEl.querySelector('#input-bprop-color');
+    if (colorInp) {
+      colorInp.addEventListener('change', () => {
+        const target = itemRec || roadRec;
+        if (!target) return;
+        this.pushUndoSnapshot();
+        target.color = colorInp.value;
+        this.markDirtyAndSaveDraft();
+        this.applyLayout({ rebuildMinimap: false });
+        this.selectByRef(kind, id);
+      });
+    }
+
+    this.inspectorBodyEl.querySelector('#btn-binsp-ground')?.addEventListener('click', (e) => {
+      this.dropSelectedToGround();
+      e.currentTarget.blur();
+    });
+    this.inspectorBodyEl.querySelector('#btn-binsp-focus')?.addEventListener('click', (e) => {
+      this.focusCameraOnSelected();
+      e.currentTarget.blur();
+    });
+    this.inspectorBodyEl.querySelector('#btn-binsp-reset-xf')?.addEventListener('click', (e) => {
+      this.resetSelectedBuiltInTransform();
+      e.currentTarget.blur();
+    });
+    this.inspectorBodyEl.querySelector('#btn-binsp-remove')?.addEventListener('click', (e) => {
+      this.deleteSelected();
+      e.currentTarget.blur();
+    });
+  }
+
+  // --------------------------------------------------------------------------
+  // SELECTION & GIZMO LIFECYCLE
+  // --------------------------------------------------------------------------
+
+  selectByRef(kind, id) {
+    let group = null;
+    if (kind === 'builtin') {
+      const tgt = this.builtInTargets.get(id);
+      if (tgt && !this.isBuiltInRemoved(id)) group = tgt.group;
+    } else if (kind === 'item') {
+      group = this.customItemGroups.get(id) || null;
+    } else if (kind === 'road') {
+      group = this.customRoadGroups.get(id) || null;
+    }
+
+    if (!group) {
+      this.deselect();
+      return;
+    }
+
+    this.selectedRef = { kind, id, group };
+    if (this.gizmo) {
+      this.gizmo.attach(group);
+      this.applySnapSettings();
+      if (this.gizmoHelper) {
+        this.gizmoHelper.visible = this.gizmoMode !== 'select';
+      }
+    }
+    this.updateSelectionOutline();
+    this.syncInspectorValues();
+    this.refreshExplorer();
+    this.setStatus(`Selected: ${group.userData?.builderLabel || id}`);
+  }
+
+  deselect() {
+    this.selectedRef = null;
+    if (this.gizmo) {
+      this.gizmo.detach();
+      if (this.gizmoHelper) this.gizmoHelper.visible = false;
+    }
+    if (this.selectionOutline) {
+      this.selectionOutline.visible = false;
+    }
+    this.syncInspectorValues();
+    this.refreshExplorer();
+  }
+
+  focusCameraOnSelected() {
+    const THREE = this.getTHREE();
+    if (!THREE || !this.selectedRef?.group) return;
+    this.selectedRef.group.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(this.selectedRef.group);
+    const center = new THREE.Vector3();
+    const size = new THREE.Vector3();
+    if (box.isEmpty()) {
+      center.copy(this.selectedRef.group.position);
+      size.set(10, 8, 10);
+    } else {
+      box.getCenter(center);
+      box.getSize(size);
+    }
+    const radius = Math.max(12, Math.min(75, Math.hypot(size.x, size.y, size.z) * 0.95));
+    const dirX = Math.sin(this.camYaw);
+    const dirZ = Math.cos(this.camYaw);
+    this.camPos.x = center.x + dirX * radius;
+    this.camPos.y = Math.max(5, center.y + radius * 0.55);
+    this.camPos.z = center.z + dirZ * radius;
+    this.camPitch = -0.38;
+  }
+
+  dropSelectedToGround() {
+    if (!this.selectedRef?.group || !this.host) return;
+    const before = cloneLayout(this.layout);
+    const pos = this.selectedRef.group.position;
+    const groundY = this.host.sampleElevationAt(pos.x, pos.z, pos.y);
+    pos.y = Math.round(groundY * 100) / 100;
+    this.commitSelectedTransformFromObject({ pushUndoFrom: before });
+  }
+
+  resetSelectedBuiltInTransform() {
+    if (!this.selectedRef || this.selectedRef.kind !== 'builtin') return;
+    const tgt = this.builtInTargets.get(this.selectedRef.id);
+    if (!tgt) return;
+    this.pushUndoSnapshot();
+    delete this.layout.overrides[this.selectedRef.id];
+    tgt.group.position.set(tgt.defaultPos.x, tgt.defaultPos.y, tgt.defaultPos.z);
+    tgt.group.rotation.y = tgt.defaultRotY;
+    tgt.group.scale.set(tgt.defaultScale.x, tgt.defaultScale.y, tgt.defaultScale.z);
+    this.markDirtyAndSaveDraft();
+    this.applyLayout({ rebuildMinimap: true });
+    this.selectByRef('builtin', this.selectedRef.id);
+    this.setStatus(`Restored stock transform for ${tgt.label}.`);
+  }
+
+  commitSelectedTransformFromObject({ pushUndoFrom = null } = {}) {
+    if (!this.selectedRef?.group) return;
+    const { kind, id, group } = this.selectedRef;
+
+    if (pushUndoFrom) {
+      this.undoStack.push(pushUndoFrom);
+      if (this.undoStack.length > 40) this.undoStack.shift();
+      this.redoStack = [];
+    }
+
+    const snapPos = (v) => (this.gridSnap > 0 ? Math.round(v / this.gridSnap) * this.gridSnap : Math.round(v * 100) / 100);
+    const rx = snapPos(group.position.x);
+    const ry = Math.round(group.position.y * 100) / 100;
+    const rz = snapPos(group.position.z);
+    group.position.set(rx, ry, rz);
+
+    if (kind === 'builtin') {
+      this.layout.overrides[id] = {
+        x: rx,
+        y: ry,
+        z: rz,
+        rotY: Math.round(group.rotation.y * 1000) / 1000,
+        sx: Math.round(group.scale.x * 1000) / 1000,
+        sy: Math.round(group.scale.y * 1000) / 1000,
+        sz: Math.round(group.scale.z * 1000) / 1000
+      };
+      this.syncBuiltInColliderOverride(id);
+    } else if (kind === 'item') {
+      const rec = this.layout.placedItems.find((it) => it.id === id);
+      if (rec) {
+        rec.x = rx;
+        rec.y = ry;
+        rec.z = rz;
+        rec.rotY = Math.round(group.rotation.y * 1000) / 1000;
+        rec.sx = Math.round(group.scale.x * 1000) / 1000;
+        rec.sy = Math.round(group.scale.y * 1000) / 1000;
+        rec.sz = Math.round(group.scale.z * 1000) / 1000;
+        this.rebuildCustomColliders();
+      }
+    } else if (kind === 'road') {
+      const rec = this.layout.customRoads.find((rd) => rd.id === id);
+      if (rec) {
+        rec.x = rx;
+        rec.y = ry;
+        rec.z = rz;
+        rec.rotY = Math.round(group.rotation.y * 1000) / 1000;
+        this.rebuildCustomRoadPhysics();
+      }
+    }
+
+    this.markDirtyAndSaveDraft();
+    this.updateSelectionOutline();
+    this.syncInspectorValues();
+    this.refreshExplorer();
+    this.host?.buildMinimapStaticLayer?.();
+  }
+
+  // --------------------------------------------------------------------------
+  // SPAWNING, DUPLICATING, REMOVING, RESTORING, UNDO/REDO
+  // --------------------------------------------------------------------------
+
+  spawnPresetInFrontOfCamera(presetId) {
+    const yaw = this.camYaw;
+    const fwdX = -Math.sin(yaw);
+    const fwdZ = -Math.cos(yaw);
+    const dist = 22;
+    const rawX = this.camPos.x + fwdX * dist;
+    const rawZ = this.camPos.z + fwdZ * dist;
+    const x = this.gridSnap > 0 ? Math.round(rawX / this.gridSnap) * this.gridSnap : Math.round(rawX * 10) / 10;
+    const z = this.gridSnap > 0 ? Math.round(rawZ / this.gridSnap) * this.gridSnap : Math.round(rawZ * 10) / 10;
+    const y = Math.round((this.host?.sampleElevationAt(x, z, 0) || 0) * 100) / 100;
+    const snapYaw = Math.round(yaw / (Math.PI / 2)) * (Math.PI / 2);
+    this.spawnPresetAt(presetId, { x, y, z, rotY: snapYaw });
+  }
+
+  spawnPresetAt(presetId, pose = {}) {
+    const spec = BUILDER_PALETTE.find((p) => p.id === presetId);
+    if (!spec) return null;
+
+    this.pushUndoSnapshot();
+    const x = Number.isFinite(pose.x) ? pose.x : 0;
+    const z = Number.isFinite(pose.z) ? pose.z : 0;
+    const y = Number.isFinite(pose.y) ? pose.y : 0;
+    const rotY = Number.isFinite(pose.rotY) ? pose.rotY : 0;
+
+    if (spec.kind === 'road') {
+      if (this.layout.customRoads.length >= 200) {
+        this.setStatus('Maximum custom road limit (200) reached.');
+        return null;
+      }
+      const id = makeShortId('rd');
+      const roadRec = {
+        id,
+        roadType: spec.id,
+        label: spec.label,
+        x,
+        y,
+        z,
+        rotY,
+        length: spec.length || 32,
+        width: spec.width || 14,
+        elevationEnd: spec.elevationEnd || 0,
+        color: spec.color || '#242b3d'
+      };
+      this.layout.customRoads.push(roadRec);
+      this.markDirtyAndSaveDraft();
+      this.applyLayout({ rebuildMinimap: true });
+      this.explorerTab = 'placed';
+      this.selectByRef('road', id);
+      this.setStatus(`Placed road: ${spec.label}`);
+      return roadRec;
+    }
+
+    if (this.layout.placedItems.length >= 300) {
+      this.setStatus('Maximum placed object limit (300) reached.');
+      return null;
+    }
+    const id = makeShortId('obj');
+    const itemRec = {
+      id,
+      kind: spec.kind,
+      presetId: spec.id,
+      label: spec.label,
+      x,
+      y,
+      z,
+      rotY,
+      sx: 1,
+      sy: 1,
+      sz: 1,
+      color: spec.color || '#52ecff',
+      w: spec.w || 10,
+      l: spec.l || 10,
+      h: spec.h || 8
+    };
+    this.layout.placedItems.push(itemRec);
+    this.markDirtyAndSaveDraft();
+    this.applyLayout({ rebuildMinimap: true });
+    this.explorerTab = 'placed';
+    this.selectByRef('item', id);
+    this.setStatus(`Placed: ${spec.label}`);
+    return itemRec;
+  }
+
+  duplicateSelected() {
+    if (!this.selectedRef) return;
+    const { kind, id } = this.selectedRef;
+    if (kind === 'builtin') {
+      this.setStatus('Duplicate works on placed buildings, props, and roads. Place from Toolbox first!');
+      return;
+    }
+    if (kind === 'item') {
+      const orig = this.layout.placedItems.find((it) => it.id === id);
+      if (!orig || this.layout.placedItems.length >= 300) return;
+      this.pushUndoSnapshot();
+      const copy = {
+        ...orig,
+        id: makeShortId('obj'),
+        x: orig.x + 6,
+        z: orig.z + 6
+      };
+      this.layout.placedItems.push(copy);
+      this.markDirtyAndSaveDraft();
+      this.applyLayout({ rebuildMinimap: true });
+      this.selectByRef('item', copy.id);
+      this.setStatus(`Duplicated ${orig.label}`);
+    } else if (kind === 'road') {
+      const orig = this.layout.customRoads.find((rd) => rd.id === id);
+      if (!orig || this.layout.customRoads.length >= 200) return;
+      this.pushUndoSnapshot();
+      // Step forward along road heading so chaining highways is effortless!
+      const fwdX = Math.sin(orig.rotY);
+      const fwdZ = Math.cos(orig.rotY);
+      const step = orig.length || 32;
+      const copy = {
+        ...orig,
+        id: makeShortId('rd'),
+        x: Math.round((orig.x + fwdX * step) * 100) / 100,
+        z: Math.round((orig.z + fwdZ * step) * 100) / 100
+      };
+      this.layout.customRoads.push(copy);
+      this.markDirtyAndSaveDraft();
+      this.applyLayout({ rebuildMinimap: true });
+      this.selectByRef('road', copy.id);
+      this.setStatus(`Chained ${orig.label}`);
+    }
+  }
+
+  deleteSelected() {
+    if (!this.selectedRef) return;
+    const { kind, id } = this.selectedRef;
+    this.pushUndoSnapshot();
+
+    if (kind === 'builtin') {
+      if (!this.layout.removedIds.includes(id)) {
+        this.layout.removedIds.push(id);
+      }
+      delete this.layout.overrides[id];
+      this.deselect();
+      this.markDirtyAndSaveDraft();
+      this.applyLayout({ rebuildMinimap: true });
+      this.setStatus(`Removed stock object (${id}) — restore anytime from Explorer > Removed.`);
+    } else if (kind === 'item') {
+      this.layout.placedItems = this.layout.placedItems.filter((it) => it.id !== id);
+      this.deselect();
+      this.markDirtyAndSaveDraft();
+      this.applyLayout({ rebuildMinimap: true });
+      this.setStatus('Deleted placed object.');
+    } else if (kind === 'road') {
+      this.layout.customRoads = this.layout.customRoads.filter((rd) => rd.id !== id);
+      this.deselect();
+      this.markDirtyAndSaveDraft();
+      this.applyLayout({ rebuildMinimap: true });
+      this.setStatus('Deleted custom road segment.');
+    }
+  }
+
+  restoreBuiltIn(builderId) {
+    if (!builderId) return;
+    this.pushUndoSnapshot();
+    this.layout.removedIds = this.layout.removedIds.filter((rid) => rid !== builderId);
+    this.markDirtyAndSaveDraft();
+    this.applyLayout({ rebuildMinimap: true });
+    this.explorerTab = 'builtin';
+    this.selectByRef('builtin', builderId);
+    this.setStatus(`Restored stock object: ${builderId}`);
+  }
+
+  pushUndoSnapshot() {
+    this.undoStack.push(cloneLayout(this.layout));
+    if (this.undoStack.length > 40) this.undoStack.shift();
+    this.redoStack = [];
+  }
+
+  undo() {
+    if (!this.undoStack.length) {
+      this.setStatus('Nothing left to undo.');
+      return;
+    }
+    this.redoStack.push(cloneLayout(this.layout));
+    this.layout = this.undoStack.pop();
+    this.deselect();
+    this.markDirtyAndSaveDraft();
+    this.applyLayout({ rebuildMinimap: true });
+    this.setStatus('Undid last world edit.');
+  }
+
+  redo() {
+    if (!this.redoStack.length) {
+      this.setStatus('Nothing left to redo.');
+      return;
+    }
+    this.undoStack.push(cloneLayout(this.layout));
+    this.layout = this.redoStack.pop();
+    this.deselect();
+    this.markDirtyAndSaveDraft();
+    this.applyLayout({ rebuildMinimap: true });
+    this.setStatus('Redid world edit.');
+  }
+
+  markDirtyAndSaveDraft() {
+    this.layoutDirty = true;
+    AccountService.saveLocalDraftWorldLayout(this.layout);
+    this.syncAuthAndPublishUI();
+  }
+
+  saveLocalDraft() {
+    this.layout = AccountService.saveLocalDraftWorldLayout(this.layout);
+    this.layoutDirty = true;
+    this.syncAuthAndPublishUI();
+    this.setStatus('Saved world layout draft to this browser.');
+  }
+
+  async handlePublishClick() {
+    if (!AccountService.user) {
+      try {
+        this.setStatus('Opening Google sign-in...');
+        await AccountService.signInWithGoogle();
+      } catch (err) {
+        this.setStatus(err?.message || 'Sign-in cancelled.');
+        return;
+      }
+    }
+    if (!AccountService.isWorldBuilderAdmin()) {
+      this.setStatus(`Only ${WORLD_BUILDER_ADMIN_EMAIL} can publish the global default world.`);
+      this.syncAuthAndPublishUI();
+      return;
+    }
+
+    if (this.publishBtnEl) {
+      this.publishBtnEl.disabled = true;
+      this.publishBtnEl.textContent = 'Publishing...';
+    }
+    try {
+      const res = await AccountService.publishWorldLayout(this.layout);
+      this.hasPublishedLayout = true;
+      this.publishedVersion = res.version || 1;
+      this.layout = normalizeWorldLayout(res.layout);
+      this.layoutDirty = false;
+      this.syncAuthAndPublishUI();
+      this.setStatus(`Published Global Default v${this.publishedVersion} — live for all players!`);
+    } catch (err) {
+      console.error('World layout publish failed:', err);
+      this.setStatus(`Publish failed: ${err?.message || 'Check permissions.'}`);
+    } finally {
+      if (this.publishBtnEl) {
+        this.publishBtnEl.disabled = false;
+        this.syncAuthAndPublishUI();
+      }
+    }
+  }
+
+  async resetWholeWorld() {
+    this.pushUndoSnapshot();
+    this.layout = createEmptyWorldLayout();
+    this.deselect();
+    AccountService.clearLocalDraftWorldLayout();
+    this.layoutDirty = false;
+    if (AccountService.isWorldBuilderAdmin() && this.hasPublishedLayout) {
+      try {
+        await AccountService.resetPublishedWorldLayout();
+        this.hasPublishedLayout = false;
+        this.publishedVersion = 0;
+        this.setStatus('Reset both local draft and published cloud default to Stock City.');
+      } catch (_err) {
+        this.setStatus('Reset local world to Stock City.');
+      }
+    } else {
+      this.setStatus('Reset local world to Stock City.');
+    }
+    this.applyLayout({ rebuildMinimap: true });
+    this.syncAuthAndPublishUI();
+  }
+
+  teleportCarToCamera() {
+    if (!this.host) return;
+    const x = this.camPos.x - Math.sin(this.camYaw) * 10;
+    const z = this.camPos.z - Math.cos(this.camYaw) * 10;
+    const y = this.host.sampleElevationAt(x, z, this.camPos.y);
+    this.host.carX = x;
+    this.host.carY = y;
+    this.host.carZ = z;
+    this.host.carYaw = this.camYaw;
+    this.host.forwardSpeed = 0;
+    this.host.lateralSpeed = 0;
+    this.host.speed = 0;
+    if (this.host.playerCar) {
+      this.host.playerCar.position.set(x, y, z);
+      this.host.playerCar.rotation.y = this.camYaw;
+    }
+    this.setStatus('Teleported Hero Car below free-camera.');
+  }
+
+  // --------------------------------------------------------------------------
+  // APPLY LAYOUT TO SCENE, COLLIDERS, ROADS, AND MINIMAP
+  // --------------------------------------------------------------------------
+
+  applyLayout({ rebuildMinimap = true } = {}) {
+    const host = this.host;
+    if (!host?.scene || !this.getTHREE()) return;
+    this.ensureSceneRoots();
+
+    const removedSet = new Set(this.layout.removedIds || []);
+    const overrides = this.layout.overrides || {};
+
+    // 1. Reconcile built-in city targets (buildings & roads)
+    this.builtInTargets.forEach((tgt, id) => {
+      const removed = removedSet.has(id);
+      tgt.group.visible = !removed;
+      tgt.group.userData.builderHidden = removed;
+      if (removed) {
+        this.setBuiltInCollidersDisabled(id, true);
+      } else {
+        const ov = overrides[id];
+        if (ov) {
+          tgt.group.position.set(ov.x, ov.y, ov.z);
+          tgt.group.rotation.y = ov.rotY;
+          tgt.group.scale.set(ov.sx, ov.sy, ov.sz);
+        } else {
+          tgt.group.position.set(tgt.defaultPos.x, tgt.defaultPos.y, tgt.defaultPos.z);
+          tgt.group.rotation.y = tgt.defaultRotY;
+          tgt.group.scale.set(tgt.defaultScale.x, tgt.defaultScale.y, tgt.defaultScale.z);
+        }
+        this.syncBuiltInColliderOverride(id);
+      }
+    });
+
+    // 2. Rebuild custom placed buildings & props
+    this.rebuildCustomItems();
+
+    // 3. Rebuild custom roads + custom road physics elevation segments
+    this.rebuildCustomRoads();
+
+    // 4. Refresh minimap & HUD lists
+    if (rebuildMinimap) {
+      host.buildMinimapStaticLayer?.();
+    }
+    this.refreshExplorer();
+    this.syncAuthAndPublishUI();
+    this.updateSelectionOutline();
+  }
+
+  setBuiltInCollidersDisabled(builderId, disabled) {
+    const host = this.host;
+    if (!host) return;
+    let changed = false;
+    if (Array.isArray(host.cityColliders)) {
+      for (let i = 0; i < host.cityColliders.length; i += 1) {
+        const c = host.cityColliders[i];
+        if (c.builderTag === builderId || c.tag === builderId) {
+          c.disabled = Boolean(disabled);
+          changed = true;
+        }
+      }
+    }
+    if (Array.isArray(host.curbAreas)) {
+      for (let i = 0; i < host.curbAreas.length; i += 1) {
+        const a = host.curbAreas[i];
+        if (a.builderTag === builderId || a.tag === builderId) {
+          a.disabled = Boolean(disabled);
+        }
+      }
+    }
+    if (Array.isArray(host.roadCorridorSamples)) {
+      for (let i = 0; i < host.roadCorridorSamples.length; i += 1) {
+        const s = host.roadCorridorSamples[i];
+        if (s.builderTag === builderId) {
+          s.disabled = Boolean(disabled);
+        }
+      }
+    }
+    if (Array.isArray(host.elevatedCurveSegments)) {
+      for (let i = 0; i < host.elevatedCurveSegments.length; i += 1) {
+        const seg = host.elevatedCurveSegments[i];
+        if (seg.builderTag === builderId) {
+          seg.disabled = Boolean(disabled);
+        }
+      }
+    }
+    if (changed) host._colliderGridDirty = true;
+  }
+
+  syncBuiltInColliderOverride(builderId) {
+    const host = this.host;
+    const tgt = this.builtInTargets.get(builderId);
+    if (!host || !tgt) return;
+
+    this.setBuiltInCollidersDisabled(builderId, false);
+    const ov = this.layout.overrides?.[builderId];
+    const px = ov ? ov.x : tgt.defaultPos.x;
+    const py = ov ? ov.y : tgt.defaultPos.y;
+    const pz = ov ? ov.z : tgt.defaultPos.z;
+    const rotY = ov ? ov.rotY : tgt.defaultRotY;
+    const sx = ov ? ov.sx : tgt.defaultScale.x;
+    const sy = ov ? ov.sy : tgt.defaultScale.y;
+    const sz = ov ? ov.sz : tgt.defaultScale.z;
+
+    const dRot = rotY - tgt.defaultRotY;
+    const cosR = Math.cos(dRot);
+    const sinR = Math.sin(dRot);
+    const relSx = sx / (tgt.defaultScale.x || 1);
+    const relSy = sy / (tgt.defaultScale.y || 1);
+    const relSz = sz / (tgt.defaultScale.z || 1);
+
+    const transformBox = (box) => {
+      if (box._baseMinX === undefined) {
+        box._baseMinX = box.minX;
+        box._baseMaxX = box.maxX;
+        box._baseMinZ = box.minZ;
+        box._baseMaxZ = box.maxZ;
+        box._baseMinY = box.minY;
+        box._baseMaxY = box.maxY;
+      }
+      const corners = [
+        [box._baseMinX, box._baseMinZ],
+        [box._baseMaxX, box._baseMinZ],
+        [box._baseMinX, box._baseMaxZ],
+        [box._baseMaxX, box._baseMaxZ]
+      ];
+      let minX = Infinity;
+      let maxX = -Infinity;
+      let minZ = Infinity;
+      let maxZ = -Infinity;
+      for (let i = 0; i < 4; i += 1) {
+        const lx = (corners[i][0] - tgt.defaultPos.x) * relSx;
+        const lz = (corners[i][1] - tgt.defaultPos.z) * relSz;
+        const wx = px + lx * cosR + lz * sinR;
+        const wz = pz - lx * sinR + lz * cosR;
+        if (wx < minX) minX = wx;
+        if (wx > maxX) maxX = wx;
+        if (wz < minZ) minZ = wz;
+        if (wz > maxZ) maxZ = wz;
+      }
+      box.minX = minX;
+      box.maxX = maxX;
+      box.minZ = minZ;
+      box.maxZ = maxZ;
+      if (box._baseMinY !== undefined) {
+        const dy = py - tgt.defaultPos.y;
+        box.minY = dy + box._baseMinY * relSy;
+        box.maxY = dy + box._baseMaxY * relSy;
+      }
+    };
+
+    if (Array.isArray(host.cityColliders)) {
+      let dirty = false;
+      for (let i = 0; i < host.cityColliders.length; i += 1) {
+        const c = host.cityColliders[i];
+        if (c.builderTag === builderId || c.tag === builderId) {
+          transformBox(c);
+          dirty = true;
+        }
+      }
+      if (dirty) host._colliderGridDirty = true;
+    }
+
+    if (Array.isArray(host.curbAreas)) {
+      for (let i = 0; i < host.curbAreas.length; i += 1) {
+        const a = host.curbAreas[i];
+        if (a.builderTag === builderId || a.tag === builderId) {
+          transformBox(a);
+          a.y = py + 0.12;
+        }
+      }
+    }
+  }
+
+  getArchPack() {
+    const THREE = this.getTHREE();
+    if (!THREE) return null;
+    if (!this.archPack) {
+      this.archPack = createArchitectureAssetPack(THREE, this.host?.maxAnisotropy || 4);
+    }
+    return this.archPack;
+  }
+
+  rebuildCustomItems() {
+    const THREE = this.getTHREE();
+    const host = this.host;
+    if (!THREE || !host || !this.customGroupRoot) return;
+
+    while (this.customGroupRoot.children.length > 0) {
+      const ch = this.customGroupRoot.children[0];
+      this.customGroupRoot.remove(ch);
+      host.disposeObject3D?.(ch, true);
+    }
+    this.customItemGroups.clear();
+
+    const arch = this.getArchPack();
+    const mats = this.createBuilderMaterials();
+
+    (this.layout.placedItems || []).forEach((it) => {
+      const grp = this.buildItemGroup(THREE, it, arch, mats);
+      grp.position.set(it.x, it.y, it.z);
+      grp.rotation.y = it.rotY || 0;
+      grp.scale.set(it.sx || 1, it.sy || 1, it.sz || 1);
+      grp.userData = {
+        builderId: it.id,
+        builderKind: it.kind || 'building',
+        builderLabel: it.label || it.presetId,
+        builderSource: 'custom_item'
+      };
+      this.customGroupRoot.add(grp);
+      this.customItemGroups.set(it.id, grp);
+    });
+
+    this.rebuildCustomColliders();
+  }
+
+  rebuildCustomColliders() {
+    const THREE = this.getTHREE();
+    const host = this.host;
+    if (!THREE || !host) return;
+    host.clearCityCollidersByTag?.('builder_custom_item');
+
+    this.customItemGroups.forEach((grp, id) => {
+      const it = this.layout.placedItems.find((p) => p.id === id);
+      if (!it || it.presetId === 'neon_arch') return; // Archway lets cars drive cleanly underneath!
+      grp.updateMatrixWorld(true);
+      const box = new THREE.Box3().setFromObject(grp);
+      if (box.isEmpty()) return;
+      const pad = it.kind === 'prop' ? 0.05 : 0.2;
+      host.addCityCollider(
+        box.min.x + pad,
+        box.max.x - pad,
+        box.min.z + pad,
+        box.max.z - pad,
+        box.min.y - 1.0,
+        box.max.y + 1.0,
+        'builder_custom_item'
+      );
+    });
+  }
+
+  createBuilderMaterials() {
+    const THREE = this.getTHREE();
+    const host = this.host;
+    return {
+      poleMat: new THREE.MeshStandardMaterial({ color: 0x303954, roughness: 0.42, metalness: 0.65 }),
+      lampGlowMat: new THREE.MeshBasicMaterial({ color: new THREE.Color(0xffe6b0).multiplyScalar(2.4), toneMapped: false }),
+      trimMat: new THREE.MeshStandardMaterial({ color: 0x424e76, roughness: 0.44, metalness: 0.34 }),
+      shopMat: new THREE.MeshStandardMaterial({ color: 0x2e3758, roughness: 0.58, metalness: 0.2 }),
+      blockMat: new THREE.MeshStandardMaterial({ color: 0x262e4b, roughness: 0.64, metalness: 0.18 }),
+      neonPinkMat: new THREE.MeshBasicMaterial({ color: new THREE.Color(0xff52c4).multiplyScalar(1.65), toneMapped: false }),
+      neonCyanMat: new THREE.MeshBasicMaterial({ color: new THREE.Color(0x38f2e8).multiplyScalar(1.65), toneMapped: false }),
+      neonAquaMat: new THREE.MeshBasicMaterial({ color: new THREE.Color(0x2ff2da).multiplyScalar(1.65), toneMapped: false }),
+      neonSunsetMat: new THREE.MeshBasicMaterial({ color: new THREE.Color(0xffa64d).multiplyScalar(1.65), toneMapped: false }),
+      windowWarmMat: new THREE.MeshBasicMaterial({ color: new THREE.Color(0xf7be6e).multiplyScalar(1.6), toneMapped: false }),
+      palmTrunkMat: new THREE.MeshStandardMaterial({ color: 0x32283a, roughness: 0.85, metalness: 0.05 }),
+      palmLeafMat: new THREE.MeshStandardMaterial({ color: 0x1d5448, roughness: 0.55, metalness: 0.08 }),
+      concreteMat: new THREE.MeshStandardMaterial({ color: 0x67728a, roughness: 0.72, metalness: 0.12 }),
+      pumpMat: new THREE.MeshStandardMaterial({ color: 0xc2cde2, roughness: 0.3, metalness: 0.68 }),
+      greenScreenMat: new THREE.MeshBasicMaterial({ color: new THREE.Color(0x5effb2).multiplyScalar(1.5), toneMapped: false }),
+      roadMat: new THREE.MeshStandardMaterial({
+        map: host?.roadTexture || null,
+        roughnessMap: host?.roadRoughnessTex || null,
+        bumpMap: host?.roadBumpTex || null,
+        bumpScale: 0.032,
+        roughness: 0.94,
+        metalness: 0.02
+      }),
+      intersectionMat: new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        map: host?.intersectionRoadTex || host?.roadTexture || null,
+        roughness: 0.94,
+        metalness: 0.02
+      }),
+      sidewalkMat: new THREE.MeshStandardMaterial({
+        color: 0xd0c6b6,
+        map: host?.miamiSidewalkPaverSet?.map || null,
+        roughness: 0.74,
+        metalness: 0.05
+      })
+    };
+  }
+
+  buildItemGroup(THREE, item, arch, mats) {
+    const grp = new THREE.Group();
+    const pid = item.presetId;
+    const accentHex = item.color || '#52ecff';
+    const customAccentMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(accentHex).multiplyScalar(1.55),
+      toneMapped: false
+    });
+
+    // Helper proxy for architecture builders so colliders aren't pushed at (0,0,0) before positioning
+    const noopHost = {
+      isSoftwareGl: Boolean(this.host?.isSoftwareGl),
+      addCityCollider: () => {},
+      addCurbArea: () => {}
+    };
+
+    if (pid === 'city_condo_glb' || pid === 'vizcayne_tower_glb') {
+      const cat = this.host?.cityBuildingCatalog || [];
+      const match = pid === 'vizcayne_tower_glb'
+        ? (cat.find((c) => /vizcayne/i.test(c.name || '')) || cat[1] || cat[0])
+        : (cat.find((c) => /condo/i.test(c.name || '')) || cat[0]);
+      if (match?.template) {
+        const clone = match.template.clone(true);
+        grp.add(clone);
+        return grp;
+      }
+      buildDetailedMidriseTower(THREE, noopHost, grp, {
+        cx: 0,
+        cz: 0,
+        width: pid === 'vizcayne_tower_glb' ? 20 : 16,
+        depth: pid === 'vizcayne_tower_glb' ? 20 : 16,
+        height: pid === 'vizcayne_tower_glb' ? 32 : 22,
+        accent: 'aqua'
+      }, arch, mats);
+      return grp;
+    }
+
+    if (pid === 'coastal_house') {
+      buildNeighborhoodHouse(THREE, noopHost, grp, {
+        cx: 0,
+        cz: 0,
+        rotY: 0,
+        twoStory: true,
+        variant: 1,
+        width: 10.6,
+        depth: 8.4
+      }, arch, mats);
+      return grp;
+    }
+
+    if (pid === 'corner_shop') {
+      buildShopBuilding(THREE, noopHost, grp, {
+        cx: 0,
+        cz: 0,
+        rotY: 0,
+        width: 13.5,
+        depth: 9.6,
+        floors: 2,
+        signText: 'NEON THREADS',
+        awningStyle: 'teal',
+        paletteIdx: 1
+      }, arch, mats);
+      return grp;
+    }
+
+    if (pid === 'diner_restaurant') {
+      buildRestaurantBuilding(THREE, noopHost, grp, {
+        cx: 0,
+        cz: 0,
+        rotY: 0,
+        width: 15.5,
+        depth: 10.2,
+        style: 'diner',
+        signText: 'MIDNIGHT DINER',
+        awningStyle: 'coral'
+      }, arch, mats);
+      return grp;
+    }
+
+    if (pid === 'midrise_tower') {
+      buildDetailedMidriseTower(THREE, noopHost, grp, {
+        cx: 0,
+        cz: 0,
+        width: 16.5,
+        depth: 14.5,
+        height: 19,
+        accent: 'pink'
+      }, arch, mats);
+      return grp;
+    }
+
+    if (pid === 'office_plaza') {
+      const w = item.w || 20;
+      const l = item.l || 20;
+      const h = item.h || 38;
+      const glassMat = new THREE.MeshStandardMaterial({
+        color: accentHex || '#2a4572',
+        roughness: 0.16,
+        metalness: 0.78
+      });
+      const base = new THREE.Mesh(new THREE.BoxGeometry(w + 1.4, 3.8, l + 1.4), mats.concreteMat);
+      base.position.y = 1.9;
+      grp.add(base);
+      const core = new THREE.Mesh(new THREE.BoxGeometry(w, h - 3.8, l), glassMat);
+      core.position.y = 3.8 + (h - 3.8) * 0.5;
+      core.castShadow = !this.host?.isSoftwareGl;
+      grp.add(core);
+      const crown = new THREE.Mesh(new THREE.BoxGeometry(w + 0.6, 0.45, l + 0.6), customAccentMat);
+      crown.position.y = h - 0.35;
+      grp.add(crown);
+      return grp;
+    }
+
+    if (pid === 'parking_deck') {
+      const w = item.w || 22;
+      const l = item.l || 18;
+      [0.2, 4.2, 8.2].forEach((py, idx) => {
+        const deck = new THREE.Mesh(new THREE.BoxGeometry(w, 0.42, l), mats.concreteMat);
+        deck.position.y = py;
+        grp.add(deck);
+        if (idx > 0) {
+          const neon = new THREE.Mesh(new THREE.BoxGeometry(w + 0.18, 0.16, l + 0.18), customAccentMat);
+          neon.position.y = py;
+          grp.add(neon);
+        }
+      });
+      const colOffsets = [
+        [-w * 0.44, -l * 0.42], [w * 0.44, -l * 0.42],
+        [-w * 0.44, 0], [w * 0.44, 0],
+        [-w * 0.44, l * 0.42], [w * 0.44, l * 0.42]
+      ];
+      colOffsets.forEach(([cx, cz]) => {
+        const col = new THREE.Mesh(new THREE.BoxGeometry(0.65, 8.4, 0.65), mats.concreteMat);
+        col.position.set(cx, 4.2, cz);
+        grp.add(col);
+      });
+      return grp;
+    }
+
+    if (pid === 'street_lamp') {
+      const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.16, 7.2, 8), mats.poleMat);
+      mast.position.y = 3.6;
+      grp.add(mast);
+      const arm = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.14, 2.2), mats.poleMat);
+      arm.position.set(0, 7.15, 0.9);
+      grp.add(arm);
+      const head = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.14, 0.85), mats.lampGlowMat);
+      head.position.set(0, 7.05, 1.85);
+      grp.add(head);
+      return grp;
+    }
+
+    if (pid === 'palm_tree') {
+      const palm = this.host?.buildDetailedPalmTree
+        ? this.host.buildDetailedPalmTree(0, 0, mats, { scale: 1.05, leanX: 0.15, leanZ: 0.08 })
+        : null;
+      if (palm) {
+        grp.add(palm);
+      } else {
+        const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.32, 8.5, 8), mats.palmTrunkMat);
+        trunk.position.y = 4.25;
+        grp.add(trunk);
+        const crown = new THREE.Mesh(new THREE.ConeGeometry(2.6, 2.2, 7), mats.palmLeafMat);
+        crown.position.y = 8.6;
+        grp.add(crown);
+      }
+      return grp;
+    }
+
+    if (pid === 'neon_arch') {
+      const span = item.w || 18;
+      const h = item.h || 8.4;
+      [-span * 0.5, span * 0.5].forEach((lx) => {
+        const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.28, h, 10), mats.poleMat);
+        leg.position.set(lx, h * 0.5, 0);
+        grp.add(leg);
+      });
+      const beam = new THREE.Mesh(new THREE.BoxGeometry(span + 0.8, 0.5, 0.55), mats.poleMat);
+      beam.position.set(0, h, 0);
+      grp.add(beam);
+      const glow = new THREE.Mesh(new THREE.BoxGeometry(span * 0.65, 0.3, 0.68), customAccentMat);
+      glow.position.set(0, h + 0.38, 0);
+      grp.add(glow);
+      return grp;
+    }
+
+    if (pid === 'barrier_wall') {
+      const barrier = new THREE.Mesh(new THREE.BoxGeometry(4.5, 1.05, 0.78), mats.concreteMat);
+      barrier.position.y = 0.52;
+      grp.add(barrier);
+      const stripe = new THREE.Mesh(new THREE.BoxGeometry(4.52, 0.16, 0.82), customAccentMat);
+      stripe.position.y = 0.92;
+      grp.add(stripe);
+      return grp;
+    }
+
+    if (pid === 'gas_pump_island') {
+      const plinth = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.22, 3.4), mats.concreteMat);
+      plinth.position.y = 0.11;
+      grp.add(plinth);
+      const cab = new THREE.Mesh(new THREE.BoxGeometry(0.92, 1.65, 0.76), mats.pumpMat);
+      cab.position.y = 1.02;
+      grp.add(cab);
+      const crown = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.28, 0.84), customAccentMat);
+      crown.position.y = 1.95;
+      grp.add(crown);
+      const screen = new THREE.Mesh(new THREE.BoxGeometry(0.96, 0.44, 0.5), mats.greenScreenMat);
+      screen.position.y = 1.28;
+      grp.add(screen);
+      return grp;
+    }
+
+    // Fallback generic block
+    const box = new THREE.Mesh(new THREE.BoxGeometry(item.w || 10, item.h || 8, item.l || 10), mats.blockMat);
+    box.position.y = (item.h || 8) * 0.5;
+    grp.add(box);
+    return grp;
+  }
+
+  // --------------------------------------------------------------------------
+  // CUSTOM ROADS (MESH + DRIVABLE SURFACE / ELEVATION + COLLIDERS)
+  // --------------------------------------------------------------------------
+
+  rebuildCustomRoads() {
+    const THREE = this.getTHREE();
+    const host = this.host;
+    if (!THREE || !host || !this.customRoadRoot) return;
+
+    while (this.customRoadRoot.children.length > 0) {
+      const ch = this.customRoadRoot.children[0];
+      this.customRoadRoot.remove(ch);
+      host.disposeObject3D?.(ch, true);
+    }
+    this.customRoadGroups.clear();
+
+    const mats = this.createBuilderMaterials();
+    (this.layout.customRoads || []).forEach((rd) => {
+      const grp = this.buildRoadGroup(THREE, rd, mats);
+      grp.position.set(rd.x, rd.y, rd.z);
+      grp.rotation.y = rd.rotY || 0;
+      grp.userData = {
+        builderId: rd.id,
+        builderKind: 'road',
+        builderLabel: rd.label || rd.roadType,
+        builderSource: 'custom_road'
+      };
+      this.customRoadRoot.add(grp);
+      this.customRoadGroups.set(rd.id, grp);
+    });
+
+    this.rebuildCustomRoadPhysics();
+  }
+
+  buildRoadGroup(THREE, rd, mats) {
+    const grp = new THREE.Group();
+    const len = Math.max(4, rd.length || 32);
+    const wid = Math.max(4, rd.width || 14);
+    const elev = Number(rd.elevationEnd) || 0;
+    const type = rd.roadType;
+
+    if (type === 'sidewalk_block') {
+      const slab = new THREE.Mesh(new THREE.BoxGeometry(wid, 0.24, len), mats.sidewalkMat);
+      slab.position.y = 0.08;
+      slab.receiveShadow = !this.host?.isSoftwareGl;
+      grp.add(slab);
+      return grp;
+    }
+
+    if (type === 'asphalt_lot') {
+      const pad = new THREE.Mesh(new THREE.BoxGeometry(wid, 0.08, len), mats.concreteMat);
+      pad.material = new THREE.MeshStandardMaterial({ color: 0x171b27, roughness: 0.92, metalness: 0.04 });
+      pad.position.y = 0.025;
+      pad.receiveShadow = !this.host?.isSoftwareGl;
+      grp.add(pad);
+      if (this.host?.parkingLotTex) {
+        const stripeMat = new THREE.MeshBasicMaterial({
+          map: this.host.parkingLotTex,
+          transparent: true,
+          depthWrite: false,
+          polygonOffset: true,
+          polygonOffsetFactor: -2
+        });
+        const stripes = new THREE.Mesh(new THREE.PlaneGeometry(wid * 0.9, len * 0.9), stripeMat);
+        stripes.rotation.x = -Math.PI / 2;
+        stripes.position.y = 0.072;
+        grp.add(stripes);
+      }
+      return grp;
+    }
+
+    if (type === 'intersection_4way') {
+      const cap = new THREE.Mesh(new THREE.PlaneGeometry(wid, len), mats.intersectionMat);
+      cap.rotation.x = -Math.PI / 2;
+      cap.position.y = 0.015;
+      cap.receiveShadow = !this.host?.isSoftwareGl;
+      grp.add(cap);
+      if (this.host?.crosswalkTex) {
+        const cwMat = new THREE.MeshBasicMaterial({
+          map: this.host.crosswalkTex,
+          transparent: true,
+          depthWrite: false,
+          polygonOffset: true,
+          polygonOffsetFactor: -2
+        });
+        [-len * 0.42, len * 0.42].forEach((cz) => {
+          const cw = new THREE.Mesh(new THREE.PlaneGeometry(wid * 0.72, 2.2), cwMat);
+          cw.rotation.x = -Math.PI / 2;
+          cw.position.set(0, 0.022, cz);
+          grp.add(cw);
+        });
+      }
+      return grp;
+    }
+
+    if (type === 'curve_turn_90') {
+      const r = Math.max(12, len * 0.75);
+      const curve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(0, 0, -r * 0.5),
+        new THREE.Vector3(r * 0.16, elev * 0.25, -r * 0.12),
+        new THREE.Vector3(r * 0.42, elev * 0.65, r * 0.16),
+        new THREE.Vector3(r * 0.85, elev, r * 0.35)
+      ], false, 'centripetal', 0.35);
+      const rib = new THREE.Mesh(this.host.createCurvedRoadRibbonGeo(curve, wid, 28), mats.roadMat);
+      rib.position.y = 0.016;
+      rib.receiveShadow = !this.host?.isSoftwareGl;
+      grp.add(rib);
+      const emb = new THREE.Mesh(this.host.createCurvedEmbankmentGeo(curve, wid, 28, { isBridge: Math.abs(elev) > 0.2 }), mats.concreteMat);
+      grp.add(emb);
+      return grp;
+    }
+
+    // Straight / Boulevard / Ramp along local +Z from -len/2 to +len/2
+    if (Math.abs(elev) > 0.15 || type === 'elevated_ramp') {
+      const curve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(0, 0, -len * 0.5),
+        new THREE.Vector3(0, elev * 0.25, -len * 0.18),
+        new THREE.Vector3(0, elev * 0.75, len * 0.18),
+        new THREE.Vector3(0, elev, len * 0.5)
+      ]);
+      const deck = new THREE.Mesh(this.host.createCurvedRoadRibbonGeo(curve, wid, 24), mats.roadMat);
+      deck.position.y = 0.02;
+      deck.receiveShadow = !this.host?.isSoftwareGl;
+      grp.add(deck);
+      const curb = new THREE.Mesh(this.host.createCurvedEmbankmentGeo(curve, wid, 24, { isBridge: true }), mats.concreteMat);
+      grp.add(curb);
+
+      // Support concrete pillars underneath elevated end
+      if (elev > 1.2) {
+        [-len * 0.15, len * 0.38].forEach((pz) => {
+          const t = (pz + len * 0.5) / len;
+          const py = elev * t;
+          if (py > 0.8) {
+            const pil = new THREE.Mesh(new THREE.BoxGeometry(1.1, py, 1.1), mats.concreteMat);
+            pil.position.set(0, py * 0.5 - 0.2, pz);
+            grp.add(pil);
+          }
+        });
+      }
+      return grp;
+    }
+
+    // Flat straight road strip (2-lane or 4-lane neon boulevard)
+    const stripGeo = this.host?.createRoadStripGeo
+      ? this.host.createRoadStripGeo(wid, len)
+      : new THREE.PlaneGeometry(wid, len);
+    const roadMesh = new THREE.Mesh(stripGeo, mats.roadMat);
+    roadMesh.rotation.x = -Math.PI / 2;
+    roadMesh.position.y = 0.014;
+    roadMesh.receiveShadow = !this.host?.isSoftwareGl;
+    grp.add(roadMesh);
+
+    // Side curbs + optional neon strips for 4-Lane Boulevard
+    [-wid * 0.5 - 0.35, wid * 0.5 + 0.35].forEach((cx) => {
+      const curb = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.18, len), mats.concreteMat);
+      curb.position.set(cx, 0.08, 0);
+      grp.add(curb);
+      if (type === 'boulevard_4lane') {
+        const neonMat = new THREE.MeshBasicMaterial({
+          color: new THREE.Color(rd.color || '#52ecff').multiplyScalar(1.5),
+          toneMapped: false
+        });
+        const trim = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.1, len), neonMat);
+        trim.position.set(cx, 0.18, 0);
+        grp.add(trim);
+      }
+    });
+
+    return grp;
+  }
+
+  rebuildCustomRoadPhysics() {
+    const segs = [];
+    const samples = [];
+
+    (this.layout.customRoads || []).forEach((rd) => {
+      const len = Math.max(4, rd.length || 32);
+      const wid = Math.max(4, rd.width || 14);
+      const hw = wid * 0.5 + 0.9;
+      const hwSq = hw * hw;
+      const rotY = rd.rotY || 0;
+      const sinR = Math.sin(rotY);
+      const cosR = Math.cos(rotY);
+      const elev = Number(rd.elevationEnd) || 0;
+
+      if (rd.roadType === 'curve_turn_90') {
+        const r = Math.max(12, len * 0.75);
+        const ptsLocal = [
+          [0, 0, -r * 0.5],
+          [r * 0.16, elev * 0.25, -r * 0.12],
+          [r * 0.42, elev * 0.65, r * 0.16],
+          [r * 0.85, elev, r * 0.35]
+        ];
+        const worldPts = ptsLocal.map(([lx, ly, lz]) => ({
+          x: rd.x + lx * cosR + lz * sinR,
+          y: rd.y + ly,
+          z: rd.z - lx * sinR + lz * cosR
+        }));
+        for (let i = 0; i < worldPts.length - 1; i += 1) {
+          const p0 = worldPts[i];
+          const p1 = worldPts[i + 1];
+          const dx = p1.x - p0.x;
+          const dz = p1.z - p0.z;
+          const lenSq = dx * dx + dz * dz;
+          if (lenSq > 0.001) {
+            segs.push({
+              x0: p0.x, y0: p0.y, z0: p0.z,
+              x1: p1.x, y1: p1.y, z1: p1.z,
+              minX: Math.min(p0.x, p1.x) - hw, maxX: Math.max(p0.x, p1.x) + hw,
+              minZ: Math.min(p0.z, p1.z) - hw, maxZ: Math.max(p0.z, p1.z) + hw,
+              dx, dz, invLenSq: 1 / lenSq, halfWSq: hwSq,
+              isSidewalk: false
+            });
+          }
+          samples.push({ x: p0.x, z: p0.z, r: hw });
+        }
+        const last = worldPts[worldPts.length - 1];
+        samples.push({ x: last.x, z: last.z, r: hw });
+        return;
+      }
+
+      // Straight segment along local Z (-len/2 -> +len/2)
+      const x0 = rd.x - sinR * (len * 0.5);
+      const z0 = rd.z - cosR * (len * 0.5);
+      const x1 = rd.x + sinR * (len * 0.5);
+      const z1 = rd.z + cosR * (len * 0.5);
+      const y0 = rd.y + (rd.roadType === 'sidewalk_block' ? 0.16 : 0.02);
+      const y1 = rd.y + elev + (rd.roadType === 'sidewalk_block' ? 0.16 : 0.02);
+      const dx = x1 - x0;
+      const dz = z1 - z0;
+      const lenSq = dx * dx + dz * dz;
+      if (lenSq > 0.001) {
+        segs.push({
+          x0, y0, z0, x1, y1, z1,
+          minX: Math.min(x0, x1) - hw, maxX: Math.max(x0, x1) + hw,
+          minZ: Math.min(z0, z1) - hw, maxZ: Math.max(z0, z1) + hw,
+          dx, dz, invLenSq: 1 / lenSq, halfWSq: hwSq,
+          isSidewalk: rd.roadType === 'sidewalk_block'
+        });
+      }
+      const steps = Math.max(2, Math.ceil(len / 8));
+      for (let i = 0; i <= steps; i += 1) {
+        const t = i / steps;
+        samples.push({ x: x0 + dx * t, z: z0 + dz * t, r: hw });
+      }
+    });
+
+    this.customRoadSegments = segs;
+    this.customRoadCorridorSamples = samples;
+  }
+
+  sampleCustomElevationAt(x, z, curY = 0) {
+    let bestY = null;
+    let bestScore = Infinity;
+    for (let i = 0; i < this.customRoadSegments.length; i += 1) {
+      const seg = this.customRoadSegments[i];
+      if (x < seg.minX || x > seg.maxX || z < seg.minZ || z > seg.maxZ) continue;
+      const px = x - seg.x0;
+      const pz = z - seg.z0;
+      let t = (px * seg.dx + pz * seg.dz) * seg.invLenSq;
+      if (t < 0) t = 0;
+      else if (t > 1) t = 1;
+      const cx = seg.x0 + seg.dx * t;
+      const cz = seg.z0 + seg.dz * t;
+      const ddx = x - cx;
+      const ddz = z - cz;
+      const dSq = ddx * ddx + ddz * ddz;
+      if (dSq <= seg.halfWSq) {
+        const segY = seg.y0 + (seg.y1 - seg.y0) * t;
+        if (segY > 1.6 && curY < segY - 2.8) continue;
+        const yDiff = Math.abs(segY - curY);
+        const yPenalty = curY > 0.3 && yDiff > 1.8 ? (yDiff - 1.8) * 18.0 : 0;
+        const score = dSq + yPenalty;
+        if (score < bestScore) {
+          bestScore = score;
+          bestY = segY;
+        }
+      }
+    }
+    return bestY;
+  }
+
+  drawMinimapCustomizations(ctx, ox, oz) {
+    // Draw custom placed roads
+    (this.layout.customRoads || []).forEach((rd) => {
+      ctx.save();
+      ctx.translate(ox + rd.x, oz + rd.z);
+      ctx.rotate(-rd.rotY || 0);
+      const w = rd.width || 14;
+      const l = rd.length || 32;
+      ctx.fillStyle = rd.roadType === 'sidewalk_block'
+        ? '#5b6374'
+        : rd.roadType === 'boulevard_4lane'
+          ? '#3b517c'
+          : '#313d5e';
+      ctx.fillRect(-w * 0.5, -l * 0.5, w, l);
+      if (rd.roadType === 'boulevard_4lane' || rd.roadType === 'elevated_ramp') {
+        ctx.strokeStyle = 'rgba(82, 236, 255, 0.72)';
+        ctx.lineWidth = 1.6;
+        ctx.strokeRect(-w * 0.5, -l * 0.5, w, l);
+      }
+      ctx.restore();
+    });
+
+    // Draw custom placed buildings
+    (this.layout.placedItems || []).forEach((it) => {
+      if (it.kind === 'prop') return;
+      ctx.save();
+      ctx.translate(ox + it.x, oz + it.z);
+      ctx.rotate(-it.rotY || 0);
+      const w = (it.w || 12) * (it.sx || 1);
+      const l = (it.l || 10) * (it.sz || 1);
+      ctx.fillStyle = '#253152';
+      ctx.strokeStyle = '#52ecff';
+      ctx.lineWidth = 1;
+      ctx.fillRect(-w * 0.5, -l * 0.5, w, l);
+      ctx.strokeRect(-w * 0.5, -l * 0.5, w, l);
+      ctx.restore();
+    });
+  }
+
+  // --------------------------------------------------------------------------
+  // POINTER / KEYBOARD / CAMERA LOOP
+  // --------------------------------------------------------------------------
+
+  handleKeyDown(e) {
+    if (!this.isActive) return false;
+    if (e.target && /^(INPUT|TEXTAREA|SELECT)$/i.test(e.target.tagName)) {
+      if (e.code === 'Escape') e.target.blur();
+      return true;
+    }
+
+    if (e.code === 'F2') {
+      e.preventDefault();
+      this.exit();
+      return true;
+    }
+
+    const ctrl = e.ctrlKey || e.metaKey;
+    if (ctrl && e.code === 'KeyZ') {
+      e.preventDefault();
+      if (e.shiftKey) this.redo();
+      else this.undo();
+      return true;
+    }
+    if (ctrl && e.code === 'KeyY') {
+      e.preventDefault();
+      this.redo();
+      return true;
+    }
+    if (ctrl && e.code === 'KeyD') {
+      e.preventDefault();
+      if (!e.repeat) this.duplicateSelected();
+      return true;
+    }
+
+    if (e.code === 'Escape') {
+      e.preventDefault();
+      if (this.stampPresetId) {
+        this.stampPresetId = null;
+        this.updateStampBanner();
+        this.refreshPalette();
+        this.setStatus('Exited click-place mode.');
+      } else if (this.selectedRef) {
+        this.deselect();
+      } else {
+        this.exit();
+      }
+      return true;
+    }
+
+    if (e.code === 'Delete' || e.code === 'Backspace') {
+      e.preventDefault();
+      if (!e.repeat) this.deleteSelected();
+      return true;
+    }
+
+    if (e.code === 'Digit1') {
+      e.preventDefault();
+      this.setGizmoMode('translate');
+      return true;
+    }
+    if (e.code === 'Digit2') {
+      e.preventDefault();
+      this.setGizmoMode('rotate');
+      return true;
+    }
+    if (e.code === 'Digit3') {
+      e.preventDefault();
+      this.setGizmoMode('scale');
+      return true;
+    }
+    if (e.code === 'KeyV') {
+      e.preventDefault();
+      this.setGizmoMode('select');
+      return true;
+    }
+    if (e.code === 'KeyT') {
+      e.preventDefault();
+      this.gizmoSpace = this.gizmoSpace === 'world' ? 'local' : 'world';
+      this.applySnapSettings();
+      const spBtn = this.overlayEl?.querySelector('#btn-builder-space');
+      if (spBtn) spBtn.textContent = this.gizmoSpace === 'world' ? 'World' : 'Local';
+      return true;
+    }
+    if (e.code === 'KeyF') {
+      e.preventDefault();
+      if (!e.repeat) this.focusCameraOnSelected();
+      return true;
+    }
+
+    // Free-cam movement keys
+    if (e.code === 'KeyW' || e.code === 'ArrowUp') { e.preventDefault(); this.keys.fwd = true; }
+    else if (e.code === 'KeyS' || e.code === 'ArrowDown') { e.preventDefault(); this.keys.back = true; }
+    else if (e.code === 'KeyA' || e.code === 'ArrowLeft') { e.preventDefault(); this.keys.left = true; }
+    else if (e.code === 'KeyD' || e.code === 'ArrowRight') { e.preventDefault(); this.keys.right = true; }
+    else if (e.code === 'KeyE' || e.code === 'Space') { e.preventDefault(); this.keys.up = true; }
+    else if (e.code === 'KeyQ' || e.code === 'KeyC') { e.preventDefault(); this.keys.down = true; }
+    else if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') { this.keys.fast = true; }
+
+    return true;
+  }
+
+  handleKeyUp(e) {
+    if (!this.isActive) return false;
+    if (e.code === 'KeyW' || e.code === 'ArrowUp') this.keys.fwd = false;
+    else if (e.code === 'KeyS' || e.code === 'ArrowDown') this.keys.back = false;
+    else if (e.code === 'KeyA' || e.code === 'ArrowLeft') this.keys.left = false;
+    else if (e.code === 'KeyD' || e.code === 'ArrowRight') this.keys.right = false;
+    else if (e.code === 'KeyE' || e.code === 'Space') this.keys.up = false;
+    else if (e.code === 'KeyQ' || e.code === 'KeyC') this.keys.down = false;
+    else if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') this.keys.fast = false;
+    return true;
+  }
+
+  handlePointerDown(e) {
+    if (!this.isActive) return false;
+    if (this.isGizmoDragging) return true;
+    this.mouseLookDragging = true;
+    this.mouseLookPointerId = e.pointerId;
+    this.lastMouse.x = e.clientX;
+    this.lastMouse.y = e.clientY;
+    return true;
+  }
+
+  handlePointerMove(e) {
+    if (!this.isActive) return false;
+    if (this.isGizmoDragging) return true;
+    if (!this.mouseLookDragging || (this.mouseLookPointerId !== null && e.pointerId !== this.mouseLookPointerId)) {
+      return true;
+    }
+    const dx = e.clientX - this.lastMouse.x;
+    const dy = e.clientY - this.lastMouse.y;
+    this.lastMouse.x = e.clientX;
+    this.lastMouse.y = e.clientY;
+    this.camYaw -= dx * 0.0044;
+    this.camPitch = Math.max(-1.42, Math.min(1.42, this.camPitch - dy * 0.004));
+    return true;
+  }
+
+  handlePointerUp(e, wasClick) {
+    if (!this.isActive) return false;
+    if (e && (this.mouseLookPointerId === null || e.pointerId === this.mouseLookPointerId)) {
+      this.mouseLookDragging = false;
+      this.mouseLookPointerId = null;
+    }
+    if (this.isGizmoDragging || !wasClick) return true;
+    this.handleCanvasClick(e);
+    return true;
+  }
+
+  handleWheel(e) {
+    if (!this.isActive) return false;
+    e.preventDefault();
+    if (e.shiftKey) {
+      this.flySpeed = Math.max(8, Math.min(180, this.flySpeed - Math.sign(e.deltaY) * 6));
+      this.setStatus(`Free-cam fly speed: ${Math.round(this.flySpeed)} m/s`);
+    } else {
+      // Dolly camera smoothly forward/backward along view ray
+      const step = -Math.sign(e.deltaY) * 4.5;
+      const cosP = Math.cos(this.camPitch);
+      this.camPos.x += -Math.sin(this.camYaw) * cosP * step;
+      this.camPos.y += Math.sin(this.camPitch) * step;
+      this.camPos.z += -Math.cos(this.camYaw) * cosP * step;
+      this.camPos.y = Math.max(1.5, Math.min(260, this.camPos.y));
+    }
+    return true;
+  }
+
+  handleCanvasClick(e) {
+    const host = this.host;
+    const THREE = this.getTHREE();
+    if (!THREE || !host?.renderer || !host?.camera || !host?.scene || !host?.raycaster || !host?._pointerNdc) return;
+
+    const rect = host.renderer.domElement.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    host._pointerNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+    host._pointerNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+    host.raycaster.setFromCamera(host._pointerNdc, host.camera);
+
+    const hits = host.raycaster.intersectObjects(host.scene.children, true);
+
+    // If in click-to-place stamp mode, place item at hit ground point!
+    if (this.stampPresetId) {
+      let placePt = null;
+      for (let i = 0; i < hits.length; i += 1) {
+        const obj = hits[i].object;
+        if (!obj || !obj.visible || obj === host.skyDomeMesh || obj.userData?.isBuilderGizmo) continue;
+        placePt = hits[i].point.clone();
+        break;
+      }
+      if (!placePt) {
+        const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+        const out = new THREE.Vector3();
+        if (host.raycaster.ray.intersectPlane(groundPlane, out)) {
+          placePt = out;
+        }
+      }
+      if (placePt) {
+        const sx = this.gridSnap > 0 ? Math.round(placePt.x / this.gridSnap) * this.gridSnap : Math.round(placePt.x * 100) / 100;
+        const sz = this.gridSnap > 0 ? Math.round(placePt.z / this.gridSnap) * this.gridSnap : Math.round(placePt.z * 100) / 100;
+        const sy = Math.round((host.sampleElevationAt(sx, sz, placePt.y) || 0) * 100) / 100;
+        const snapYaw = Math.round(this.camYaw / (Math.PI / 2)) * (Math.PI / 2);
+        this.spawnPresetAt(this.stampPresetId, { x: sx, y: sy, z: sz, rotY: snapYaw });
+      }
+      return;
+    }
+
+    // Normal picking: walk up parent chain looking for builderId
+    for (let i = 0; i < hits.length; i += 1) {
+      let cur = hits[i].object;
+      if (!cur || cur === host.skyDomeMesh || !cur.visible) continue;
+      let skip = false;
+      let found = null;
+      while (cur) {
+        if (cur.userData?.isBuilderGizmo || cur.userData?.isBaseTerrain) {
+          skip = true;
+          break;
+        }
+        if (cur.userData?.builderId) {
+          found = cur;
+          break;
+        }
+        cur = cur.parent;
+      }
+      if (skip) {
+        if (found === null && hits[i].object?.userData?.isBuilderGizmo) return;
+        continue;
+      }
+      if (found) {
+        const src = found.userData.builderSource;
+        const kind = src === 'custom_road' ? 'road' : src === 'custom_item' ? 'item' : 'builtin';
+        this.selectByRef(kind, found.userData.builderId);
+        return;
+      }
+    }
+
+    this.deselect();
+  }
+
+  update(dt) {
+    if (!this.isActive || !this.host?.camera) return;
+
+    const cam = this.host.camera;
+    const speed = this.flySpeed * (this.keys.fast ? 2.8 : 1.0);
+    const cosP = Math.cos(this.camPitch);
+    const sinP = Math.sin(this.camPitch);
+    const sinY = Math.sin(this.camYaw);
+    const cosY = Math.cos(this.camYaw);
+
+    const fwdX = -sinY * cosP;
+    const fwdY = sinP;
+    const fwdZ = -cosY * cosP;
+    const rightX = cosY;
+    const rightZ = -sinY;
+
+    let moveFwd = (this.keys.fwd ? 1 : 0) - (this.keys.back ? 1 : 0);
+    let moveRight = (this.keys.right ? 1 : 0) - (this.keys.left ? 1 : 0);
+    let moveUp = (this.keys.up ? 1 : 0) - (this.keys.down ? 1 : 0);
+
+    if (moveFwd || moveRight || moveUp) {
+      const len = Math.hypot(moveFwd, moveRight, moveUp) || 1;
+      moveFwd /= len;
+      moveRight /= len;
+      moveUp /= len;
+
+      this.camPos.x += (fwdX * moveFwd + rightX * moveRight) * speed * dt;
+      this.camPos.y += (fwdY * moveFwd + moveUp) * speed * dt;
+      this.camPos.z += (fwdZ * moveFwd + rightZ * moveRight) * speed * dt;
+      this.camPos.x = Math.max(-1350, Math.min(1050, this.camPos.x));
+      this.camPos.y = Math.max(1.2, Math.min(280, this.camPos.y));
+      this.camPos.z = Math.max(-950, Math.min(950, this.camPos.z));
+    }
+
+    cam.position.set(this.camPos.x, this.camPos.y, this.camPos.z);
+    cam.lookAt(
+      this.camPos.x + fwdX * 20,
+      this.camPos.y + fwdY * 20,
+      this.camPos.z + fwdZ * 20
+    );
+
+    if (this.host.skyDomeMesh) {
+      this.host.skyDomeMesh.position.set(cam.position.x, 0, cam.position.z);
+    }
+
+    // Keep nearby stream chunks visible as camera flies across the city
+    if (this.host.streamChunks) {
+      for (let i = 0; i < this.host.streamChunks.length; i += 1) {
+        const ch = this.host.streamChunks[i];
+        if (!ch?.obj) continue;
+        if (ch.obj.userData?.builderHidden || this.host.hasBuilderHiddenAncestor?.(ch.obj)) {
+          ch.obj.visible = false;
+        } else {
+          const dist = Math.hypot(ch.cx - cam.position.x, ch.cz - cam.position.z);
+          const rad = ch.rSq ? Math.sqrt(ch.rSq) : (ch.radius || 180);
+          ch.obj.visible = dist <= Math.max(rad, 340);
+        }
+      }
+    }
+
+    if (this.isGizmoDragging) {
+      this.updateSelectionOutline();
+    }
+  }
+}

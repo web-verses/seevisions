@@ -17,6 +17,131 @@ export const DEFAULT_STARTING_STORY_CASH = 3500;
 export const JOINT_SAVINGS_FIRST_GOAL = 10000;
 const WALLET_MIRROR_STORY_ID = 'corelite_wallet';
 
+export const WORLD_BUILDER_ADMIN_EMAIL = 'jamesboom9o1@gmail.com';
+export const WORLD_LAYOUT_LOCAL_KEY = 'corelite_world_layout_draft_v1';
+export const WORLD_LAYOUT_CACHE_KEY = 'corelite_world_layout_published_v1';
+
+export function createEmptyWorldLayout() {
+  return {
+    layoutId: 'default',
+    version: 1,
+    removedIds: [],
+    overrides: {},
+    placedItems: [],
+    customRoads: []
+  };
+}
+
+function clampFinite(val, min, max, fallback = 0) {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, Math.round(n * 1000) / 1000));
+}
+
+export function normalizeWorldLayout(raw) {
+  const base = createEmptyWorldLayout();
+  if (!raw || typeof raw !== 'object') return base;
+
+  const verRaw = Number(raw.version);
+  const version = Number.isFinite(verRaw) && verRaw >= 1
+    ? Math.min(10000, Math.floor(verRaw))
+    : 1;
+
+  const removedSet = new Set();
+  const removedIds = [];
+  if (Array.isArray(raw.removedIds)) {
+    for (let i = 0; i < raw.removedIds.length && removedIds.length < 300; i += 1) {
+      const id = String(raw.removedIds[i] || '').trim().slice(0, 128);
+      if (id && !removedSet.has(id)) {
+        removedSet.add(id);
+        removedIds.push(id);
+      }
+    }
+  }
+
+  const overrides = {};
+  if (raw.overrides && typeof raw.overrides === 'object' && !Array.isArray(raw.overrides)) {
+    const entries = Object.entries(raw.overrides);
+    for (let i = 0; i < entries.length && Object.keys(overrides).length < 200; i += 1) {
+      const [rawKey, ov] = entries[i];
+      const key = String(rawKey || '').trim().slice(0, 128);
+      if (!key || !ov || typeof ov !== 'object') continue;
+      overrides[key] = {
+        x: clampFinite(ov.x, -2000, 2000, 0),
+        y: clampFinite(ov.y, -100, 400, 0),
+        z: clampFinite(ov.z, -2000, 2000, 0),
+        rotY: clampFinite(ov.rotY, -100, 100, 0),
+        sx: clampFinite(ov.sx, 0.1, 20, 1),
+        sy: clampFinite(ov.sy, 0.1, 20, 1),
+        sz: clampFinite(ov.sz, 0.1, 20, 1)
+      };
+    }
+  }
+
+  const placedItems = [];
+  const seenPlacedIds = new Set();
+  if (Array.isArray(raw.placedItems)) {
+    for (let i = 0; i < raw.placedItems.length && placedItems.length < 300; i += 1) {
+      const it = raw.placedItems[i];
+      if (!it || typeof it !== 'object') continue;
+      const id = String(it.id || `item_${i + 1}`).trim().slice(0, 64);
+      if (!id || seenPlacedIds.has(id)) continue;
+      seenPlacedIds.add(id);
+      placedItems.push({
+        id,
+        kind: String(it.kind || 'building').slice(0, 24),
+        presetId: String(it.presetId || 'modern_shop').slice(0, 64),
+        label: String(it.label || 'Custom Structure').slice(0, 80),
+        x: clampFinite(it.x, -2000, 2000, 0),
+        y: clampFinite(it.y, -100, 400, 0),
+        z: clampFinite(it.z, -2000, 2000, 0),
+        rotY: clampFinite(it.rotY, -100, 100, 0),
+        sx: clampFinite(it.sx, 0.1, 20, 1),
+        sy: clampFinite(it.sy, 0.1, 20, 1),
+        sz: clampFinite(it.sz, 0.1, 20, 1),
+        color: String(it.color || '').slice(0, 16),
+        w: clampFinite(it.w, 0.5, 200, 10),
+        l: clampFinite(it.l, 0.5, 200, 10),
+        h: clampFinite(it.h, 0.5, 200, 8)
+      });
+    }
+  }
+
+  const customRoads = [];
+  const seenRoadIds = new Set();
+  if (Array.isArray(raw.customRoads)) {
+    for (let i = 0; i < raw.customRoads.length && customRoads.length < 200; i += 1) {
+      const rd = raw.customRoads[i];
+      if (!rd || typeof rd !== 'object') continue;
+      const id = String(rd.id || `road_${i + 1}`).trim().slice(0, 64);
+      if (!id || seenRoadIds.has(id)) continue;
+      seenRoadIds.add(id);
+      customRoads.push({
+        id,
+        roadType: String(rd.roadType || 'straight_2lane').slice(0, 32),
+        label: String(rd.label || 'Custom Road').slice(0, 80),
+        x: clampFinite(rd.x, -2000, 2000, 0),
+        y: clampFinite(rd.y, -100, 400, 0),
+        z: clampFinite(rd.z, -2000, 2000, 0),
+        rotY: clampFinite(rd.rotY, -100, 100, 0),
+        length: clampFinite(rd.length, 4, 240, 32),
+        width: clampFinite(rd.width, 4, 48, 14),
+        elevationEnd: clampFinite(rd.elevationEnd, -50, 120, 0),
+        color: String(rd.color || '').slice(0, 16)
+      });
+    }
+  }
+
+  return {
+    layoutId: 'default',
+    version,
+    removedIds,
+    overrides,
+    placedItems,
+    customRoads
+  };
+}
+
 export function roundCurrency(val, fallback = 0) {
   const n = Number(val);
   if (!Number.isFinite(n)) return Math.max(0, Math.round((Number(fallback) || 0) * 100) / 100);
@@ -288,8 +413,14 @@ class AccountServiceClass {
       preferences: this.preferences,
       wallet: this.getWallet(),
       walletRulesPending: this.walletRulesPending,
+      isWorldBuilderAdmin: this.isWorldBuilderAdmin(),
       lastError: this.lastError
     };
+  }
+
+  isWorldBuilderAdmin() {
+    if (!this.user || !this.user.emailVerified) return false;
+    return String(this.user.email || '').trim().toLowerCase() === WORLD_BUILDER_ADMIN_EMAIL;
   }
 
   onChange(listener) {
@@ -1494,6 +1625,191 @@ class AccountServiceClass {
       goalReachedNow: !prevGoalReached && saved.jointSavings >= saved.jointGoal,
       wallet: saved
     };
+  }
+
+  getCachedPublishedWorldLayout() {
+    try {
+      const raw = localStorage.getItem(WORLD_LAYOUT_CACHE_KEY);
+      if (!raw) return null;
+      return normalizeWorldLayout(JSON.parse(raw));
+    } catch (_err) {
+      return null;
+    }
+  }
+
+  getLocalDraftWorldLayout() {
+    try {
+      const raw = localStorage.getItem(WORLD_LAYOUT_LOCAL_KEY);
+      if (!raw) return null;
+      return normalizeWorldLayout(JSON.parse(raw));
+    } catch (_err) {
+      return null;
+    }
+  }
+
+  saveLocalDraftWorldLayout(layout) {
+    const clean = normalizeWorldLayout(layout);
+    try {
+      localStorage.setItem(WORLD_LAYOUT_LOCAL_KEY, JSON.stringify(clean));
+    } catch (_err) {}
+    return clean;
+  }
+
+  clearLocalDraftWorldLayout() {
+    try {
+      localStorage.removeItem(WORLD_LAYOUT_LOCAL_KEY);
+    } catch (_err) {}
+  }
+
+  async fetchPublishedWorldLayout() {
+    await this.init();
+    const cached = this.getCachedPublishedWorldLayout();
+    if (!this.db || !this.sdk) {
+      return { ok: false, exists: Boolean(cached), fromCache: true, layout: cached || createEmptyWorldLayout() };
+    }
+    const { doc, getDoc } = this.sdk.fsMod;
+    const path = 'worldLayouts/default';
+    const ref = doc(this.db, 'worldLayouts', 'default');
+    try {
+      const snap = await getDoc(ref);
+      if (!snap.exists()) {
+        try {
+          localStorage.removeItem(WORLD_LAYOUT_CACHE_KEY);
+        } catch (_err) {}
+        return { ok: true, exists: false, layout: createEmptyWorldLayout() };
+      }
+      const clean = normalizeWorldLayout(snap.data());
+      try {
+        localStorage.setItem(WORLD_LAYOUT_CACHE_KEY, JSON.stringify(clean));
+      } catch (_err) {}
+      return { ok: true, exists: true, layout: clean };
+    } catch (error) {
+      console.warn('World layout fetch fallback:', error?.code || error?.message || error);
+      return {
+        ok: false,
+        exists: Boolean(cached),
+        fromCache: true,
+        layout: cached || createEmptyWorldLayout()
+      };
+    }
+  }
+
+  subscribePublishedWorldLayout(callback) {
+    if (typeof callback !== 'function') return () => {};
+    let unsub = null;
+    let cancelled = false;
+    this.init().then(() => {
+      if (cancelled || !this.db || !this.sdk) return;
+      const { doc, onSnapshot } = this.sdk.fsMod;
+      const ref = doc(this.db, 'worldLayouts', 'default');
+      unsub = onSnapshot(
+        ref,
+        (snap) => {
+          if (!snap.exists()) {
+            try { localStorage.removeItem(WORLD_LAYOUT_CACHE_KEY); } catch (_err) {}
+            callback({ exists: false, layout: createEmptyWorldLayout() });
+            return;
+          }
+          const clean = normalizeWorldLayout(snap.data());
+          try {
+            localStorage.setItem(WORLD_LAYOUT_CACHE_KEY, JSON.stringify(clean));
+          } catch (_err) {}
+          callback({ exists: true, layout: clean });
+        },
+        (err) => {
+          console.warn('World layout live sync paused:', err?.code || err?.message || err);
+        }
+      );
+    }).catch(() => {});
+    return () => {
+      cancelled = true;
+      if (typeof unsub === 'function') {
+        try { unsub(); } catch (_err) {}
+      }
+    };
+  }
+
+  async publishWorldLayout(layout) {
+    await this.init();
+    if (!this.user) {
+      throw new Error('Sign in with your creator Google account to publish the default world.');
+    }
+    if (!this.isWorldBuilderAdmin()) {
+      throw new Error(`Only the creator account (${WORLD_BUILDER_ADMIN_EMAIL}) can publish the global default world.`);
+    }
+    if (!this.db || !this.sdk) {
+      throw new Error('Cloud database is offline right now.');
+    }
+
+    const { doc, getDoc, setDoc, updateDoc, serverTimestamp } = this.sdk.fsMod;
+    const uid = sanitizeId(this.user.uid);
+    const updatedByName = String(this.user.displayName || this.profile?.displayName || 'Creator')
+      .trim()
+      .slice(0, 80) || 'Creator';
+    const clean = normalizeWorldLayout(layout);
+    const path = 'worldLayouts/default';
+    const ref = doc(this.db, 'worldLayouts', 'default');
+
+    try {
+      const snap = await getDoc(ref);
+      const prevVersion = snap.exists() ? (Number(snap.data()?.version) || 1) : 0;
+      const nextVersion = Math.min(10000, Math.max(1, prevVersion + 1));
+      const payload = {
+        layoutId: 'default',
+        version: nextVersion,
+        updatedByUid: uid,
+        updatedByName,
+        removedIds: clean.removedIds,
+        overrides: clean.overrides,
+        placedItems: clean.placedItems,
+        customRoads: clean.customRoads
+      };
+
+      if (snap.exists()) {
+        const { layoutId: _lid, ...updatable } = payload;
+        await updateDoc(ref, {
+          ...updatable,
+          updatedAt: serverTimestamp()
+        });
+      } else {
+        await setDoc(ref, {
+          ...payload,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp()
+        });
+      }
+
+      const published = normalizeWorldLayout(payload);
+      try {
+        localStorage.setItem(WORLD_LAYOUT_CACHE_KEY, JSON.stringify(published));
+      } catch (_err) {}
+      this.clearLocalDraftWorldLayout();
+      this.notify();
+      return { ok: true, version: nextVersion, layout: published };
+    } catch (error) {
+      this.handleFirestoreError(error, OperationType.WRITE, path);
+    }
+  }
+
+  async resetPublishedWorldLayout() {
+    await this.init();
+    if (!this.isWorldBuilderAdmin() || !this.db || !this.sdk) {
+      throw new Error('Creator admin account required to reset the published world.');
+    }
+    const { doc, deleteDoc } = this.sdk.fsMod;
+    const path = 'worldLayouts/default';
+    const ref = doc(this.db, 'worldLayouts', 'default');
+    try {
+      await deleteDoc(ref);
+      try {
+        localStorage.removeItem(WORLD_LAYOUT_CACHE_KEY);
+      } catch (_err) {}
+      this.clearLocalDraftWorldLayout();
+      this.notify();
+      return { ok: true };
+    } catch (error) {
+      this.handleFirestoreError(error, OperationType.DELETE, path);
+    }
   }
 }
 
