@@ -1181,6 +1181,7 @@ export class DrivePhoneSystem {
     let cy = 176 - sy;
 
     // 1. Dual Checking Cards (Online vs Story — tap either to switch active spending account)
+    const storyLocked = Boolean(w.storyLocked);
     const cardW = 234;
     const cardH = 142;
     const accounts = [
@@ -1188,9 +1189,10 @@ export class DrivePhoneSystem {
         id: 'bank_mode_online',
         mode: 'online',
         title: 'ONLINE BALANCE',
-        sub: 'Free Drive & Crew',
+        sub: storyLocked ? 'Locked during Story' : 'Free Drive & Crew',
         bal: w.onlineBalance,
-        active: activeIsOnline,
+        active: activeIsOnline && !storyLocked,
+        locked: storyLocked,
         accent: '#4be8ff',
         bgTop: '#0d2638',
         bgBot: '#091524',
@@ -1200,9 +1202,10 @@ export class DrivePhoneSystem {
         id: 'bank_mode_story',
         mode: 'story',
         title: 'STORY BALANCE',
-        sub: 'Room 114 Story',
+        sub: 'Room 114 & Vault',
         bal: w.storyBalance,
-        active: !activeIsOnline,
+        active: !activeIsOnline || storyLocked,
+        locked: false,
         accent: '#5effb2',
         bgTop: '#0e2d24',
         bgBot: '#081814',
@@ -1217,35 +1220,43 @@ export class DrivePhoneSystem {
       this._roundRect(ctx, acc.x, cy, cardW, cardH, 22);
       ctx.fillStyle = g;
       ctx.fill();
-      ctx.strokeStyle = acc.active ? acc.accent : 'rgba(255,255,255,0.16)';
+      ctx.strokeStyle = acc.active ? acc.accent : (acc.locked ? 'rgba(255,130,150,0.35)' : 'rgba(255,255,255,0.16)');
       ctx.lineWidth = acc.active ? 3 : 1.5;
       ctx.stroke();
 
       ctx.textAlign = 'left';
-      ctx.fillStyle = acc.accent;
+      ctx.fillStyle = acc.locked ? 'rgba(180,200,225,0.55)' : acc.accent;
       ctx.font = '800 14px Inter, system-ui, sans-serif';
       ctx.fillText(acc.title, acc.x + 16, cy + 28);
 
-      // Active or Tap badge
+      // Active, Locked, or Tap badge
       this._roundRect(ctx, acc.x + cardW - 88, cy + 14, 74, 24, 10);
-      ctx.fillStyle = acc.active ? acc.accent : 'rgba(255,255,255,0.1)';
+      ctx.fillStyle = acc.active ? acc.accent : (acc.locked ? 'rgba(255,120,145,0.2)' : 'rgba(255,255,255,0.1)');
       ctx.fill();
       ctx.textAlign = 'center';
-      ctx.fillStyle = acc.active ? '#061219' : 'rgba(220,234,250,0.75)';
+      ctx.fillStyle = acc.active ? '#061219' : (acc.locked ? '#ff9db0' : 'rgba(220,234,250,0.75)');
       ctx.font = '800 12px Inter, system-ui, sans-serif';
-      ctx.fillText(acc.active ? 'ACTIVE' : 'SELECT', acc.x + cardW - 51, cy + 27);
+      ctx.fillText(acc.active ? 'ACTIVE' : (acc.locked ? 'LOCKED' : 'SELECT'), acc.x + cardW - 51, cy + 27);
 
       ctx.textAlign = 'left';
-      ctx.fillStyle = '#ffffff';
+      ctx.fillStyle = acc.locked ? 'rgba(255,255,255,0.55)' : '#ffffff';
       ctx.font = acc.bal >= 100000 ? '800 24px Inter, system-ui, sans-serif' : '800 29px Inter, system-ui, sans-serif';
       ctx.fillText(this._formatUsd(acc.bal), acc.x + 16, cy + 78);
 
-      ctx.fillStyle = 'rgba(205, 222, 245, 0.72)';
+      ctx.fillStyle = acc.locked ? '#ff9db0' : 'rgba(205, 222, 245, 0.72)';
       ctx.font = '600 15px Inter, system-ui, sans-serif';
       ctx.fillText(acc.sub, acc.x + 16, cy + 116);
 
       this._drawFocusOutline(ctx, acc.id, acc.x, cy, cardW, cardH, 22, acc.accent);
       this._registerHitbox(acc.id, acc.x, cy, cardW, cardH, () => {
+        if (acc.locked) {
+          this.bankNotice = 'Online money cannot be used during Story';
+          this.bankNoticeOk = false;
+          this.bankNoticeUntil = performance.now() + 2800;
+          this._playUiTone('back');
+          this.dirty = true;
+          return;
+        }
         this.onSetWalletMode(acc.mode);
         this.bankNotice = `Active wallet set to ${acc.mode === 'online' ? 'Online' : 'Story'} Balance`;
         this.bankNoticeOk = true;
@@ -1256,7 +1267,7 @@ export class DrivePhoneSystem {
 
     cy += cardH + 18;
 
-    // 2. Taleel & Iris Joint Savings Account (Deposit-Only Vault, Goal #1: $10,000)
+    // 2. Taleel & Iris Joint Savings Account (Deposit-Only Vault, Goal #1: $10,000, Story Balance ONLY)
     const goal = Math.max(10000, w.jointGoal || 10000);
     const savedAmt = Math.max(0, w.jointSavings || 0);
     const pctRaw = (savedAmt / goal) * 100;
@@ -1288,7 +1299,7 @@ export class DrivePhoneSystem {
     ctx.textAlign = 'center';
     ctx.fillStyle = '#ffd699';
     ctx.font = '800 12px Inter, system-ui, sans-serif';
-    ctx.fillText('DEPOSIT ONLY · LOCKED', CANVAS_W - 127, cy + 31);
+    ctx.fillText('STORY CASH ONLY', CANVAS_W - 127, cy + 31);
 
     ctx.textAlign = 'left';
     ctx.fillStyle = '#ffffff';
@@ -1297,7 +1308,7 @@ export class DrivePhoneSystem {
 
     ctx.fillStyle = 'rgba(255, 214, 153, 0.85)';
     ctx.font = '600 15px Inter, system-ui, sans-serif';
-    ctx.fillText('Locked vault — deposits cannot be withdrawn', 48, cy + 114);
+    ctx.fillText('Locked vault — Story Balance deposits only', 48, cy + 114);
 
     // Goal #1 ($10k) Progress Bar
     ctx.fillStyle = goalMet ? '#5effb2' : '#ffffff';
@@ -1331,22 +1342,29 @@ export class DrivePhoneSystem {
     ctx.fillStyle = 'rgba(202, 220, 245, 0.72)';
     ctx.font = '600 14px Inter, system-ui, sans-serif';
     ctx.fillText(
-      `Deposited: Online $${Math.round(w.jointContributedOnline).toLocaleString('en-US')}  ·  Story $${Math.round(w.jointContributedStory).toLocaleString('en-US')}`,
+      `Story Vault Rule: Online money cannot be put in Joint Savings`,
       48,
       cy + 196
     );
 
-    const sourceLabel = activeIsOnline ? 'Online' : 'Story';
-    ctx.fillStyle = activeIsOnline ? '#4be8ff' : '#5effb2';
+    const storyAvail = Math.max(0, Number(w.storyBalance) || 0);
+    const onlineBlocked = activeIsOnline && !storyLocked;
+    ctx.fillStyle = onlineBlocked ? '#ff9db0' : '#5effb2';
     ctx.font = '700 15px Inter, system-ui, sans-serif';
-    ctx.fillText(`Deposit from ${sourceLabel} (${this._formatUsd(activeBalance)}):`, 48, cy + 224);
+    ctx.fillText(
+      onlineBlocked
+        ? `Switch to Story Balance above to deposit (${this._formatUsd(storyAvail)})`
+        : `Deposit from Story Balance (${this._formatUsd(storyAvail)}):`,
+      48,
+      cy + 224
+    );
 
-    // Deposit Preset Buttons (NO withdraw buttons — deposit only)
+    // Deposit Preset Buttons (Story Balance ONLY — Online Cash blocked)
     const depPresets = [
       { id: 'bank_dep_100', label: '+$100', amount: 100 },
       { id: 'bank_dep_500', label: '+$500', amount: 500 },
       { id: 'bank_dep_1000', label: '+$1K', amount: 1000 },
-      { id: 'bank_dep_all', label: 'All', amount: activeBalance }
+      { id: 'bank_dep_all', label: 'All', amount: storyAvail }
     ];
     const dBtnW = 104;
     const dGap = 10;
@@ -1356,7 +1374,7 @@ export class DrivePhoneSystem {
 
     depPresets.forEach((btn, idx) => {
       const bx = dStartX + idx * (dBtnW + dGap);
-      const canDeposit = btn.amount > 0.005 && activeBalance + 0.0001 >= btn.amount;
+      const canDeposit = !onlineBlocked && btn.amount > 0.005 && storyAvail + 0.0001 >= btn.amount;
 
       this._roundRect(ctx, bx, dBtnY, dBtnW, dBtnH, 14);
       ctx.fillStyle = canDeposit ? 'rgba(255, 186, 102, 0.22)' : 'rgba(255, 255, 255, 0.06)';
@@ -1372,15 +1390,23 @@ export class DrivePhoneSystem {
 
       this._drawFocusOutline(ctx, btn.id, bx, dBtnY, dBtnW, dBtnH, 14, '#ffba66');
       this._registerHitbox(btn.id, bx, dBtnY, dBtnW, dBtnH, () => {
-        const res = this.onDepositJointSavings(btn.amount, w.activeMode);
+        if (onlineBlocked) {
+          this.bankNotice = 'Online money blocked — select Story Balance first';
+          this.bankNoticeOk = false;
+          this.bankNoticeUntil = performance.now() + 3400;
+          this._playUiTone('back');
+          this.dirty = true;
+          return;
+        }
+        const res = this.onDepositJointSavings(btn.amount, 'story');
         if (res?.ok) {
           this.bankNotice = res.goalReachedNow
             ? `Goal #1 ($10k) reached! +${this._formatUsd(res.deposited)} locked in Vault`
-            : `Locked +${this._formatUsd(res.deposited)} from ${sourceLabel} into Joint Savings`;
+            : `Locked +${this._formatUsd(res.deposited)} from Story into Joint Savings`;
           this.bankNoticeOk = true;
           this._playUiTone('notify');
         } else {
-          this.bankNotice = res?.reason || `Insufficient ${sourceLabel} funds`;
+          this.bankNotice = res?.reason || 'Insufficient Story funds';
           this.bankNoticeOk = false;
           this._playUiTone('back');
         }
@@ -1399,6 +1425,7 @@ export class DrivePhoneSystem {
     cy += vaultH + 18;
 
     // 3. Claim Night Courier Payout button (credits active checking balance: Online or Story)
+    const sourceLabel = activeIsOnline && !storyLocked ? 'Online' : 'Story';
     const cooldownLeft = Math.max(0, Math.ceil((45000 - (Date.now() - this.state.lastBonusAt)) / 1000));
     const ready = cooldownLeft <= 0;
     this._roundRect(ctx, 28, cy, CANVAS_W - 56, 72, 20);
@@ -2088,7 +2115,25 @@ export class DrivePhoneSystem {
       this.onMultiplayerCommand('retry');
       this.dirty = true;
     });
-    cy += 92;
+    cy += 84;
+
+    // Silver Ring Race quick launch
+    this._roundRect(ctx, 28, cy, CANVAS_W - 56, 70, 18);
+    ctx.fillStyle = 'rgba(255, 206, 92, 0.22)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255, 206, 92, 0.65)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.fillStyle = '#fff3cf';
+    ctx.font = '700 20px Inter, system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('Silver Ring Circuit Race', CANVAS_W * 0.5, cy + 35);
+    this._drawFocusOutline(ctx, 'crew_race', 28, cy, CANVAS_W - 56, 70, 18, '#ffd466');
+    this._registerHitbox('crew_race', 28, cy, CANVAS_W - 56, 70, () => {
+      this.onMultiplayerCommand('race');
+      this.onClosePhone();
+    });
+    cy += 90;
 
     // Active Remote Drivers
     ctx.textAlign = 'left';

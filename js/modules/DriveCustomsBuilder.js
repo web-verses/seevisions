@@ -180,6 +180,33 @@ export const CUSTOMS_UNDERGLOW_MODES = [
   { id: 'pulse', name: 'Breathing Pulse', price: 45 }
 ];
 
+export const CUSTOMS_BODY_MODS = [
+  {
+    id: 'stock',
+    name: 'Factory Stock Aero',
+    desc: 'Clean OEM bumper, sills & trunk profile',
+    price: 0
+  },
+  {
+    id: 'street_lip',
+    name: 'Street Splitter + Ducktail',
+    desc: 'Carbon front splitter lip, extended side skirts & rear ducktail spoiler',
+    price: 165
+  },
+  {
+    id: 'gt_wing',
+    name: 'Track GT Wing + Canards',
+    desc: 'Front aero splitter with dive canards, rear diffuser & high-mount GT wing',
+    price: 285
+  },
+  {
+    id: 'wide_endurance',
+    name: 'Endurance Widebody Kit',
+    desc: 'Bolted wide fender flares, deep rocker blades, finned diffuser & dual-plane GT wing',
+    price: 420
+  }
+];
+
 export const DEFAULT_PERF_UPGRADES = {
   tune: 'stock',
   exhaust: 'stock',
@@ -888,6 +915,120 @@ export function attachLivreaShaderHook(mat, sharedState) {
       );
   };
   mat.needsUpdate = true;
+}
+
+export function buildCarBodyModsGroup(THREE, bodyModId = 'stock', bodyHex = '#12151e', finishSpec = null, accentHex = '#38ecff') {
+  if (!THREE || !bodyModId || bodyModId === 'stock') return null;
+
+  const grp = new THREE.Group();
+  grp.userData.isBodyModGroup = true;
+  const ownedGeometries = [];
+  const ownedMaterials = [];
+  grp.userData.ownedGeometries = ownedGeometries;
+  grp.userData.ownedMaterials = ownedMaterials;
+
+  const fin = finishSpec || CUSTOMS_FINISHES[0];
+  const carbonMat = new THREE.MeshPhysicalMaterial({
+    color: 0x161922,
+    metalness: 0.34,
+    roughness: 0.24,
+    clearcoat: 0.78,
+    clearcoatRoughness: 0.14,
+    envMapIntensity: 1.55
+  });
+  const bodyAeroMat = new THREE.MeshPhysicalMaterial({
+    color: bodyHex || '#12151e',
+    metalness: typeof fin.metalness === 'number' ? fin.metalness : 0.35,
+    roughness: typeof fin.roughness === 'number' ? fin.roughness : 0.2,
+    clearcoat: typeof fin.clearcoat === 'number' ? fin.clearcoat : 0.9,
+    clearcoatRoughness: typeof fin.clearcoatRoughness === 'number' ? fin.clearcoatRoughness : 0.08,
+    envMapIntensity: typeof fin.envMapIntensity === 'number' ? fin.envMapIntensity : 1.6
+  });
+  const trimMat = new THREE.MeshStandardMaterial({
+    color: accentHex || '#38ecff',
+    metalness: 0.45,
+    roughness: 0.26,
+    emissive: accentHex || '#38ecff',
+    emissiveIntensity: 0.16
+  });
+  ownedMaterials.push(carbonMat, bodyAeroMat, trimMat);
+
+  const addBox = (w, h, d, mat, x, y, z, rx = 0, ry = 0, rz = 0) => {
+    const geo = new THREE.BoxGeometry(w, h, d);
+    ownedGeometries.push(geo);
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(x, y, z);
+    if (rx) mesh.rotation.x = rx;
+    if (ry) mesh.rotation.y = ry;
+    if (rz) mesh.rotation.z = rz;
+    grp.add(mesh);
+    return mesh;
+  };
+
+  // 1. Front splitter blade + support struts (all aero kits)
+  const splitterW = bodyModId === 'wide_endurance' ? 2.04 : 1.94;
+  addBox(splitterW, 0.045, 0.36, carbonMat, 0, 0.16, -2.18);
+  addBox(splitterW + 0.02, 0.016, 0.04, trimMat, 0, 0.155, -2.35);
+  [-0.56, 0.56].forEach((sx) => {
+    addBox(0.022, 0.14, 0.022, carbonMat, sx, 0.24, -2.26, -0.18, 0, 0);
+  });
+
+  // 2. Side aero rocker skirts
+  const skirtX = bodyModId === 'wide_endurance' ? 1.02 : 0.96;
+  [-1, 1].forEach((side) => {
+    addBox(0.11, 0.05, 2.15, carbonMat, side * skirtX, 0.16, 0.02);
+    addBox(0.02, 0.09, 0.28, bodyAeroMat, side * (skirtX + 0.05), 0.19, 0.95);
+  });
+
+  if (bodyModId === 'street_lip') {
+    // Sleek trunk ducktail spoiler
+    addBox(1.56, 0.07, 0.22, bodyAeroMat, 0, 1.04, 2.06, 0.36, 0, 0);
+    addBox(1.54, 0.025, 0.05, trimMat, 0, 1.07, 2.16, 0.36, 0, 0);
+    return grp;
+  }
+
+  // GT Wing & Wide Endurance share front canards + rear multi-fin diffuser
+  [-1, 1].forEach((side) => {
+    addBox(0.14, 0.025, 0.24, carbonMat, side * 0.95, 0.36, -2.06, 0.12, side * 0.14, side * 0.22);
+    addBox(0.12, 0.024, 0.20, carbonMat, side * 0.94, 0.48, -2.00, 0.14, side * 0.14, side * 0.24);
+  });
+  addBox(1.48, 0.055, 0.28, carbonMat, 0, 0.17, 2.14);
+  [-0.54, -0.27, 0, 0.27, 0.54].forEach((fx) => {
+    addBox(0.028, 0.14, 0.32, carbonMat, fx, 0.22, 2.16, -0.15, 0, 0);
+  });
+
+  // High-mount GT Carbon Rear Wing
+  const wingW = bodyModId === 'wide_endurance' ? 1.98 : 1.82;
+  const wingY = bodyModId === 'wide_endurance' ? 1.38 : 1.32;
+  const wingZ = 2.12;
+  [-0.44, 0.44].forEach((px) => {
+    addBox(0.036, 0.34, 0.16, carbonMat, px, wingY - 0.17, wingZ - 0.06, 0.24, 0, 0);
+  });
+  addBox(wingW, 0.042, 0.28, carbonMat, 0, wingY, wingZ, 0.14, 0, 0);
+  if (bodyModId === 'wide_endurance') {
+    addBox(wingW - 0.04, 0.032, 0.16, carbonMat, 0, wingY + 0.08, wingZ + 0.12, 0.28, 0, 0);
+  }
+  [-1, 1].forEach((side) => {
+    addBox(0.032, bodyModId === 'wide_endurance' ? 0.28 : 0.22, 0.36, bodyAeroMat, side * (wingW * 0.5), wingY, wingZ + 0.02);
+    addBox(0.036, 0.04, 0.34, trimMat, side * (wingW * 0.5 + 0.005), wingY - 0.07, wingZ + 0.02);
+  });
+
+  if (bodyModId === 'wide_endurance') {
+    // 4 bolted widebody fender overfenders
+    const archPositions = [
+      [-0.98, 0.54, -1.32],
+      [0.98, 0.54, -1.32],
+      [-0.99, 0.56, 1.32],
+      [0.99, 0.56, 1.32]
+    ];
+    archPositions.forEach(([ax, ay, az]) => {
+      addBox(0.14, 0.12, 0.72, bodyAeroMat, ax, ay + 0.18, az);
+      addBox(0.13, 0.32, 0.14, bodyAeroMat, ax, ay - 0.02, az - 0.32, -0.35, 0, 0);
+      addBox(0.13, 0.32, 0.14, bodyAeroMat, ax, ay - 0.02, az + 0.32, 0.35, 0, 0);
+    });
+  }
+
+  return grp;
 }
 
 function drawCustomsSignTex(THREE, title, subtitle, { bg = '#0b101d', border = '#38ecff', titleCol = '#f8f5ec', subCol = '#ffba52', maxAnisotropy = 4 } = {}) {

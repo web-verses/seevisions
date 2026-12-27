@@ -5632,6 +5632,331 @@ html.is-mobile-device .driving-radio-bars {
   display: none;
 }
 
+/* 15b. Silver Ring Circuit Race Mode, Cutscene Flash, Countdown & Lobby */
+.driving-btn-race {
+  background: linear-gradient(135deg, rgba(255, 196, 61, 0.24), rgba(255, 86, 132, 0.24));
+  border-color: rgba(255, 206, 92, 0.58);
+  color: #fff6dc;
+}
+
+.driving-btn-race:hover {
+  border-color: #ffd466;
+  background: linear-gradient(135deg, rgba(255, 196, 61, 0.36), rgba(255, 86, 132, 0.34));
+}
+
+.driving-btn-race.has-invite {
+  animation: raceInvitePulse 1.2s ease-in-out infinite;
+}
+
+@keyframes raceInvitePulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(255, 212, 102, 0.65); }
+  50% { box-shadow: 0 0 0 9px rgba(255, 212, 102, 0); }
+}
+
+.driving-race-flash {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(circle at center, #ffffff 0%, #eaf9ff 60%, #ffffff 100%);
+  opacity: 0;
+  pointer-events: none;
+  z-index: 42;
+}
+
+.driving-race-countdown {
+  position: absolute;
+  top: 24%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  font-family: var(--font-display, Georgia, serif);
+  font-size: clamp(2.8rem, 8vw, 5.8rem);
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: #fff6d9;
+  text-shadow: 0 4px 28px rgba(0, 0, 0, 0.85), 0 0 28px rgba(255, 92, 122, 0.65);
+  pointer-events: none;
+  z-index: 40;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.driving-race-countdown.is-go {
+  color: #4effa1;
+  text-shadow: 0 4px 28px rgba(0, 0, 0, 0.9), 0 0 36px rgba(78, 255, 161, 0.85);
+}
+
+.driving-race-countdown.is-hidden {
+  display: none;
+}
+
+.driving-race-hud {
+  position: absolute;
+  top: 76px;
+  left: 50%;
+  transform: translateX(-50%);
+  min-width: 290px;
+  max-width: min(92vw, 440px);
+  background: rgba(9, 13, 24, 0.84);
+  border: 1px solid rgba(255, 206, 92, 0.42);
+  border-radius: 14px;
+  padding: 0.55rem 0.78rem;
+  backdrop-filter: blur(10px);
+  color: #f4f7ff;
+  z-index: 34;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+}
+
+.driving-race-hud.is-hidden {
+  display: none;
+}
+
+.race-hud-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+}
+
+.race-pos-badge {
+  font-weight: 800;
+  font-size: 0.95rem;
+  color: #ffd56b;
+  letter-spacing: 0.05em;
+}
+
+.race-lap-badge {
+  font-weight: 700;
+  font-size: 0.82rem;
+  color: #82efff;
+}
+
+.race-time-badge {
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  font-size: 0.86rem;
+  color: #e9effd;
+}
+
+.race-standings-mini,
+.race-standings-list {
+  margin-top: 0.42rem;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  padding-top: 0.36rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.18rem;
+  font-size: 0.75rem;
+}
+
+.race-standing-row {
+  display: flex;
+  justify-content: space-between;
+  color: rgba(226, 236, 255, 0.8);
+}
+
+.race-standing-row.is-self {
+  color: #63f2ff;
+  font-weight: 700;
+}
+
+.race-finish-card {
+  margin-top: 0.45rem;
+  text-align: center;
+}
+
+.race-finish-title {
+  font-weight: 800;
+  font-size: 1rem;
+  letter-spacing: 0.08em;
+  color: #5effb2;
+}
+
+.race-finish-prize {
+  margin-top: 0.2rem;
+  font-size: 0.82rem;
+  color: #ffd56b;
+  font-weight: 700;
+}
+
+.race-finish-actions {
+  margin-top: 0.55rem;
+  display: flex;
+  justify-content: center;
+  gap: 0.5rem;
+}
+
+.driving-race-panel {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: min(92vw, 600px);
+  max-height: min(86vh, 660px);
+  overflow-y: auto;
+  background: rgba(9, 13, 24, 0.94);
+  border: 1px solid rgba(255, 206, 92, 0.4);
+  border-radius: 18px;
+  padding: 1.05rem 1.2rem;
+  color: #f4efe6;
+  z-index: 44;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.72);
+  backdrop-filter: blur(16px);
+}
+
+.driving-race-panel.is-hidden {
+  display: none;
+}
+
+.race-panel-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 0.75rem;
+}
+
+.race-panel-kicker {
+  display: block;
+  font-size: 0.68rem;
+  text-transform: uppercase;
+  letter-spacing: 0.14em;
+  color: #ffd466;
+}
+
+.race-panel-title {
+  margin: 0.12rem 0 0;
+  font-size: 1.25rem;
+}
+
+.race-lobby-note {
+  font-size: 0.82rem;
+  line-height: 1.45;
+  color: rgba(230, 238, 255, 0.86);
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 10px;
+  padding: 0.55rem 0.72rem;
+  margin-bottom: 0.75rem;
+}
+
+.race-invite-banner {
+  background: rgba(255, 206, 92, 0.14);
+  border: 1px solid rgba(255, 206, 92, 0.55);
+  border-radius: 10px;
+  padding: 0.6rem 0.75rem;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0.75rem;
+  font-size: 0.84rem;
+}
+
+.race-invite-actions {
+  display: flex;
+  gap: 0.4rem;
+}
+
+.race-laps-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 0.75rem;
+  gap: 0.6rem;
+}
+
+.race-section-label {
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: rgba(215, 228, 255, 0.8);
+}
+
+.race-laps-pills {
+  display: flex;
+  gap: 0.4rem;
+}
+
+.race-lap-btn {
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.06);
+  color: #e6eefc;
+  padding: 0.32rem 0.7rem;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.race-lap-btn.is-active {
+  border-color: #ffd466;
+  background: rgba(255, 206, 92, 0.22);
+  color: #fff6dc;
+}
+
+.race-mode-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 0.72rem;
+  margin-bottom: 0.82rem;
+}
+
+.race-mode-card {
+  background: rgba(18, 25, 44, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 12px;
+  padding: 0.75rem 0.82rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.42rem;
+}
+
+.race-mode-kicker {
+  font-size: 0.68rem;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: #7eeeff;
+}
+
+.race-mode-title {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.race-mode-desc {
+  margin: 0 0 auto;
+  font-size: 0.78rem;
+  line-height: 1.42;
+  color: rgba(215, 226, 248, 0.78);
+}
+
+.race-joined-box {
+  font-size: 0.76rem;
+  color: #5effb2;
+  background: rgba(94, 255, 178, 0.08);
+  border: 1px solid rgba(94, 255, 178, 0.28);
+  border-radius: 8px;
+  padding: 0.35rem 0.5rem;
+}
+
+.race-online-btns {
+  display: flex;
+  gap: 0.4rem;
+}
+
+.race-lobby-footer {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+html.is-mobile-device .driving-race-hud {
+  top: 56px;
+  min-width: 240px;
+  padding: 0.42rem 0.6rem;
+}
+
 /* 16. Reduced Motion Accessibility */
 @media (prefers-reduced-motion: reduce) {
   *,

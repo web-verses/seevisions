@@ -379,10 +379,40 @@
           "description": "Optional CoreLite Customs hex body paint color.",
           "maxLength": 16
         },
+        "finishId": {
+          "type": "string",
+          "description": "CoreLite Customs finish type identifier.",
+          "maxLength": 24
+        },
+        "liveryId": {
+          "type": "string",
+          "description": "CoreLite Customs livery wrap identifier.",
+          "maxLength": 32
+        },
+        "accentColorId": {
+          "type": "string",
+          "description": "CoreLite Customs livery accent color identifier.",
+          "maxLength": 24
+        },
+        "rimColorId": {
+          "type": "string",
+          "description": "CoreLite Customs rim finish color identifier.",
+          "maxLength": 24
+        },
         "underglowId": {
           "type": "string",
           "description": "Optional CoreLite Customs neon underglow ID.",
           "maxLength": 24
+        },
+        "underglowModeId": {
+          "type": "string",
+          "description": "CoreLite Customs neon underglow mode identifier.",
+          "maxLength": 24
+        },
+        "bodyModId": {
+          "type": "string",
+          "description": "CoreLite Customs aero body mod kit identifier.",
+          "maxLength": 32
         },
         "isOnFoot": {
           "type": "boolean",

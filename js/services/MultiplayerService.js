@@ -81,6 +81,7 @@ class MultiplayerServiceClass {
     this.lastHttpSyncAt = 0;
     this.lastMoveAt = 0;
     this.httpFailures = 0;
+    this.lastMetaSeq = 0;
 
     // Cloud Firestore + WebRTC state
     this.cloudActive = false;
@@ -333,7 +334,13 @@ class MultiplayerServiceClass {
           name: session.name || 'Driver',
           paintIndex: session.paintIndex || 0,
           bodyColor: session.bodyColor || '',
+          finishId: session.finishId || 'gloss',
+          liveryId: session.liveryId || 'none',
+          accentColorId: session.accentColorId || 'cyan',
+          rimColorId: session.rimColorId || 'alloy',
           underglowId: session.underglowId || 'none',
+          underglowModeId: session.underglowModeId || 'steady',
+          bodyModId: session.bodyModId || 'stock',
           isOnFoot: Boolean(session.isOnFoot),
           x: session.x ?? 1.3,
           y: session.y ?? 0,
@@ -384,9 +391,15 @@ class MultiplayerServiceClass {
       name: safeName,
       paintIndex: Math.round(clampNum(s.paintIndex, 0, 16, 0)),
       bodyColor: String(s.bodyColor || '').slice(0, 16),
+      finishId: String(s.finishId || 'gloss').slice(0, 24),
+      liveryId: String(s.liveryId || 'none').slice(0, 32),
+      accentColorId: String(s.accentColorId || 'cyan').slice(0, 24),
+      rimColorId: String(s.rimColorId || 'alloy').slice(0, 24),
       underglowId: String(s.underglowId || 'none').slice(0, 24),
+      underglowModeId: String(s.underglowModeId || 'steady').slice(0, 24),
+      bodyModId: String(s.bodyModId || 'stock').slice(0, 32),
       isOnFoot: Boolean(s.isOnFoot),
-      x: Number(clampNum(s.x, -895, 595, 1.3).toFixed(3)),
+      x: Number(clampNum(s.x, -1180, 595, 1.3).toFixed(3)),
       y: Number(clampNum(s.y, -24, 95, 0).toFixed(3)),
       z: Number(clampNum(s.z, -595, 595, 22).toFixed(3)),
       yaw: normalizeYawSafe(s.yaw, 0),
@@ -413,7 +426,13 @@ class MultiplayerServiceClass {
       name: docData.name || 'Driver',
       paintIndex: Number.isFinite(Number(docData.paintIndex)) ? Number(docData.paintIndex) : 0,
       bodyColor: typeof docData.bodyColor === 'string' ? docData.bodyColor : '',
+      finishId: typeof docData.finishId === 'string' ? docData.finishId : 'gloss',
+      liveryId: typeof docData.liveryId === 'string' ? docData.liveryId : 'none',
+      accentColorId: typeof docData.accentColorId === 'string' ? docData.accentColorId : 'cyan',
+      rimColorId: typeof docData.rimColorId === 'string' ? docData.rimColorId : 'alloy',
       underglowId: typeof docData.underglowId === 'string' ? docData.underglowId : 'none',
+      underglowModeId: typeof docData.underglowModeId === 'string' ? docData.underglowModeId : 'steady',
+      bodyModId: typeof docData.bodyModId === 'string' ? docData.bodyModId : 'stock',
       isOnFoot: Boolean(docData.isOnFoot),
       x: Number(docData.x) || 0,
       y: Number(docData.y) || 0,
@@ -876,6 +895,14 @@ class MultiplayerServiceClass {
     const fromPeerId = sig.fromPeerId;
     if (fromPeerId === this.cloudPeerId) return;
 
+    if (sig.kind === 'meta' && sig.sdp) {
+      const parsed = safeParseJson(sig.sdp);
+      if (parsed) {
+        this.emit('drive:meta', { playerId: fromPeerId, ...parsed });
+      }
+      return;
+    }
+
     const entry = this.ensureWebRtcPeer(fromPeerId, sig.senderUid);
     if (!entry || entry.closed) return;
     const pc = entry.pc;
@@ -952,7 +979,13 @@ class MultiplayerServiceClass {
         name: s.name || 'Driver',
         paintIndex: s.paintIndex || 0,
         bodyColor: s.bodyColor || '',
+        finishId: s.finishId || 'gloss',
+        liveryId: s.liveryId || 'none',
+        accentColorId: s.accentColorId || 'cyan',
+        rimColorId: s.rimColorId || 'alloy',
         underglowId: s.underglowId || 'none',
+        underglowModeId: s.underglowModeId || 'steady',
+        bodyModId: s.bodyModId || 'stock',
         isOnFoot: Boolean(s.isOnFoot),
         x: Number((s.x ?? 1.3).toFixed(3)),
         y: Number((s.y ?? 0).toFixed(3)),
@@ -986,16 +1019,39 @@ class MultiplayerServiceClass {
   }
 
   sendMeta(meta = {}) {
-    const payload = JSON.stringify({
+    const metaObj = {
       playerId: this.localPlayerId || this.bcTabId,
       ...meta,
       ts: Date.now()
-    });
-    this.rtcPeers.forEach((entry) => {
+    };
+    const payload = JSON.stringify(metaObj);
+
+    const openRtcMetaIds = new Set();
+    this.rtcPeers.forEach((entry, peerId) => {
       if (entry?.metaDc?.readyState === 'open') {
-        try { entry.metaDc.send(payload); } catch (_err) {}
+        try {
+          entry.metaDc.send(payload);
+          openRtcMetaIds.add(peerId);
+        } catch (_err) {}
       }
     });
+
+    if (this.transport === 'cloud' && this.cloudActive && this.cloudJoined) {
+      this.cloudPeersMeta.forEach((data, peerId) => {
+        if (!openRtcMetaIds.has(peerId) && data?.ownerUid) {
+          this.sendCloudSignal(peerId, data.ownerUid, 'meta', { sdp: payload });
+        }
+      });
+    } else if (this.transport === 'ws' && this.ws && this.ws.readyState === WebSocket.OPEN) {
+      this.sendWs({ type: 'drive:meta', meta });
+    } else if (this.transport === 'http' && this.activeDriveSession && this.localPlayerId) {
+      this._postJsonWithTimeout('/api/drive/meta', {
+        roomId: this.activeDriveSession.roomId,
+        playerId: this.localPlayerId,
+        meta
+      }).catch(() => {});
+    }
+
     if (this.bc && this.activeDriveSession) {
       try {
         this.bc.postMessage({
@@ -1343,7 +1399,8 @@ class MultiplayerServiceClass {
     try {
       const data = await this._postJsonWithTimeout('/api/drive/sync', {
         ...this.activeDriveSession,
-        playerId: this.localPlayerId
+        playerId: this.localPlayerId,
+        sinceMetaSeq: this.lastMetaSeq
       });
 
       if (!this.activeDriveSession || this.sessionSeq !== seq || this.transport !== 'http' || this.cloudActive) {
@@ -1354,8 +1411,18 @@ class MultiplayerServiceClass {
       if (data.playerId) {
         this.localPlayerId = data.playerId;
       }
+      if (Number.isFinite(Number(data.lastMetaSeq))) {
+        this.lastMetaSeq = Math.max(this.lastMetaSeq, Number(data.lastMetaSeq));
+      }
       this.setConnected(true);
       this.applyHttpPlayersSnapshot(Array.isArray(data.players) ? data.players : []);
+      if (Array.isArray(data.metaEvents)) {
+        data.metaEvents.forEach((ev) => {
+          if (ev && ev.playerId !== this.localPlayerId) {
+            this.emit('drive:meta', ev);
+          }
+        });
+      }
     } catch (_err) {
       this.httpFailures += 1;
       if (this.httpFailures >= 2) {
@@ -1424,7 +1491,13 @@ class MultiplayerServiceClass {
       name: String(profile.name || '').trim().slice(0, 28),
       paintIndex: Math.round(clampNum(profile.paintIndex, 0, 16, 0)),
       bodyColor: String(profile.bodyColor || '').slice(0, 16),
+      finishId: String(profile.finishId || 'gloss').slice(0, 24),
+      liveryId: String(profile.liveryId || 'none').slice(0, 32),
+      accentColorId: String(profile.accentColorId || 'cyan').slice(0, 24),
+      rimColorId: String(profile.rimColorId || 'alloy').slice(0, 24),
       underglowId: String(profile.underglowId || 'none').slice(0, 24),
+      underglowModeId: String(profile.underglowModeId || 'steady').slice(0, 24),
+      bodyModId: String(profile.bodyModId || 'stock').slice(0, 32),
       isOnFoot: Boolean(profile.isOnFoot),
       x: Number.isFinite(Number(profile.x)) ? Number(profile.x) : 1.3,
       y: Number.isFinite(Number(profile.y)) ? Number(profile.y) : 0,
@@ -1438,6 +1511,7 @@ class MultiplayerServiceClass {
     this.activeDriveSession = session;
     this.remotePlayerIds.clear();
     this.httpFailures = 0;
+    this.lastMetaSeq = 0;
     this.transport = null;
     this.setConnected(false, true);
 
@@ -1482,7 +1556,13 @@ class MultiplayerServiceClass {
     if (state.isOnFoot !== undefined) s.isOnFoot = Boolean(state.isOnFoot);
     if (Number.isFinite(Number(state.paintIndex))) s.paintIndex = Math.round(Number(state.paintIndex));
     if (typeof state.bodyColor === 'string') s.bodyColor = state.bodyColor.slice(0, 16);
+    if (typeof state.finishId === 'string') s.finishId = state.finishId.slice(0, 24);
+    if (typeof state.liveryId === 'string') s.liveryId = state.liveryId.slice(0, 32);
+    if (typeof state.accentColorId === 'string') s.accentColorId = state.accentColorId.slice(0, 24);
+    if (typeof state.rimColorId === 'string') s.rimColorId = state.rimColorId.slice(0, 24);
     if (typeof state.underglowId === 'string') s.underglowId = state.underglowId.slice(0, 24);
+    if (typeof state.underglowModeId === 'string') s.underglowModeId = state.underglowModeId.slice(0, 24);
+    if (typeof state.bodyModId === 'string') s.bodyModId = state.bodyModId.slice(0, 32);
     if (typeof state.name === 'string' && state.name.trim()) {
       s.name = state.name.trim().slice(0, 28);
     }

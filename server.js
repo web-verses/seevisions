@@ -111,12 +111,12 @@ const server = http.createServer(app);
 const wss = new WebSocketServer({ server, path: '/ws' });
 
 const DRIVE_WORLD_BOUNDS = {
-  minX: -670,
+  minX: -1100,
   maxX: 300,
   minY: -10,
   maxY: 60,
-  minZ: -370,
-  maxZ: 370
+  minZ: -460,
+  maxZ: 460
 };
 const HTTP_PLAYER_TTL_MS = 8000;
 
@@ -166,8 +166,23 @@ function computeDriveSpawn(room) {
 }
 
 const driveRooms = new Map(); // roomId -> Map<playerId, { transport, ws, lastSeenAt, state }>
+const driveRoomMeta = new Map(); // roomId -> Array<{ seq, playerId, meta, ts }>
 
 let nextClientSeq = 1;
+let nextMetaSeq = 1;
+
+function pushRoomMeta(roomId, playerId, meta) {
+  if (!roomId || !meta || typeof meta !== 'object') return null;
+  let queue = driveRoomMeta.get(roomId);
+  if (!queue) {
+    queue = [];
+    driveRoomMeta.set(roomId, queue);
+  }
+  const ev = { seq: nextMetaSeq++, playerId, meta, ts: Date.now() };
+  queue.push(ev);
+  if (queue.length > 36) queue.shift();
+  return ev;
+}
 
 function sanitizeRoomId(raw, fallback = 'night-boulevard') {
   const cleaned = String(raw || fallback).trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
@@ -317,8 +332,26 @@ function applyStateUpdate(s, msg) {
   if (typeof msg.bodyColor === 'string') {
     s.bodyColor = msg.bodyColor.trim().slice(0, 16);
   }
+  if (typeof msg.finishId === 'string') {
+    s.finishId = msg.finishId.trim().slice(0, 24);
+  }
+  if (typeof msg.liveryId === 'string') {
+    s.liveryId = msg.liveryId.trim().slice(0, 32);
+  }
+  if (typeof msg.accentColorId === 'string') {
+    s.accentColorId = msg.accentColorId.trim().slice(0, 24);
+  }
+  if (typeof msg.rimColorId === 'string') {
+    s.rimColorId = msg.rimColorId.trim().slice(0, 24);
+  }
   if (typeof msg.underglowId === 'string') {
     s.underglowId = msg.underglowId.trim().slice(0, 24);
+  }
+  if (typeof msg.underglowModeId === 'string') {
+    s.underglowModeId = msg.underglowModeId.trim().slice(0, 24);
+  }
+  if (typeof msg.bodyModId === 'string') {
+    s.bodyModId = msg.bodyModId.trim().slice(0, 32);
   }
   s.updatedAt = Date.now();
 }
@@ -366,7 +399,13 @@ function joinDriveRoom({ roomId, playerId, msg, transport, ws = null }) {
     isOnFoot: Boolean(msg.isOnFoot),
     paintIndex: clampNum(msg.paintIndex, 0, 16, 0),
     bodyColor: typeof msg.bodyColor === 'string' ? msg.bodyColor.trim().slice(0, 16) : '',
+    finishId: typeof msg.finishId === 'string' ? msg.finishId.trim().slice(0, 24) : 'gloss',
+    liveryId: typeof msg.liveryId === 'string' ? msg.liveryId.trim().slice(0, 32) : 'none',
+    accentColorId: typeof msg.accentColorId === 'string' ? msg.accentColorId.trim().slice(0, 24) : 'accent_white',
+    rimColorId: typeof msg.rimColorId === 'string' ? msg.rimColorId.trim().slice(0, 24) : 'satin_black',
     underglowId: typeof msg.underglowId === 'string' ? msg.underglowId.trim().slice(0, 24) : 'none',
+    underglowModeId: typeof msg.underglowModeId === 'string' ? msg.underglowModeId.trim().slice(0, 24) : 'solid',
+    bodyModId: typeof msg.bodyModId === 'string' ? msg.bodyModId.trim().slice(0, 32) : 'stock',
     updatedAt: Date.now()
   };
 
@@ -449,14 +488,37 @@ app.post('/api/drive/sync', (req, res) => {
   }
 
   const players = getRoomPlayersPayload(roomId, playerId);
+  const sinceMetaSeq = Number(body.sinceMetaSeq) || 0;
+  const metaQueue = driveRoomMeta.get(roomId) || [];
+  const metaEvents = metaQueue.filter((m) => m.seq > sinceMetaSeq && m.playerId !== playerId);
+  const lastMetaSeq = metaQueue.length > 0 ? metaQueue[metaQueue.length - 1].seq : sinceMetaSeq;
   res.json({
     ok: true,
     playerId,
     roomId,
     name: entry?.state?.name || 'Driver',
     players,
+    metaEvents,
+    lastMetaSeq,
     serverTime: Date.now()
   });
+});
+
+app.post('/api/drive/meta', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const roomId = sanitizeRoomId(body.roomId, 'night-boulevard');
+  const playerId = sanitizePlayerId(body.playerId) || 'peer';
+  const meta = body.meta && typeof body.meta === 'object' ? body.meta : null;
+  if (meta) {
+    pushRoomMeta(roomId, playerId, meta);
+    broadcastDriveRoom(roomId, {
+      type: 'drive:meta',
+      playerId,
+      ...meta
+    }, playerId);
+  }
+  res.json({ ok: true });
 });
 
 app.post('/api/drive/leave', (req, res) => {
@@ -530,6 +592,18 @@ wss.on('connection', (ws) => {
         type: 'drive:state',
         playerId: info.playerId,
         state: entry.state
+      }, info.playerId);
+      return;
+    }
+
+    if (msg.type === 'drive:meta') {
+      const info = ws._driveInfo;
+      if (!info || !msg.meta || typeof msg.meta !== 'object') return;
+      pushRoomMeta(info.roomId, info.playerId, msg.meta);
+      broadcastDriveRoom(info.roomId, {
+        type: 'drive:meta',
+        playerId: info.playerId,
+        ...msg.meta
       }, info.playerId);
       return;
     }

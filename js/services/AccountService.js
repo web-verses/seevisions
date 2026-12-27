@@ -1438,9 +1438,16 @@ class AccountServiceClass {
     const source = sourceAccount === 'online' || sourceAccount === 'story'
       ? sourceAccount
       : current.activeMode;
-    const balanceKey = source === 'online' ? 'onlineBalance' : 'storyBalance';
-    const contribKey = source === 'online' ? 'jointContributedOnline' : 'jointContributedStory';
-    const available = roundCurrency(current[balanceKey], 0);
+
+    if (source !== 'story') {
+      return {
+        ok: false,
+        reason: 'Online cash cannot go in Joint Savings — switch to Story Balance.',
+        wallet: current
+      };
+    }
+
+    const available = roundCurrency(current.storyBalance, 0);
     const requested = roundCurrency(amount, 0);
 
     // Deposit-only: reject zero, negative, or missing-fund amounts
@@ -1448,7 +1455,7 @@ class AccountServiceClass {
       return {
         ok: false,
         reason: available <= 0.005
-          ? `No funds in ${source === 'online' ? 'Online' : 'Story'} balance.`
+          ? 'No funds in Story balance.'
           : 'Enter a valid deposit amount.',
         wallet: current
       };
@@ -1456,17 +1463,16 @@ class AccountServiceClass {
 
     const depositAmt = Math.min(available, requested);
     if (depositAmt <= 0) {
-      return { ok: false, reason: 'Insufficient funds.', wallet: current };
+      return { ok: false, reason: 'Insufficient Story funds.', wallet: current };
     }
 
     const prevGoalReached = current.jointSavings >= current.jointGoal;
     const nextJoint = roundCurrency(current.jointSavings + depositAmt);
-    const nextSourceBalance = roundCurrency(Math.max(0, available - depositAmt));
-    const sourceLabel = source === 'online' ? 'Online' : 'Story';
+    const nextStoryBalance = roundCurrency(Math.max(0, available - depositAmt));
 
     const txEntry = {
       id: `tx_joint_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
-      label: `Taleel & Iris Vault (${sourceLabel})`,
+      label: 'Taleel & Iris Vault (Story)',
       amount: depositAmt,
       account: 'joint',
       time: formatShortTimeNow()
@@ -1474,9 +1480,9 @@ class AccountServiceClass {
 
     const nextWallet = {
       ...current,
-      [balanceKey]: nextSourceBalance,
+      storyBalance: nextStoryBalance,
       jointSavings: nextJoint,
-      [contribKey]: roundCurrency(current[contribKey] + depositAmt),
+      jointContributedStory: roundCurrency(current.jointContributedStory + depositAmt),
       transactions: [txEntry, ...(current.transactions || [])].slice(0, 24)
     };
 
@@ -1484,7 +1490,7 @@ class AccountServiceClass {
     return {
       ok: true,
       deposited: depositAmt,
-      source,
+      source: 'story',
       goalReachedNow: !prevGoalReached && saved.jointSavings >= saved.jointGoal,
       wallet: saved
     };

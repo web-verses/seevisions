@@ -14,8 +14,9 @@
    ========================================================================== */
 
 export const HIGHWAY_WIDTH = 20.4;
-export const COUNTRYSIDE_MIN_X = -655.0;
-export const COUNTRYSIDE_MAX_Z = 350.0;
+export const TRACK_WIDTH = 16.8;
+export const COUNTRYSIDE_MIN_X = -1040.0;
+export const COUNTRYSIDE_MAX_Z = 420.0;
 
 function smoothstep(edge0, edge1, x) {
   const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
@@ -135,6 +136,47 @@ export function getHighwayCurveSpecs() {
   ];
 }
 
+export function getCircuitCurveSpecs() {
+  return {
+    id: 'silver_ring_circuit',
+    width: TRACK_WIDTH,
+    segments: 460,
+    pts: [
+      [-638, 2.6, 130],
+      [-638, 2.6, 30],
+      [-638, 2.6, -70],
+      [-638, 2.6, -185],
+      [-654, 3.0, -258],
+      [-715, 4.1, -305],
+      [-782, 5.8, -262],
+      [-826, 7.1, -310],
+      [-915, 9.2, -320],
+      [-972, 8.4, -248],
+      [-942, 6.2, -162],
+      [-982, 4.4, -84],
+      [-918, 5.8, -24],
+      [-968, 7.6, 62],
+      [-982, 9.4, 178],
+      [-958, 9.0, 268],
+      [-892, 7.4, 295],
+      [-838, 5.8, 212],
+      [-788, 4.3, 288],
+      [-718, 3.2, 315],
+      [-652, 2.7, 240]
+    ],
+    spurId: 'country_circuit_spur',
+    spurWidth: 12.6,
+    spurSegments: 48,
+    spurPts: [
+      [-578, 2.10, -110],
+      [-600, 2.38, -110],
+      [-620, 2.56, -108],
+      [-638, 2.60, -106]
+    ],
+    paddockCenter: [-614, 2.58, -110]
+  };
+}
+
 export function createCountrysideHighwayIndex(THREE) {
   const specs = getHighwayCurveSpecs();
   const curves = [];
@@ -192,11 +234,96 @@ export function createCountrysideHighwayIndex(THREE) {
     }
   });
 
+  // Index the closed Silver Ring Circuit + Paddock Spur for smooth terrain grading
+  const cSpec = getCircuitCurveSpecs();
+  const trackCurve = new THREE.CatmullRomCurve3(
+    cSpec.pts.map(([x, y, z]) => new THREE.Vector3(x, y, z)),
+    true,
+    'centripetal',
+    0.35
+  );
+  const trackLength = trackCurve.getLength();
+  const trackCount = Math.max(360, Math.ceil(trackLength / 2.6));
+  const circuitSamples = [];
+  const circuitBuckets = new Map();
+
+  const pushCircuitSample = (sObj) => {
+    const idx = circuitSamples.length;
+    circuitSamples.push(sObj);
+    const gx = Math.floor(sObj.x / cellSize);
+    const gz = Math.floor(sObj.z / cellSize);
+    for (let ox = -1; ox <= 1; ox += 1) {
+      for (let oz = -1; oz <= 1; oz += 1) {
+        const key = `${gx + ox}:${gz + oz}`;
+        if (!circuitBuckets.has(key)) circuitBuckets.set(key, []);
+        circuitBuckets.get(key).push(idx);
+      }
+    }
+  };
+
+  for (let i = 0; i < trackCount; i += 1) {
+    const t = i / trackCount;
+    const pt = trackCurve.getPointAt(t);
+    const tan = trackCurve.getTangentAt(t);
+    const tLen = Math.hypot(tan.x, tan.z) || 1;
+    const nTx = tan.x / tLen;
+    const nTz = tan.z / tLen;
+    pushCircuitSample({
+      curveId: cSpec.id,
+      halfWidth: TRACK_WIDTH * 0.5,
+      t,
+      distAlong: t * trackLength,
+      x: pt.x,
+      y: pt.y,
+      z: pt.z,
+      tx: nTx,
+      tz: nTz,
+      rx: -nTz,
+      rz: nTx
+    });
+  }
+
+  const spurCurve = new THREE.CatmullRomCurve3(
+    cSpec.spurPts.map(([x, y, z]) => new THREE.Vector3(x, y, z)),
+    false,
+    'centripetal',
+    0.35
+  );
+  const spurLen = spurCurve.getLength();
+  const spurCount = Math.max(24, Math.ceil(spurLen / 2.5));
+  for (let i = 0; i <= spurCount; i += 1) {
+    const t = i / spurCount;
+    const pt = spurCurve.getPointAt(t);
+    const tan = spurCurve.getTangentAt(t);
+    const tLen = Math.hypot(tan.x, tan.z) || 1;
+    const nTx = tan.x / tLen;
+    const nTz = tan.z / tLen;
+    pushCircuitSample({
+      curveId: cSpec.spurId,
+      halfWidth: cSpec.spurWidth * 0.5,
+      t,
+      distAlong: t * spurLen,
+      x: pt.x,
+      y: pt.y,
+      z: pt.z,
+      tx: nTx,
+      tz: nTz,
+      rx: -nTz,
+      rz: nTx
+    });
+  }
+
   return {
     curves,
     samples,
     cellSize,
-    buckets
+    buckets,
+    circuitSpec: cSpec,
+    trackCurve,
+    trackLength,
+    spurCurve,
+    circuitSamples,
+    circuitBuckets
   };
 }
 
@@ -211,6 +338,32 @@ export function getClosestHighwaySample(index, x, z) {
   let bestDistSq = Infinity;
   for (let i = 0; i < bucket.length; i += 1) {
     const s = index.samples[bucket[i]];
+    const dx = x - s.x;
+    const dz = z - s.z;
+    const dSq = dx * dx + dz * dz;
+    if (dSq < bestDistSq) {
+      bestDistSq = dSq;
+      best = s;
+    }
+  }
+  if (!best) return null;
+  return {
+    sample: best,
+    dist: Math.sqrt(bestDistSq)
+  };
+}
+
+export function getClosestCircuitSample(index, x, z) {
+  if (!index || !index.circuitBuckets) return null;
+  const gx = Math.floor(x / index.cellSize);
+  const gz = Math.floor(z / index.cellSize);
+  const bucket = index.circuitBuckets.get(`${gx}:${gz}`);
+  if (!bucket || bucket.length === 0) return null;
+
+  let best = null;
+  let bestDistSq = Infinity;
+  for (let i = 0; i < bucket.length; i += 1) {
+    const s = index.circuitSamples[bucket[i]];
     const dx = x - s.x;
     const dz = z - s.z;
     const dSq = dx * dx + dz * dz;
@@ -242,9 +395,9 @@ export function getCountrysideTerrainY(x, z, highwayIndex = null, bridgeSamples 
   const w3 = Math.cos(x * 0.041 + z * 0.037 - 0.7) * 0.85;
   let hillY = (w1 + w2 + w3 + 2.55) * 0.72;
 
-  // Natural perimeter forested mountain/ridge framing (west & north/south edges)
-  const westRidge = smoothstep(-588.0, -688.0, x) * (15.5 + Math.sin(z * 0.035) * 3.6);
-  const nsRidge = smoothstep(262.0, 385.0, Math.abs(z)) * (11.5 + Math.cos(x * 0.03) * 2.8);
+  // Natural perimeter forested mountain/ridge framing pushed west past Silver Ring Circuit
+  const westRidge = smoothstep(-1005.0, -1100.0, x) * (17.5 + Math.sin(z * 0.032) * 3.8);
+  const nsRidge = smoothstep(345.0, 455.0, Math.abs(z)) * (13.0 + Math.cos(x * 0.028) * 3.0);
   const nearBridgeZ = Math.abs(Math.abs(z) - 248.0) < 46.0 && x > -340.0;
   const bermBridgeClear = nearBridgeZ ? smoothstep(22.0, 46.0, Math.abs(Math.abs(z) - 248.0)) : 1.0;
   const cityBorderBerm = smoothstep(214.0, 268.0, Math.abs(z)) * smoothstep(-255.0, -216.0, x) * 5.2 * bermBridgeClear;
@@ -274,6 +427,13 @@ export function getCountrysideTerrainY(x, z, highwayIndex = null, bridgeSamples 
     y = y * (1 - carve) + bedY * carve;
   }
 
+  // Flatten Silver Ring Race Paddock Apron around (-614, -110)
+  const padDist = Math.hypot(x - (-614), z - (-110));
+  if (padDist < 32) {
+    const padFlat = smoothstep(32, 16, padDist);
+    y = y * (1 - padFlat) + 2.42 * padFlat;
+  }
+
   // Grade highway roadbeds cleanly (skip grading inside creek bridge canyon!)
   if (highwayIndex) {
     const hit = getClosestHighwaySample(highwayIndex, x, z);
@@ -287,6 +447,17 @@ export function getCountrysideTerrainY(x, z, highwayIndex = null, bridgeSamples 
         const targetRoadBedY = sample.y - 0.22;
         y = y * (1 - gradeBlend) + targetRoadBedY * gradeBlend;
       }
+    }
+
+    const cHit = getClosestCircuitSample(highwayIndex, x, z);
+    if (cHit && cHit.dist < 24.5) {
+      const { sample, dist } = cHit;
+      const cHalf = sample.halfWidth || (TRACK_WIDTH * 0.5);
+      const gradeBlend = dist <= cHalf + 2.2
+        ? 1.0
+        : smoothstep(cHalf + 14.0, cHalf + 2.2, dist);
+      const targetTrackBedY = sample.y - 0.20;
+      y = y * (1 - gradeBlend) + targetTrackBedY * gradeBlend;
     }
   }
 
@@ -762,6 +933,462 @@ export function buildCountrysideHighways(moduleRef, root, curbMat, texPack, opts
   return highwayIndex;
 }
 
+/**
+ * Builds the Nürburgring-inspired closed racing circuit ("Silver Ring Circuit")
+ * in the western countryside, paddock access spur from Interstate North,
+ * red/white FIA apex curbs, guardrails, brake markers, paddock booth, and
+ * 5-pod Start/Finish light gantry.
+ */
+export function buildCountrysideCircuit(moduleRef, root, curbMat, texPack, highwayIndex, mats = {}) {
+  const THREE = moduleRef.THREE;
+  if (!highwayIndex?.trackCurve || !highwayIndex?.spurCurve) return null;
+
+  const trackCurve = highwayIndex.trackCurve;
+  const spurCurve = highwayIndex.spurCurve;
+  const cSpec = highwayIndex.circuitSpec;
+  const trackLength = highwayIndex.trackLength;
+
+  // 1. FIA Racing Tarmac Texture (dark weathered grip surface + crisp outer white track limits + rubbered racing groove)
+  const circuitAsphaltTex = createCanvasTex(THREE, 512, 512, (ctx, w, h) => {
+    ctx.fillStyle = '#151821';
+    ctx.fillRect(0, 0, w, h);
+
+    for (let i = 0; i < 6500; i += 1) {
+      const nx = (i * 197 + (i % 17) * 13) % w;
+      const ny = (i * 271 + (i % 11) * 19) % h;
+      ctx.fillStyle = i % 3 === 0 ? 'rgba(255,255,255,0.04)' : 'rgba(4,6,10,0.20)';
+      ctx.fillRect(nx, ny, 2, 2);
+    }
+
+    // Rubbered-in racing grooves
+    ctx.fillStyle = 'rgba(6, 7, 12, 0.28)';
+    ctx.fillRect(w * 0.28, 0, w * 0.14, h);
+    ctx.fillRect(w * 0.58, 0, w * 0.14, h);
+
+    // Trackside green-slate runoff strips
+    ctx.fillStyle = 'rgba(24, 30, 42, 0.6)';
+    ctx.fillRect(0, 0, w * 0.055, h);
+    ctx.fillRect(w * 0.945, 0, w * 0.055, h);
+
+    // Crisp FIA white boundary lines
+    ctx.fillStyle = '#edf2ff';
+    ctx.fillRect(w * 0.06, 0, 7, h);
+    ctx.fillRect(w * 0.94 - 7, 0, 7, h);
+  }, { maxAnisotropy: moduleRef.maxAnisotropy || 4, repeatX: 1, repeatY: 1 });
+
+  const trackMat = new THREE.MeshStandardMaterial({
+    map: circuitAsphaltTex,
+    roughnessMap: moduleRef.roadRoughnessTex || null,
+    bumpMap: moduleRef.roadBumpTex || null,
+    bumpScale: 0.022,
+    roughness: 0.90,
+    metalness: 0.03,
+    envMapIntensity: 0.12
+  });
+
+  const spurRoadMat = new THREE.MeshStandardMaterial({
+    color: 0x1b202b,
+    roughnessMap: moduleRef.roadRoughnessTex || null,
+    roughness: 0.94,
+    metalness: 0.02,
+    envMapIntensity: 0.1
+  });
+
+  // Closed circuit ribbon & embankment
+  const trackRibbon = new THREE.Mesh(
+    moduleRef.createCurvedRoadRibbonGeo(trackCurve, cSpec.width, cSpec.segments),
+    trackMat
+  );
+  trackRibbon.position.y = 0.018;
+  trackRibbon.receiveShadow = !moduleRef.isSoftwareGl;
+  trackRibbon.userData = { editSlot: 'road', editTarget: 'asphalt' };
+  root.add(trackRibbon);
+
+  const trackEmb = new THREE.Mesh(
+    moduleRef.createCurvedEmbankmentGeo(trackCurve, cSpec.width, cSpec.segments),
+    curbMat
+  );
+  trackEmb.userData = { editSlot: 'road', editTarget: 'curb' };
+  root.add(trackEmb);
+  moduleRef.registerCurvedRoadCorridor(cSpec.id, trackCurve, cSpec.width, true);
+
+  // Paddock Connector Spur from Interstate North (-578, -110) into circuit east straight (-638, -106)
+  const spurRibbon = new THREE.Mesh(
+    moduleRef.createCurvedRoadRibbonGeo(spurCurve, cSpec.spurWidth, cSpec.spurSegments),
+    spurRoadMat
+  );
+  spurRibbon.position.y = 0.011;
+  spurRibbon.receiveShadow = !moduleRef.isSoftwareGl;
+  spurRibbon.userData = { editSlot: 'road', editTarget: 'asphalt' };
+  root.add(spurRibbon);
+
+  const spurEmb = new THREE.Mesh(
+    moduleRef.createCurvedEmbankmentGeo(spurCurve, cSpec.spurWidth, cSpec.spurSegments),
+    curbMat
+  );
+  root.add(spurEmb);
+  moduleRef.registerCurvedRoadCorridor(cSpec.spurId, spurCurve, cSpec.spurWidth, false);
+
+  // Flared Paddock Apron adjacent to east side of start straight (-614, 2.58, -110)
+  const [padX, padY, padZ] = cSpec.paddockCenter;
+  const apronMat = new THREE.MeshStandardMaterial({
+    color: 0x1b2130,
+    roughness: 0.90,
+    metalness: 0.04
+  });
+  const apron = new THREE.Mesh(new THREE.BoxGeometry(28, 0.22, 34), apronMat);
+  apron.position.set(padX, padY - 0.08, padZ);
+  apron.receiveShadow = !moduleRef.isSoftwareGl;
+  root.add(apron);
+
+  // Paddock Race Timing Booth & Neon Trim
+  const boothGroup = new THREE.Group();
+  boothGroup.position.set(padX + 11.5, padY + 0.02, padZ - 9.5);
+  const boothBodyMat = new THREE.MeshStandardMaterial({ color: 0x1c2536, roughness: 0.45, metalness: 0.45 });
+  const boothGlassMat = new THREE.MeshStandardMaterial({
+    color: 0x52ecff,
+    emissive: 0x1ec8e6,
+    emissiveIntensity: 0.72,
+    roughness: 0.18,
+    metalness: 0.2
+  });
+  const boothBody = new THREE.Mesh(new THREE.BoxGeometry(5.6, 3.6, 9.2), boothBodyMat);
+  boothBody.position.set(0, 1.8, 0);
+  boothGroup.add(boothBody);
+  const boothWin = new THREE.Mesh(new THREE.BoxGeometry(0.18, 1.4, 7.6), boothGlassMat);
+  boothWin.position.set(-2.85, 2.1, 0);
+  boothGroup.add(boothWin);
+  const boothRoof = new THREE.Mesh(new THREE.BoxGeometry(6.6, 0.28, 10.2), boothBodyMat);
+  boothRoof.position.set(0, 3.74, 0);
+  boothGroup.add(boothRoof);
+  if (typeof moduleRef.createWorldTagSprite === 'function') {
+    const tag = moduleRef.createWorldTagSprite('SILVER RING CIRCUIT', 'Race Paddock · Press [E] to Race', '#52ecff', 1.0);
+    tag.position.set(0, 5.8, 0);
+    boothGroup.add(tag);
+  }
+  root.add(boothGroup);
+  moduleRef.addCityCollider(
+    padX + 8.5,
+    padX + 14.5,
+    padZ - 14.5,
+    padZ - 4.5,
+    padY - 1.0,
+    padY + 5.5
+  );
+
+  // Register Paddock StopZone
+  if (Array.isArray(moduleRef.stopZones)) {
+    moduleRef.stopZones.push({
+      id: 'silver_ring_paddock',
+      kind: 'race_paddock',
+      label: 'Silver Ring Race Paddock',
+      minX: padX - 10,
+      maxX: padX + 9,
+      minZ: padZ - 15,
+      maxZ: padZ + 15,
+      minY: padY - 2.0,
+      maxY: padY + 4.5
+    });
+  }
+
+  // Sample closed track curve cleanly for curbs, guardrails, start/finish gantry, grid & AI waypoints
+  const trackSamples = highwayIndex.circuitSamples.filter((s) => s.curveId === cSpec.id);
+  const halfW = cSpec.width * 0.5;
+
+  // Locate Start/Finish sample closest to (-638, -92) on the Döttinger Straight (heading North -Z)
+  let startIdx = 0;
+  let bestStartDist = Infinity;
+  trackSamples.forEach((s, i) => {
+    const d = Math.hypot(s.x - (-638), s.z - (-92));
+    if (d < bestStartDist) {
+      bestStartDist = d;
+      startIdx = i;
+    }
+  });
+  const startSample = trackSamples[startIdx];
+
+  // Checkered Start/Finish Line across track
+  const checkerTex = createCanvasTex(THREE, 256, 64, (ctx, w, h) => {
+    const cols = 16;
+    const rows = 4;
+    const cw = w / cols;
+    const ch = h / rows;
+    for (let r = 0; r < rows; r += 1) {
+      for (let c = 0; c < cols; c += 1) {
+        ctx.fillStyle = (r + c) % 2 === 0 ? '#f4f7ff' : '#12151f';
+        ctx.fillRect(c * cw, r * ch, cw, ch);
+      }
+    }
+  }, { maxAnisotropy: moduleRef.maxAnisotropy || 4, wrap: false });
+  const checkerStrip = new THREE.Mesh(
+    new THREE.PlaneGeometry(cSpec.width - 1.2, 2.6),
+    new THREE.MeshBasicMaterial({ map: checkerTex, polygonOffset: true, polygonOffsetFactor: -2 })
+  );
+  checkerStrip.rotation.order = 'YXZ';
+  checkerStrip.rotation.y = Math.atan2(startSample.tx, startSample.tz);
+  checkerStrip.rotation.x = -Math.PI / 2;
+  checkerStrip.position.set(startSample.x, startSample.y + 0.032, startSample.z);
+  root.add(checkerStrip);
+
+  // Start/Finish Gantry + 5-Pod Race Starting Light Rig
+  const gantryGroup = new THREE.Group();
+  gantryGroup.position.set(startSample.x, startSample.y, startSample.z);
+  gantryGroup.rotation.y = Math.atan2(startSample.tx, startSample.tz);
+  const gHalf = halfW + 1.4;
+  const gHeight = 7.6;
+  const poleMat = mats.poleMat || boothBodyMat;
+
+  [-gHalf, gHalf].forEach((lx) => {
+    const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.65, gHeight, 0.85), poleMat);
+    pillar.position.set(lx, gHeight * 0.5, 0);
+    gantryGroup.add(pillar);
+    const wx = startSample.x + startSample.rx * lx;
+    const wz = startSample.z + startSample.rz * lx;
+    moduleRef.addCityCollider(wx - 0.55, wx + 0.55, wz - 0.55, wz + 0.55, startSample.y - 1, startSample.y + gHeight);
+  });
+
+  const gantrySpan = new THREE.Mesh(new THREE.BoxGeometry(gHalf * 2 + 1.2, 1.35, 0.72), poleMat);
+  gantrySpan.position.set(0, gHeight - 0.55, 0);
+  gantryGroup.add(gantrySpan);
+
+  const gantryBannerTex = createCanvasTex(THREE, 512, 96, (ctx, w, h) => {
+    ctx.fillStyle = '#0f1626';
+    ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = '#52ecff';
+    ctx.fillRect(0, 0, w, 6);
+    ctx.fillRect(0, h - 6, w, 6);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '900 34px Inter, system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('SILVER RING CIRCUIT', w * 0.5, h * 0.52);
+  }, { maxAnisotropy: moduleRef.maxAnisotropy || 4, wrap: false });
+  const bannerMat = new THREE.MeshStandardMaterial({
+    map: gantryBannerTex,
+    emissiveMap: gantryBannerTex,
+    emissive: 0xffffff,
+    emissiveIntensity: 0.45,
+    roughness: 0.35
+  });
+  const bannerBoard = new THREE.Mesh(new THREE.BoxGeometry(11.4, 1.2, 0.8), [
+    poleMat, poleMat, poleMat, poleMat, bannerMat, bannerMat
+  ]);
+  bannerBoard.position.set(0, gHeight - 0.55, 0);
+  gantryGroup.add(bannerBoard);
+
+  // 5 FIA Starting Light Pods mounted beneath the gantry
+  const raceStartLights = [];
+  const podHousingGeo = new THREE.BoxGeometry(0.74, 0.92, 0.45);
+  const podLensGeo = new THREE.CylinderGeometry(0.22, 0.22, 0.52, 14);
+  podLensGeo.rotateX(Math.PI / 2);
+  for (let p = 0; p < 5; p += 1) {
+    const px = (p - 2) * 1.15;
+    const housing = new THREE.Mesh(podHousingGeo, poleMat);
+    housing.position.set(px, gHeight - 1.65, 0);
+    gantryGroup.add(housing);
+
+    const lightMat = new THREE.MeshStandardMaterial({
+      color: 0x3a0a12,
+      emissive: 0xff162c,
+      emissiveIntensity: 0.08,
+      roughness: 0.25,
+      metalness: 0.1
+    });
+    const lens = new THREE.Mesh(podLensGeo, lightMat);
+    lens.position.set(px, gHeight - 1.65, 0);
+    gantryGroup.add(lens);
+    raceStartLights.push(lightMat);
+  }
+  gantryGroup.userData = { noBatch: true };
+  root.add(gantryGroup);
+
+  // FIA 150m / 100m / 50m Brake Marker Boards approaching heavy braking zones
+  const brakeLabels = ['150', '100', '50'];
+  const brakeMats = brakeLabels.map((lbl) => {
+    const tex = createCanvasTex(THREE, 96, 64, (ctx, w, h) => {
+      ctx.fillStyle = '#eef3ff';
+      ctx.fillRect(0, 0, w, h);
+      ctx.strokeStyle = '#d92536';
+      ctx.lineWidth = 6;
+      ctx.strokeRect(3, 3, w - 6, h - 6);
+      ctx.fillStyle = '#111520';
+      ctx.font = '900 32px Inter, system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(lbl, w * 0.5, h * 0.54);
+    }, { maxAnisotropy: 2, wrap: false });
+    return new THREE.MeshStandardMaterial({ map: tex, roughness: 0.45 });
+  });
+  const boardGeo = new THREE.BoxGeometry(1.15, 0.78, 0.12);
+  const boardPostGeo = new THREE.CylinderGeometry(0.06, 0.06, 1.4, 6);
+  [0.145, 0.56, 0.87].forEach((zoneU) => {
+    brakeMats.forEach((bMat, bIdx) => {
+      const targetU = ((zoneU - (2 - bIdx) * 0.015) + 1) % 1;
+      const pt = trackCurve.getPointAt(targetU);
+      const tan = trackCurve.getTangentAt(targetU);
+      const tLen = Math.hypot(tan.x, tan.z) || 1;
+      const tx = tan.x / tLen;
+      const tz = tan.z / tLen;
+      const rx = -tz;
+      const rz = tx;
+      const bx = pt.x + rx * (halfW + 1.85);
+      const bz = pt.z + rz * (halfW + 1.85);
+      const board = new THREE.Mesh(boardGeo, bMat);
+      board.position.set(bx, pt.y + 1.25, bz);
+      board.rotation.y = Math.atan2(tx, tz);
+      root.add(board);
+      const post = new THREE.Mesh(boardPostGeo, poleMat);
+      post.position.set(bx, pt.y + 0.65, bz);
+      root.add(post);
+    });
+  });
+
+  // Red & White FIA Apex Curbs + Trackside Armco Guardrails
+  const redCurbMat = new THREE.MeshStandardMaterial({ color: 0xd92536, roughness: 0.65, metalness: 0.05 });
+  const whiteCurbMat = new THREE.MeshStandardMaterial({ color: 0xeef3ff, roughness: 0.65, metalness: 0.05 });
+  const curbGeo = new THREE.BoxGeometry(0.85, 0.14, 2.55);
+  const railPostGeo = new THREE.BoxGeometry(0.14, 0.85, 0.14);
+  railPostGeo.translate(0, 0.425, 0);
+  const railBeamGeo = new THREE.BoxGeometry(0.12, 0.30, 3.8);
+  const armcoMat = new THREE.MeshStandardMaterial({ color: 0x7e8ba0, roughness: 0.4, metalness: 0.72 });
+
+  const redCurbMatrices = [];
+  const whiteCurbMatrices = [];
+  const railMatrices = [];
+  const dummy = new THREE.Object3D();
+
+  for (let i = 0; i < trackSamples.length; i += 1) {
+    const prev = trackSamples[(i - 2 + trackSamples.length) % trackSamples.length];
+    const curr = trackSamples[i];
+    const next = trackSamples[(i + 2) % trackSamples.length];
+    const turnDot = prev.tx * next.tx + prev.tz * next.tz;
+    const isCorner = turnDot < 0.996;
+    const yawAng = Math.atan2(curr.tx, curr.tz);
+
+    if (isCorner) {
+      [-1, 1].forEach((side) => {
+        const cx = curr.x + curr.rx * side * (halfW - 0.15);
+        const cz = curr.z + curr.rz * side * (halfW - 0.15);
+        dummy.position.set(cx, curr.y + 0.02, cz);
+        dummy.rotation.set(0, yawAng, 0);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        if (i % 2 === 0) redCurbMatrices.push(dummy.matrix.clone());
+        else whiteCurbMatrices.push(dummy.matrix.clone());
+      });
+    }
+
+    if (i % 2 === 0) {
+      [-1, 1].forEach((side) => {
+        // Leave paddock / spur junction clear on east side (+1) around z in [-126, -86]
+        const nearPaddockGate = side > 0 && curr.x > -660 && curr.z >= -126 && curr.z <= -84;
+        if (nearPaddockGate) return;
+        const off = side * (halfW + 3.2);
+        const gx = curr.x + curr.rx * off;
+        const gz = curr.z + curr.rz * off;
+        dummy.position.set(gx, curr.y - 0.02, gz);
+        dummy.rotation.set(0, yawAng, 0);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        railMatrices.push(dummy.matrix.clone());
+
+        if (i % 4 === 0) {
+          moduleRef.addCityCollider(gx - 0.95, gx + 0.95, gz - 0.95, gz + 0.95, curr.y - 1.5, curr.y + 2.5);
+        }
+      });
+    }
+  }
+
+  const addInstancedBatch = (geo, mat, matrices) => {
+    if (!matrices.length) return;
+    const inst = new THREE.InstancedMesh(geo, mat, matrices.length);
+    matrices.forEach((m, idx) => inst.setMatrixAt(idx, m));
+    inst.instanceMatrix.needsUpdate = true;
+    inst.computeBoundingSphere();
+    root.add(inst);
+  };
+  addInstancedBatch(curbGeo, redCurbMat, redCurbMatrices);
+  addInstancedBatch(curbGeo, whiteCurbMat, whiteCurbMatrices);
+  addInstancedBatch(railPostGeo, armcoMat, railMatrices);
+
+  const railBeamInst = railMatrices.length
+    ? new THREE.InstancedMesh(railBeamGeo, armcoMat, railMatrices.length)
+    : null;
+  if (railBeamInst) {
+    const pos = new THREE.Vector3();
+    const quat = new THREE.Quaternion();
+    const scl = new THREE.Vector3();
+    const mat4 = new THREE.Matrix4();
+    railMatrices.forEach((m, idx) => {
+      m.decompose(pos, quat, scl);
+      pos.y += 0.56;
+      mat4.compose(pos, quat, scl);
+      railBeamInst.setMatrixAt(idx, mat4);
+    });
+    railBeamInst.instanceMatrix.needsUpdate = true;
+    railBeamInst.computeBoundingSphere();
+    root.add(railBeamInst);
+  }
+
+  // Helper to query exact spline point + tangent by track progress distance [0..trackLength)
+  const sampleAtDistance = (distMeters) => {
+    const wrapped = ((distMeters % trackLength) + trackLength) % trackLength;
+    const u = wrapped / trackLength;
+    const pt = trackCurve.getPointAt(u);
+    const tan = trackCurve.getTangentAt(u);
+    const tLen = Math.hypot(tan.x, tan.z) || 1;
+    const tx = tan.x / tLen;
+    const tz = tan.z / tLen;
+    return {
+      u,
+      dist: wrapped,
+      x: pt.x,
+      y: pt.y + 0.02,
+      z: pt.z,
+      tx,
+      tz,
+      rx: -tz,
+      rz: tx,
+      yaw: Math.atan2(-tx, -tz)
+    };
+  };
+
+  // Compute 4 staggered 2x2 starting grid slots just behind the Start/Finish line
+  const startDist = startSample.distAlong;
+  const gridSlots = [0, 1, 2, 3].map((slotIdx) => {
+    const row = Math.floor(slotIdx / 2);
+    const col = slotIdx % 2 === 0 ? -1 : 1;
+    const dBack = 9.0 + row * 9.5;
+    const s = sampleAtDistance(startDist - dBack);
+    const lat = col * 3.1;
+    return {
+      slotIdx,
+      x: s.x + s.rx * lat,
+      y: s.y,
+      z: s.z + s.rz * lat,
+      yaw: s.yaw,
+      distOffset: -dBack,
+      lateralOffset: lat
+    };
+  });
+
+  return {
+    id: cSpec.id,
+    name: 'Silver Ring Circuit',
+    curve: trackCurve,
+    spurCurve,
+    width: cSpec.width,
+    totalLength: trackLength,
+    startDist,
+    startSample,
+    gridSlots,
+    raceStartLights,
+    samples: trackSamples,
+    paddockCenter: cSpec.paddockCenter,
+    sampleAtDistance
+  };
+}
+
 function buildOverheadHighwayGantry(THREE, moduleRef, root, sample, signTex, mats) {
   const grp = new THREE.Group();
   grp.position.set(sample.x, sample.y, sample.z);
@@ -1055,15 +1682,15 @@ export function buildCountrysideLandscapeAndVegetation(moduleRef, root, highwayI
 
   const isNearAnyBridge = (x, z, radius = 15.0) => Boolean(getNearestBridgeInfo(x, z, radius));
 
-  // 1. Streamed 3x3 Countryside Terrain Heightfield Tiles (x: -690..-208, z: -390..390)
-  const minX = -690;
+  // 1. Streamed 5x4 Countryside Terrain Heightfield Tiles (x: -1100..-208, z: -460..460)
+  const minX = -1100;
   const maxX = -208;
-  const minZ = -390;
-  const maxZ = 390;
-  const tilesX = 3;
-  const tilesZ = 3;
-  const segPerTileX = 64;
-  const segPerTileZ = 68;
+  const minZ = -460;
+  const maxZ = 460;
+  const tilesX = 5;
+  const tilesZ = 4;
+  const segPerTileX = 52;
+  const segPerTileZ = 56;
   const tileW = (maxX - minX) / tilesX;
   const tileD = (maxZ - minZ) / tilesZ;
 
@@ -1117,6 +1744,7 @@ export function buildCountrysideLandscapeAndVegetation(moduleRef, root, highwayI
 
         const creekDist = Math.abs(vx - getSilverCreekCenterX(vz));
         const nearRoad = getClosestHighwaySample(highwayIndex, vx, vz);
+        const nearCircuit = getClosestCircuitSample(highwayIndex, vx, vz);
         const nearBridgeRamp = getNearestBridgeInfo(vx, vz, 14.5);
 
         if (vx >= -222) {
@@ -1130,6 +1758,9 @@ export function buildCountrysideLandscapeAndVegetation(moduleRef, root, highwayI
             : nearRoad.dist;
           const shoulderMix = smoothstep(10.2, 14.2, rDist);
           cTmp.setRGB(0.42 + shoulderMix * 0.36, 0.44 + shoulderMix * 0.46, 0.43 + shoulderMix * 0.22);
+        } else if (nearCircuit && nearCircuit.dist < 14.5) {
+          const cMix = smoothstep(8.2, 14.5, nearCircuit.dist);
+          cTmp.setRGB(0.36 + cMix * 0.40, 0.40 + cMix * 0.50, 0.38 + cMix * 0.28);
         } else if (vy > 6.5) {
           cTmp.setRGB(0.55, 0.72, 0.48);
         } else {
@@ -1354,13 +1985,16 @@ export function buildCountrysideLandscapeAndVegetation(moduleRef, root, highwayI
 
   const grassPlacements = [];
   const grassTints = [0x6e9c52, 0x5a8544, 0x80ab5a, 0x4b743a, 0x8dae5f, 0x62904a];
-  for (let i = 0; i < 6400 && grassPlacements.length < 3400; i += 1) {
-    const gx = -218 - deterministicRand(i * 1.13 + 7) * 445;
-    const gz = (deterministicRand(i * 2.41 + 19) - 0.5) * 700;
+  for (let i = 0; i < 9600 && grassPlacements.length < 5200; i += 1) {
+    const gx = -218 - deterministicRand(i * 1.13 + 7) * 845;
+    const gz = (deterministicRand(i * 2.41 + 19) - 0.5) * 820;
     const creekDist = Math.abs(gx - getSilverCreekCenterX(gz));
     if (creekDist < 8.5) continue;
     const hit = getClosestHighwaySample(highwayIndex, gx, gz);
     if (hit && hit.dist < HIGHWAY_WIDTH * 0.5 + 3.8) continue;
+    const cHit = getClosestCircuitSample(highwayIndex, gx, gz);
+    if (cHit && cHit.dist < TRACK_WIDTH * 0.5 + 4.4) continue;
+    if (Math.hypot(gx - (-614), gz - (-110)) < 26.0) continue;
     if (isNearAnyBridge(gx, gz, 17.5)) continue;
     if (typeof moduleRef.isNearCurvedRoad === 'function' && moduleRef.isNearCurvedRoad(gx, gz, 4.4)) continue;
     if (Math.hypot(gx - (-356), gz - 206) < 12.5) continue;
@@ -1497,6 +2131,9 @@ export function buildCountrysideLandscapeAndVegetation(moduleRef, root, highwayI
     if (creekDist < 10.5) return false;
     const hit = getClosestHighwaySample(highwayIndex, tx, tz);
     if (hit && hit.dist < HIGHWAY_WIDTH * 0.5 + 6.4) return false;
+    const cHit = getClosestCircuitSample(highwayIndex, tx, tz);
+    if (cHit && cHit.dist < TRACK_WIDTH * 0.5 + 7.2) return false;
+    if (Math.hypot(tx - (-614), tz - (-110)) < 28.0) return false;
     if (isNearAnyBridge(tx, tz, 21.0)) return false;
     if (typeof moduleRef.isNearCurvedRoad === 'function' && moduleRef.isNearCurvedRoad(tx, tz, 6.8)) return false;
     if (Math.hypot(tx - (-356), tz - 206) < 16.5) return false;
@@ -1509,10 +2146,10 @@ export function buildCountrysideLandscapeAndVegetation(moduleRef, root, highwayI
     return true;
   };
 
-  for (let i = 0; i < 2400 && (pinePlacements.length + oakPlacements.length) < 440; i += 1) {
-    const tx = -222 - deterministicRand(i * 3.17 + 11) * 452;
-    const tz = (deterministicRand(i * 5.23 + 37) - 0.5) * 730;
-    const forestWave = Math.sin(tx * 0.024) * Math.cos(tz * 0.022) + (tx < -560 ? 0.6 : 0) + (Math.abs(tz) > 255 ? 0.55 : 0);
+  for (let i = 0; i < 4200 && (pinePlacements.length + oakPlacements.length) < 720; i += 1) {
+    const tx = -222 - deterministicRand(i * 3.17 + 11) * 850;
+    const tz = (deterministicRand(i * 5.23 + 37) - 0.5) * 840;
+    const forestWave = Math.sin(tx * 0.024) * Math.cos(tz * 0.022) + (tx < -560 ? 0.45 : 0) + (Math.abs(tz) > 255 ? 0.55 : 0);
     if (forestWave < -0.15 && (i % 4 !== 0)) continue;
     if (!canPlaceTree(tx, tz, 7.6)) continue;
 
@@ -1546,13 +2183,16 @@ export function buildCountrysideLandscapeAndVegetation(moduleRef, root, highwayI
   }
 
   // Shrubs along tree edges, fencerows & creek banks
-  for (let i = 0; i < 1200 && shrubPlacements.length < 440; i += 1) {
-    const sx = -218 - deterministicRand(i * 4.41 + 5) * 450;
-    const sz = (deterministicRand(i * 6.73 + 29) - 0.5) * 710;
+  for (let i = 0; i < 2000 && shrubPlacements.length < 680; i += 1) {
+    const sx = -218 - deterministicRand(i * 4.41 + 5) * 845;
+    const sz = (deterministicRand(i * 6.73 + 29) - 0.5) * 820;
     const creekDist = Math.abs(sx - getSilverCreekCenterX(sz));
     if (creekDist < 8.5) continue;
     const hit = getClosestHighwaySample(highwayIndex, sx, sz);
     if (hit && hit.dist < HIGHWAY_WIDTH * 0.5 + 4.4) continue;
+    const cHit = getClosestCircuitSample(highwayIndex, sx, sz);
+    if (cHit && cHit.dist < TRACK_WIDTH * 0.5 + 5.0) continue;
+    if (Math.hypot(sx - (-614), sz - (-110)) < 26.0) continue;
     if (isNearAnyBridge(sx, sz, 18.5)) continue;
     if (typeof moduleRef.isNearCurvedRoad === 'function' && moduleRef.isNearCurvedRoad(sx, sz, 4.8)) continue;
     if (Math.hypot(sx - (-356), sz - 206) < 13.5) continue;
@@ -1571,14 +2211,17 @@ export function buildCountrysideLandscapeAndVegetation(moduleRef, root, highwayI
   }
 
   // Natural boulders along Silver Creek banks & hillsides
-  for (let i = 0; i < 240 && rockPlacements.length < 145; i += 1) {
+  for (let i = 0; i < 360 && rockPlacements.length < 210; i += 1) {
     const nearCreek = i < 85;
-    const rz = (deterministicRand(i * 5.13 + 3) - 0.5) * 660;
+    const rz = (deterministicRand(i * 5.13 + 3) - 0.5) * 760;
     const rx = nearCreek
       ? getSilverCreekCenterX(rz) + ((i % 2 === 0 ? 1 : -1) * (8.5 + deterministicRand(i * 2.3) * 6.5))
-      : (-235 - deterministicRand(i * 7.7) * 430);
+      : (-235 - deterministicRand(i * 7.7) * 815);
     const hit = getClosestHighwaySample(highwayIndex, rx, rz);
     if (hit && hit.dist < HIGHWAY_WIDTH * 0.5 + 5.0) continue;
+    const cHit = getClosestCircuitSample(highwayIndex, rx, rz);
+    if (cHit && cHit.dist < TRACK_WIDTH * 0.5 + 5.6) continue;
+    if (Math.hypot(rx - (-614), rz - (-110)) < 26.0) continue;
     if (isNearAnyBridge(rx, rz, 19.0)) continue;
     if (typeof moduleRef.isNearCurvedRoad === 'function' && moduleRef.isNearCurvedRoad(rx, rz, 5.2)) continue;
     if (Math.hypot(rx - (-356), rz - 206) < 14) continue;

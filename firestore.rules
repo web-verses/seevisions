@@ -193,12 +193,16 @@ service cloud.firestore {
 
     function isValidDrivePeer(data, roomId, peerId) {
       return data.keys().hasAll([
-        'peerId', 'roomId', 'ownerUid', 'name', 'paintIndex', 'bodyColor', 'underglowId',
+        'peerId', 'roomId', 'ownerUid', 'name', 'paintIndex', 'bodyColor',
+        'finishId', 'liveryId', 'accentColorId', 'rimColorId',
+        'underglowId', 'underglowModeId', 'bodyModId',
         'isOnFoot', 'x', 'y', 'z', 'yaw', 'forwardSpeed', 'steerAngle', 'gearMode',
         'braking', 'boost', 'heartbeatMs', 'createdAt', 'updatedAt'
       ])
         && data.keys().hasOnly([
-          'peerId', 'roomId', 'ownerUid', 'name', 'paintIndex', 'bodyColor', 'underglowId',
+          'peerId', 'roomId', 'ownerUid', 'name', 'paintIndex', 'bodyColor',
+          'finishId', 'liveryId', 'accentColorId', 'rimColorId',
+          'underglowId', 'underglowModeId', 'bodyModId',
           'isOnFoot', 'x', 'y', 'z', 'yaw', 'forwardSpeed', 'steerAngle', 'gearMode',
           'braking', 'boost', 'heartbeatMs', 'createdAt', 'updatedAt'
         ])
@@ -213,9 +217,15 @@ service cloud.firestore {
         && data.paintIndex >= 0
         && data.paintIndex <= 16
         && isValidString(data.bodyColor, 0, 16)
+        && isValidString(data.finishId, 0, 24)
+        && isValidString(data.liveryId, 0, 32)
+        && isValidString(data.accentColorId, 0, 24)
+        && isValidString(data.rimColorId, 0, 24)
         && isValidString(data.underglowId, 0, 24)
+        && isValidString(data.underglowModeId, 0, 24)
+        && isValidString(data.bodyModId, 0, 32)
         && data.isOnFoot is bool
-        && isValidNumberInRange(data.x, -900, 600)
+        && isValidNumberInRange(data.x, -1200, 600)
         && isValidNumberInRange(data.y, -25, 100)
         && isValidNumberInRange(data.z, -600, 600)
         && isValidNumberInRange(data.yaw, -10000, 10000)
@@ -254,7 +264,7 @@ service cloud.firestore {
         && data.fromPeerId != data.toPeerId
         && data.kind is string
         && data.kind.size() <= 12
-        && data.kind in ['offer', 'answer', 'ice', 'bye']
+        && data.kind in ['offer', 'answer', 'ice', 'bye', 'meta']
         && isValidString(data.sdp, 0, 12000)
         && isValidString(data.candidate, 0, 1024)
         && isValidString(data.sdpMid, 0, 64)
@@ -465,7 +475,8 @@ service cloud.firestore {
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly([
-            'name', 'paintIndex', 'bodyColor', 'underglowId', 'isOnFoot',
+            'name', 'paintIndex', 'bodyColor', 'finishId', 'liveryId', 'accentColorId',
+            'rimColorId', 'underglowId', 'underglowModeId', 'bodyModId', 'isOnFoot',
             'x', 'y', 'z', 'yaw', 'forwardSpeed', 'steerAngle', 'gearMode',
             'braking', 'boost', 'heartbeatMs', 'updatedAt'
           ]);
