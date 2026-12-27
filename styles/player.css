@@ -6126,49 +6126,7 @@ html.is-mobile-device .driving-race-hud {
   padding: 0.42rem 0.6rem;
 }
 
-/* 16. Thrustmaster T300 RS Wheel & Force Feedback Studio + Sim HUD Meters */
-.driving-sim-meters {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  width: 100%;
-  margin-top: 0.28rem;
-}
-
-.driving-sim-meter-track {
-  position: relative;
-  width: 100%;
-  height: 4px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.12);
-  overflow: hidden;
-}
-
-.driving-sim-meter-fill {
-  width: 100%;
-  height: 100%;
-  transform-origin: left center;
-  transform: scaleX(0);
-  transition: transform 0.05s linear;
-}
-
-.driving-sim-meter-fill.is-rpm {
-  background: linear-gradient(90deg, #52ecff 0%, #5effb2 65%, #ffcf52 88%, #ff466e 100%);
-}
-
-.driving-sim-meter-fill.is-rpm.is-redline {
-  background: linear-gradient(90deg, #ff9946 0%, #ff2e6e 100%);
-  box-shadow: 0 0 8px rgba(255, 46, 110, 0.75);
-}
-
-.driving-sim-meter-fill.is-ffb {
-  background: linear-gradient(90deg, #43b8ff 0%, #d26bff 82%);
-}
-
-.driving-sim-meter-fill.is-ffb.is-clipping {
-  background: #ff3e62;
-  box-shadow: 0 0 8px rgba(255, 62, 98, 0.85);
-}
+/* 16. Thrustmaster T300 RS Wheel & Force Feedback Studio */
 
 .driving-btn-wheel {
   background: rgba(20, 30, 56, 0.9);
@@ -6365,10 +6323,6 @@ html.is-mobile-device .driving-race-hud {
   width: 100%;
   height: 0%;
   transition: height 0.04s linear;
-}
-
-.wheel-bar-fill.is-clutch {
-  background: #6ea8ff;
 }
 
 .wheel-bar-fill.is-brake {

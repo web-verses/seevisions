@@ -535,18 +535,9 @@ export class Driving3DModule {
     this.longAccelSmoothed = 0;
     this.wheelFfb = new DriveWheelFFB();
     this.wheelPanelOpen = false;
-    this.simGear = 1; // -1 = R, 0 = N, 1..6 = forward gears
-    this.simShiftCooldown = 0;
-    this.simFrontLoad = 0.5;
-    this.simPrevSteerAngle = 0;
-    this.simBrakeLockup = 0;
-    this.simClutchKickTimer = 0;
-    this.simPrevClutch = 0;
-    this.simLastCollidedSpeed = 0;
+    this.wheelPrevSteerAngle = 0;
     this.wheelModalEl = null;
     this.wheelBtnEl = null;
-    this.rpmBarFillEl = null;
-    this.ffbBarFillEl = null;
     this.camDistSmoothed = 5.75;
     this.camHeightSmoothed = 1.98;
     this.camBreathPhase = 0;
@@ -879,7 +870,6 @@ export class Driving3DModule {
       steer: 0,
       gas: 0,
       brake: 0,
-      clutch: 0,
       walkX: 0,
       walkY: 0,
       handbrake: false,
@@ -887,8 +877,6 @@ export class Driving3DModule {
       sprint: false,
       refuel: false,
       rev: false,
-      shiftUpJust: false,
-      shiftDownJust: false,
       lookX: 0,
       lookY: 0,
       prevButtons: new Array(20).fill(false),
@@ -2499,10 +2487,6 @@ export class Driving3DModule {
               <span class="driving-gear-badge is-park" id="driving-gear-badge">P</span>
               <span class="driving-speed-value" id="driving-speed-value">0</span>
               <span class="driving-speed-unit">MPH</span>
-              <div class="driving-sim-meters" title="Engine RPM (top) &amp; Force Feedback Torque (bottom)">
-                <div class="driving-sim-meter-track"><div class="driving-sim-meter-fill is-rpm" id="driving-rpm-bar-fill"></div></div>
-                <div class="driving-sim-meter-track"><div class="driving-sim-meter-fill is-ffb" id="driving-ffb-bar-fill"></div></div>
-              </div>
             </div>
             <div class="driving-fuel-readout" id="driving-fuel-readout" title="Fuel Tank (15 Gal · $4.20/Gal)">
               <div class="driving-fuel-top">
@@ -2565,7 +2549,7 @@ export class Driving3DModule {
             <button type="button" class="driving-btn driving-btn-race" id="btn-drive-race" title="Silver Ring Circuit — Solo AI &amp; Online Races">
               Race
             </button>
-            <button type="button" class="driving-btn driving-btn-wheel" id="btn-drive-wheel" title="Thrustmaster T300 RS Wheel, Pedals, Assetto Sim Physics &amp; WebHID Force Feedback">
+            <button type="button" class="driving-btn driving-btn-wheel" id="btn-drive-wheel" title="Thrustmaster T300 RS Wheel, Pedals &amp; WebHID Force Feedback">
               Wheel &amp; FFB
             </button>
             <button type="button" class="driving-btn driving-btn-phone" id="btn-drive-phone" title="Open 3D Smartphone (P / PS5 Touchpad)">
@@ -2808,7 +2792,7 @@ export class Driving3DModule {
       <section class="driving-wheel-panel is-hidden" id="driving-wheel-panel" role="dialog" aria-modal="true" aria-label="Thrustmaster T300 RS Wheel and Force Feedback Studio">
         <div class="wheel-panel-header">
           <div>
-            <span class="wheel-panel-kicker">Thrustmaster T300 RS &middot; Assetto Sim Physics</span>
+            <span class="wheel-panel-kicker">Thrustmaster T300 RS &middot; ChromeOS WebHID</span>
             <h2 class="wheel-panel-title">Wheel, Pedals &amp; Force Feedback</h2>
           </div>
           <button type="button" class="driving-btn driving-btn-sm" id="btn-wheel-close">Close</button>
@@ -2834,93 +2818,70 @@ export class Driving3DModule {
             <span class="wheel-dial-deg" id="wheel-dial-deg">0&deg;</span>
           </div>
           <div class="wheel-pedal-bars">
-            <div class="wheel-bar-col"><div class="wheel-bar-track"><div class="wheel-bar-fill is-clutch" id="wheel-bar-clutch"></div></div><span>CLT</span></div>
             <div class="wheel-bar-col"><div class="wheel-bar-track"><div class="wheel-bar-fill is-brake" id="wheel-bar-brake"></div></div><span>BRK</span></div>
             <div class="wheel-bar-col"><div class="wheel-bar-track"><div class="wheel-bar-fill is-gas" id="wheel-bar-gas"></div></div><span>GAS</span></div>
             <div class="wheel-bar-col"><div class="wheel-bar-track"><div class="wheel-bar-fill is-ffb" id="wheel-bar-ffb"></div></div><span id="wheel-ffb-pct">FFB</span></div>
           </div>
           <div class="wheel-telem-readout" id="wheel-telem-readout">
-            <div>SAT: <strong id="wheel-sat-val">0%</strong></div>
-            <div>Slip F/R: <strong id="wheel-slip-val">0&deg; / 0&deg;</strong></div>
-            <div>Load F: <strong id="wheel-load-val">50%</strong></div>
+            <div>Gas: <strong id="wheel-gas-val">0%</strong></div>
+            <div>Brake: <strong id="wheel-brake-val">0%</strong></div>
+            <div>Center: <strong id="wheel-center-val">0%</strong></div>
             <div>Clip: <strong id="wheel-clip-val">OK</strong></div>
           </div>
         </div>
 
         <div class="wheel-grid-two">
           <div class="wheel-section-box">
-            <h3 class="wheel-sec-title">Handling &amp; Steering</h3>
+            <h3 class="wheel-sec-title">Device &amp; Steering</h3>
             <label class="wheel-field">
-              <span>Physics Model</span>
-              <select id="wheel-handling-mode" class="driving-select">
-                <option value="assetto">Assetto Sim (Slip Angle &amp; Weight Transfer)</option>
-                <option value="arcade">Street Arcade (Classic)</option>
-              </select>
-            </label>
-            <label class="wheel-field">
-              <span>Transmission</span>
-              <select id="wheel-shift-mode" class="driving-select">
-                <option value="auto">Automatic Sequential (6-Speed + R)</option>
-                <option value="manual">Paddle Manual ([ / ] or Paddles)</option>
-              </select>
-            </label>
-            <label class="wheel-field">
-              <span>Input Mode</span>
+              <span>Active Input Device</span>
               <select id="wheel-input-mode" class="driving-select">
-                <option value="auto">Auto-Detect Wheel / Gamepad</option>
-                <option value="wheel">Force Racing Wheel Mode</option>
-                <option value="gamepad">Standard Controller Mode</option>
+                <option value="auto">Auto (Switch to Active Wheel / Controller)</option>
+                <option value="wheel">Force Racing Wheel</option>
+                <option value="gamepad">Force Standard Controller</option>
               </select>
             </label>
             <label class="wheel-field">
               <span>Wheel Rotation: <strong id="wheel-rot-val">900&deg;</strong></span>
               <select id="wheel-rotation-deg" class="driving-select">
-                <option value="270">270&deg; (F1 / Quick)</option>
-                <option value="360">360&deg; (GT3 Tight)</option>
-                <option value="540">540&deg; (Rally / Drift)</option>
-                <option value="900">900&deg; (T300 RS Street / AC)</option>
+                <option value="270">270&deg; (Quick Arcade)</option>
+                <option value="360">360&deg; (Tight)</option>
+                <option value="540">540&deg; (Balanced)</option>
+                <option value="900">900&deg; (T300 RS Standard)</option>
                 <option value="1080">1080&deg; (T300 RS Full Lock)</option>
               </select>
-            </label>
-            <label class="wheel-slider-field">
-              <span class="driving-slider-head"><span>Steering Ratio</span><span id="wheel-ratio-val">14.5:1</span></span>
-              <input type="range" id="wheel-steer-ratio" class="driving-range" min="11" max="18" step="0.5" value="14.5">
-            </label>
-            <label class="wheel-slider-field">
-              <span class="driving-slider-head"><span>Brake Gamma (Load Cell Feel)</span><span id="wheel-brake-gamma-val">1.55</span></span>
-              <input type="range" id="wheel-brake-gamma" class="driving-range" min="1.0" max="2.4" step="0.05" value="1.55">
             </label>
             <label class="wheel-slider-field">
               <span class="driving-slider-head"><span>Steering Linearity</span><span id="wheel-steer-gamma-val">1.00</span></span>
               <input type="range" id="wheel-steer-gamma" class="driving-range" min="0.7" max="1.6" step="0.05" value="1.0">
             </label>
+            <label class="wheel-slider-field">
+              <span class="driving-slider-head"><span>Center Deadzone</span><span id="wheel-steer-dz-val">2%</span></span>
+              <input type="range" id="wheel-steer-dz" class="driving-range" min="0" max="0.12" step="0.005" value="0.02">
+            </label>
           </div>
 
           <div class="wheel-section-box">
-            <h3 class="wheel-sec-title">Assetto Corsa Force Feedback</h3>
+            <h3 class="wheel-sec-title">Force Feedback (WebHID)</h3>
             <label class="wheel-check-row">
               <input type="checkbox" id="wheel-ffb-enabled" checked>
               <span>Enable Force Feedback Output</span>
             </label>
             <label class="wheel-slider-field">
-              <span class="driving-slider-head"><span>Master FFB Gain</span><span id="wheel-ffb-gain-val">78%</span></span>
-              <input type="range" id="wheel-ffb-gain" class="driving-range" min="0" max="1.5" step="0.02" value="0.78">
+              <span class="driving-slider-head"><span>Master FFB Gain</span><span id="wheel-ffb-gain-val">72%</span></span>
+              <input type="range" id="wheel-ffb-gain" class="driving-range" min="0" max="1.5" step="0.02" value="0.72">
             </label>
             <label class="wheel-slider-field">
-              <span class="driving-slider-head"><span>Kerb &amp; Road Effects</span><span id="wheel-ffb-road-val">45%</span></span>
+              <span class="driving-slider-head"><span>Centering Spring</span><span id="wheel-ffb-center-val">55%</span></span>
+              <input type="range" id="wheel-ffb-center" class="driving-range" min="0" max="1" step="0.02" value="0.55">
+            </label>
+            <label class="wheel-slider-field">
+              <span class="driving-slider-head"><span>Curb &amp; Road Rumble</span><span id="wheel-ffb-road-val">45%</span></span>
               <input type="range" id="wheel-ffb-road" class="driving-range" min="0" max="1" step="0.02" value="0.45">
             </label>
             <label class="wheel-slider-field">
-              <span class="driving-slider-head"><span>Understeer / Slip Feel</span><span id="wheel-ffb-slip-val">65%</span></span>
-              <input type="range" id="wheel-ffb-slip" class="driving-range" min="0" max="1" step="0.02" value="0.65">
-            </label>
-            <label class="wheel-slider-field">
-              <span class="driving-slider-head"><span>Gyroscopic Damper</span><span id="wheel-ffb-damper-val">22%</span></span>
-              <input type="range" id="wheel-ffb-damper" class="driving-range" min="0" max="1" step="0.02" value="0.22">
-            </label>
-            <label class="wheel-slider-field">
-              <span class="driving-slider-head"><span>Minimum Force (Belt Friction)</span><span id="wheel-ffb-min-val">6%</span></span>
-              <input type="range" id="wheel-ffb-min" class="driving-range" min="0" max="0.25" step="0.01" value="0.06">
+              <span class="driving-slider-head"><span>Steering Damper</span><span id="wheel-ffb-damper-val">25%</span></span>
+              <input type="range" id="wheel-ffb-damper" class="driving-range" min="0" max="1" step="0.02" value="0.25">
             </label>
             <label class="wheel-field">
               <span>WebHID FFB Protocol</span>
@@ -2939,8 +2900,9 @@ export class Driving3DModule {
 
         <div class="wheel-section-box">
           <div class="wheel-calib-head">
-            <h3 class="wheel-sec-title">ChromeOS Axis &amp; Pedal Calibration</h3>
+            <h3 class="wheel-sec-title">Pedal &amp; Button Calibration (Release pedals &amp; click Bind)</h3>
             <div class="wheel-preset-btns">
+              <button type="button" class="driving-btn driving-btn-sm driving-btn-enter" id="btn-wheel-zero-rest" title="Take your feet off the pedals and click to set 0% resting point">Set Resting Zero</button>
               <button type="button" class="driving-btn driving-btn-sm" id="btn-wheel-preset-bipolar">T300 Bipolar (+1 to -1)</button>
               <button type="button" class="driving-btn driving-btn-sm" id="btn-wheel-preset-unipolar">T300 Unipolar (0 to 1)</button>
               <button type="button" class="driving-btn driving-btn-sm" id="btn-wheel-reset">Reset</button>
@@ -2958,36 +2920,32 @@ export class Driving3DModule {
             <div class="wheel-bind-row">
               <span>Gas Pedal (<strong id="bind-val-gas">Ax 2</strong>)</span>
               <div class="wheel-bind-actions">
-                <label><input type="checkbox" id="inv-gas" checked> Inv</label>
+                <label><input type="checkbox" id="inv-gas"> Inv</label>
                 <button type="button" class="driving-btn driving-btn-sm" data-wheel-bind="gas">Bind</button>
               </div>
             </div>
             <div class="wheel-bind-row">
               <span>Brake Pedal (<strong id="bind-val-brake">Ax 1</strong>)</span>
               <div class="wheel-bind-actions">
-                <label><input type="checkbox" id="inv-brake" checked> Inv</label>
+                <label><input type="checkbox" id="inv-brake"> Inv</label>
                 <button type="button" class="driving-btn driving-btn-sm" data-wheel-bind="brake">Bind</button>
               </div>
             </div>
             <div class="wheel-bind-row">
-              <span>Clutch (<strong id="bind-val-clutch">Off</strong>)</span>
-              <div class="wheel-bind-actions">
-                <label><input type="checkbox" id="inv-clutch" checked> Inv</label>
-                <label><input type="checkbox" id="en-clutch"> On</label>
-                <button type="button" class="driving-btn driving-btn-sm" data-wheel-bind="clutch">Bind</button>
-              </div>
-            </div>
-            <div class="wheel-bind-row">
-              <span>Shift Down (<strong id="bind-val-shiftDown">Btn 4</strong>)</span>
-              <button type="button" class="driving-btn driving-btn-sm" data-wheel-bind="shiftDown">Bind</button>
-            </div>
-            <div class="wheel-bind-row">
-              <span>Shift Up (<strong id="bind-val-shiftUp">Btn 5</strong>)</span>
-              <button type="button" class="driving-btn driving-btn-sm" data-wheel-bind="shiftUp">Bind</button>
-            </div>
-            <div class="wheel-bind-row">
               <span>Handbrake (<strong id="bind-val-handbrake">Btn 1</strong>)</span>
               <button type="button" class="driving-btn driving-btn-sm" data-wheel-bind="handbrake">Bind</button>
+            </div>
+            <div class="wheel-bind-row">
+              <span>Boost / Nitro (<strong id="bind-val-boost">Btn 0</strong>)</span>
+              <button type="button" class="driving-btn driving-btn-sm" data-wheel-bind="boost">Bind</button>
+            </div>
+            <div class="wheel-bind-row">
+              <span>Camera (<strong id="bind-val-camera">Btn 2</strong>)</span>
+              <button type="button" class="driving-btn driving-btn-sm" data-wheel-bind="camera">Bind</button>
+            </div>
+            <div class="wheel-bind-row">
+              <span>Exit Car (<strong id="bind-val-exitCar">Btn 3</strong>)</span>
+              <button type="button" class="driving-btn driving-btn-sm" data-wheel-bind="exitCar">Bind</button>
             </div>
             <label class="wheel-check-row">
               <input type="checkbox" id="wheel-combined-pedals">
@@ -3134,8 +3092,6 @@ export class Driving3DModule {
     this.gamepadBadgeEl = document.getElementById('driving-gamepad-badge');
     this.wheelModalEl = document.getElementById('driving-wheel-panel');
     this.wheelBtnEl = document.getElementById('btn-drive-wheel');
-    this.rpmBarFillEl = document.getElementById('driving-rpm-bar-fill');
-    this.ffbBarFillEl = document.getElementById('driving-ffb-bar-fill');
     this.syncGamepadConnectionUI();
     this.syncRadioHUD();
     this.bindRacePanelEvents();
@@ -13822,12 +13778,6 @@ export class Driving3DModule {
       if (!e.repeat) {
         this.cycleCameraMode();
       }
-    } else if (e.code === 'BracketLeft') {
-      e.preventDefault();
-      if (!e.repeat) this.shiftSimGear(-1);
-    } else if (e.code === 'BracketRight') {
-      e.preventDefault();
-      if (!e.repeat) this.shiftSimGear(1);
     } else if (e.code === 'KeyH') {
       e.preventDefault();
       this.toggleHudDock();
@@ -13950,7 +13900,8 @@ export class Driving3DModule {
       }
       return;
     }
-    if (!this.gamepad.connected) {
+    const isWheelNow = Boolean(this.wheelFfb?.isUsingWheel(gp));
+    if (!this.gamepad.connected || gp.id !== this.gamepad.id || isWheelNow !== this.gamepad.isWheel) {
       this.syncGamepadConnectionUI();
     }
 
@@ -13966,18 +13917,14 @@ export class Driving3DModule {
         this.gamepad.steer = 0;
         this.gamepad.gas = 0;
         this.gamepad.brake = 0;
-        this.gamepad.clutch = 0;
         this.gamepad.handbrake = false;
         this.gamepad.boost = false;
       } else {
         this.gamepad.steer = wheelInputs.steer;
         this.gamepad.gas = wheelInputs.gas;
         this.gamepad.brake = wheelInputs.brake;
-        this.gamepad.clutch = wheelInputs.clutch;
         this.gamepad.handbrake = wheelInputs.handbrake;
         this.gamepad.boost = wheelInputs.boost;
-        if (wheelInputs.shiftUpJust) this.shiftSimGear(1);
-        if (wheelInputs.shiftDownJust) this.shiftSimGear(-1);
         if (wheelInputs.cameraJust) this.cycleCameraMode();
         if (wheelInputs.exitJust) this.toggleOnFootMode();
       }
@@ -13987,7 +13934,6 @@ export class Driving3DModule {
       return;
     }
     this.gamepad.isWheel = false;
-    this.gamepad.clutch = 0;
     if (this.wheelPanelOpen) {
       this.updateWheelPanelLiveUI();
     }
@@ -14711,28 +14657,13 @@ export class Driving3DModule {
   }
 
   updateFuelAndStatusUI() {
-    let activeGear = this.isOnFoot ? (this.footSpeed > 5.8 ? 'RUN' : 'WALK') : this.gearMode;
-    if (!this.isOnFoot && this.wheelFfb?.config?.handlingMode === 'assetto' && !this.isInCustomsGarage && !this.isParked) {
-      if (this.simGear === -1) activeGear = 'R';
-      else if (this.simGear === 0) activeGear = 'N';
-      else activeGear = String(this.simGear);
-    }
+    const activeGear = this.isOnFoot ? (this.footSpeed > 5.8 ? 'RUN' : 'WALK') : this.gearMode;
     if (this.gearEl) {
       if (this.gearEl.textContent !== activeGear) {
         this.gearEl.textContent = activeGear;
       }
-      this.gearEl.classList.toggle('is-park', activeGear === 'P' || activeGear === 'N' || activeGear === 'WALK');
+      this.gearEl.classList.toggle('is-park', activeGear === 'P' || activeGear === 'WALK');
       this.gearEl.classList.toggle('is-reverse', activeGear === 'R');
-    }
-    if (this.rpmBarFillEl) {
-      const rpmPct = this.isOnFoot ? 0 : Math.max(0, Math.min(1, this.engineRpm || 0));
-      this.rpmBarFillEl.style.transform = `scaleX(${rpmPct.toFixed(3)})`;
-      this.rpmBarFillEl.classList.toggle('is-redline', rpmPct > 0.87);
-    }
-    if (this.ffbBarFillEl) {
-      const ffbMag = this.isOnFoot ? 0 : Math.min(1, Math.abs(this.wheelFfb?.telemetry?.totalForce || 0));
-      this.ffbBarFillEl.style.transform = `scaleX(${ffbMag.toFixed(3)})`;
-      this.ffbBarFillEl.classList.toggle('is-clipping', Boolean(this.wheelFfb?.telemetry?.clipping));
     }
 
     const hRound = Math.max(0, Math.min(100, Math.round(this.hunger)));
@@ -15410,19 +15341,6 @@ export class Driving3DModule {
     // 2. Longitudinal acceleration, progressive torque curve, braking & paid refueling
     const perf = this.getAppliedPerformanceStats();
     let isBrakingLights = handbrake;
-    const simMode = this.wheelFfb?.config?.handlingMode === 'assetto';
-    const clutchLevel = this.gamepad?.clutch || 0;
-    const clutchEngaged = clutchLevel < 0.35;
-    if (this.simShiftCooldown > 0) {
-      this.simShiftCooldown = Math.max(0, this.simShiftCooldown - dt);
-    }
-    const clutchKickSpike = this.simPrevClutch > 0.45 && clutchLevel < 0.25 && this.engineRpm > 0.52;
-    this.simPrevClutch = clutchLevel;
-    if (clutchKickSpike) {
-      this.simClutchKickTimer = 0.28;
-    } else if (this.simClutchKickTimer > 0) {
-      this.simClutchKickTimer = Math.max(0, this.simClutchKickTimer - dt);
-    }
 
     if (canRefuelNow) {
       this.forwardSpeed = 0;
@@ -15480,7 +15398,7 @@ export class Driving3DModule {
       const maxFwd = boost ? perf.maxBoostFwd : perf.maxFwd;
       const maxRev = -12.0;
       const raceGridHold = this.raceState === 'cutscene' || this.raceState === 'countdown';
-      const revHold = Boolean(((this.keys.rev || this.touch.rev || this.gamepad?.rev) || (!clutchEngaged && (gas || boost)) || (simMode && this.simGear === 0 && (gas || boost)) || (raceGridHold && (gas || boost))) && this.fuel > 0);
+      const revHold = Boolean(((this.keys.rev || this.touch.rev || this.gamepad?.rev) || (raceGridHold && (gas || boost))) && this.fuel > 0);
       const steerAbs = Math.abs((steerLeft ? 1 : 0) - (steerRight ? 1 : 0) + (this.gamepad?.steer || 0));
 
       // Burnout & Donut detection
@@ -15497,28 +15415,6 @@ export class Driving3DModule {
       this.isDonut = Boolean(powerDonutTrigger && (gasBrakeBurnout || handbrake || perf.tuneProfile === 'drift' || perf.tuneProfile === 'gymkhana'));
       this.isBurnout = Boolean((gasBrakeBurnout || handbrakeBurnout) && !this.isDonut);
       this.isRevving = Boolean(revHold || this.isBurnout || this.isDonut);
-
-      const gearRatios = [3.82, 2.36, 1.69, 1.31, 1.00, 0.79];
-      const finalDrive = 3.42;
-      const manualShifting = simMode && this.wheelFfb?.config?.shiftingMode === 'manual';
-
-      // Auto-sequential gear selection in Assetto Sim mode
-      if (simMode && !manualShifting && !raceGridHold) {
-        if (this.forwardSpeed < -0.35) {
-          this.simGear = -1;
-        } else {
-          if (this.simGear <= 0) this.simGear = 1;
-          const curRatio = gearRatios[Math.max(0, Math.min(5, this.simGear - 1))];
-          const wheelRpmNorm = (Math.max(0, this.forwardSpeed) * curRatio * finalDrive) / 265;
-          if (wheelRpmNorm > 0.90 && this.simGear < 6 && this.simShiftCooldown <= 0 && (gas || boost)) {
-            this.simGear += 1;
-            this.simShiftCooldown = 0.28;
-          } else if (wheelRpmNorm < 0.36 && this.simGear > 1 && this.simShiftCooldown <= 0) {
-            this.simGear -= 1;
-            this.simShiftCooldown = 0.24;
-          }
-        }
-      }
 
       if (raceGridHold) {
         this.forwardSpeed = 0;
@@ -15548,75 +15444,33 @@ export class Driving3DModule {
         }
       } else {
         if (handbrake) {
-          const decel = (simMode ? 19.5 : 26.5) * perf.brakeMult * dt;
+          const decel = 26.5 * perf.brakeMult * dt;
           if (Math.abs(this.forwardSpeed) <= decel) this.forwardSpeed = 0;
           else this.forwardSpeed -= Math.sign(this.forwardSpeed) * decel;
         }
 
-        if (simMode && (this.simGear === 0 || !clutchEngaged)) {
-          // Coasting in Neutral or with Clutch depressed
-          const absV = Math.abs(this.forwardSpeed);
-          const aeroDrag = (0.35 + 0.0045 * absV * absV) * dt;
-          if (brake) {
-            isBrakingLights = true;
-            const brkDecel = 27 * perf.brakeMult * brakeLevel * dt;
-            if (absV <= brkDecel) this.forwardSpeed = 0;
-            else this.forwardSpeed -= Math.sign(this.forwardSpeed) * brkDecel;
-          } else if (absV <= aeroDrag) {
-            this.forwardSpeed = 0;
-            this.isParked = true;
-          } else {
-            this.forwardSpeed -= Math.sign(this.forwardSpeed) * aeroDrag;
-          }
-        } else if (gas || boost) {
+        if (gas || boost) {
           this.reverseHoldTimer = 0;
-          const throttleAmt = boost ? 1 : gasLevel;
-          if (simMode && this.simGear === -1) {
-            // Driving in Reverse gear with Gas pedal
-            if (this.forwardSpeed > 0.45) {
-              isBrakingLights = true;
-              this.forwardSpeed = Math.max(0, this.forwardSpeed - 28 * perf.brakeMult * throttleAmt * dt);
-            } else {
-              this.isParked = false;
-              this.hasMovedFromSpawn = true;
-              this.forwardSpeed = Math.max(maxRev, this.forwardSpeed - 10.5 * perf.accelMult * throttleAmt * dt);
-            }
-          } else if (this.forwardSpeed < -0.5) {
+          if (this.forwardSpeed < -0.5) {
             isBrakingLights = true;
-            this.forwardSpeed = Math.min(0, this.forwardSpeed + 30 * perf.brakeMult * throttleAmt * dt);
+            this.forwardSpeed = Math.min(0, this.forwardSpeed + 30 * perf.brakeMult * dt);
           } else {
             this.isParked = false;
             this.hasMovedFromSpawn = true;
             const speedFrac = Math.min(1, Math.max(0, this.forwardSpeed / Math.max(1, maxFwd)));
-            let torqueCurve = 1.18 - 0.62 * Math.pow(speedFrac, 1.35);
-            if (simMode) {
-              const gIdx = Math.max(0, Math.min(5, this.simGear - 1));
-              const ratioScale = gearRatios[gIdx] / gearRatios[1];
-              const rpmBandCurve = 0.72 + 0.56 * Math.sin(Math.min(1, Math.max(0.1, this.engineRpm)) * Math.PI * 0.85);
-              torqueCurve = Math.max(0.32, Math.min(1.75, ratioScale * rpmBandCurve));
-              const gearMaxSpd = Math.min(maxFwd, (265 / (gearRatios[gIdx] * finalDrive)) * (boost ? 1.12 : 1.0));
-              const accel = boost
-                ? (14.8 * perf.boostAccelMult * torqueCurve)
-                : (9.6 * perf.accelMult * throttleAmt * torqueCurve);
-              if (this.forwardSpeed < gearMaxSpd) {
-                this.forwardSpeed = Math.min(gearMaxSpd, this.forwardSpeed + accel * dt);
-              }
-            } else {
-              const accel = boost
-                ? (15.2 * perf.boostAccelMult * (1.12 - 0.50 * Math.pow(speedFrac, 1.35)))
-                : (10.2 * perf.accelMult * throttleAmt * torqueCurve);
-              this.forwardSpeed = Math.min(maxFwd, this.forwardSpeed + accel * dt);
-            }
+            const torqueCurve = 1.18 - 0.62 * Math.pow(speedFrac, 1.35);
+            const throttleAmt = boost ? 1 : gasLevel;
+            const accel = boost
+              ? (15.2 * perf.boostAccelMult * (1.12 - 0.50 * Math.pow(speedFrac, 1.35)))
+              : (10.2 * perf.accelMult * throttleAmt * torqueCurve);
+            this.forwardSpeed = Math.min(maxFwd, this.forwardSpeed + accel * dt);
           }
         } else if (brake) {
           isBrakingLights = true;
           if (this.forwardSpeed > 0.45) {
-            const brkForce = 29 * perf.brakeMult * brakeLevel;
-            this.simBrakeLockup = (brakeLevel > 0.86 && this.speed > 7) ? Math.min(1, (brakeLevel - 0.82) * 5.0) : 0;
-            this.forwardSpeed = Math.max(0, this.forwardSpeed - brkForce * dt);
+            this.forwardSpeed = Math.max(0, this.forwardSpeed - 29 * perf.brakeMult * brakeLevel * dt);
             this.reverseHoldTimer = 0;
-          } else if (this.fuel > 0 && (!manualShifting || this.simGear === -1)) {
-            this.simBrakeLockup = 0;
+          } else if (this.fuel > 0) {
             this.reverseHoldTimer += dt;
             if (this.reverseHoldTimer >= 0.14 || this.forwardSpeed < -0.2) {
               this.isParked = false;
@@ -15626,20 +15480,12 @@ export class Driving3DModule {
               this.forwardSpeed = 0;
             }
           } else {
-            this.simBrakeLockup = 0;
-            if (!manualShifting) this.forwardSpeed = 0;
-            else this.forwardSpeed = Math.max(0, this.forwardSpeed - 24 * perf.brakeMult * brakeLevel * dt);
+            this.forwardSpeed = 0;
           }
         } else {
-          this.simBrakeLockup = 0;
           this.reverseHoldTimer = 0;
           const absV = Math.abs(this.forwardSpeed);
-          let engineBrake = 0;
-          if (simMode && this.simGear > 0 && absV > 0.4) {
-            const gRatio = gearRatios[Math.max(0, Math.min(5, this.simGear - 1))];
-            engineBrake = 0.68 * gRatio * (0.35 + this.engineRpm * 0.8);
-          }
-          const drag = ((activeZone ? 6.2 : (simMode ? (0.45 + engineBrake) : 2.1)) + 0.0068 * absV * absV) * dt;
+          const drag = ((activeZone ? 6.2 : 2.1) + 0.0068 * absV * absV) * dt;
           if (absV <= drag) {
             this.forwardSpeed = 0;
             this.isParked = true;
@@ -15660,10 +15506,6 @@ export class Driving3DModule {
       }
     }
 
-    if (!(brake && this.forwardSpeed > 0.45)) {
-      this.simBrakeLockup = 0;
-    }
-
     this.speed = Math.abs(this.forwardSpeed);
     if (this.forwardSpeed < -0.35 && !this.isBurnout && !this.isDonut) this.gearMode = 'R';
     else if (this.forwardSpeed > 0.35 || gas || boost || this.isBurnout || this.isDonut) this.gearMode = 'D';
@@ -15677,12 +15519,6 @@ export class Driving3DModule {
     } else if (this.isRevving) {
       const limiterWave = 0.92 + 0.075 * Math.sin(this._cinematicTime * 48.0);
       targetRpm = this.engineRpm > 0.87 ? limiterWave : 1.0;
-    } else if (simMode) {
-      const gIdx = this.simGear === -1 ? 0 : Math.max(0, Math.min(5, this.simGear - 1));
-      const gRatios = [3.82, 2.36, 1.69, 1.31, 1.00, 0.79];
-      const gearRpm = (this.speed * gRatios[gIdx] * 3.42) / 265;
-      const loadKick = (gas || boost) ? (boost ? 0.10 : 0.05) : 0;
-      targetRpm = Math.max(0.14, Math.min(0.99, 0.14 + gearRpm * 0.84 + loadKick));
     } else {
       const speedFracRpm = Math.min(1, this.speed / Math.max(18, perf.maxFwd));
       const gearBand = (speedFracRpm * 4.35) % 1;
@@ -15702,7 +15538,7 @@ export class Driving3DModule {
       this.rearWheelSpinSpeed *= Math.exp(-7.5 * dt);
     }
 
-    // 3. Steering Rack + Assetto Corsa Slip-Angle & Weight Transfer Physics (or Street Arcade)
+    // 3. Speed-sensitive steering, classic drift handling, burnout donuts & tire grip
     const rawKeySteer = (steerLeft ? 1 : 0) - (steerRight ? 1 : 0);
     const rawSteer = Math.max(-1, Math.min(1, rawKeySteer + (this.gamepad?.steer || 0)));
 
@@ -15723,48 +15559,24 @@ export class Driving3DModule {
     this.carIdleTime = isDriverIdle ? (this.carIdleTime + dt) : 0;
 
     const wheelActive = Boolean(this.gamepad?.isWheel);
-    let targetSteerAngle = 0;
-    if (wheelActive) {
-      // Direct 1:1 physical steering rack: wheel angle / steeringRatio -> front road wheel angle
-      const wheelHalfRad = ((this.wheelFfb?.config?.rotationDeg || 900) * 0.5) * (Math.PI / 180);
-      const ratio = Math.max(10, Math.min(20, this.wheelFfb?.config?.steeringRatio || 14.5));
-      const maxRackAngle = (0.58 * (perf.maxSteerScale || 1.0)) * (perf.tuneProfile === 'drift' || perf.tuneProfile === 'gymkhana' ? 1.18 : 1.0);
-      this.steerInput = rawSteer;
-      targetSteerAngle = Math.max(-maxRackAngle, Math.min(maxRackAngle, (rawSteer * wheelHalfRad) / ratio));
-      this.steerAngle += (targetSteerAngle - this.steerAngle) * (1 - Math.exp(-32 * dt));
-    } else {
-      const isActivelySteering = Math.abs(rawSteer) > 0.04;
-      const lowSpdBoost = this.speed < 8 ? 1.12 : 1.0;
-      const steerInRate = (isActivelySteering ? 3.85 * lowSpdBoost : 7.4) * perf.steerMult;
-      this.steerInput += (rawSteer - this.steerInput) * (1 - Math.exp(-steerInRate * dt));
-      const curvedSteer = Math.sign(this.steerInput) * Math.pow(Math.min(1, Math.abs(this.steerInput)), 1.32);
-      const speedNorm = Math.min(1, this.speed / Math.max(30, perf.maxFwd + 4));
-      const speedFactor = simMode
-        ? Math.max(0.24, 1 - Math.pow(speedNorm, 0.85) * 0.72)
-        : Math.max(0.20, 1 - Math.pow(speedNorm, 0.80) * 0.78);
-      const maxSteerAngle = 0.48 * (perf.maxSteerScale || 1.0) * speedFactor;
-      targetSteerAngle = curvedSteer * maxSteerAngle;
-      this.steerAngle += (targetSteerAngle - this.steerAngle) * (1 - Math.exp(-(6.8 * perf.steerMult) * dt));
-    }
-    const steerRate = dt > 0.0005 ? (this.steerAngle - this.simPrevSteerAngle) / dt : 0;
-    this.simPrevSteerAngle = this.steerAngle;
+    const isActivelySteering = Math.abs(rawSteer) > 0.04;
+    const lowSpdBoost = this.speed < 8 ? 1.12 : 1.0;
+    const steerInRate = wheelActive ? 26.0 : ((isActivelySteering ? 3.85 * lowSpdBoost : 7.4) * perf.steerMult);
+    this.steerInput += (rawSteer - this.steerInput) * (1 - Math.exp(-steerInRate * dt));
+    const curvedSteer = wheelActive
+      ? this.steerInput
+      : (Math.sign(this.steerInput) * Math.pow(Math.min(1, Math.abs(this.steerInput)), 1.32));
+    const speedNorm = Math.min(1, this.speed / Math.max(30, perf.maxFwd + 4));
+    const speedFactor = Math.max(0.20, 1 - Math.pow(speedNorm, 0.80) * 0.78);
+    const maxSteerAngle = 0.48 * (perf.maxSteerScale || 1.0) * speedFactor;
+    const targetSteerAngle = curvedSteer * maxSteerAngle;
+    this.steerAngle += (targetSteerAngle - this.steerAngle) * (1 - Math.exp(-((wheelActive ? 26.0 : 6.8 * perf.steerMult)) * dt));
+    const steerRate = dt > 0.0005 ? (this.steerAngle - this.wheelPrevSteerAngle) / dt : 0;
+    this.wheelPrevSteerAngle = this.steerAngle;
 
     const wheelbase = 2.68;
-    const Lf = 1.30;
-    const Lr = 1.38;
     const prevLat = this.lateralSpeed;
     let yawRate = 0;
-    let frontLatForceNorm = 0;
-    let frontSlipDeg = 0;
-    let rearSlipDeg = 0;
-    let understeerAmt = 0;
-    let oversteerAmt = 0;
-
-    // Longitudinal weight transfer (pitch): braking loads front axle (+), gas loads rear (-)
-    const rawLongAccel = dt > 0.0005 ? (this.forwardSpeed - this.prevForwardSpeed) / dt : 0;
-    this.longAccelSmoothed += (rawLongAccel - this.longAccelSmoothed) * (1 - Math.exp(-9 * dt));
-    this.simFrontLoad = Math.max(0.28, Math.min(0.76, 0.51 - this.longAccelSmoothed * 0.0125));
-
     if (this.isDonut && Math.abs(rawSteer) > 0.05) {
       const donutSign = Math.sign(this.steerInput || rawSteer);
       const donutStrength = 0.45 + 0.55 * Math.min(1, Math.abs(this.steerInput) + 0.25);
@@ -15772,81 +15584,7 @@ export class Driving3DModule {
       this.carYaw += yawRate * dt;
       const targetDonutLat = -donutSign * 4.4 * Math.min(1.4, perf.donutYawBoost || 1);
       this.lateralSpeed += (targetDonutLat - this.lateralSpeed) * (1 - Math.exp(-6.2 * dt));
-      frontLatForceNorm = -donutSign * 0.55;
-      oversteerAmt = 0.85;
-    } else if (simMode) {
-      // Assetto Corsa-style 4-Wheel Slip-Angle + Weight Transfer + Friction Circle
-      const onOffRoad = this.carX < -232 && Math.abs(this.carZ) > 26 && !this.isInHighwayBridgeCorridor(this.carX, this.carZ, 18);
-      const surfaceGrip = onOffRoad ? 0.68 : 1.0;
-      const baseGrip = (perf.gripMult || 1.0) * surfaceGrip;
-
-      if (this.speed < 0.75) {
-        if (Math.abs(this.forwardSpeed) > 0.08) {
-          yawRate = (this.forwardSpeed / wheelbase) * Math.tan(this.steerAngle);
-          this.carYaw += yawRate * dt;
-        }
-        this.lateralSpeed *= Math.exp(-14 * dt);
-        if (Math.abs(this.lateralSpeed) < 0.02) this.lateralSpeed = 0;
-      } else {
-        const vxAbs = Math.max(0.75, Math.abs(this.forwardSpeed));
-        const fwdSign = this.forwardSpeed >= 0 ? 1 : -1;
-        // Approximate yaw rate from current velocity + steering
-        const kinYaw = (this.forwardSpeed / wheelbase) * Math.tan(this.steerAngle);
-        const vyFront = this.lateralSpeed + kinYaw * Lf * 0.45;
-        const vyRear = this.lateralSpeed - kinYaw * Lr * 0.45;
-
-        const alphaF = Math.atan2(vyFront, vxAbs) - this.steerAngle * fwdSign;
-        const alphaR = Math.atan2(vyRear, vxAbs);
-        frontSlipDeg = (alphaF * 180) / Math.PI;
-        rearSlipDeg = (alphaR * 180) / Math.PI;
-
-        // Pacejka-style simplified magic formula: peak grip around ~8 deg (0.14 rad)
-        const pacejkaLat = (alpha, loadWeight, mu) => {
-          const B = 8.2;
-          const C = 1.42;
-          return -mu * loadWeight * Math.sin(C * Math.atan(B * alpha));
-        };
-
-        const frontLoad = this.simFrontLoad * 2.0;
-        const rearLoad = (1 - this.simFrontLoad) * 2.0;
-        const frontMu = baseGrip * (1 - this.simBrakeLockup * 0.36);
-
-        // Rear lateral grip drops when applying heavy RWD throttle/boost, handbrake, or clutch kick!
-        const rwdThrottleSlip = (gas || boost)
-          ? (boost ? 0.42 : Math.pow(gasLevel, 1.4) * (0.16 + 0.14 * (1 - Math.min(1, this.speed / 28))))
-          : 0;
-        const clutchSpikeSlip = this.simClutchKickTimer > 0 ? 0.45 : 0;
-        const rearMu = Math.max(
-          0.22,
-          baseGrip * (1 - rwdThrottleSlip - clutchSpikeSlip - (handbrake ? 0.68 : 0))
-        );
-
-        const FyF = pacejkaLat(alphaF, frontLoad, frontMu);
-        const FyR = pacejkaLat(alphaR, rearLoad, rearMu);
-
-        // Lateral acceleration & yaw moment from front/rear axle forces
-        const latAccel = (FyF + FyR) * 8.6;
-        const yawTorque = (FyF * Lf - FyR * Lr) * 2.85;
-        const targetYawRate = kinYaw * 0.68 + yawTorque * 0.38;
-        yawRate = targetYawRate;
-
-        // Integrate lateral velocity + car heading
-        const centrifugal = -yawRate * this.forwardSpeed;
-        this.lateralSpeed += (latAccel + centrifugal * 0.58) * dt;
-        // Subtle damping to avoid numerical jitter while preserving long smooth drifts
-        const driftRetain = perf.driftSlipRetain || 1.0;
-        this.lateralSpeed *= Math.exp(-(0.55 / Math.max(0.7, driftRetain)) * dt);
-        this.carYaw += yawRate * dt;
-
-        // FFB metrics: front self-aligning force, understeer washout, and rear oversteer slip
-        frontLatForceNorm = Math.max(-1, Math.min(1, -FyF * 0.85));
-        const absAlphaF = Math.abs(alphaF);
-        const absAlphaR = Math.abs(alphaR);
-        understeerAmt = absAlphaF > 0.15 ? Math.min(1, (absAlphaF - 0.15) / 0.28) : 0;
-        oversteerAmt = absAlphaR > 0.11 ? Math.min(1, (absAlphaR - 0.11) / 0.30) : 0;
-      }
     } else {
-      // Classic Street Arcade Physics
       if (Math.abs(this.forwardSpeed) > 0.12) {
         yawRate = (this.forwardSpeed / wheelbase) * Math.tan(this.steerAngle);
         const stabilityScale = 1 / (1 + 0.011 * this.speed * (perf.tuneProfile === 'grip' ? 1.35 : 0.72));
@@ -15876,7 +15614,6 @@ export class Driving3DModule {
       if (Math.abs(this.forwardSpeed) < 0.2 && Math.abs(this.lateralSpeed) < 0.05) {
         this.lateralSpeed = 0;
       }
-      frontLatForceNorm = Math.max(-1, Math.min(1, Math.sin(this.steerAngle * 2.2) * Math.min(1, this.speed / 16)));
     }
     this.driftFactor = Math.min(1, Math.abs(this.lateralSpeed) / 7.5);
     const latDelta = this.lateralSpeed - prevLat;
@@ -16080,24 +15817,17 @@ export class Driving3DModule {
       this.triggerGamepadRumble(0.25 + hitAmp * 0.65, 0.35 + hitAmp * 0.65, 160);
     }
 
-    // Stream Assetto Corsa Force Feedback torque & surface effects
+    // Stream Force Feedback torque & road effects to connected WebHID wheel
     const onCurbStrip = Math.abs(targetCarY - groundY) > 0.04;
     const onDirtRoad = this.carX < -232 && Math.abs(this.carZ) > 26 && !this.isInHighwayBridgeCorridor(this.carX, this.carZ, 18);
     this.wheelFfb?.updateFfbTelemetry({
-      dt,
       speed: this.forwardSpeed,
-      steerAngle: this.steerAngle,
+      steerNorm: this.wheelFfb?.live?.steerNormalized || 0,
       steerRate,
-      frontLatForce: frontLatForceNorm,
-      frontSlipDeg,
-      rearSlipDeg,
-      understeerAmt,
-      oversteerAmt,
-      frontLoadRatio: this.simFrontLoad,
+      lateralSpeed: this.lateralSpeed,
       onKerb: onCurbStrip,
       offRoad: onDirtRoad,
       impactJolt: collidedHitSpeed > 2.5 ? Math.min(1, collidedHitSpeed / 16) : 0,
-      brakeLockup: this.simBrakeLockup,
       isPaused: this.wheelPanelOpen || this.isPhoneOpen || this.isInsideBuilding
     });
 
@@ -20369,46 +20099,8 @@ export class Driving3DModule {
   }
 
   /* ========================================================================
-     THRUSTMASTER T300 RS WHEEL, PEDALS, SEQUENTIAL SHIFTER & WEB-HID STUDIO
+     THRUSTMASTER T300 RS WHEEL, PEDALS & WEB-HID FORCE FEEDBACK STUDIO
      ======================================================================== */
-
-  shiftSimGear(delta = 1) {
-    if (!this.wheelFfb || this.isOnFoot || this.isInCustomsGarage) return;
-    if (this.wheelFfb.config.handlingMode !== 'assetto') {
-      this.wheelFfb.config.handlingMode = 'assetto';
-      this.wheelFfb.saveConfig();
-    }
-    const order = [-1, 0, 1, 2, 3, 4, 5, 6];
-    const curIdx = Math.max(0, order.indexOf(this.simGear));
-    const nextIdx = Math.max(0, Math.min(order.length - 1, curIdx + (delta >= 0 ? 1 : -1)));
-    const nextGear = order[nextIdx];
-    if (nextGear === this.simGear) return;
-    // Prevent slamming into Reverse at speed
-    if (nextGear === -1 && this.forwardSpeed > 4.5) return;
-
-    const isDownshift = delta < 0 && nextGear >= 1;
-    this.simGear = nextGear;
-    this.simShiftCooldown = this.wheelFfb.config.shiftingMode === 'manual' ? 0.14 : 1.35;
-
-    if (isDownshift && this.speed > 5.5) {
-      this.engineRpm = Math.min(0.98, Math.max(this.engineRpm, 0.45) + 0.18);
-      if (this.engineRpm > 0.68) {
-        const perf = this.getAppliedPerformanceStats();
-        this.triggerBackfirePop({
-          intensity: 0.72 + Math.min(0.4, (perf.exhaustLevel || 0) * 0.18),
-          isRaceSpec: (perf.exhaustLevel || 0) >= 2
-        });
-      }
-    } else if (delta > 0 && nextGear > 1) {
-      this.engineRpm = Math.max(0.28, this.engineRpm * 0.72);
-    }
-
-    const audio = this.context?.engine?.moduleManager?.getModule?.('audio');
-    if (audio && typeof audio.playSfx === 'function') {
-      audio.playSfx('choice');
-    }
-    this.updateFuelAndStatusUI();
-  }
 
   toggleWheelPanel(forceState = null) {
     if (!this.wheelModalEl) return;
@@ -20452,46 +20144,38 @@ export class Driving3DModule {
       if (el) el.textContent = txt;
     };
 
-    setVal('wheel-handling-mode', cfg.handlingMode || 'assetto');
-    setVal('wheel-shift-mode', cfg.shiftingMode || 'auto');
     setVal('wheel-input-mode', cfg.enabled || 'auto');
     setVal('wheel-rotation-deg', cfg.rotationDeg || 900);
     setTxt('wheel-rot-val', `${cfg.rotationDeg || 900}°`);
-    setVal('wheel-steer-ratio', cfg.steeringRatio ?? 14.5);
-    setTxt('wheel-ratio-val', `${Number(cfg.steeringRatio ?? 14.5).toFixed(1)}:1`);
-    setVal('wheel-brake-gamma', cfg.brakeGamma ?? 1.55);
-    setTxt('wheel-brake-gamma-val', Number(cfg.brakeGamma ?? 1.55).toFixed(2));
-    setVal('wheel-steer-gamma', cfg.steerGamma ?? 1.0);
-    setTxt('wheel-steer-gamma-val', Number(cfg.steerGamma ?? 1.0).toFixed(2));
+    setVal('wheel-steer-gamma', cfg.steerLinearity ?? 1.0);
+    setTxt('wheel-steer-gamma-val', Number(cfg.steerLinearity ?? 1.0).toFixed(2));
+    setVal('wheel-steer-dz', cfg.steerDeadzone ?? 0.02);
+    setTxt('wheel-steer-dz-val', `${Math.round((cfg.steerDeadzone ?? 0.02) * 100)}%`);
 
     setChk('wheel-ffb-enabled', cfg.ffbEnabled);
-    setVal('wheel-ffb-gain', cfg.ffbGain ?? 0.78);
-    setTxt('wheel-ffb-gain-val', `${Math.round((cfg.ffbGain ?? 0.78) * 100)}%`);
+    setVal('wheel-ffb-gain', cfg.ffbGain ?? 0.72);
+    setTxt('wheel-ffb-gain-val', `${Math.round((cfg.ffbGain ?? 0.72) * 100)}%`);
+    setVal('wheel-ffb-center', cfg.ffbCenterSpring ?? 0.55);
+    setTxt('wheel-ffb-center-val', `${Math.round((cfg.ffbCenterSpring ?? 0.55) * 100)}%`);
     setVal('wheel-ffb-road', cfg.ffbRoadEffects ?? 0.45);
     setTxt('wheel-ffb-road-val', `${Math.round((cfg.ffbRoadEffects ?? 0.45) * 100)}%`);
-    setVal('wheel-ffb-slip', cfg.ffbSlipFeel ?? 0.65);
-    setTxt('wheel-ffb-slip-val', `${Math.round((cfg.ffbSlipFeel ?? 0.65) * 100)}%`);
-    setVal('wheel-ffb-damper', cfg.ffbDamper ?? 0.22);
-    setTxt('wheel-ffb-damper-val', `${Math.round((cfg.ffbDamper ?? 0.22) * 100)}%`);
-    setVal('wheel-ffb-min', cfg.ffbMinForce ?? 0.06);
-    setTxt('wheel-ffb-min-val', `${Math.round((cfg.ffbMinForce ?? 0.06) * 100)}%`);
+    setVal('wheel-ffb-damper', cfg.ffbDamper ?? 0.25);
+    setTxt('wheel-ffb-damper-val', `${Math.round((cfg.ffbDamper ?? 0.25) * 100)}%`);
     setVal('wheel-ffb-protocol', cfg.ffbProtocol || 'auto');
     setChk('wheel-ffb-invert', cfg.ffbInvert);
 
     setChk('inv-steer', cfg.steerInvert);
     setChk('inv-gas', cfg.gasInvert);
     setChk('inv-brake', cfg.brakeInvert);
-    setChk('inv-clutch', cfg.clutchInvert);
-    setChk('en-clutch', cfg.clutchEnabled);
     setChk('wheel-combined-pedals', cfg.combinedPedals);
 
     setTxt('bind-val-steer', `Ax ${cfg.steerAxis}`);
-    setTxt('bind-val-gas', `Ax ${cfg.gasAxis} (${cfg.gasRangeMode === 'unipolar' ? '0..1' : '±1'})`);
-    setTxt('bind-val-brake', `Ax ${cfg.brakeAxis} (${cfg.brakeRangeMode === 'unipolar' ? '0..1' : '±1'})`);
-    setTxt('bind-val-clutch', cfg.clutchEnabled ? `Ax ${cfg.clutchAxis}` : 'Off');
-    setTxt('bind-val-shiftDown', `Btn ${cfg.shiftDownBtn}`);
-    setTxt('bind-val-shiftUp', `Btn ${cfg.shiftUpBtn}`);
+    setTxt('bind-val-gas', `Ax ${cfg.gasAxis}`);
+    setTxt('bind-val-brake', `Ax ${cfg.brakeAxis}`);
     setTxt('bind-val-handbrake', `Btn ${cfg.handbrakeBtn}`);
+    setTxt('bind-val-boost', `Btn ${cfg.boostBtn}`);
+    setTxt('bind-val-camera', `Btn ${cfg.cameraBtn}`);
+    setTxt('bind-val-exitCar', `Btn ${cfg.exitCarBtn}`);
 
     const openTabLink = document.getElementById('btn-wheel-open-tab');
     if (openTabLink) {
@@ -20593,17 +20277,12 @@ export class Driving3DModule {
       });
     };
 
-    bindSelect('wheel-handling-mode', 'handlingMode', () => {
-      this.updateFuelAndStatusUI();
-    });
-    bindSelect('wheel-shift-mode', 'shiftingMode');
     bindSelect('wheel-input-mode', 'enabled');
     bindNumberSelect('wheel-rotation-deg', 'rotationDeg', (deg) => {
       this.wheelFfb.sendT300Range(deg);
     });
-    bindRange('wheel-steer-ratio', 'steeringRatio');
-    bindRange('wheel-brake-gamma', 'brakeGamma');
-    bindRange('wheel-steer-gamma', 'steerGamma');
+    bindRange('wheel-steer-gamma', 'steerLinearity');
+    bindRange('wheel-steer-dz', 'steerDeadzone');
 
     bindCheck('wheel-ffb-enabled', 'ffbEnabled', (on) => {
       if (!on) this.wheelFfb.sendTorqueNow(0);
@@ -20611,10 +20290,9 @@ export class Driving3DModule {
     bindRange('wheel-ffb-gain', 'ffbGain', (gain) => {
       this.wheelFfb.sendMasterGain(gain);
     });
+    bindRange('wheel-ffb-center', 'ffbCenterSpring');
     bindRange('wheel-ffb-road', 'ffbRoadEffects');
-    bindRange('wheel-ffb-slip', 'ffbSlipFeel');
     bindRange('wheel-ffb-damper', 'ffbDamper');
-    bindRange('wheel-ffb-min', 'ffbMinForce');
     bindSelect('wheel-ffb-protocol', 'ffbProtocol', () => {
       if (this.wheelFfb.hidConnected) {
         this.wheelFfb.initializeWheelFfb();
@@ -20628,12 +20306,14 @@ export class Driving3DModule {
     bindCheck('inv-steer', 'steerInvert');
     bindCheck('inv-gas', 'gasInvert');
     bindCheck('inv-brake', 'brakeInvert');
-    bindCheck('inv-clutch', 'clutchInvert');
-    bindCheck('en-clutch', 'clutchEnabled');
     bindCheck('wheel-combined-pedals', 'combinedPedals');
 
+    document.getElementById('btn-wheel-zero-rest')?.addEventListener('click', () => {
+      this.wheelFfb.captureRestingZero(this.getActiveGamepad());
+      this.updateWheelPanelLiveUI();
+    });
     document.getElementById('btn-wheel-preset-bipolar')?.addEventListener('click', () => {
-      this.wheelFfb.applyT300Preset('bipolar');
+      this.wheelFfb.applyT300Preset('bipolar_inv');
       this.syncWheelPanelControlsFromConfig();
       this.updateWheelPanelLiveUI();
     });
@@ -20644,6 +20324,7 @@ export class Driving3DModule {
     });
     document.getElementById('btn-wheel-reset')?.addEventListener('click', () => {
       this.wheelFfb.resetDefaults();
+      this.wheelFfb.captureRestingZero(this.getActiveGamepad());
       this.syncWheelPanelControlsFromConfig();
       this.updateWheelPanelLiveUI();
     });
@@ -20660,12 +20341,12 @@ export class Driving3DModule {
         if (!gp) {
           const rawEl = document.getElementById('wheel-raw-axes');
           if (rawEl) {
-            rawEl.textContent = 'No wheel/gamepad detected yet — press a paddle/button on your T300 RS first so Chrome wakes it up.';
+            rawEl.textContent = 'No wheel/gamepad detected yet — press a button or turn your T300 RS wheel first.';
           }
           return;
         }
         btn.classList.add('is-capturing');
-        btn.textContent = (target === 'shiftUp' || target === 'shiftDown' || target === 'handbrake') ? 'Press...' : 'Move...';
+        btn.textContent = (target === 'handbrake' || target === 'boost' || target === 'camera' || target === 'exitCar') ? 'Press...' : 'Move...';
         this.wheelFfb.beginCapture(target, gp, () => {
           btn.classList.remove('is-capturing');
           btn.textContent = 'Bind';
@@ -20686,9 +20367,9 @@ export class Driving3DModule {
     const gpStatus = document.getElementById('wheel-gp-status');
     if (gpStatus) {
       if (live.activeGamepadId) {
-        gpStatus.textContent = `${live.wheelDetected ? 'Wheel Active' : 'Gamepad'}: ${live.activeGamepadId.slice(0, 56)}`;
+        gpStatus.textContent = `${live.wheelDetected ? 'Wheel Active' : 'Controller'}: ${live.activeGamepadId.slice(0, 56)}`;
       } else {
-        gpStatus.textContent = 'Gamepad: Plug in T300 RS USB & turn wheel or press a paddle';
+        gpStatus.textContent = 'Gamepad: Plug in T300 RS USB & turn wheel or press a button';
       }
     }
 
@@ -20716,7 +20397,6 @@ export class Driving3DModule {
       const el = document.getElementById(id);
       if (el) el.style.height = `${Math.round(Math.max(0, Math.min(1, frac)) * 100)}%`;
     };
-    setBar('wheel-bar-clutch', live.clutch || 0);
     setBar('wheel-bar-brake', live.brake || 0);
     setBar('wheel-bar-gas', live.gas || 0);
     setBar('wheel-bar-ffb', Math.abs(tel.totalForce || 0));
@@ -20725,12 +20405,12 @@ export class Driving3DModule {
     if (ffbPctEl) {
       ffbPctEl.textContent = `${Math.round(Math.abs(tel.totalForce || 0) * 100)}%`;
     }
-    const satVal = document.getElementById('wheel-sat-val');
-    if (satVal) satVal.textContent = `${Math.round((tel.satTorque || 0) * 100)}%`;
-    const slipVal = document.getElementById('wheel-slip-val');
-    if (slipVal) slipVal.textContent = `${(tel.frontSlipDeg || 0).toFixed(1)}° / ${(tel.rearSlipDeg || 0).toFixed(1)}°`;
-    const loadVal = document.getElementById('wheel-load-val');
-    if (loadVal) loadVal.textContent = `${Math.round((tel.frontLoadRatio ?? 0.5) * 100)}%`;
+    const gasVal = document.getElementById('wheel-gas-val');
+    if (gasVal) gasVal.textContent = `${Math.round((live.gas || 0) * 100)}%`;
+    const brakeVal = document.getElementById('wheel-brake-val');
+    if (brakeVal) brakeVal.textContent = `${Math.round((live.brake || 0) * 100)}%`;
+    const centerVal = document.getElementById('wheel-center-val');
+    if (centerVal) centerVal.textContent = `${Math.round((tel.centerForce || 0) * 100)}%`;
     const clipVal = document.getElementById('wheel-clip-val');
     if (clipVal) {
       clipVal.textContent = tel.clipping ? 'CLIP' : 'OK';

@@ -1,11 +1,10 @@
 /* ==========================================================================
    CORELITE / VESPERA — THRUSTMASTER T300 RS WHEEL, PEDALS & WEB-HID FFB
-   Browser-native wheel & pedal calibration (Gamepad API) + experimental
-   ChromeOS / Desktop WebHID Force Feedback driver (Thrustmaster T300 RS
-   protocol + USB HID PID fallback) with Assetto Corsa FFB telemetry math.
+   Browser-native wheel & pedal calibration (Gamepad API) with automatic
+   resting-baseline zeroing + experimental ChromeOS WebHID Force Feedback.
    ========================================================================== */
 
-const WHEEL_STORAGE_KEY = 'corelite_wheel_t300_config_v1';
+const WHEEL_STORAGE_KEY = 'corelite_wheel_t300_config_v2';
 
 export const THRUSTMASTER_VENDOR_ID = 0x044f;
 export const LOGITECH_VENDOR_ID = 0x046d;
@@ -25,46 +24,32 @@ export const T300_PRODUCT_IDS = {
 
 export const DEFAULT_WHEEL_CONFIG = {
   enabled: 'auto', // 'auto' | 'wheel' | 'gamepad'
-  handlingMode: 'assetto', // 'assetto' | 'arcade'
-  shiftingMode: 'auto', // 'auto' | 'manual'
-  steeringRatio: 14.5,
   rotationDeg: 900,
   steerAxis: 0,
   steerInvert: false,
-  steerDeadzone: 0.015,
-  steerGamma: 1.0,
+  steerDeadzone: 0.02,
+  steerLinearity: 1.0,
   combinedPedals: false,
-  // Common ChromeOS / Linux T300 RS PS3-mode axis layout (can be rebound with 1 click)
+  // Auto-zeroed pedal decoding prevents uncalibrated/resting axes from triggering brake/gas
   gasAxis: 2,
-  gasInvert: true, // Many T300 RS pedals rest at +1.0 and depress to -1.0
-  gasRangeMode: 'bipolar', // 'bipolar' (-1..1) | 'unipolar' (0..1)
-  gasMin: -1,
-  gasMax: 1,
+  gasInvert: false,
+  gasRangeMode: 'auto', // 'auto' | 'bipolar_inv' (+1->-1) | 'bipolar' (-1->+1) | 'unipolar' (0->1)
   brakeAxis: 1,
-  brakeInvert: true,
-  brakeRangeMode: 'bipolar',
-  brakeMin: -1,
-  brakeMax: 1,
-  brakeGamma: 1.55, // Progressive load-cell curve like Assetto Corsa
-  clutchAxis: 5,
-  clutchInvert: true,
-  clutchRangeMode: 'bipolar',
-  clutchEnabled: false,
-  // Button bindings (defaults cover T300 RS / standard sequential paddles)
-  shiftDownBtn: 4, // L1 / Left Paddle
-  shiftUpBtn: 5,   // R1 / Right Paddle
+  brakeInvert: false,
+  brakeRangeMode: 'auto',
+  // Standard buttons (user can rebind with 1 click)
   handbrakeBtn: 1, // Circle / O
   boostBtn: 0,     // Cross / X
   cameraBtn: 2,    // Square
   exitCarBtn: 3,   // Triangle
-  // Assetto Corsa FFB tuning
+  // Force Feedback tuning (WebHID)
   ffbEnabled: true,
   ffbProtocol: 'auto', // 'auto' | 'tm_raw' | 'hid_pid'
-  ffbGain: 0.78,       // 0.0 .. 1.5
-  ffbRoadEffects: 0.45,// Kerbs, bumps & surface chatter
-  ffbSlipFeel: 0.65,   // Understeer lighten & oversteer SAT kick
-  ffbDamper: 0.22,     // Gyroscopic steering damping
-  ffbMinForce: 0.06,   // Belt drive static friction compensation
+  ffbGain: 0.72,
+  ffbCenterSpring: 0.55,
+  ffbRoadEffects: 0.45,
+  ffbDamper: 0.25,
+  ffbMinForce: 0.05,
   ffbInvert: false
 };
 
@@ -105,40 +90,37 @@ export class DriveWheelFFB {
     this.testPulseUntilMs = 0;
     this.testPulseSign = 1;
 
+    // Automatic resting-baseline tracking per gamepad index/id
+    this.deviceSnapshots = new Map();
+    this.lastActiveDevKey = '';
+
     // Live calibrated wheel/pedal snapshot
     this.live = {
       wheelDetected: false,
       activeGamepadId: '',
       rawAxes: [],
+      restAxes: [],
       pressedButtons: [],
       steerNormalized: 0,
       steerDeg: 0,
       gas: 0,
       brake: 0,
-      clutch: 0,
-      shiftUp: false,
-      shiftDown: false,
       handbrake: false,
       boost: false,
       prevButtons: new Array(32).fill(false)
     };
 
-    // Live FFB telemetry (for HUD meters + WebHID torque output)
+    // Live FFB telemetry
     this.telemetry = {
-      satTorque: 0,       // Self-aligning torque (-1..1)
-      roadForce: 0,       // Kerbs, bumps, gravel (-1..1)
-      damperForce: 0,     // Steering rate damping (-1..1)
-      totalForce: 0,      // Final scaled torque (-1..1)
-      clipping: false,
-      frontLoadRatio: 0.5,
-      frontSlipDeg: 0,
-      rearSlipDeg: 0,
-      understeerAmt: 0,
-      oversteerAmt: 0
+      centerForce: 0,
+      roadForce: 0,
+      damperForce: 0,
+      totalForce: 0,
+      clipping: false
     };
 
     // Interactive binding capture state
-    this.captureTarget = null; // 'steer' | 'gas' | 'brake' | 'clutch' | 'shiftUp' | 'shiftDown' | 'handbrake'
+    this.captureTarget = null;
     this.captureBaselineAxes = [];
     this.captureCallback = null;
 
@@ -178,7 +160,7 @@ export class DriveWheelFFB {
     }
   }
 
-  applyT300Preset(variant = 'bipolar') {
+  applyT300Preset(variant = 'auto') {
     if (variant === 'unipolar') {
       Object.assign(this.config, {
         steerAxis: 0,
@@ -188,31 +170,53 @@ export class DriveWheelFFB {
         gasRangeMode: 'unipolar',
         brakeAxis: 1,
         brakeInvert: false,
-        brakeRangeMode: 'unipolar',
-        clutchAxis: 5,
-        clutchInvert: false,
-        clutchRangeMode: 'unipolar',
-        shiftDownBtn: 4,
-        shiftUpBtn: 5
+        brakeRangeMode: 'unipolar'
+      });
+    } else if (variant === 'bipolar_inv') {
+      Object.assign(this.config, {
+        steerAxis: 0,
+        steerInvert: false,
+        gasAxis: 2,
+        gasInvert: true,
+        gasRangeMode: 'bipolar_inv',
+        brakeAxis: 1,
+        brakeInvert: true,
+        brakeRangeMode: 'bipolar_inv'
       });
     } else {
       Object.assign(this.config, {
         steerAxis: 0,
         steerInvert: false,
         gasAxis: 2,
-        gasInvert: true,
-        gasRangeMode: 'bipolar',
+        gasInvert: false,
+        gasRangeMode: 'auto',
         brakeAxis: 1,
-        brakeInvert: true,
-        brakeRangeMode: 'bipolar',
-        clutchAxis: 5,
-        clutchInvert: true,
-        clutchRangeMode: 'bipolar',
-        shiftDownBtn: 4,
-        shiftUpBtn: 5
+        brakeInvert: false,
+        brakeRangeMode: 'auto'
       });
+      this.captureRestingZero();
     }
     this.saveConfig();
+  }
+
+  captureRestingZero(gp = null) {
+    const targetGp = gp || this.selectBestWheelOrGamepad();
+    if (!targetGp) return false;
+    const key = `${targetGp.index}:${targetGp.id}`;
+    const axes = Array.from(targetGp.axes || []);
+    const existing = this.deviceSnapshots.get(key) || {
+      firstSeenMs: performance.now(),
+      lastActivityMs: 0,
+      prevAxes: [...axes],
+      restAxes: [...axes],
+      maxTravel: new Array(axes.length).fill(0)
+    };
+    existing.restAxes = [...axes];
+    existing.prevAxes = [...axes];
+    existing.maxTravel = new Array(axes.length).fill(0);
+    this.deviceSnapshots.set(key, existing);
+    this.live.restAxes = [...axes];
+    return true;
   }
 
   isIframeBlockedContext() {
@@ -236,8 +240,56 @@ export class DriveWheelFFB {
   }
 
   // --------------------------------------------------------------------------
-  // GAMEPAD / WHEEL AXIS DECODING & CALIBRATION
+  // DEVICE SELECTION & RESTING-BASELINE TRACKING (WHEEL + CONTROLLER SAFE)
   // --------------------------------------------------------------------------
+  _updateSnapshot(gp, now) {
+    const key = `${gp.index}:${gp.id}`;
+    const axes = Array.from(gp.axes || []);
+    const btns = gp.buttons || [];
+    let snap = this.deviceSnapshots.get(key);
+    if (!snap) {
+      snap = {
+        firstSeenMs: now,
+        lastActivityMs: 0,
+        prevAxes: [...axes],
+        restAxes: [...axes],
+        maxTravel: new Array(axes.length).fill(0)
+      };
+      this.deviceSnapshots.set(key, snap);
+    }
+
+    // Handle Chrome startup frame where axes briefly initialize at 0 before reporting +1/-1 at rest
+    const ageMs = now - snap.firstSeenMs;
+    for (let i = 0; i < axes.length; i += 1) {
+      const cur = Number.isFinite(axes[i]) ? axes[i] : 0;
+      const prev = Number.isFinite(snap.prevAxes[i]) ? snap.prevAxes[i] : cur;
+      const rest = Number.isFinite(snap.restAxes[i]) ? snap.restAxes[i] : cur;
+
+      if (ageMs < 1500 && Math.abs(rest) < 0.05 && Math.abs(cur) > 0.92 && Math.abs(cur - prev) > 0.85) {
+        snap.restAxes[i] = cur;
+      }
+
+      const travel = Math.abs(cur - snap.restAxes[i]);
+      if (travel > (snap.maxTravel[i] || 0)) {
+        snap.maxTravel[i] = travel;
+      }
+
+      if (Math.abs(cur - prev) > 0.10) {
+        snap.lastActivityMs = now;
+      }
+      snap.prevAxes[i] = cur;
+    }
+
+    for (let b = 0; b < btns.length; b += 1) {
+      if (btns[b]?.pressed || (btns[b]?.value ?? 0) > 0.35) {
+        snap.lastActivityMs = now;
+        break;
+      }
+    }
+
+    return snap;
+  }
+
   selectBestWheelOrGamepad() {
     if (typeof navigator === 'undefined' || typeof navigator.getGamepads !== 'function') return null;
     let list;
@@ -248,52 +300,97 @@ export class DriveWheelFFB {
     }
     if (!list) return null;
 
-    let wheelGp = null;
-    let dualSenseGp = null;
-    let genericGp = null;
+    const now = performance.now();
+    const wheels = [];
+    const controllers = [];
 
     for (let i = 0; i < list.length; i += 1) {
       const gp = list[i];
       if (!gp || !gp.connected) continue;
+      const snap = this._updateSnapshot(gp, now);
+      const entry = { gp, snap, key: `${gp.index}:${gp.id}` };
+
       if (isRacingWheelId(gp.id)) {
-        wheelGp = gp;
-        break;
-      }
-      if (/dualsense|054c|sony|wireless controller|ps5/i.test(gp.id || '')) {
-        if (!dualSenseGp) dualSenseGp = gp;
-      } else if (!genericGp && (gp.mapping === 'standard' || (gp.axes?.length >= 2 && gp.buttons?.length >= 6))) {
-        genericGp = gp;
+        wheels.push(entry);
+      } else if (gp.mapping === 'standard' || /dualsense|054c|sony|xbox|wireless controller|ps5/i.test(gp.id || '') || (gp.axes?.length >= 2 && gp.buttons?.length >= 6)) {
+        controllers.push(entry);
       }
     }
 
     if (this.config.enabled === 'gamepad') {
-      return dualSenseGp || genericGp || wheelGp;
+      return (controllers[0] || wheels[0])?.gp || null;
     }
-    return wheelGp || dualSenseGp || genericGp;
+    if (this.config.enabled === 'wheel') {
+      return (wheels[0] || controllers[0])?.gp || null;
+    }
+
+    // 'auto' mode: if both a wheel and a DualSense/controller are plugged in, follow whichever was used most recently
+    const all = [...controllers, ...wheels];
+    if (all.length === 0) return null;
+    if (all.length === 1) return all[0].gp;
+
+    let best = controllers[0] || wheels[0];
+    let bestAct = -1;
+    for (let i = 0; i < all.length; i += 1) {
+      if (all[i].snap.lastActivityMs > bestAct) {
+        bestAct = all[i].snap.lastActivityMs;
+        best = all[i];
+      }
+    }
+    if (bestAct <= 0) {
+      // No activity yet: prefer DualSense/standard controller if present, else wheel
+      return (controllers[0] || wheels[0]).gp;
+    }
+    return best.gp;
   }
 
   isUsingWheel(gp) {
     if (!gp) return false;
     if (this.config.enabled === 'wheel') return true;
     if (this.config.enabled === 'gamepad') return false;
-    return isRacingWheelId(gp.id) || this.hidConnected;
+    return isRacingWheelId(gp.id);
   }
 
-  normalizePedalAxis(rawVal, { invert = false, rangeMode = 'bipolar', gamma = 1.0 } = {}) {
+  normalizePedalAxis(rawVal, restVal = 0, { invert = false, rangeMode = 'auto', maxObserved = 0 } = {}) {
     if (!Number.isFinite(rawVal)) return 0;
-    let v = rawVal;
     let norm = 0;
-    if (rangeMode === 'bipolar') {
-      // Standard Linux/ChromeOS wheel pedals: +1.0 = released, -1.0 = full press (when invert=true)
-      norm = invert ? (1 - v) * 0.5 : (v + 1) * 0.5;
+
+    if (rangeMode === 'bipolar_inv') {
+      // +1.0 = released, -1.0 = pressed
+      norm = invert ? (rawVal + 1) * 0.5 : (1 - rawVal) * 0.5;
+    } else if (rangeMode === 'bipolar') {
+      // -1.0 = released, +1.0 = pressed (or inverted)
+      norm = invert ? (1 - rawVal) * 0.5 : (rawVal + 1) * 0.5;
+    } else if (rangeMode === 'unipolar') {
+      // 0.0..1.0
+      norm = invert ? (1 - rawVal) : rawVal;
     } else {
-      // Unipolar 0..1 or 1..0
-      norm = invert ? (1 - v) : v;
+      // 'auto': guaranteed 0.0 at restVal!
+      const delta = rawVal - restVal;
+      const absDelta = Math.abs(delta);
+      if (absDelta < 0.06) return 0;
+
+      if (restVal > 0.45) {
+        // Rests near +1 -> travels down toward -1
+        const span = Math.max(0.9, restVal + 1.0);
+        norm = (restVal - rawVal) / span;
+      } else if (restVal < -0.45) {
+        // Rests near -1 -> travels up toward +1
+        const span = Math.max(0.9, 1.0 - restVal);
+        norm = (rawVal - restVal) / span;
+      } else {
+        // Rests near 0 -> travels toward either +1 or -1
+        const span = Math.max(0.92, maxObserved || 1.0);
+        norm = absDelta / span;
+      }
+      if (invert) {
+        norm = 1 - norm;
+      }
     }
+
     norm = clamp(norm, 0, 1);
-    if (norm < 0.015) return 0;
-    const adj = (norm - 0.015) / 0.985;
-    return Math.pow(clamp(adj, 0, 1), Math.max(0.4, Math.min(3.0, gamma)));
+    if (norm < 0.04) return 0;
+    return clamp((norm - 0.04) / 0.96, 0, 1);
   }
 
   beginCapture(target, gp, onDone) {
@@ -314,7 +411,7 @@ export class DriveWheelFFB {
     const btns = gp.buttons || [];
     const target = this.captureTarget;
 
-    if (target === 'shiftUp' || target === 'shiftDown' || target === 'handbrake' || target === 'boost') {
+    if (target === 'handbrake' || target === 'boost' || target === 'camera' || target === 'exitCar') {
       for (let i = 0; i < btns.length; i += 1) {
         if (btns[i]?.pressed || (btns[i]?.value ?? 0) > 0.65) {
           this.config[`${target}Btn`] = i;
@@ -328,9 +425,9 @@ export class DriveWheelFFB {
       return;
     }
 
-    // Axis capture (steer, gas, brake, clutch)
+    // Axis capture (steer, gas, brake)
     let bestIdx = -1;
-    let bestDelta = 0.28;
+    let bestDelta = 0.25;
     for (let i = 0; i < axes.length; i += 1) {
       const base = Number.isFinite(this.captureBaselineAxes[i]) ? this.captureBaselineAxes[i] : axes[i];
       const delta = Math.abs((axes[i] || 0) - base);
@@ -342,32 +439,22 @@ export class DriveWheelFFB {
     if (bestIdx >= 0) {
       const startVal = Number.isFinite(this.captureBaselineAxes[bestIdx]) ? this.captureBaselineAxes[bestIdx] : 0;
       const curVal = axes[bestIdx] || 0;
+      const snap = this.deviceSnapshots.get(`${gp.index}:${gp.id}`);
       if (target === 'steer') {
         this.config.steerAxis = bestIdx;
-        // Turning wheel left in browser should produce positive steer; if user turned right (+), invert if needed
         this.config.steerInvert = false;
       } else {
         this.config[`${target}Axis`] = bestIdx;
-        // If resting value was near +1 and pressing moved toward -1, invert=true & bipolar
-        if (startVal > 0.55 && curVal < startVal - 0.3) {
-          this.config[`${target}Invert`] = true;
-          this.config[`${target}RangeMode`] = 'bipolar';
-        } else if (startVal < -0.55 && curVal > startVal + 0.3) {
-          this.config[`${target}Invert`] = false;
-          this.config[`${target}RangeMode`] = 'bipolar';
-        } else if (startVal < 0.2 && curVal > 0.45) {
-          this.config[`${target}Invert`] = false;
-          this.config[`${target}RangeMode`] = 'unipolar';
-        } else {
-          this.config[`${target}Invert`] = curVal < startVal;
-          this.config[`${target}RangeMode`] = 'bipolar';
+        this.config[`${target}RangeMode`] = 'auto';
+        this.config[`${target}Invert`] = false;
+        if (snap && Array.isArray(snap.restAxes)) {
+          snap.restAxes[bestIdx] = startVal;
         }
-        if (target === 'clutch') this.config.clutchEnabled = true;
       }
       this.saveConfig();
       const cb = this.captureCallback;
       this.cancelCapture();
-      if (cb) cb({ target, axis: bestIdx, invert: this.config[`${target}Invert`], rangeMode: this.config[`${target}RangeMode`] });
+      if (cb) cb({ target, axis: bestIdx, startVal, curVal });
     }
   }
 
@@ -376,10 +463,14 @@ export class DriveWheelFFB {
       this.live.wheelDetected = false;
       this.live.activeGamepadId = '';
       this.live.rawAxes = [];
+      this.live.restAxes = [];
       this.live.pressedButtons = [];
       return null;
     }
 
+    const snap = this.deviceSnapshots.get(`${gp.index}:${gp.id}`);
+    const restAxes = snap?.restAxes || [];
+    const maxTravel = snap?.maxTravel || [];
     const axes = Array.from(gp.axes || []).map((v) => Number((v || 0).toFixed(3)));
     const btns = gp.buttons || [];
     const pressedList = [];
@@ -392,6 +483,7 @@ export class DriveWheelFFB {
     this.live.wheelDetected = this.isUsingWheel(gp);
     this.live.activeGamepadId = gp.id || '';
     this.live.rawAxes = axes;
+    this.live.restAxes = restAxes.map((v) => Number((v || 0).toFixed(2)));
     this.live.pressedButtons = pressedList;
 
     if (this.captureTarget) {
@@ -409,43 +501,35 @@ export class DriveWheelFFB {
     let steerNorm = 0;
     if (absSteer > dz) {
       const mag = (absSteer - dz) / (1 - dz);
-      steerNorm = Math.sign(signedRawSteer) * Math.pow(clamp(mag, 0, 1), clamp(this.config.steerGamma || 1, 0.5, 2.2));
+      steerNorm = Math.sign(signedRawSteer) * Math.pow(clamp(mag, 0, 1), clamp(this.config.steerLinearity || 1, 0.5, 2.2));
     }
 
     let gas = 0;
     let brake = 0;
     if (this.config.combinedPedals) {
-      const comb = axes[this.config.gasAxis] ?? 0;
+      const comb = (axes[this.config.gasAxis] ?? 0) - (restAxes[this.config.gasAxis] ?? 0);
       const directed = this.config.gasInvert ? -comb : comb;
-      gas = directed > 0.03 ? clamp((directed - 0.03) / 0.97, 0, 1) : 0;
-      brake = directed < -0.03 ? Math.pow(clamp((-directed - 0.03) / 0.97, 0, 1), this.config.brakeGamma || 1.5) : 0;
+      gas = directed > 0.05 ? clamp((directed - 0.05) / 0.95, 0, 1) : 0;
+      brake = directed < -0.05 ? clamp((-directed - 0.05) / 0.95, 0, 1) : 0;
     } else {
-      gas = this.normalizePedalAxis(axes[this.config.gasAxis], {
+      const gIdx = this.config.gasAxis;
+      const bIdx = this.config.brakeAxis;
+      gas = this.normalizePedalAxis(axes[gIdx], restAxes[gIdx] ?? 0, {
         invert: this.config.gasInvert,
-        rangeMode: this.config.gasRangeMode,
-        gamma: 1.05
+        rangeMode: this.config.gasRangeMode || 'auto',
+        maxObserved: maxTravel[gIdx] ?? 0
       });
-      brake = this.normalizePedalAxis(axes[this.config.brakeAxis], {
+      brake = this.normalizePedalAxis(axes[bIdx], restAxes[bIdx] ?? 0, {
         invert: this.config.brakeInvert,
-        rangeMode: this.config.brakeRangeMode,
-        gamma: this.config.brakeGamma || 1.55
+        rangeMode: this.config.brakeRangeMode || 'auto',
+        maxObserved: maxTravel[bIdx] ?? 0
       });
     }
-
-    const clutch = this.config.clutchEnabled
-      ? this.normalizePedalAxis(axes[this.config.clutchAxis], {
-          invert: this.config.clutchInvert,
-          rangeMode: this.config.clutchRangeMode,
-          gamma: 1.0
-        })
-      : 0;
 
     const prev = this.live.prevButtons;
     const isDown = (idx) => idx >= 0 && idx < btns.length && Boolean(btns[idx]?.pressed || (btns[idx]?.value ?? 0) > 0.5);
     const justDown = (idx) => isDown(idx) && !prev[idx];
 
-    const shiftUpJust = justDown(this.config.shiftUpBtn);
-    const shiftDownJust = justDown(this.config.shiftDownBtn);
     const cameraJust = justDown(this.config.cameraBtn);
     const exitJust = justDown(this.config.exitCarBtn);
     const handbrakeDown = isDown(this.config.handbrakeBtn);
@@ -459,9 +543,6 @@ export class DriveWheelFFB {
     this.live.steerDeg = -steerNorm * (this.config.rotationDeg * 0.5);
     this.live.gas = gas;
     this.live.brake = brake;
-    this.live.clutch = clutch;
-    this.live.shiftUp = shiftUpJust;
-    this.live.shiftDown = shiftDownJust;
     this.live.handbrake = handbrakeDown;
     this.live.boost = boostDown;
 
@@ -469,9 +550,6 @@ export class DriveWheelFFB {
       steer: steerNorm,
       gas,
       brake,
-      clutch,
-      shiftUpJust,
-      shiftDownJust,
       cameraJust,
       exitJust,
       handbrake: handbrakeDown,
@@ -508,7 +586,6 @@ export class DriveWheelFFB {
         return { ok: false, cancelled: true };
       }
 
-      // Prefer a device with output reports if multiple interfaces are returned
       const chosen = devices.find((d) =>
         Array.isArray(d.collections) && d.collections.some((c) => Array.isArray(c.outputReports) && c.outputReports.length > 0)
       ) || devices[0];
@@ -520,7 +597,7 @@ export class DriveWheelFFB {
       let friendly = msg;
       if (/disallowed by permissions policy|access denied|securityerror/i.test(msg)) {
         friendly = avail.inIframe
-          ? 'Blocked inside embedded preview iframe — open the Shared App URL in a standalone Chrome tab for WebHID.'
+          ? 'Blocked inside embedded preview iframe — open Standalone Tab for ChromeOS WebHID.'
           : 'WebHID permission denied. Ensure HTTPS and click Connect FFB directly.';
       }
       this.hidModeLabel = friendly;
@@ -602,7 +679,6 @@ export class DriveWheelFFB {
     this.resolveProtocol();
     this.hidModeLabel = `Connected: ${this.hidReportInfo.productName}`;
 
-    // Initialize FFB gain, range & active state
     await this.initializeWheelFfb();
   }
 
@@ -616,9 +692,7 @@ export class DriveWheelFFB {
       this.hidProtocolResolved = 'hid_pid';
       return;
     }
-    // Auto-select based on VID and descriptor capabilities
     if (this.hidReportInfo.vendorId === THRUSTMASTER_VENDOR_ID) {
-      // 0xb66f / 0xb66d expose 0x60 / Thrustmaster packets; 0xb66e may expose PID or 0x60
       if (this.hidReportInfo.outputReportIds.includes(0x60) || this.hidReportInfo.productId === 0xb66f) {
         this.hidProtocolResolved = 'tm_raw';
       } else if (this.hidReportInfo.hasPidUsage) {
@@ -658,35 +732,29 @@ export class DriveWheelFFB {
     this.resolveProtocol();
 
     if (this.hidProtocolResolved === 'tm_raw') {
-      // Thrustmaster T300 RS (hid-tmff2 packet family on report ID 0x60, 63 bytes payload)
       const reportId = this.hidReportInfo.outputReportIds.includes(0x60)
         ? 0x60
         : (this.hidReportInfo.outputReportIds[0] ?? 0x60);
 
-      // 1. Open / Enable FFB motor (tmff2 setup_open)
       const openPkt = new Uint8Array(63);
       openPkt[0] = 0x01;
       openPkt[1] = 0x05;
       await this._sendReportSafe(reportId, openPkt);
 
-      // 2. Set rotation range + master gain
       await this.sendT300Range(this.config.rotationDeg);
       await this.sendMasterGain(this.config.ffbGain);
 
-      // 3. Upload & start Constant Force slot 0 (tmff2 constant effect template)
       const initConst = new Uint8Array(63);
-      initConst[0] = 0x6a; // Constant force upload/update
+      initConst[0] = 0x6a;
       initConst[1] = 0x00;
       await this._sendReportSafe(reportId, initConst);
     } else if (this.hidProtocolResolved === 'hid_pid') {
-      // USB HID Physical Interface Device (PID) actuator enable + constant force slot 1
-      await this._sendReportSafe(0x0c, new Uint8Array([0x01])); // Device Control: Enable Actuators
-      await this._sendReportSafe(0x0d, new Uint8Array([Math.round(clamp(this.config.ffbGain, 0, 1) * 255)])); // Device Gain
-      // Set Effect (Constant Force = type 1, block 1, duration 0xFFFF)
+      await this._sendReportSafe(0x0c, new Uint8Array([0x01]));
+      await this._sendReportSafe(0x0d, new Uint8Array([Math.round(clamp(this.config.ffbGain, 0, 1) * 255)]));
       await this._sendReportSafe(0x01, new Uint8Array([
         0x01, 0x01, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0x04, 0x00, 0x00, 0x00
       ]));
-      await this._sendReportSafe(0x0a, new Uint8Array([0x01, 0x01, 0x01])); // Effect Operation: Start
+      await this._sendReportSafe(0x0a, new Uint8Array([0x01, 0x01, 0x01]));
       this.hidStartedPid = true;
     }
   }
@@ -706,7 +774,7 @@ export class DriveWheelFFB {
     await this._sendReportSafe(reportId, pkt);
   }
 
-  async sendMasterGain(gain = 0.78) {
+  async sendMasterGain(gain = 0.72) {
     if (!this.hidConnected) return;
     const g = clamp(gain, 0, 1);
     if (this.hidProtocolResolved === 'tm_raw') {
@@ -744,30 +812,23 @@ export class DriveWheelFFB {
   }
 
   // --------------------------------------------------------------------------
-  // ASSETTO CORSA FORCE FEEDBACK TORQUE COMPUTATION + STREAMING
+  // FORCE FEEDBACK TORQUE COMPUTATION (CENTRING SPRING, ROAD RUMBLE & IMPACTS)
   // --------------------------------------------------------------------------
   updateFfbTelemetry({
-    dt = 0.016,
     speed = 0,
-    steerAngle = 0,
+    steerNorm = 0,
     steerRate = 0,
-    frontLatForce = 0,
-    frontSlipDeg = 0,
-    rearSlipDeg = 0,
-    understeerAmt = 0,
-    oversteerAmt = 0,
-    frontLoadRatio = 0.5,
+    lateralSpeed = 0,
     onKerb = false,
     offRoad = false,
     impactJolt = 0,
-    brakeLockup = 0,
     isPaused = false
   } = {}) {
     const now = performance.now();
 
     if (now < this.testPulseUntilMs) {
       const pulseTorque = this.testPulseSign * 0.55;
-      this.telemetry.satTorque = pulseTorque;
+      this.telemetry.centerForce = pulseTorque;
       this.telemetry.roadForce = 0;
       this.telemetry.damperForce = 0;
       this.telemetry.totalForce = pulseTorque;
@@ -777,7 +838,7 @@ export class DriveWheelFFB {
     }
 
     if (isPaused || !this.config.ffbEnabled) {
-      this.telemetry.satTorque = 0;
+      this.telemetry.centerForce = 0;
       this.telemetry.roadForce = 0;
       this.telemetry.damperForce = 0;
       this.telemetry.totalForce = 0;
@@ -786,40 +847,34 @@ export class DriveWheelFFB {
       return this.telemetry;
     }
 
-    // 1. Self-Aligning Torque (SAT):
-    // Front tire lateral force * pneumatic trail; automatically pulls toward counter-steer
-    // when rear slips (oversteer), and lightens up smoothly when front tires scrub (understeer)!
-    const slipFeel = clamp(this.config.ffbSlipFeel ?? 0.65, 0, 1);
-    const understeerLighten = 1 - clamp(understeerAmt, 0, 1) * (0.45 + 0.35 * slipFeel);
-    const speedFadeIn = clamp(Math.abs(speed) / 2.2, 0, 1);
-    // Low-speed parking tire scrub spring
-    const staticScrub = (1 - speedFadeIn) * (-steerAngle * 0.55);
-    const rawSat = (frontLatForce * 0.85 * understeerLighten + oversteerAmt * Math.sign(rearSlipDeg || 0) * 0.32 * slipFeel) * speedFadeIn + staticScrub;
+    // 1. Speed-sensitive self-centering force + subtle drift pull
+    const springGain = clamp(this.config.ffbCenterSpring ?? 0.55, 0, 1);
+    const speedFactor = 0.25 + 0.75 * clamp(Math.abs(speed) / 22, 0, 1);
+    const centerForce = (-steerNorm * 0.78 * speedFactor + clamp(lateralSpeed * 0.04, -0.35, 0.35)) * springGain;
 
-    // 2. Road texture, kerb strips, off-road gravel, brake lockup & impact jolts
+    // 2. Road texture, kerb buzz, off-road gravel & impact jolts
     const roadGain = clamp(this.config.ffbRoadEffects ?? 0.45, 0, 1);
     const t = now * 0.001;
     let road = 0;
     if (Math.abs(speed) > 1.2 && roadGain > 0.01) {
-      const freq = 14 + Math.min(40, Math.abs(speed) * 1.15);
-      const asphaltRipple = Math.sin(t * freq * 2.1) * 0.035 * clamp(Math.abs(speed) / 35, 0, 1);
+      const freq = 14 + Math.min(36, Math.abs(speed) * 1.1);
+      const asphaltRipple = Math.sin(t * freq * 2.0) * 0.03 * clamp(Math.abs(speed) / 35, 0, 1);
       const kerbBuzz = onKerb ? Math.sin(t * 95) * 0.28 : 0;
       const dirtRumble = offRoad ? (Math.sin(t * 44) * 0.22 + Math.cos(t * 67) * 0.14) : 0;
-      const absPulse = brakeLockup > 0.1 ? Math.sin(t * 110) * 0.22 * brakeLockup : 0;
-      road = (asphaltRipple + kerbBuzz + dirtRumble + absPulse) * roadGain;
+      road = (asphaltRipple + kerbBuzz + dirtRumble) * roadGain;
     }
     if (impactJolt > 0.05) {
       road += clamp(impactJolt, 0, 1) * (Math.random() > 0.5 ? 0.55 : -0.55);
     }
 
-    // 3. Gyroscopic steering damper (prevents violent oscillation when letting go of wheel)
-    const damperGain = clamp(this.config.ffbDamper ?? 0.22, 0, 1);
-    const damper = -clamp(steerRate * 0.14, -0.65, 0.65) * damperGain;
+    // 3. Damping
+    const damperGain = clamp(this.config.ffbDamper ?? 0.25, 0, 1);
+    const damper = -clamp(steerRate * 0.12, -0.6, 0.6) * damperGain;
 
-    // 4. Master gain + Minimum force boost (overcomes T300 belt static friction)
-    const masterGain = clamp(this.config.ffbGain ?? 0.78, 0, 1.5);
-    let combined = (rawSat + road + damper) * masterGain;
-    const minForce = clamp(this.config.ffbMinForce ?? 0.06, 0, 0.25);
+    // 4. Master gain + Minimum force belt compensation
+    const masterGain = clamp(this.config.ffbGain ?? 0.72, 0, 1.5);
+    let combined = (centerForce + road + damper) * masterGain;
+    const minForce = clamp(this.config.ffbMinForce ?? 0.05, 0, 0.25);
     if (Math.abs(combined) > 0.012 && Math.abs(combined) < minForce) {
       combined = Math.sign(combined) * minForce;
     }
@@ -830,16 +885,11 @@ export class DriveWheelFFB {
     const clipped = Math.abs(combined) > 0.99;
     const finalForce = clamp(combined, -1, 1);
 
-    this.telemetry.satTorque = clamp(rawSat, -1, 1);
+    this.telemetry.centerForce = clamp(centerForce, -1, 1);
     this.telemetry.roadForce = clamp(road, -1, 1);
     this.telemetry.damperForce = clamp(damper, -1, 1);
     this.telemetry.totalForce = finalForce;
     this.telemetry.clipping = clipped;
-    this.telemetry.frontLoadRatio = frontLoadRatio;
-    this.telemetry.frontSlipDeg = frontSlipDeg;
-    this.telemetry.rearSlipDeg = rearSlipDeg;
-    this.telemetry.understeerAmt = understeerAmt;
-    this.telemetry.oversteerAmt = oversteerAmt;
 
     this._streamTorque(finalForce, now);
     return this.telemetry;
@@ -847,7 +897,6 @@ export class DriveWheelFFB {
 
   _streamTorque(forceNorm, nowMs) {
     if (!this.hidConnected || !this.hidDevice) return;
-    // Stream up to ~100 Hz and coalesce overlapping USB HID writes
     if (nowMs - this.lastFfbSendMs < 10 || this.hidWriteBusy) return;
     if (Math.abs(forceNorm - this.lastConstantForce) < 0.004 && forceNorm !== 0) return;
     this.lastFfbSendMs = nowMs;
@@ -864,18 +913,16 @@ export class DriveWheelFFB {
         const reportId = this.hidReportInfo.outputReportIds.includes(0x60)
           ? 0x60
           : (this.hidReportInfo.outputReportIds[0] ?? 0x60);
-        // Signed 16-bit magnitude (-32767..+32767) in Thrustmaster constant force update packet
         const i16 = Math.max(-32767, Math.min(32767, Math.round(f * 32767)));
         const u16 = i16 & 0xffff;
         const pkt = new Uint8Array(63);
-        pkt[0] = 0x6a; // Constant force effect update (effect slot 0)
+        pkt[0] = 0x6a;
         pkt[1] = 0x00;
         pkt[2] = u16 & 0xff;
         pkt[3] = (u16 >> 8) & 0xff;
-        pkt[4] = 0xea; // Immediate trigger / playback flag
+        pkt[4] = 0xea;
         await this._sendReportSafe(reportId, pkt);
       } else if (this.hidProtocolResolved === 'hid_pid') {
-        // HID PID Set Constant Force Report (Report ID 0x05: block index 1 + int16 magnitude)
         const mag = Math.max(-10000, Math.min(10000, Math.round(f * 10000)));
         const u16 = mag & 0xffff;
         await this._sendReportSafe(0x05, new Uint8Array([0x01, u16 & 0xff, (u16 >> 8) & 0xff]));
