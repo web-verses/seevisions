@@ -20,3 +20,10 @@
 10. **Client-forged timestamps** (`createdAt != request.time` or `updatedAt != request.time` or mutating `createdAt` on update) -> denied.
 11. **Oversized/Poisoned string or array** (`displayName.size() > 80`, `wishlistStoryIds.size() > 50`, invalid ID pattern in `{storyId}`) -> denied.
 12. **Orphaned subcollection create** (creating `/users/{uid}/saves/embers-of-aurelia` before `/users/{uid}` exists) -> denied by Master Gate `exists(...)`.
+
+## 3. Multiplayer 3D Drive Invariants (`/driveRooms`)
+1. Only verified authenticated users (`isVerifiedUser()`) can read or write multiplayer rooms, peers, or WebRTC signals; zero PII (`email`, etc.) is stored in `/driveRooms`.
+2. `/driveRooms` `list` is restricted strictly to `resource.data.isPublic == true` so private invite-code rooms cannot be scraped.
+3. `/driveRooms/{roomId}/peers/{peerId}` requires the parent room (`hasParentRoom(roomId)`) on create, enforces `ownerUid == request.auth.uid`, and allows mutations/deletes strictly by the owning `ownerUid` with bounded coordinates/strings and server `request.time`.
+4. `/driveRooms/{roomId}/signals/{signalId}` is immutable (`allow update: if false`), requires both `fromPeerId` (owned by `request.auth.uid`) and `toPeerId` (owned by `recipientUid`) to exist in the room, and restricts `get`/`list`/`delete` strictly to `senderUid == request.auth.uid || recipientUid == request.auth.uid`.
+

@@ -24,7 +24,7 @@ import {
 } from './DriveTextureLibrary.js?v=38';
 import { DriveAudioSynth } from './DriveAudioSynth.js?v=32';
 import { DriveRadioSynth } from './DriveRadioSynth.js?v=1';
-import { DrivePhoneSystem } from './DrivePhoneSystem.js?v=1';
+import { DrivePhoneSystem } from './DrivePhoneSystem.js?v=2';
 import {
   createArchitectureAssetPack,
   buildNeighborhoodHouse,
@@ -84,7 +84,7 @@ import {
   attachLivreaShaderHook,
   buildCustomsGarageLocation
 } from './DriveCustomsBuilder.js?v=6';
-import { MultiplayerService } from '../services/MultiplayerService.js?v=33';
+import { MultiplayerService } from '../services/MultiplayerService.js?v=34';
 import { AccountService } from '../services/AccountService.js?v=31';
 import { DriveFirstPersonArms } from './DriveFirstPersonArms.js?v=2';
 import {
@@ -345,6 +345,9 @@ export class Driving3DModule {
     this.onlineBadgeEl = null;
     this.onlineCountEl = null;
     this.meetDriverBtnEl = null;
+    this.crewPanelEl = null;
+    this.crewModalOpen = false;
+    this.activeRoomId = 'night-boulevard';
     this.lastOnlineText = '';
     this.remotePlayers = new Map();
     this.multiplayerUnsubs = [];
@@ -2069,10 +2072,10 @@ export class Driving3DModule {
                 <span></span><span></span><span></span><span></span><span></span>
               </div>
             </div>
-            <div class="driving-online-badge is-offline" id="driving-online-badge" title="Shared 3D Night Drive Server">
+            <button type="button" class="driving-online-badge is-offline" id="driving-online-badge" title="Online Crew, Room Code &amp; Cloud Sign-In">
               <span class="driving-online-dot" aria-hidden="true"></span>
               <span id="driving-online-count">Connecting...</span>
-            </div>
+            </button>
             <div class="driving-gamepad-badge is-hidden" id="driving-gamepad-badge" title="PS5 DualSense / Gamepad Support Active">
               PS5 Controller
             </div>
@@ -2266,6 +2269,49 @@ export class Driving3DModule {
           </div>
         </div>
       </section>
+
+      <section class="driving-crew-panel is-hidden" id="driving-crew-panel" role="dialog" aria-modal="true" aria-label="Online Crew and Multiplayer Room">
+        <div class="crew-panel-header">
+          <div>
+            <span class="crew-panel-kicker">Shared 3D Drive</span>
+            <h2 class="crew-panel-title">Online Crew &amp; Room</h2>
+          </div>
+          <button type="button" class="driving-btn driving-btn-sm" id="btn-crew-close">Close</button>
+        </div>
+
+        <div class="crew-status-banner" id="crew-status-banner">
+          <div class="crew-status-main">
+            <span class="crew-status-mode" id="crew-status-mode">Connecting...</span>
+            <span class="crew-status-sub" id="crew-status-sub">Checking Cloud P2P &amp; room relay...</span>
+          </div>
+          <button type="button" class="driving-btn driving-btn-sm driving-btn-enter is-hidden" id="btn-crew-signin">
+            Sign In with Google
+          </button>
+        </div>
+
+        <div class="crew-room-controls">
+          <label class="crew-room-label" for="input-crew-room">Room Code</label>
+          <div class="crew-room-row">
+            <input type="text" id="input-crew-room" class="crew-room-input" maxlength="48" placeholder="night-boulevard" value="night-boulevard">
+            <button type="button" class="driving-btn driving-btn-sm driving-btn-meet" id="btn-crew-join-room">Join</button>
+            <button type="button" class="driving-btn driving-btn-sm" id="btn-crew-copy-invite" title="Copy direct invite link with ?room=">Copy Link</button>
+            <button type="button" class="driving-btn driving-btn-sm" id="btn-crew-retry">Retry</button>
+          </div>
+          <div class="crew-room-presets" id="crew-room-presets">
+            <button type="button" class="crew-preset-btn" data-crew-room="night-boulevard">Midnight Blvd</button>
+            <button type="button" class="crew-preset-btn" data-crew-room="miami-meets">Miami Meets</button>
+            <button type="button" class="crew-preset-btn" data-crew-room="vip-drift">VIP Drift</button>
+          </div>
+        </div>
+
+        <div class="crew-drivers-wrap">
+          <div class="crew-drivers-head">
+            <span>Active Drivers</span>
+            <span id="crew-drivers-count">1 in room</span>
+          </div>
+          <div class="crew-drivers-list" id="crew-drivers-list"></div>
+        </div>
+      </section>
     `;
 
     this.canvasWrapEl = document.getElementById('driving-canvas-wrap');
@@ -2345,6 +2391,7 @@ export class Driving3DModule {
     this.statusBadgeEl = document.getElementById('driving-status-badge');
     this.onlineBadgeEl = document.getElementById('driving-online-badge');
     this.onlineCountEl = document.getElementById('driving-online-count');
+    this.crewPanelEl = document.getElementById('driving-crew-panel');
     this.gamepadBadgeEl = document.getElementById('driving-gamepad-badge');
     this.syncGamepadConnectionUI();
     this.syncRadioHUD();
@@ -2760,6 +2807,13 @@ export class Driving3DModule {
         this.meetDriverBtnEl.blur();
       });
     }
+    if (this.onlineBadgeEl) {
+      this.onlineBadgeEl.addEventListener('click', () => {
+        this.toggleCrewPanel();
+        this.onlineBadgeEl.blur();
+      });
+    }
+    this.bindCrewPanelEvents();
     if (exitBtn) {
       exitBtn.addEventListener('click', () => {
         this.handleMotelReturnClick();
@@ -4086,6 +4140,10 @@ export class Driving3DModule {
         else if (cmd === 'bass') this.driveRadio?.toggleBassBoost();
         else if (cmd === 'station') this.driveRadio?.setStationByIndex(arg);
         this.syncRadioHUD();
+      },
+      getMultiplayerState: () => this.getPhoneMultiplayerSnapshot(),
+      onMultiplayerCommand: (cmd, arg) => {
+        this.handleCrewCommand(cmd, arg);
       },
       onClosePhone: () => this.closePhone(),
       onFeedback: (kind) => {
@@ -12445,6 +12503,17 @@ export class Driving3DModule {
 
   handleKeyDown(e) {
     if (!this.isActive) return;
+    if (e.target && /^(INPUT|TEXTAREA|SELECT)$/i.test(e.target.tagName)) {
+      if (e.code === 'Escape' && this.crewModalOpen) {
+        this.toggleCrewPanel(false);
+      }
+      return;
+    }
+    if (this.crewModalOpen && e.code === 'Escape') {
+      e.preventDefault();
+      this.toggleCrewPanel(false);
+      return;
+    }
     this.driveAudio?.unlock();
     this.driveRadio?.unlock();
     this.carIdleTime = 0;
@@ -15809,17 +15878,233 @@ export class Driving3DModule {
     this.customsStatusNoteEl = null;
     this.customsCostEl = null;
     this.customsApplyBtnEl = null;
+    this.crewPanelEl = null;
+    this.crewModalOpen = false;
     this.clearAllRemotePlayers();
     this.slots = this.createEmptySlotsState();
   }
 
   // ==========================================================================
-  // SHARED-SERVER 3D DRIVE MULTIPLAYER
+  // SHARED-SERVER & CLOUD P2P 3D DRIVE MULTIPLAYER
   // ==========================================================================
   getLocalDriverDisplayName() {
     const acc = AccountService.getState?.();
     const raw = acc?.profile?.displayName || acc?.user?.displayName || '';
     return raw.trim() || this.assignedDriverName || '';
+  }
+
+  getLocalVehicleSyncProps() {
+    const cfg = this.customsAppliedState || {};
+    let bodyColor = '';
+    if (cfg.customized) {
+      const col = CUSTOMS_BODY_COLORS.find((c) => c.id === cfg.bodyColorId);
+      if (col?.hex) bodyColor = col.hex;
+    }
+    const underglowId = String(cfg.underglowColorId || 'none');
+    return {
+      paintIndex: this.paintIndex,
+      bodyColor,
+      underglowId,
+      isOnFoot: Boolean(this.isOnFoot)
+    };
+  }
+
+  getPhoneMultiplayerSnapshot() {
+    const st = MultiplayerService.getStatusSnapshot?.() || {};
+    const curX = this.isOnFoot ? this.playerX : this.carX;
+    const curZ = this.isOnFoot ? this.playerZ : this.carZ;
+    const peers = [];
+    this.remotePlayers?.forEach((rp) => {
+      const dist = Math.hypot((rp.x ?? 0) - curX, (rp.z ?? 0) - curZ);
+      peers.push({
+        id: rp.id,
+        name: rp.name || 'Driver',
+        isOnFoot: Boolean(rp.isOnFoot),
+        webrtcConnected: MultiplayerService.hasOpenWebRtcFor?.(rp.id) || false,
+        dist
+      });
+    });
+    peers.sort((a, b) => a.dist - b.dist);
+    return { ...st, peers };
+  }
+
+  handleCrewCommand(cmd, arg) {
+    if (cmd === 'signin') {
+      AccountService.signInWithGoogle()
+        .then(() => {
+          this.renderCrewPanel();
+          this.phoneSystem?.markDirty();
+        })
+        .catch((err) => {
+          if (this.statusBadgeEl) {
+            this.statusBadgeEl.textContent = err?.message || 'Google Sign-In could not complete.';
+          }
+          this.renderCrewPanel();
+        });
+      return;
+    }
+    if (cmd === 'room' && arg) {
+      const nextRoom = String(arg).trim().toLowerCase().replace(/[^a-z0-9_-]/g, '-').slice(0, 64) || 'night-boulevard';
+      this.activeRoomId = nextRoom;
+      this.clearAllRemotePlayers();
+      MultiplayerService.switchRoom(nextRoom);
+      this.renderCrewPanel();
+      this.updateOnlineBadge();
+      this.phoneSystem?.markDirty();
+      return;
+    }
+    if (cmd === 'retry') {
+      MultiplayerService.retryCloud();
+      this.renderCrewPanel();
+      return;
+    }
+    if (cmd === 'copy_invite') {
+      this.copyRoomInviteLink();
+      return;
+    }
+    if (cmd === 'warp') {
+      if (arg) this.meetDriverById(arg);
+      else this.meetNearestDriver();
+    }
+  }
+
+  copyRoomInviteLink() {
+    try {
+      const url = new URL(window.location.href);
+      const room = MultiplayerService.activeDriveSession?.roomId || this.activeRoomId || 'night-boulevard';
+      url.searchParams.set('room', room);
+      const invite = url.toString();
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        navigator.clipboard.writeText(invite).catch(() => {});
+      }
+      if (this.statusBadgeEl) {
+        this.statusBadgeEl.textContent = `Invite link copied for room "${room}"! Share with a friend or open in another tab.`;
+      }
+    } catch (_err) {}
+  }
+
+  bindCrewPanelEvents() {
+    if (!this.crewPanelEl) return;
+    const closeBtn = document.getElementById('btn-crew-close');
+    const signInBtn = document.getElementById('btn-crew-signin');
+    const joinRoomBtn = document.getElementById('btn-crew-join-room');
+    const copyBtn = document.getElementById('btn-crew-copy-invite');
+    const retryBtn = document.getElementById('btn-crew-retry');
+    const roomInput = document.getElementById('input-crew-room');
+
+    if (closeBtn) {
+      closeBtn.addEventListener('click', () => this.toggleCrewPanel(false));
+    }
+    if (signInBtn) {
+      signInBtn.addEventListener('click', () => this.handleCrewCommand('signin'));
+    }
+    if (joinRoomBtn && roomInput) {
+      joinRoomBtn.addEventListener('click', () => {
+        this.handleCrewCommand('room', roomInput.value);
+      });
+      roomInput.addEventListener('keydown', (e) => {
+        if (e.code === 'Enter') {
+          e.preventDefault();
+          this.handleCrewCommand('room', roomInput.value);
+        }
+      });
+    }
+    if (copyBtn) {
+      copyBtn.addEventListener('click', () => this.copyRoomInviteLink());
+    }
+    if (retryBtn) {
+      retryBtn.addEventListener('click', () => this.handleCrewCommand('retry'));
+    }
+    this.crewPanelEl.querySelectorAll('[data-crew-room]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const rm = btn.dataset.crewRoom;
+        if (roomInput) roomInput.value = rm;
+        this.handleCrewCommand('room', rm);
+      });
+    });
+  }
+
+  toggleCrewPanel(forceState = null) {
+    if (!this.crewPanelEl) return;
+    const next = forceState === null ? !this.crewModalOpen : Boolean(forceState);
+    this.crewModalOpen = next;
+    this.crewPanelEl.classList.toggle('is-hidden', !next);
+    if (next) {
+      this.resetInputs();
+      this.renderCrewPanel();
+    }
+  }
+
+  renderCrewPanel() {
+    if (!this.crewPanelEl) return;
+    const st = this.getPhoneMultiplayerSnapshot();
+    const modeEl = document.getElementById('crew-status-mode');
+    const subEl = document.getElementById('crew-status-sub');
+    const signInBtn = document.getElementById('btn-crew-signin');
+    const roomInput = document.getElementById('input-crew-room');
+    const driversCountEl = document.getElementById('crew-drivers-count');
+    const listEl = document.getElementById('crew-drivers-list');
+
+    if (modeEl) {
+      modeEl.textContent = st.connected ? `Connected · ${st.modeLabel}` : st.modeLabel || 'Offline';
+    }
+    if (subEl) {
+      if (st.needsSignIn) {
+        subEl.textContent = 'Sign in with Google for Cross-Device Cloud P2P (currently using local/server link).';
+      } else if (st.cloudRulesPending) {
+        subEl.textContent = 'Firestore rules for /driveRooms are pending deploy — running on Server Relay.';
+      } else if (st.webrtcPeerCount > 0) {
+        subEl.textContent = `Direct WebRTC mesh active with ${st.webrtcPeerCount} driver(s) in room "${st.roomId}".`;
+      } else {
+        subEl.textContent = `Signed in & synced in room "${st.roomId}". Waiting for another driver to join.`;
+      }
+    }
+    if (signInBtn) {
+      signInBtn.classList.toggle('is-hidden', !st.needsSignIn);
+    }
+    if (roomInput && document.activeElement !== roomInput) {
+      roomInput.value = st.roomId || 'night-boulevard';
+    }
+    this.crewPanelEl.querySelectorAll('[data-crew-room]').forEach((btn) => {
+      btn.classList.toggle('is-active', btn.dataset.crewRoom === st.roomId);
+    });
+
+    const total = 1 + (st.peers?.length || 0);
+    if (driversCountEl) {
+      driversCountEl.textContent = `${total} driver${total === 1 ? '' : 's'} in room`;
+    }
+    if (!listEl) return;
+
+    const myName = this.getLocalDriverDisplayName() || 'You';
+    const cards = [
+      `<div class="crew-driver-row is-self">
+        <div>
+          <div class="crew-driver-name">${myName} (You)</div>
+          <div class="crew-driver-meta">${this.isOnFoot ? 'Walking on foot' : 'Driving'} · ${st.modeLabel}</div>
+        </div>
+        <span class="crew-driver-tag">Host/Peer</span>
+      </div>`
+    ];
+
+    (st.peers || []).forEach((p) => {
+      cards.push(
+        `<div class="crew-driver-row">
+          <div>
+            <div class="crew-driver-name">${String(p.name || 'Driver').replace(/[<>&"]/g, '')}</div>
+            <div class="crew-driver-meta">${p.isOnFoot ? 'On Foot' : 'Driving'} · ${Math.max(1, Math.round(p.dist))}m away · ${p.webrtcConnected ? 'WebRTC Direct' : 'Cloud/Relay'}</div>
+          </div>
+          <button type="button" class="driving-btn driving-btn-sm driving-btn-meet" data-crew-warp="${p.id}">Warp</button>
+        </div>`
+      );
+    });
+
+    listEl.innerHTML = cards.join('');
+    listEl.querySelectorAll('[data-crew-warp]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.meetDriverById(btn.dataset.crewWarp);
+        this.toggleCrewPanel(false);
+      });
+    });
   }
 
   cleanupDriveMultiplayerListeners() {
@@ -15833,10 +16118,12 @@ export class Driving3DModule {
 
   getNearestRemoteDriver() {
     if (!this.remotePlayers || this.remotePlayers.size === 0) return null;
+    const curX = this.isOnFoot ? this.playerX : this.carX;
+    const curZ = this.isOnFoot ? this.playerZ : this.carZ;
     let nearest = null;
     let minDist = Infinity;
     this.remotePlayers.forEach((rp) => {
-      const dist = Math.hypot((rp.x ?? 0) - this.carX, (rp.z ?? 0) - this.carZ);
+      const dist = Math.hypot((rp.x ?? 0) - curX, (rp.z ?? 0) - curZ);
       if (dist < minDist) {
         minDist = dist;
         nearest = rp;
@@ -15848,14 +16135,23 @@ export class Driving3DModule {
   meetNearestDriver() {
     const found = this.getNearestRemoteDriver();
     if (!found) return;
-    const { rp } = found;
+    this.meetDriverById(found.rp.id);
+  }
+
+  meetDriverById(peerId) {
+    const rp = this.remotePlayers?.get(peerId);
+    if (!rp) return;
     const yaw = Number.isFinite(rp.yaw) ? rp.yaw : 0;
     const fwdX = -Math.sin(yaw);
     const fwdZ = -Math.cos(yaw);
     const rightX = Math.cos(yaw);
     const rightZ = -Math.sin(yaw);
 
-    // Place local car 9.5m behind and 2.4m beside target driver on matching elevation
+    if (this.isOnFoot) {
+      this.enterCarFromFoot();
+      this.isOnFoot = false;
+    }
+
     let nextX = Math.max(-648, Math.min(275, rp.x - fwdX * 9.5 - rightX * 2.4));
     let nextZ = Math.max(-340, Math.min(340, rp.z - fwdZ * 9.5 - rightZ * 2.4));
     const destY = this.sampleElevationAt(nextX, nextZ, rp.y || 0);
@@ -15887,22 +16183,33 @@ export class Driving3DModule {
 
   updateOnlineBadge() {
     if (!this.onlineBadgeEl || !this.onlineCountEl) return;
-    if (!this.netConnected) {
+    const st = MultiplayerService.getStatusSnapshot?.() || {};
+    const total = 1 + this.remotePlayers.size;
+    const isConnected = Boolean(this.netConnected || st.connected);
+
+    if (!isConnected) {
       this.onlineBadgeEl.classList.add('is-offline');
-      if (this.lastOnlineText !== 'Offline · Solo') {
-        this.onlineCountEl.textContent = 'Offline · Solo';
-        this.lastOnlineText = 'Offline · Solo';
+      this.onlineBadgeEl.classList.remove('is-p2p');
+      const offText = st.needsSignIn ? 'Offline · Sign In' : 'Offline · Retry';
+      if (this.lastOnlineText !== offText) {
+        this.onlineCountEl.textContent = offText;
+        this.lastOnlineText = offText;
       }
       this.meetDriverBtnEl?.classList.add('is-hidden');
       return;
     }
+
     this.onlineBadgeEl.classList.remove('is-offline');
-    const total = 1 + this.remotePlayers.size;
-    let nextText = 'Online: 1';
+    this.onlineBadgeEl.classList.toggle('is-p2p', st.webrtcPeerCount > 0 || st.transport === 'cloud');
+    const tag = st.webrtcPeerCount > 0
+      ? 'P2P'
+      : (st.transport === 'cloud' ? 'Cloud' : (st.transport === 'ws' ? 'WS' : (st.transport === 'http' ? 'Relay' : 'Tab')));
+
+    let nextText = `Online: ${total} · ${tag}`;
     if (total > 1) {
       const nearest = this.getNearestRemoteDriver();
       const distStr = nearest ? ` · ${Math.max(1, Math.round(nearest.dist))}m` : '';
-      nextText = `Online: ${total}${distStr}`;
+      nextText = `Online: ${total} · ${tag}${distStr}`;
     }
     if (this.lastOnlineText !== nextText) {
       this.onlineCountEl.textContent = nextText;
@@ -15915,6 +16222,14 @@ export class Driving3DModule {
     this.assignedDriverName = '';
     this.cleanupDriveMultiplayerListeners();
     this.lastOnlineText = '';
+
+    let urlRoom = '';
+    try {
+      urlRoom = new URLSearchParams(window.location.search).get('room') || '';
+    } catch (_err) {}
+    const roomId = (config.driveRoomId || urlRoom || 'night-boulevard').trim() || 'night-boulevard';
+    this.activeRoomId = roomId;
+
     this.netConnected = Boolean(MultiplayerService.connected);
     this.updateOnlineBadge();
 
@@ -15923,6 +16238,14 @@ export class Driving3DModule {
         if (!this.isActive || this.launchToken !== token) return;
         this.netConnected = Boolean(connected);
         this.updateOnlineBadge();
+        if (this.crewModalOpen) this.renderCrewPanel();
+        this.phoneSystem?.markDirty();
+      }),
+      MultiplayerService.on('status', () => {
+        if (!this.isActive || this.launchToken !== token) return;
+        this.updateOnlineBadge();
+        if (this.crewModalOpen) this.renderCrewPanel();
+        this.phoneSystem?.markDirty();
       }),
       MultiplayerService.on('drive:welcome', (msg) => {
         if (!this.isActive || this.launchToken !== token) return;
@@ -15963,6 +16286,8 @@ export class Driving3DModule {
         });
         this.updateOnlineBadge();
         this.syncDriveMultiplayer(performance.now(), true);
+        if (this.crewModalOpen) this.renderCrewPanel();
+        this.phoneSystem?.markDirty();
       }),
       MultiplayerService.on('drive:player_joined', (msg) => {
         if (!this.isActive || this.launchToken !== token) return;
@@ -15970,9 +16295,13 @@ export class Driving3DModule {
         if (!p || !p.playerId || p.playerId === MultiplayerService.localPlayerId) return;
         this.upsertRemotePlayerCar(p);
         this.updateOnlineBadge();
+        if (this.crewModalOpen) this.renderCrewPanel();
+        this.phoneSystem?.markDirty();
         if (this.statusBadgeEl && !this.swapDrawerOpen) {
-          const dist = Math.max(1, Math.round(Math.hypot((p.x ?? 0) - this.carX, (p.z ?? 0) - this.carZ)));
-          this.statusBadgeEl.textContent = `${p.name || 'Driver'} joined Midnight Boulevard (${dist}m away)`;
+          const curX = this.isOnFoot ? this.playerX : this.carX;
+          const curZ = this.isOnFoot ? this.playerZ : this.carZ;
+          const dist = Math.max(1, Math.round(Math.hypot((p.x ?? 0) - curX, (p.z ?? 0) - curZ)));
+          this.statusBadgeEl.textContent = `${p.name || 'Driver'} joined room "${this.activeRoomId}" (${dist}m away)`;
         }
       }),
       MultiplayerService.on('drive:state', (msg) => {
@@ -15985,13 +16314,19 @@ export class Driving3DModule {
         if (!msg?.playerId) return;
         this.removeRemotePlayerCar(msg.playerId);
         this.updateOnlineBadge();
+        if (this.crewModalOpen) this.renderCrewPanel();
+        this.phoneSystem?.markDirty();
       })
     );
 
-    const roomId = config.driveRoomId || 'night-boulevard';
+    const syncProps = this.getLocalVehicleSyncProps();
     MultiplayerService.joinDrive(roomId, {
       name: this.getLocalDriverDisplayName(),
-      paintIndex: this.paintIndex
+      ...syncProps,
+      x: this.isOnFoot ? this.playerX : this.carX,
+      y: this.isOnFoot ? this.playerY : this.carY,
+      z: this.isOnFoot ? this.playerZ : this.carZ,
+      yaw: this.isOnFoot ? this.playerYaw : this.carYaw
     });
   }
 
@@ -16035,6 +16370,51 @@ export class Driving3DModule {
     return { sprite, tex, mat };
   }
 
+  buildRemoteFootVisual(rp) {
+    const THREE = this.THREE;
+    const footGroup = new THREE.Group();
+    const jacketMat = new THREE.MeshStandardMaterial({ color: rp.bodyColor || 0x26324d, roughness: 0.65, metalness: 0.1 });
+    const pantsMat = new THREE.MeshStandardMaterial({ color: 0x151821, roughness: 0.8 });
+    const skinMat = new THREE.MeshStandardMaterial({ color: 0x9b6b4b, roughness: 0.62 });
+    const shoeMat = new THREE.MeshStandardMaterial({ color: 0xe6ecf5, roughness: 0.5 });
+
+    const torsoGeo = new THREE.BoxGeometry(0.48, 0.62, 0.26);
+    const torso = new THREE.Mesh(torsoGeo, jacketMat);
+    torso.position.y = 1.18;
+    footGroup.add(torso);
+
+    const headGeo = new THREE.SphereGeometry(0.16, 14, 12);
+    const head = new THREE.Mesh(headGeo, skinMat);
+    head.position.y = 1.66;
+    footGroup.add(head);
+
+    const legGeo = new THREE.BoxGeometry(0.17, 0.72, 0.19);
+    const leftLeg = new THREE.Mesh(legGeo, pantsMat);
+    leftLeg.position.set(-0.12, 0.46, 0);
+    const rightLeg = new THREE.Mesh(legGeo, pantsMat);
+    rightLeg.position.set(0.12, 0.46, 0);
+    footGroup.add(leftLeg, rightLeg);
+
+    const shoeGeo = new THREE.BoxGeometry(0.18, 0.11, 0.28);
+    const leftShoe = new THREE.Mesh(shoeGeo, shoeMat);
+    leftShoe.position.set(-0.12, 0.06, -0.04);
+    const rightShoe = new THREE.Mesh(shoeGeo, shoeMat);
+    rightShoe.position.set(0.12, 0.06, -0.04);
+    footGroup.add(leftShoe, rightShoe);
+
+    const armGeo = new THREE.BoxGeometry(0.13, 0.54, 0.14);
+    const leftArm = new THREE.Mesh(armGeo, jacketMat);
+    leftArm.position.set(-0.33, 1.14, 0);
+    const rightArm = new THREE.Mesh(armGeo, jacketMat);
+    rightArm.position.set(0.33, 1.14, 0);
+    footGroup.add(leftArm, rightArm);
+
+    rp.ownedGeometries.push(torsoGeo, headGeo, legGeo, shoeGeo, armGeo);
+    rp.ownedMaterials.push(jacketMat, pantsMat, skinMat, shoeMat);
+    rp.footLimbs = { leftLeg, rightLeg, leftArm, rightArm };
+    return footGroup;
+  }
+
   buildRemoteCarVisual(rp) {
     const THREE = this.THREE;
     if (!this.scene || !THREE) return;
@@ -16042,12 +16422,16 @@ export class Driving3DModule {
     this.disposeRemoteVisualOnly(rp);
 
     const group = new THREE.Group();
+    const carGroup = new THREE.Group();
     const bodyGroup = new THREE.Group();
-    group.add(bodyGroup);
+    carGroup.add(bodyGroup);
+    group.add(carGroup);
 
     const customWheels = [];
     const st = this.slots.car;
     let builtCarBody = false;
+
+    const resolvedColor = rp.bodyColor || (PAINT_FINISHES[(rp.paintIndex || 0) % PAINT_FINISHES.length] || PAINT_FINISHES[1]).color;
 
     if (st && st.isCustom && st.template) {
       try {
@@ -16059,6 +16443,13 @@ export class Driving3DModule {
           obj.visible = true;
           if (obj.isMesh && /wheel|tire|rim/i.test(obj.name || '')) {
             customWheels.push(obj);
+          } else if (obj.isMesh && rp.bodyColor && /livrea|body|paint|car_body/i.test(obj.name || '')) {
+            const matClone = obj.material?.clone ? obj.material.clone() : null;
+            if (matClone && matClone.color) {
+              matClone.color.set(rp.bodyColor);
+              obj.material = matClone;
+              rp.ownedMaterials.push(matClone);
+            }
           }
         });
         bodyGroup.add(mesh);
@@ -16074,7 +16465,7 @@ export class Driving3DModule {
       mesh.traverse((obj) => { obj.visible = true; });
       const paint = PAINT_FINISHES[(rp.paintIndex || 0) % PAINT_FINISHES.length] || PAINT_FINISHES[1];
       const remotePaintMat = new THREE.MeshPhysicalMaterial({
-        color: paint.color,
+        color: resolvedColor,
         metalness: paint.metalness,
         roughness: paint.roughness,
         clearcoat: 1.0,
@@ -16092,7 +16483,7 @@ export class Driving3DModule {
 
     if (!builtCarBody) {
       const fallbackGeo = new THREE.BoxGeometry(1.9, 0.85, 4.3);
-      const fallbackMat = new THREE.MeshStandardMaterial({ color: 0x52ecff, roughness: 0.3, metalness: 0.6 });
+      const fallbackMat = new THREE.MeshStandardMaterial({ color: resolvedColor || 0x52ecff, roughness: 0.3, metalness: 0.6 });
       const fallbackMesh = new THREE.Mesh(fallbackGeo, fallbackMat);
       fallbackMesh.position.y = 0.65;
       bodyGroup.add(fallbackMesh);
@@ -16112,9 +16503,31 @@ export class Driving3DModule {
     const shadow = new THREE.Mesh(shadowGeo, shadowMat);
     shadow.rotation.x = -Math.PI / 2;
     shadow.position.y = 0.03;
-    group.add(shadow);
+    carGroup.add(shadow);
     rp.ownedGeometries.push(shadowGeo);
     rp.ownedMaterials.push(shadowMat);
+
+    // Neon Underglow Pool synced from Customs
+    if (rp.underglowId && rp.underglowId !== 'none') {
+      const ugSpec = CUSTOMS_UNDERGLOW_COLORS.find((u) => u.id === rp.underglowId);
+      if (ugSpec && ugSpec.id !== 'none') {
+        const ugGeo = new THREE.PlaneGeometry(3.2, 5.6);
+        const ugMat = new THREE.MeshBasicMaterial({
+          map: this.underglowPoolTex || this.shadowTex,
+          color: ugSpec.glowHex || '#3ee8ff',
+          transparent: true,
+          opacity: 0.62,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false
+        });
+        const ugMesh = new THREE.Mesh(ugGeo, ugMat);
+        ugMesh.rotation.x = -Math.PI / 2;
+        ugMesh.position.y = 0.04;
+        carGroup.add(ugMesh);
+        rp.ownedGeometries.push(ugGeo);
+        rp.ownedMaterials.push(ugMat);
+      }
+    }
 
     // Front headlights + soft foggy volumetric headlight beams facing forward (-Z)
     const headLampGeo = new THREE.BoxGeometry(0.38, 0.14, 0.08);
@@ -16158,6 +16571,14 @@ export class Driving3DModule {
     rp.ownedGeometries.push(brakeGeo);
     rp.ownedMaterials.push(brakeMat);
 
+    // On-foot avatar mesh
+    const footGroup = this.buildRemoteFootVisual(rp);
+    group.add(footGroup);
+
+    // Toggle visibility smoothly between car vs on-foot
+    carGroup.visible = !rp.isOnFoot;
+    footGroup.visible = Boolean(rp.isOnFoot);
+
     // Floating driver nametag
     const { sprite, tex, mat } = this.createRemoteNameTag(rp.name);
     group.add(sprite);
@@ -16169,12 +16590,16 @@ export class Driving3DModule {
     this.scene.add(group);
 
     rp.group = group;
+    rp.carGroup = carGroup;
+    rp.footGroup = footGroup;
     rp.bodyGroup = bodyGroup;
     rp.customWheels = customWheels;
     rp.brakeMat = brakeMat;
     rp.nameSprite = sprite;
     rp.renderedName = rp.name;
     rp.renderedPaintIndex = rp.paintIndex;
+    rp.renderedBodyColor = rp.bodyColor || '';
+    rp.renderedUnderglowId = rp.underglowId || 'none';
   }
 
   disposeRemoteVisualOnly(rp) {
@@ -16189,6 +16614,9 @@ export class Driving3DModule {
     rp.ownedMaterials = [];
     rp.ownedTextures = [];
     rp.group = null;
+    rp.carGroup = null;
+    rp.footGroup = null;
+    rp.footLimbs = null;
     rp.bodyGroup = null;
     rp.customWheels = [];
     rp.brakeMat = null;
@@ -16212,6 +16640,9 @@ export class Driving3DModule {
         id,
         name: state.name || 'Driver',
         paintIndex: Number.isFinite(Number(state.paintIndex)) ? Number(state.paintIndex) : 1,
+        bodyColor: typeof state.bodyColor === 'string' ? state.bodyColor : '',
+        underglowId: typeof state.underglowId === 'string' ? state.underglowId : 'none',
+        isOnFoot: Boolean(state.isOnFoot),
         x: Number.isFinite(Number(state.x)) ? Number(state.x) : 1.3,
         y: Number.isFinite(Number(state.y)) ? Number(state.y) : 0,
         z: Number.isFinite(Number(state.z)) ? Number(state.z) : 22,
@@ -16225,16 +16656,22 @@ export class Driving3DModule {
         steerAngle: Number(state.steerAngle) || 0,
         braking: Boolean(state.braking),
         boost: Boolean(state.boost),
+        walkPhase: 0,
         ownedGeometries: [],
         ownedMaterials: [],
         ownedTextures: [],
         group: null,
+        carGroup: null,
+        footGroup: null,
+        footLimbs: null,
         bodyGroup: null,
         customWheels: [],
         brakeMat: null,
         nameSprite: null,
         renderedName: '',
-        renderedPaintIndex: -1
+        renderedPaintIndex: -1,
+        renderedBodyColor: '',
+        renderedUnderglowId: 'none'
       };
       this.remotePlayers.set(id, rp);
       this.buildRemoteCarVisual(rp);
@@ -16252,11 +16689,23 @@ export class Driving3DModule {
     if (Number.isFinite(Number(state.steerAngle))) rp.steerAngle = Number(state.steerAngle);
     if (state.braking !== undefined) rp.braking = Boolean(state.braking);
     if (state.boost !== undefined) rp.boost = Boolean(state.boost);
-    if (Number.isFinite(Number(state.paintIndex))) {
-      rp.paintIndex = Number(state.paintIndex);
+    if (state.isOnFoot !== undefined) rp.isOnFoot = Boolean(state.isOnFoot);
+    if (Number.isFinite(Number(state.paintIndex))) rp.paintIndex = Number(state.paintIndex);
+    if (typeof state.bodyColor === 'string') rp.bodyColor = state.bodyColor;
+    if (typeof state.underglowId === 'string') rp.underglowId = state.underglowId;
+
+    if (rp.carGroup && rp.footGroup) {
+      rp.carGroup.visible = !rp.isOnFoot;
+      rp.footGroup.visible = Boolean(rp.isOnFoot);
+      if (rp.nameSprite) {
+        rp.nameSprite.position.y = rp.isOnFoot ? 2.15 : 2.45;
+      }
     }
 
-    if (!rp.group || rp.renderedName !== rp.name || (!this.slots.car?.isCustom && rp.renderedPaintIndex !== rp.paintIndex)) {
+    const paintDirty = !this.slots.car?.isCustom && rp.renderedPaintIndex !== rp.paintIndex;
+    const customsDirty = rp.renderedBodyColor !== (rp.bodyColor || '') || rp.renderedUnderglowId !== (rp.underglowId || 'none');
+
+    if (!rp.group || rp.renderedName !== rp.name || paintDirty || customsDirty) {
       this.buildRemoteCarVisual(rp);
     }
   }
@@ -16276,13 +16725,10 @@ export class Driving3DModule {
 
   updateRemotePlayers(dt) {
     if (!this.remotePlayers || this.remotePlayers.size === 0) return;
-    const carRightX = Math.cos(this.carYaw);
-    const carRightZ = -Math.sin(this.carYaw);
 
     this.remotePlayers.forEach((rp) => {
       if (!rp.group) return;
 
-      // Subtle velocity extrapolation + smooth exponential convergence
       const stepDt = Math.min(0.05, dt);
       const extSin = Math.sin(rp.targetYaw);
       const extCos = Math.cos(rp.targetYaw);
@@ -16301,13 +16747,22 @@ export class Driving3DModule {
       rp.group.position.set(rp.x, rp.y, rp.z);
       rp.group.rotation.y = rp.yaw;
 
-      const wheelSpinDelta = (rp.forwardSpeed / 0.35) * dt;
-      for (let i = 0; i < rp.customWheels.length; i += 1) {
-        rp.customWheels[i].rotation.x -= wheelSpinDelta;
-      }
-
-      if (rp.brakeMat) {
-        rp.brakeMat.emissiveIntensity = rp.braking ? 2.5 : 1.25;
+      if (rp.isOnFoot && rp.footLimbs) {
+        const walkMag = Math.min(1, Math.abs(rp.forwardSpeed) / 3.5);
+        rp.walkPhase = (rp.walkPhase || 0) + dt * (2.5 + Math.abs(rp.forwardSpeed) * 2.2);
+        const swing = Math.sin(rp.walkPhase) * 0.55 * walkMag;
+        rp.footLimbs.leftLeg.rotation.x = swing;
+        rp.footLimbs.rightLeg.rotation.x = -swing;
+        rp.footLimbs.leftArm.rotation.x = -swing * 0.7;
+        rp.footLimbs.rightArm.rotation.x = swing * 0.7;
+      } else {
+        const wheelSpinDelta = (rp.forwardSpeed / 0.35) * dt;
+        for (let i = 0; i < rp.customWheels.length; i += 1) {
+          rp.customWheels[i].rotation.x -= wheelSpinDelta;
+        }
+        if (rp.brakeMat) {
+          rp.brakeMat.emissiveIntensity = rp.braking ? 2.5 : 1.25;
+        }
       }
     });
 
@@ -16316,8 +16771,9 @@ export class Driving3DModule {
 
   syncDriveMultiplayer(timestamp, force = false) {
     if (!MultiplayerService.activeDriveSession) return;
+    const activeFwd = this.isOnFoot ? (this.footSpeed || 0) : (this.forwardSpeed || 0);
     const isMoving =
-      Math.abs(this.forwardSpeed) > 0.08 ||
+      Math.abs(activeFwd) > 0.08 ||
       Math.abs(this.lateralSpeed) > 0.08 ||
       Math.abs(this.steerAngle) > 0.02 ||
       this.keys.gas ||
@@ -16329,18 +16785,24 @@ export class Driving3DModule {
     if (!force && timestamp - this.lastNetSyncMs < intervalMs) return;
     this.lastNetSyncMs = timestamp;
 
+    const activeX = this.isOnFoot ? this.playerX : this.carX;
+    const activeY = this.isOnFoot ? this.playerY : this.carY;
+    const activeZ = this.isOnFoot ? this.playerZ : this.carZ;
+    const activeYaw = this.isOnFoot ? this.playerYaw : this.carYaw;
+    const syncProps = this.getLocalVehicleSyncProps();
+
     MultiplayerService.sendDriveState({
-      x: Number(this.carX.toFixed(3)),
-      y: Number(this.carY.toFixed(3)),
-      z: Number(this.carZ.toFixed(3)),
-      yaw: Number(this.carYaw.toFixed(4)),
-      forwardSpeed: Number(this.forwardSpeed.toFixed(2)),
-      lateralSpeed: Number(this.lateralSpeed.toFixed(2)),
-      steerAngle: Number(this.steerAngle.toFixed(3)),
-      gearMode: this.gearMode,
-      braking: Boolean(this.keys.brake || this.touch.brake || this.keys.handbrake || this.touch.handbrake),
-      boost: Boolean(this.keys.boost || this.touch.boost),
-      paintIndex: this.paintIndex,
+      x: Number(activeX.toFixed(3)),
+      y: Number(activeY.toFixed(3)),
+      z: Number(activeZ.toFixed(3)),
+      yaw: Number(activeYaw.toFixed(4)),
+      forwardSpeed: Number(activeFwd.toFixed(2)),
+      lateralSpeed: Number(this.isOnFoot ? 0 : this.lateralSpeed.toFixed(2)),
+      steerAngle: Number(this.isOnFoot ? 0 : this.steerAngle.toFixed(3)),
+      gearMode: this.isOnFoot ? 'P' : this.gearMode,
+      braking: Boolean(!this.isOnFoot && (this.keys.brake || this.touch.brake || this.keys.handbrake || this.touch.handbrake)),
+      boost: Boolean(!this.isOnFoot && (this.keys.boost || this.touch.boost)),
+      ...syncProps,
       name: this.getLocalDriverDisplayName()
     });
   }

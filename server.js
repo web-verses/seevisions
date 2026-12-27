@@ -287,11 +287,18 @@ function applyStateUpdate(s, msg) {
   s.gearMode = ['P', 'D', 'R'].includes(msg.gearMode) ? msg.gearMode : 'D';
   s.braking = Boolean(msg.braking);
   s.boost = Boolean(msg.boost);
+  s.isOnFoot = Boolean(msg.isOnFoot);
   if (typeof msg.name === 'string' && msg.name.trim()) {
     s.name = sanitizeName(msg.name, s.name);
   }
   if (Number.isFinite(Number(msg.paintIndex))) {
     s.paintIndex = clampNum(msg.paintIndex, 0, 16, s.paintIndex);
+  }
+  if (typeof msg.bodyColor === 'string') {
+    s.bodyColor = msg.bodyColor.trim().slice(0, 16);
+  }
+  if (typeof msg.underglowId === 'string') {
+    s.underglowId = msg.underglowId.trim().slice(0, 24);
   }
   s.updatedAt = Date.now();
 }
@@ -328,7 +335,10 @@ function joinDriveRoom({ roomId, playerId, msg, transport, ws = null }) {
     gearMode: 'P',
     braking: false,
     boost: false,
+    isOnFoot: Boolean(msg.isOnFoot),
     paintIndex: clampNum(msg.paintIndex, 0, 16, 0),
+    bodyColor: typeof msg.bodyColor === 'string' ? msg.bodyColor.trim().slice(0, 16) : '',
+    underglowId: typeof msg.underglowId === 'string' ? msg.underglowId.trim().slice(0, 24) : 'none',
     updatedAt: Date.now()
   };
 

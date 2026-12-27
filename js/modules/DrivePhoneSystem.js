@@ -189,12 +189,14 @@ export class DrivePhoneSystem {
     this.addCash = callbacks.addCash || (() => {});
     this.getRadioState = callbacks.getRadioState || (() => null);
     this.onRadioCommand = callbacks.onRadioCommand || (() => {});
+    this.getMultiplayerState = callbacks.getMultiplayerState || (() => null);
+    this.onMultiplayerCommand = callbacks.onMultiplayerCommand || (() => {});
     this.onClosePhone = callbacks.onClosePhone || (() => {});
     this.onFeedback = callbacks.onFeedback || (() => {});
     this.getAudioContext = callbacks.getAudioContext || (() => null);
 
     this.state = this._loadState();
-    this.screen = 'home'; // 'home' | 'bank' | 'messages' | 'thread' | 'contacts' | 'contact_detail' | 'call' | 'settings' | 'radio'
+    this.screen = 'home'; // 'home' | 'bank' | 'messages' | 'thread' | 'contacts' | 'contact_detail' | 'call' | 'settings' | 'radio' | 'crew'
     this.activeThreadId = 'iris';
     this.activeContactId = 'iris';
     this.scrollY = 0;
@@ -693,7 +695,7 @@ export class DrivePhoneSystem {
   // --------------------------------------------------------------------------
   update(nowMs) {
     if (this.disposed) return;
-    if (this.screen === 'call' || this.screen === 'radio' || this.dirty || nowMs - this.lastRenderMs > 900) {
+    if (this.screen === 'call' || this.screen === 'radio' || this.screen === 'crew' || this.dirty || nowMs - this.lastRenderMs > 900) {
       this.render(false, nowMs);
     }
   }
@@ -737,6 +739,8 @@ export class DrivePhoneSystem {
       this._renderSettings(ctx, wp);
     } else if (this.screen === 'radio') {
       this._renderRadioApp(ctx, wp);
+    } else if (this.screen === 'crew') {
+      this._renderCrewApp(ctx, wp);
     }
 
     this._drawStatusBar(ctx, nowMs);
@@ -1019,13 +1023,18 @@ export class DrivePhoneSystem {
     ctx.fillText(rText, 54, 238);
 
     // App Grid
+    const mp = this.getMultiplayerState();
+    const onlineCount = mp ? (1 + (mp.peers?.length || 0)) : 1;
+    const crewSub = mp?.connected
+      ? `${onlineCount} Online · ${mp.webrtcPeerCount > 0 ? 'P2P' : 'Live'}`
+      : (mp?.needsSignIn ? 'Sign In / Join' : 'Connect');
     const apps = [
       { id: 'app_bank', label: 'Bank', sub: 'Balance & Pay', bg: '#0c7c59', glyph: '$', onTap: () => this.navigateTo('bank') },
       { id: 'app_messages', label: 'Messages', sub: unread > 0 ? `${unread} Unread` : 'Inbox', bg: '#1677ff', glyph: 'MSG', badge: unread, onTap: () => this.navigateTo('messages') },
       { id: 'app_contacts', label: 'Contacts', sub: `${DEFAULT_CONTACTS.length} Saved`, bg: '#5a43e8', glyph: 'TEL', onTap: () => this.navigateTo('contacts') },
       { id: 'app_settings', label: 'Settings', sub: 'Wallpaper', bg: '#3e475c', glyph: 'SET', onTap: () => this.navigateTo('settings') },
       { id: 'app_radio', label: 'Car Audio', sub: radio?.enabled ? radio.station?.freq : 'Off', bg: '#b81d78', glyph: 'FM', onTap: () => this.navigateTo('radio') },
-      { id: 'app_wallpaper_next', label: 'Quick Look', sub: wp.name, bg: '#1a2744', glyph: 'IMG', onTap: () => this.navigateTo('settings') }
+      { id: 'app_crew', label: 'Online Crew', sub: crewSub, bg: '#0a7a8f', glyph: 'CREW', badge: mp?.peers?.length || 0, onTap: () => this.navigateTo('crew') }
     ];
 
     const colW = 228;
@@ -1720,6 +1729,185 @@ export class DrivePhoneSystem {
       });
       cy += sh + 14;
     });
+
+    this.maxScrollY = Math.max(0, (cy + this.scrollY) - (CANVAS_H - 124));
+    ctx.restore();
+  }
+
+  _renderCrewApp(ctx, wp) {
+    const mp = this.getMultiplayerState() || {
+      connected: false,
+      modeLabel: 'Connecting...',
+      roomId: 'night-boulevard',
+      needsSignIn: false,
+      cloudRulesPending: false,
+      peers: []
+    };
+    const total = 1 + (mp.peers?.length || 0);
+    this._drawAppHeader(ctx, 'Online Crew', `${mp.modeLabel || 'Lobby'} · ${total} Active`, wp);
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 158, CANVAS_W, CANVAS_H - 274);
+    ctx.clip();
+
+    let cy = 180 - this.scrollY;
+
+    // Room status card
+    this._roundRect(ctx, 28, cy, CANVAS_W - 56, 134, 22);
+    ctx.fillStyle = mp.connected ? 'rgba(12, 46, 54, 0.92)' : 'rgba(26, 22, 40, 0.92)';
+    ctx.fill();
+    ctx.strokeStyle = mp.connected ? '#5effb288' : 'rgba(255,255,255,0.14)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    ctx.textAlign = 'left';
+    ctx.fillStyle = mp.connected ? '#5effb2' : '#ffba66';
+    ctx.font = '700 17px Inter, system-ui, sans-serif';
+    ctx.fillText(`ROOM: ${String(mp.roomId || 'night-boulevard').toUpperCase()}`, 50, cy + 36);
+
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '800 28px Inter, system-ui, sans-serif';
+    ctx.fillText(mp.modeLabel || 'Connecting...', 50, cy + 74);
+
+    ctx.fillStyle = 'rgba(205, 220, 245, 0.78)';
+    ctx.font = '500 17px Inter, system-ui, sans-serif';
+    const subHint = mp.needsSignIn
+      ? 'Sign in with Google for Cross-Device Cloud P2P'
+      : (mp.cloudRulesPending ? 'Cloud Rules pending · Using Server Relay' : 'Share room code to cruise together');
+    ctx.fillText(subHint, 50, cy + 108);
+    cy += 152;
+
+    if (mp.needsSignIn) {
+      this._roundRect(ctx, 28, cy, CANVAS_W - 56, 78, 20);
+      ctx.fillStyle = '#1766e6';
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '700 23px Inter, system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('Sign In with Google (Cloud P2P)', CANVAS_W * 0.5, cy + 39);
+      this._drawFocusOutline(ctx, 'crew_signin', 28, cy, CANVAS_W - 56, 78, 20, '#5effb2');
+      this._registerHitbox('crew_signin', 28, cy, CANVAS_W - 56, 78, () => {
+        this.onMultiplayerCommand('signin');
+        this.dirty = true;
+      });
+      cy += 94;
+    }
+
+    // Room Switcher Presets
+    const rooms = [
+      { id: 'night-boulevard', label: 'Midnight Blvd' },
+      { id: 'miami-meets', label: 'Miami Meets' },
+      { id: 'vip-drift', label: 'VIP Drift' }
+    ];
+    const pillW = Math.floor((CANVAS_W - 76) / 3);
+    rooms.forEach((rm, idx) => {
+      const rx = 28 + idx * (pillW + 10);
+      const isCur = mp.roomId === rm.id;
+      this._roundRect(ctx, rx, cy, pillW, 64, 16);
+      ctx.fillStyle = isCur ? '#0e6e88' : 'rgba(255,255,255,0.08)';
+      ctx.fill();
+      ctx.strokeStyle = isCur ? '#4be8ff' : 'rgba(255,255,255,0.1)';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '700 17px Inter, system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(rm.label, rx + pillW * 0.5, cy + 33);
+
+      const id = `crew_rm_${rm.id}`;
+      this._drawFocusOutline(ctx, id, rx, cy, pillW, 64, 16, wp.accent);
+      this._registerHitbox(id, rx, cy, pillW, 64, () => {
+        this.onMultiplayerCommand('room', rm.id);
+        this.dirty = true;
+      });
+    });
+    cy += 84;
+
+    // Action row: Reconnect + Open Room Panel
+    const halfW = (CANVAS_W - 68) * 0.5;
+    this._roundRect(ctx, 28, cy, halfW, 70, 18);
+    ctx.fillStyle = 'rgba(255,255,255,0.1)';
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '700 20px Inter, system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('Reconnect', 28 + halfW * 0.5, cy + 35);
+    this._drawFocusOutline(ctx, 'crew_retry', 28, cy, halfW, 70, 18, wp.accent);
+    this._registerHitbox('crew_retry', 28, cy, halfW, 70, () => {
+      this.onMultiplayerCommand('retry');
+      this.dirty = true;
+    });
+
+    const rx2 = 40 + halfW;
+    this._roundRect(ctx, rx2, cy, halfW, 70, 18);
+    ctx.fillStyle = 'rgba(94, 255, 178, 0.22)';
+    ctx.fill();
+    ctx.fillStyle = '#9cffd0';
+    ctx.fillText('Copy Invite Link', rx2 + halfW * 0.5, cy + 35);
+    this._drawFocusOutline(ctx, 'crew_copy', rx2, cy, halfW, 70, 18, '#5effb2');
+    this._registerHitbox('crew_copy', rx2, cy, halfW, 70, () => {
+      this.onMultiplayerCommand('copy_invite');
+      this.dirty = true;
+    });
+    cy += 92;
+
+    // Active Remote Drivers
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#c8daf5';
+    ctx.font = '700 18px Inter, system-ui, sans-serif';
+    ctx.fillText(`ONLINE DRIVERS (${mp.peers?.length || 0})`, 32, cy + 12);
+    cy += 34;
+
+    const peers = Array.isArray(mp.peers) ? mp.peers : [];
+    if (peers.length === 0) {
+      this._roundRect(ctx, 28, cy, CANVAS_W - 56, 118, 20);
+      ctx.fillStyle = 'rgba(18, 24, 42, 0.85)';
+      ctx.fill();
+      ctx.fillStyle = 'rgba(205, 220, 245, 0.78)';
+      ctx.font = '600 19px Inter, system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('No other drivers in this room yet.', CANVAS_W * 0.5, cy + 46);
+      ctx.fillStyle = wp.accent;
+      ctx.font = '500 16px Inter, system-ui, sans-serif';
+      ctx.fillText('Open another tab or share your ?room= link!', CANVAS_W * 0.5, cy + 78);
+      cy += 134;
+    } else {
+      peers.forEach((p, idx) => {
+        const ph = 98;
+        this._roundRect(ctx, 28, cy, CANVAS_W - 56, ph, 20);
+        ctx.fillStyle = 'rgba(18, 24, 42, 0.92)';
+        ctx.fill();
+
+        ctx.textAlign = 'left';
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '700 22px Inter, system-ui, sans-serif';
+        ctx.fillText(String(p.name || 'Driver').slice(0, 18), 48, cy + 36);
+
+        ctx.fillStyle = p.webrtcConnected ? '#5effb2' : wp.accent;
+        ctx.font = '600 17px Inter, system-ui, sans-serif';
+        const stateTag = p.isOnFoot ? 'On Foot' : 'Driving';
+        ctx.fillText(`${stateTag} · ${Math.max(1, Math.round(p.dist || 0))}m away`, 48, cy + 68);
+
+        // Warp / Meet button
+        this._roundRect(ctx, CANVAS_W - 170, cy + 20, 124, 58, 16);
+        ctx.fillStyle = '#147a94';
+        ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '700 19px Inter, system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('Warp', CANVAS_W - 108, cy + 50);
+
+        const id = `crew_warp_${idx}`;
+        this._drawFocusOutline(ctx, id, 28, cy, CANVAS_W - 56, ph, 20, '#5effb2');
+        this._registerHitbox(id, 28, cy, CANVAS_W - 56, ph, () => {
+          this.onMultiplayerCommand('warp', p.id);
+          this.onClosePhone();
+        });
+        cy += ph + 14;
+      });
+    }
 
     this.maxScrollY = Math.max(0, (cy + this.scrollY) - (CANVAS_H - 124));
     ctx.restore();

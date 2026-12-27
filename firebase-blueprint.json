@@ -228,6 +228,241 @@
         }
       },
       "required": ["userId", "storyId", "endingIds", "createdAt", "updatedAt"]
+    },
+    "DriveRoom": {
+      "title": "DriveRoom",
+      "description": "Shared 3D Drive lobby room metadata for peer discovery and WebRTC matchmaking.",
+      "type": "object",
+      "properties": {
+        "roomId": {
+          "type": "string",
+          "description": "Room identifier matching document ID.",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "hostUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the room creator.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "description": "Display title of the driving room.",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "isPublic": {
+          "type": "boolean",
+          "description": "Whether this room appears in public room listings."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp."
+        }
+      },
+      "required": ["roomId", "hostUid", "name", "isPublic", "createdAt", "updatedAt"]
+    },
+    "DrivePeer": {
+      "title": "DrivePeer",
+      "description": "Active multiplayer peer presence and fallback vehicle/on-foot state in a 3D Drive room.",
+      "type": "object",
+      "properties": {
+        "peerId": {
+          "type": "string",
+          "description": "Unique per-session peer identifier matching document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "roomId": {
+          "type": "string",
+          "description": "Parent DriveRoom identifier.",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "description": "Firebase Auth UID owning this peer session.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "description": "Driver nickname shown above their vehicle or character.",
+          "minLength": 1,
+          "maxLength": 28
+        },
+        "paintIndex": {
+          "type": "integer",
+          "description": "Base car paint palette index."
+        },
+        "bodyColor": {
+          "type": "string",
+          "description": "Optional CoreLite Customs hex body paint color.",
+          "maxLength": 16
+        },
+        "underglowId": {
+          "type": "string",
+          "description": "Optional CoreLite Customs neon underglow ID.",
+          "maxLength": 24
+        },
+        "isOnFoot": {
+          "type": "boolean",
+          "description": "Whether the driver has stepped out of their car on foot."
+        },
+        "x": {
+          "type": "number",
+          "description": "World X coordinate."
+        },
+        "y": {
+          "type": "number",
+          "description": "World Y coordinate."
+        },
+        "z": {
+          "type": "number",
+          "description": "World Z coordinate."
+        },
+        "yaw": {
+          "type": "number",
+          "description": "Heading angle in radians."
+        },
+        "forwardSpeed": {
+          "type": "number",
+          "description": "Forward velocity in m/s."
+        },
+        "steerAngle": {
+          "type": "number",
+          "description": "Front wheel steering angle in radians."
+        },
+        "gearMode": {
+          "type": "string",
+          "enum": ["P", "D", "R"],
+          "description": "Active transmission gear.",
+          "maxLength": 4
+        },
+        "braking": {
+          "type": "boolean",
+          "description": "Whether brake lights are illuminated."
+        },
+        "boost": {
+          "type": "boolean",
+          "description": "Whether turbo boost is active."
+        },
+        "heartbeatMs": {
+          "type": "number",
+          "description": "Client presence heartbeat timestamp in milliseconds."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp."
+        }
+      },
+      "required": [
+        "peerId", "roomId", "ownerUid", "name", "paintIndex", "bodyColor", "underglowId",
+        "isOnFoot", "x", "y", "z", "yaw", "forwardSpeed", "steerAngle", "gearMode",
+        "braking", "boost", "heartbeatMs", "createdAt", "updatedAt"
+      ]
+    },
+    "DriveSignal": {
+      "title": "DriveSignal",
+      "description": "Ephemeral WebRTC SDP offer/answer and ICE candidate signaling message between two peers in a DriveRoom.",
+      "type": "object",
+      "properties": {
+        "signalId": {
+          "type": "string",
+          "description": "Signal document identifier matching document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "roomId": {
+          "type": "string",
+          "description": "Parent DriveRoom identifier.",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the signaling sender.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "recipientUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the intended recipient.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "fromPeerId": {
+          "type": "string",
+          "description": "Sender peer session ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "toPeerId": {
+          "type": "string",
+          "description": "Recipient peer session ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["offer", "answer", "ice", "bye"],
+          "description": "WebRTC signaling message type.",
+          "maxLength": 12
+        },
+        "sdp": {
+          "type": "string",
+          "description": "WebRTC Session Description Protocol payload.",
+          "maxLength": 12000
+        },
+        "candidate": {
+          "type": "string",
+          "description": "ICE candidate string.",
+          "maxLength": 1024
+        },
+        "sdpMid": {
+          "type": "string",
+          "description": "ICE media stream identification tag.",
+          "maxLength": 64
+        },
+        "sdpMLineIndex": {
+          "type": "integer",
+          "description": "ICE media line index (-1 when unused)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        }
+      },
+      "required": [
+        "signalId", "roomId", "senderUid", "recipientUid",
+        "fromPeerId", "toPeerId", "kind", "sdp",
+        "candidate", "sdpMid", "sdpMLineIndex", "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -250,6 +485,18 @@
     "/users/{userId}/endings/{storyId}": {
       "schema": { "$ref": "#/entities/StoryEndings" },
       "description": "Owner-only per-story permanently unlocked endings."
+    },
+    "/driveRooms/{roomId}": {
+      "schema": { "$ref": "#/entities/DriveRoom" },
+      "description": "Shared 3D Drive rooms supporting public lobbies and private invite codes."
+    },
+    "/driveRooms/{roomId}/peers/{peerId}": {
+      "schema": { "$ref": "#/entities/DrivePeer" },
+      "description": "Active multiplayer peer presence and fallback state inside a DriveRoom."
+    },
+    "/driveRooms/{roomId}/signals/{signalId}": {
+      "schema": { "$ref": "#/entities/DriveSignal" },
+      "description": "Ephemeral WebRTC SDP and ICE signaling documents addressed between peers in a DriveRoom."
     }
   }
 }

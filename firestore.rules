@@ -32,8 +32,16 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isValidRoomId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 64 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
     function isValidString(val, minLen, maxLen) {
       return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidNumberInRange(val, minVal, maxVal) {
+      return (val is int || val is float) && val >= minVal && val <= maxVal;
     }
 
     function isValidStringList(listVal, maxCount) {
@@ -42,6 +50,10 @@ service cloud.firestore {
 
     function hasParentUser(userId) {
       return exists(/databases/$(database)/documents/users/$(userId));
+    }
+
+    function hasParentRoom(roomId) {
+      return exists(/databases/$(database)/documents/driveRooms/$(roomId));
     }
 
     // Validation blueprints
@@ -134,6 +146,91 @@ service cloud.firestore {
         && isValidStringList(data.endingIds, 32)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
+    }
+
+    function isValidDriveRoom(data, roomId) {
+      return data.keys().hasAll(['roomId', 'hostUid', 'name', 'isPublic', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['roomId', 'hostUid', 'name', 'isPublic', 'createdAt', 'updatedAt'])
+        && data.roomId == roomId
+        && isValidRoomId(data.roomId)
+        && isValidId(data.hostUid)
+        && isValidString(data.name, 1, 60)
+        && data.isPublic is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDrivePeer(data, roomId, peerId) {
+      return data.keys().hasAll([
+        'peerId', 'roomId', 'ownerUid', 'name', 'paintIndex', 'bodyColor', 'underglowId',
+        'isOnFoot', 'x', 'y', 'z', 'yaw', 'forwardSpeed', 'steerAngle', 'gearMode',
+        'braking', 'boost', 'heartbeatMs', 'createdAt', 'updatedAt'
+      ])
+        && data.keys().hasOnly([
+          'peerId', 'roomId', 'ownerUid', 'name', 'paintIndex', 'bodyColor', 'underglowId',
+          'isOnFoot', 'x', 'y', 'z', 'yaw', 'forwardSpeed', 'steerAngle', 'gearMode',
+          'braking', 'boost', 'heartbeatMs', 'createdAt', 'updatedAt'
+        ])
+        && data.peerId == peerId
+        && isValidId(data.peerId)
+        && data.roomId == roomId
+        && isValidRoomId(data.roomId)
+        && data.ownerUid == request.auth.uid
+        && isValidId(data.ownerUid)
+        && isValidString(data.name, 1, 28)
+        && data.paintIndex is int
+        && data.paintIndex >= 0
+        && data.paintIndex <= 16
+        && isValidString(data.bodyColor, 0, 16)
+        && isValidString(data.underglowId, 0, 24)
+        && data.isOnFoot is bool
+        && isValidNumberInRange(data.x, -900, 600)
+        && isValidNumberInRange(data.y, -25, 100)
+        && isValidNumberInRange(data.z, -600, 600)
+        && isValidNumberInRange(data.yaw, -10000, 10000)
+        && isValidNumberInRange(data.forwardSpeed, -80, 160)
+        && isValidNumberInRange(data.steerAngle, -1.5, 1.5)
+        && data.gearMode is string
+        && data.gearMode.size() <= 4
+        && data.gearMode in ['P', 'D', 'R']
+        && data.braking is bool
+        && data.boost is bool
+        && isValidNumberInRange(data.heartbeatMs, 0, 9999999999999)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDriveSignal(data, roomId, signalId) {
+      return data.keys().hasAll([
+        'signalId', 'roomId', 'senderUid', 'recipientUid',
+        'fromPeerId', 'toPeerId', 'kind', 'sdp',
+        'candidate', 'sdpMid', 'sdpMLineIndex', 'createdAt'
+      ])
+        && data.keys().hasOnly([
+          'signalId', 'roomId', 'senderUid', 'recipientUid',
+          'fromPeerId', 'toPeerId', 'kind', 'sdp',
+          'candidate', 'sdpMid', 'sdpMLineIndex', 'createdAt'
+        ])
+        && data.signalId == signalId
+        && isValidId(data.signalId)
+        && data.roomId == roomId
+        && isValidRoomId(data.roomId)
+        && data.senderUid == request.auth.uid
+        && isValidId(data.senderUid)
+        && isValidId(data.recipientUid)
+        && isValidId(data.fromPeerId)
+        && isValidId(data.toPeerId)
+        && data.fromPeerId != data.toPeerId
+        && data.kind is string
+        && data.kind.size() <= 12
+        && data.kind in ['offer', 'answer', 'ice', 'bye']
+        && isValidString(data.sdp, 0, 12000)
+        && isValidString(data.candidate, 0, 1024)
+        && isValidString(data.sdpMid, 0, 64)
+        && data.sdpMLineIndex is int
+        && data.sdpMLineIndex >= -1
+        && data.sdpMLineIndex <= 16
+        && data.createdAt is timestamp;
     }
 
     // User profile documents (PII excluded)
@@ -259,6 +356,83 @@ service cloud.firestore {
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly(['endingIds', 'updatedAt']);
         allow delete: if isVerifiedUser() && isOwner(userId) && isValidId(userId) && isValidId(storyId);
+      }
+    }
+
+    // Shared 3D Drive Multiplayer Lobbies & WebRTC Signaling (Zero PII)
+    match /driveRooms/{roomId} {
+      allow get: if isVerifiedUser() && isValidRoomId(roomId);
+      allow list: if isVerifiedUser() && resource.data.isPublic == true;
+      allow create: if isVerifiedUser()
+        && isValidRoomId(roomId)
+        && isValidDriveRoom(incoming(), roomId)
+        && incoming().hostUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidRoomId(roomId)
+        && isValidDriveRoom(incoming(), roomId)
+        && existing().hostUid == request.auth.uid
+        && incoming().roomId == existing().roomId
+        && incoming().hostUid == existing().hostUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'isPublic', 'updatedAt']);
+      allow delete: if isVerifiedUser() && isValidRoomId(roomId) && existing().hostUid == request.auth.uid;
+
+      // Active peer presence + fallback pose inside the room
+      match /peers/{peerId} {
+        allow get: if isVerifiedUser() && isValidRoomId(roomId) && isValidId(peerId) && hasParentRoom(roomId);
+        allow list: if isVerifiedUser() && resource.data.roomId == roomId;
+        allow create: if isVerifiedUser()
+          && isValidRoomId(roomId)
+          && isValidId(peerId)
+          && isValidDrivePeer(incoming(), roomId, peerId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasParentRoom(roomId);
+        allow update: if isVerifiedUser()
+          && isValidRoomId(roomId)
+          && isValidId(peerId)
+          && isValidDrivePeer(incoming(), roomId, peerId)
+          && existing().ownerUid == request.auth.uid
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().roomId == existing().roomId
+          && incoming().peerId == existing().peerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'paintIndex', 'bodyColor', 'underglowId', 'isOnFoot',
+            'x', 'y', 'z', 'yaw', 'forwardSpeed', 'steerAngle', 'gearMode',
+            'braking', 'boost', 'heartbeatMs', 'updatedAt'
+          ]);
+        allow delete: if isVerifiedUser() && isValidRoomId(roomId) && isValidId(peerId) && existing().ownerUid == request.auth.uid;
+      }
+
+      // Ephemeral WebRTC SDP / ICE signaling messages between active room peers
+      match /signals/{signalId} {
+        allow get: if isVerifiedUser()
+          && isValidRoomId(roomId)
+          && isValidId(signalId)
+          && (existing().recipientUid == request.auth.uid || existing().senderUid == request.auth.uid);
+        allow list: if isVerifiedUser()
+          && resource.data.roomId == roomId
+          && (resource.data.recipientUid == request.auth.uid || resource.data.senderUid == request.auth.uid);
+        allow create: if isVerifiedUser()
+          && isValidRoomId(roomId)
+          && isValidId(signalId)
+          && isValidDriveSignal(incoming(), roomId, signalId)
+          && incoming().createdAt == request.time
+          && hasParentRoom(roomId)
+          && exists(/databases/$(database)/documents/driveRooms/$(roomId)/peers/$(incoming().fromPeerId))
+          && get(/databases/$(database)/documents/driveRooms/$(roomId)/peers/$(incoming().fromPeerId)).data.ownerUid == request.auth.uid
+          && exists(/databases/$(database)/documents/driveRooms/$(roomId)/peers/$(incoming().toPeerId))
+          && get(/databases/$(database)/documents/driveRooms/$(roomId)/peers/$(incoming().toPeerId)).data.ownerUid == incoming().recipientUid;
+        allow update: if false;
+        allow delete: if isVerifiedUser()
+          && isValidRoomId(roomId)
+          && isValidId(signalId)
+          && (existing().recipientUid == request.auth.uid || existing().senderUid == request.auth.uid);
       }
     }
   }
