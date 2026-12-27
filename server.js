@@ -288,6 +288,26 @@ function applyStateUpdate(s, msg) {
   s.braking = Boolean(msg.braking);
   s.boost = Boolean(msg.boost);
   s.isOnFoot = Boolean(msg.isOnFoot);
+  if (Number.isFinite(Number(msg.carX))) {
+    s.carX = clampNum(msg.carX, DRIVE_WORLD_BOUNDS.minX, DRIVE_WORLD_BOUNDS.maxX, s.carX ?? s.x);
+  } else if (!s.isOnFoot) {
+    s.carX = s.x;
+  }
+  if (Number.isFinite(Number(msg.carY))) {
+    s.carY = clampNum(msg.carY, DRIVE_WORLD_BOUNDS.minY, DRIVE_WORLD_BOUNDS.maxY, s.carY ?? s.y);
+  } else if (!s.isOnFoot) {
+    s.carY = s.y;
+  }
+  if (Number.isFinite(Number(msg.carZ))) {
+    s.carZ = clampNum(msg.carZ, DRIVE_WORLD_BOUNDS.minZ, DRIVE_WORLD_BOUNDS.maxZ, s.carZ ?? s.z);
+  } else if (!s.isOnFoot) {
+    s.carZ = s.z;
+  }
+  if (Number.isFinite(Number(msg.carYaw))) {
+    s.carYaw = normalizeYaw(msg.carYaw, s.carYaw ?? s.yaw);
+  } else if (!s.isOnFoot) {
+    s.carYaw = s.yaw;
+  }
   if (typeof msg.name === 'string' && msg.name.trim()) {
     s.name = sanitizeName(msg.name, s.name);
   }
@@ -321,6 +341,10 @@ function joinDriveRoom({ roomId, playerId, msg, transport, ws = null }) {
     z: clampNum(msg.z, DRIVE_WORLD_BOUNDS.minZ, DRIVE_WORLD_BOUNDS.maxZ, spawnSlot.z),
     yaw: normalizeYaw(msg.yaw, spawnSlot.yaw ?? 0)
   };
+  const carX = clampNum(msg.carX, DRIVE_WORLD_BOUNDS.minX, DRIVE_WORLD_BOUNDS.maxX, spawn.x);
+  const carY = clampNum(msg.carY, DRIVE_WORLD_BOUNDS.minY, DRIVE_WORLD_BOUNDS.maxY, spawn.y);
+  const carZ = clampNum(msg.carZ, DRIVE_WORLD_BOUNDS.minZ, DRIVE_WORLD_BOUNDS.maxZ, spawn.z);
+  const carYaw = normalizeYaw(msg.carYaw, spawn.yaw);
 
   const initialState = {
     playerId,
@@ -329,6 +353,10 @@ function joinDriveRoom({ roomId, playerId, msg, transport, ws = null }) {
     y: spawn.y,
     z: spawn.z,
     yaw: spawn.yaw,
+    carX,
+    carY,
+    carZ,
+    carYaw,
     forwardSpeed: 0,
     lateralSpeed: 0,
     steerAngle: 0,

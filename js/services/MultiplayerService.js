@@ -339,6 +339,10 @@ class MultiplayerServiceClass {
           y: session.y ?? 0,
           z: session.z ?? 22,
           yaw: session.yaw ?? 0,
+          carX: session.carX ?? session.x ?? 1.3,
+          carY: session.carY ?? session.y ?? 0,
+          carZ: session.carZ ?? session.z ?? 22,
+          carYaw: session.carYaw ?? session.yaw ?? 0,
           forwardSpeed: session.forwardSpeed ?? 0,
           lateralSpeed: session.lateralSpeed ?? 0,
           steerAngle: session.steerAngle ?? 0,
@@ -954,6 +958,10 @@ class MultiplayerServiceClass {
         y: Number((s.y ?? 0).toFixed(3)),
         z: Number((s.z ?? 22).toFixed(3)),
         yaw: normalizeYawSafe(s.yaw, 0),
+        carX: Number((s.carX ?? s.x ?? 1.3).toFixed(3)),
+        carY: Number((s.carY ?? s.y ?? 0).toFixed(3)),
+        carZ: Number((s.carZ ?? s.z ?? 22).toFixed(3)),
+        carYaw: normalizeYawSafe(s.carYaw ?? s.yaw, 0),
         forwardSpeed: Number((s.forwardSpeed ?? 0).toFixed(2)),
         lateralSpeed: Number((s.lateralSpeed ?? 0).toFixed(2)),
         steerAngle: Number((s.steerAngle ?? 0).toFixed(3)),
@@ -1421,7 +1429,11 @@ class MultiplayerServiceClass {
       x: Number.isFinite(Number(profile.x)) ? Number(profile.x) : 1.3,
       y: Number.isFinite(Number(profile.y)) ? Number(profile.y) : 0,
       z: Number.isFinite(Number(profile.z)) ? Number(profile.z) : 22,
-      yaw: Number.isFinite(Number(profile.yaw)) ? Number(profile.yaw) : 0
+      yaw: Number.isFinite(Number(profile.yaw)) ? Number(profile.yaw) : 0,
+      carX: Number.isFinite(Number(profile.carX)) ? Number(profile.carX) : (Number.isFinite(Number(profile.x)) ? Number(profile.x) : 1.3),
+      carY: Number.isFinite(Number(profile.carY)) ? Number(profile.carY) : (Number.isFinite(Number(profile.y)) ? Number(profile.y) : 0),
+      carZ: Number.isFinite(Number(profile.carZ)) ? Number(profile.carZ) : (Number.isFinite(Number(profile.z)) ? Number(profile.z) : 22),
+      carYaw: Number.isFinite(Number(profile.carYaw)) ? Number(profile.carYaw) : (Number.isFinite(Number(profile.yaw)) ? Number(profile.yaw) : 0)
     };
     this.activeDriveSession = session;
     this.remotePlayerIds.clear();
@@ -1457,6 +1469,10 @@ class MultiplayerServiceClass {
     if (Number.isFinite(Number(state.y))) s.y = Number(state.y);
     if (Number.isFinite(Number(state.z))) s.z = Number(state.z);
     if (Number.isFinite(Number(state.yaw))) s.yaw = Number(state.yaw);
+    if (Number.isFinite(Number(state.carX))) s.carX = Number(state.carX);
+    if (Number.isFinite(Number(state.carY))) s.carY = Number(state.carY);
+    if (Number.isFinite(Number(state.carZ))) s.carZ = Number(state.carZ);
+    if (Number.isFinite(Number(state.carYaw))) s.carYaw = Number(state.carYaw);
     if (Number.isFinite(Number(state.forwardSpeed))) s.forwardSpeed = Number(state.forwardSpeed);
     if (Number.isFinite(Number(state.lateralSpeed))) s.lateralSpeed = Number(state.lateralSpeed);
     if (Number.isFinite(Number(state.steerAngle))) s.steerAngle = Number(state.steerAngle);

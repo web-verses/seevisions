@@ -84,7 +84,7 @@ import {
   attachLivreaShaderHook,
   buildCustomsGarageLocation
 } from './DriveCustomsBuilder.js?v=6';
-import { MultiplayerService } from '../services/MultiplayerService.js?v=35';
+import { MultiplayerService } from '../services/MultiplayerService.js?v=36';
 import {
   AccountService,
   DEFAULT_STARTING_STORY_CASH,
@@ -776,7 +776,25 @@ export class Driving3DModule {
     this.venueCooldowns = new Map();
 
     this.keys = { left: false, right: false, gas: false, brake: false, handbrake: false, boost: false, rev: false, refuel: false };
-    this.touch = { left: false, right: false, gas: false, brake: false, handbrake: false, boost: false, rev: false, refuel: false };
+    this.touch = {
+      left: false,
+      right: false,
+      gas: false,
+      brake: false,
+      handbrake: false,
+      boost: false,
+      rev: false,
+      refuel: false,
+      walkX: 0,
+      walkY: 0,
+      sprint: false
+    };
+    this.footTouchRowEl = null;
+    this.footStickEl = null;
+    this.footKnobEl = null;
+    this.footSprintBtnEl = null;
+    this.footStickPointerId = null;
+    this.footLookPointerId = null;
     this.gamepad = {
       connected: false,
       id: '',
@@ -1849,6 +1867,9 @@ export class Driving3DModule {
     this.activeConfig = null;
     this.cleanupDriveMultiplayerListeners();
     MultiplayerService.leaveDrive();
+    this.touch.sprint = false;
+    this.footStickPointerId = null;
+    this.footLookPointerId = null;
     this.resetInputs();
     this.unbindInputs();
 
@@ -2268,6 +2289,18 @@ export class Driving3DModule {
         </div>
       </div>
 
+      <div class="driving-foot-touch-row is-hidden" id="driving-foot-touch-row">
+        <div class="driving-foot-stick" id="driving-foot-stick" aria-label="Walk Analog Stick" role="application">
+          <div class="driving-foot-stick-ring" aria-hidden="true"></div>
+          <div class="driving-foot-knob" id="driving-foot-knob" aria-hidden="true"></div>
+        </div>
+        <div class="driving-foot-actions">
+          <button type="button" class="driving-pad-btn driving-foot-sprint-btn" id="btn-foot-sprint" aria-pressed="false">
+            Sprint
+          </button>
+        </div>
+      </div>
+
       <section class="driving-interior-overlay is-hidden" id="driving-interior-overlay" role="dialog" aria-modal="true" aria-labelledby="driving-interior-title">
         <div class="driving-interior-frame">
           <img src="${STORE_INTERIOR_IMG_PATH}" alt="24/7 Gas Station Convenience Store Interior" class="driving-interior-img" id="driving-interior-img">
@@ -2431,6 +2464,10 @@ export class Driving3DModule {
     this.canvasWrapEl = document.getElementById('driving-canvas-wrap');
     this.hudDockEl = document.getElementById('driving-bottom-dock');
     this.touchRowEl = document.getElementById('driving-touch-row');
+    this.footTouchRowEl = document.getElementById('driving-foot-touch-row');
+    this.footStickEl = document.getElementById('driving-foot-stick');
+    this.footKnobEl = document.getElementById('driving-foot-knob');
+    this.footSprintBtnEl = document.getElementById('btn-foot-sprint');
     this.swapDrawerEl = document.getElementById('driving-swap-drawer');
     this.gearEl = document.getElementById('driving-gear-badge');
     this.speedEl = document.getElementById('driving-speed-value');
@@ -2961,6 +2998,7 @@ export class Driving3DModule {
           this.customsDragLast.y = e.clientY;
         } else if (this.isOnFoot && !this.swapDrawerOpen && !this.isInsideBuilding) {
           this.footDragging = true;
+          this.footLookPointerId = e.pointerId;
           this.footDragLast.x = e.clientX;
           this.footDragLast.y = e.clientY;
         }
@@ -2980,7 +3018,14 @@ export class Driving3DModule {
           this.customsOrbitYaw -= dx * 0.0085;
           this.customsOrbitPitch = Math.max(0.06, Math.min(1.18, this.customsOrbitPitch + dy * 0.0065));
           this.syncCustomsCameraButtons();
-        } else if (this.isOnFoot && this.footDragging && !this.isPointerLocked && !this.swapDrawerOpen && !this.isInsideBuilding) {
+        } else if (
+          this.isOnFoot &&
+          this.footDragging &&
+          (this.footLookPointerId === null || e.pointerId === this.footLookPointerId) &&
+          !this.isPointerLocked &&
+          !this.swapDrawerOpen &&
+          !this.isInsideBuilding
+        ) {
           const dx = e.clientX - this.footDragLast.x;
           const dy = e.clientY - this.footDragLast.y;
           this.footDragLast.x = e.clientX;
@@ -2989,12 +3034,15 @@ export class Driving3DModule {
           this.playerPitch = Math.max(-1.22, Math.min(1.22, this.playerPitch - dy * 0.004));
         }
       });
-      const stopCustomsDrag = () => {
+      const stopCustomsDrag = (e) => {
         this.customsOrbitDragging = false;
-        this.footDragging = false;
+        if (!e || this.footLookPointerId === null || e.pointerId === this.footLookPointerId) {
+          this.footDragging = false;
+          this.footLookPointerId = null;
+        }
       };
       this.canvasWrapEl.addEventListener('pointerup', (e) => {
-        stopCustomsDrag();
+        stopCustomsDrag(e);
         const dx = Math.abs(e.clientX - this._pointerDownPos.x);
         const dy = Math.abs(e.clientY - this._pointerDownPos.y);
         if (this.isPhoneOpen) {
@@ -3006,6 +3054,7 @@ export class Driving3DModule {
         if (dx <= 6 && dy <= 6 && this.swapDrawerOpen && !this.isInCustomsGarage) {
           this.handleViewportPick(e);
         } else if (
+          e.pointerType !== 'touch' &&
           dx <= 6 &&
           dy <= 6 &&
           this.isOnFoot &&
@@ -3023,7 +3072,9 @@ export class Driving3DModule {
         }
       });
       this.canvasWrapEl.addEventListener('pointercancel', stopCustomsDrag);
-      this.canvasWrapEl.addEventListener('pointerleave', stopCustomsDrag);
+      this.canvasWrapEl.addEventListener('pointerleave', (e) => {
+        if (e.pointerType !== 'touch') stopCustomsDrag(e);
+      });
       this.canvasWrapEl.addEventListener('wheel', (e) => {
         if (this.isPhoneOpen) {
           e.preventDefault();
@@ -3112,8 +3163,107 @@ export class Driving3DModule {
       });
     });
 
+    if (this.footStickEl) {
+      const updateStickFromEvent = (e) => {
+        const rect = this.footStickEl.getBoundingClientRect();
+        if (!rect.width || !rect.height) return;
+        const cx = rect.left + rect.width * 0.5;
+        const cy = rect.top + rect.height * 0.5;
+        const maxR = Math.max(24, Math.min(rect.width, rect.height) * 0.34);
+        let dx = e.clientX - cx;
+        let dy = e.clientY - cy;
+        const dist = Math.hypot(dx, dy);
+        if (dist > maxR && dist > 0.0001) {
+          dx = (dx / dist) * maxR;
+          dy = (dy / dist) * maxR;
+        }
+        const normX = dx / maxR;
+        const normY = -dy / maxR;
+        const mag = Math.hypot(normX, normY);
+        if (mag < 0.12) {
+          this.touch.walkX = 0;
+          this.touch.walkY = 0;
+        } else {
+          this.touch.walkX = Math.max(-1, Math.min(1, normX));
+          this.touch.walkY = Math.max(-1, Math.min(1, normY));
+        }
+        if (this.footKnobEl) {
+          this.footKnobEl.style.transform = `translate3d(${dx.toFixed(1)}px, ${dy.toFixed(1)}px, 0)`;
+        }
+      };
+      const releaseStick = (e) => {
+        if (e && this.footStickPointerId !== null && e.pointerId !== this.footStickPointerId) return;
+        this.resetFootStickVisual();
+      };
+      this.footStickEl.addEventListener('touchstart', (e) => {
+        e.preventDefault();
+      }, { passive: false });
+      this.footStickEl.addEventListener('contextmenu', (e) => e.preventDefault());
+      this.footStickEl.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        this.driveAudio?.unlock();
+        this.footStickPointerId = e.pointerId;
+        if (typeof this.footStickEl.setPointerCapture === 'function' && Number.isFinite(e.pointerId)) {
+          try {
+            this.footStickEl.setPointerCapture(e.pointerId);
+          } catch (_err) {}
+        }
+        this.footStickEl.classList.add('is-active');
+        updateStickFromEvent(e);
+      });
+      this.footStickEl.addEventListener('pointermove', (e) => {
+        if (this.footStickPointerId === null || e.pointerId !== this.footStickPointerId) return;
+        e.preventDefault();
+        e.stopPropagation();
+        updateStickFromEvent(e);
+      });
+      this.footStickEl.addEventListener('pointerup', releaseStick);
+      this.footStickEl.addEventListener('pointercancel', releaseStick);
+      this.footStickEl.addEventListener('lostpointercapture', releaseStick);
+    }
+
+    if (this.footSprintBtnEl) {
+      this.footSprintBtnEl.addEventListener('touchstart', (e) => {
+        e.preventDefault();
+      }, { passive: false });
+      this.footSprintBtnEl.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        this.driveAudio?.unlock();
+        this.touch.sprint = !this.touch.sprint;
+        this.syncFootSprintUI();
+      });
+      this.footSprintBtnEl.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        this.footSprintBtnEl.blur();
+      });
+      this.syncFootSprintUI();
+    }
+
     this.initCustomsPanelBindings();
     this.refreshSwapUI();
+  }
+
+  resetFootStickVisual() {
+    this.footStickPointerId = null;
+    if (this.touch) {
+      this.touch.walkX = 0;
+      this.touch.walkY = 0;
+    }
+    if (this.footKnobEl) {
+      this.footKnobEl.style.transform = 'translate3d(0px, 0px, 0)';
+    }
+    this.footStickEl?.classList.remove('is-active');
+  }
+
+  syncFootSprintUI() {
+    if (!this.footSprintBtnEl) return;
+    const active = Boolean(this.touch?.sprint);
+    this.footSprintBtnEl.classList.toggle('is-active', active);
+    this.footSprintBtnEl.setAttribute('aria-pressed', String(active));
+    this.footSprintBtnEl.textContent = active ? 'Sprint: ON' : 'Sprint';
   }
 
   toggleSwapDrawer() {
@@ -3124,6 +3274,7 @@ export class Driving3DModule {
     if (this.swapToggleBtnEl) {
       this.swapToggleBtnEl.classList.toggle('is-active', this.swapDrawerOpen);
     }
+    this.syncTouchControlsVisibility();
     this.refreshSwapUI();
   }
 
@@ -11408,6 +11559,7 @@ export class Driving3DModule {
     st.rotY = (st.rotY + Math.PI / 2) % (Math.PI * 2);
     if (slot === 'car' && st.template) {
       st.template.rotation.y = st.rotY;
+      this.rebuildRemotePlayerMeshes();
     } else {
       this.rebuildCustomSlotInstances(slot);
     }
@@ -12313,6 +12465,8 @@ export class Driving3DModule {
       this.camBtnEl.textContent = this.isOnFoot ? 'First Person' : CAMERA_LABELS[CAMERA_MODES[this.cameraModeIndex]];
       this.camBtnEl.classList.toggle('is-disabled', this.isOnFoot);
     }
+    this.syncFootSprintUI();
+    this.syncTouchControlsVisibility();
   }
 
   openPhone() {
@@ -12510,9 +12664,11 @@ export class Driving3DModule {
     this.footVelZ = 0;
     this.footBobPhase = 0;
     this.footDragging = false;
+    this.resetInputs();
     this.syncInteriorCameraVisuals(false);
     this.syncFootModeUI();
     this.updateFuelAndStatusUI();
+    this.syncDriveMultiplayer(performance.now(), true);
   }
 
   enterCarFromFoot() {
@@ -12537,9 +12693,11 @@ export class Driving3DModule {
     this.footVelZ = 0;
     this.carIdleTime = 0;
     this.idleOrbitBlend = 0;
+    this.resetInputs();
     this.syncInteriorCameraVisuals(CAMERA_MODES[this.cameraModeIndex] === 'interior');
     this.syncFootModeUI();
     this.updateFuelAndStatusUI();
+    this.syncDriveMultiplayer(performance.now(), true);
   }
 
   triggerEnterBuildingAction() {
@@ -12787,7 +12945,17 @@ export class Driving3DModule {
 
   resetInputs() {
     Object.keys(this.keys).forEach((k) => { this.keys[k] = false; });
-    Object.keys(this.touch).forEach((k) => { this.touch[k] = false; });
+    const keepSprint = Boolean(this.touch?.sprint);
+    Object.keys(this.touch).forEach((k) => {
+      if (k === 'walkX' || k === 'walkY') this.touch[k] = 0;
+      else if (k === 'sprint') this.touch.sprint = keepSprint;
+      else this.touch[k] = false;
+    });
+    this.resetFootStickVisual();
+    this.footLookPointerId = null;
+    this.stageEl?.querySelectorAll('[data-drive-hold].is-pressed').forEach((el) => {
+      el.classList.remove('is-pressed');
+    });
     if (this.gamepad) {
       this.gamepad.steer = 0;
       this.gamepad.gas = 0;
@@ -13240,11 +13408,35 @@ export class Driving3DModule {
   }
 
   syncTouchControlsVisibility() {
-    if (!this.touchRowEl) return;
-    const hiddenByModal = Boolean(this.isInsideBuilding || this.isInCustomsGarage);
-    const hiddenByCollapsedDesktop = Boolean(this.hudCollapsed && !isMobileDevice());
-    this.touchRowEl.classList.toggle('is-hidden', hiddenByModal);
-    this.touchRowEl.classList.toggle('is-bar-hidden', hiddenByCollapsedDesktop);
+    const mobile = isMobileDevice();
+    const hiddenByModal = Boolean(
+      this.isInsideBuilding ||
+      this.isInCustomsGarage ||
+      this.isPhoneOpen ||
+      this.swapDrawerOpen ||
+      this.crewModalOpen
+    );
+
+    if (this.touchRowEl) {
+      if (mobile) {
+        const showMobileDrivePad = !hiddenByModal && !this.isOnFoot && Boolean(this.hudCollapsed);
+        this.touchRowEl.classList.toggle('is-hidden', !showMobileDrivePad);
+        this.touchRowEl.classList.remove('is-bar-hidden');
+      } else {
+        const showDesktopPad = !hiddenByModal && !this.isOnFoot;
+        this.touchRowEl.classList.toggle('is-hidden', !showDesktopPad);
+        this.touchRowEl.classList.toggle('is-bar-hidden', Boolean(this.hudCollapsed));
+      }
+    }
+
+    if (this.footTouchRowEl) {
+      const showMobileFootPad = mobile && !hiddenByModal && Boolean(this.isOnFoot);
+      this.footTouchRowEl.classList.toggle('is-hidden', !showMobileFootPad);
+      this.footTouchRowEl.classList.toggle('is-dock-open', Boolean(!this.hudCollapsed));
+      if (!showMobileFootPad) {
+        this.resetFootStickVisual();
+      }
+    }
   }
 
   toggleHudDock() {
@@ -13828,10 +14020,10 @@ export class Driving3DModule {
 
       const keyFwd = ((this.keys.gas || this.touch.gas) ? 1 : 0) - ((this.keys.brake || this.touch.brake) ? 1 : 0);
       const keyStrafe = ((this.keys.right || this.touch.right) ? 1 : 0) - ((this.keys.left || this.touch.left) ? 1 : 0);
-      const fwdRaw = Math.max(-1, Math.min(1, keyFwd + (this.gamepad?.walkY || 0)));
-      const strafeRaw = Math.max(-1, Math.min(1, keyStrafe + (this.gamepad?.walkX || 0)));
+      const fwdRaw = Math.max(-1, Math.min(1, keyFwd + (this.touch.walkY || 0) + (this.gamepad?.walkY || 0)));
+      const strafeRaw = Math.max(-1, Math.min(1, keyStrafe + (this.touch.walkX || 0) + (this.gamepad?.walkX || 0)));
       const moveLen = Math.hypot(fwdRaw, strafeRaw);
-      const running = Boolean(this.keys.boost || this.touch.boost || this.gamepad?.boost) && moveLen > 0.05;
+      const running = Boolean(this.keys.boost || this.touch.boost || this.touch.sprint || this.gamepad?.boost) && moveLen > 0.05;
       const targetWalkSpeed = running ? 8.4 : 4.6;
 
       const pySin = Math.sin(this.playerYaw);
@@ -14751,9 +14943,11 @@ export class Driving3DModule {
       const w = this.wheels[i];
       w.rotation.x -= w.userData?.isRearWheel ? rearSpinDelta : wheelSpinDelta;
     }
+    const customSpinSign = Math.cos(this.slots?.car?.rotY || 0) < 0 ? -1 : 1;
     for (let i = 0; i < this.customWheelMeshes.length; i += 1) {
       const cw = this.customWheelMeshes[i];
-      cw.rotation.x -= cw.userData?.isRearWheel ? rearSpinDelta : wheelSpinDelta;
+      const delta = cw.userData?.isRearWheel ? rearSpinDelta : wheelSpinDelta;
+      cw.rotation.x -= delta * customSpinSign;
     }
     const visualFrontSteer = this.steerAngle * 0.72;
     for (let i = 0; i < this.frontWheelSteerPivots.length; i += 1) {
@@ -15349,7 +15543,7 @@ export class Driving3DModule {
     }
 
     if (this.isOnFoot) {
-      const running = Boolean(this.keys.boost || this.touch.boost || this.gamepad?.boost) && this.footSpeed > 5.0;
+      const running = Boolean(this.keys.boost || this.touch.boost || this.touch.sprint || this.gamepad?.boost) && this.footSpeed > 5.0;
       const targetFootFov = running ? 70 : 66;
       if (Math.abs(targetFootFov - this.camera.fov) > 0.05) {
         this.camera.fov += (targetFootFov - this.camera.fov) * (1 - Math.exp(-7.0 * dt));
@@ -16133,6 +16327,7 @@ export class Driving3DModule {
       this.resetInputs();
       this.renderCrewPanel();
     }
+    this.syncTouchControlsVisibility();
   }
 
   renderCrewPanel() {
@@ -16428,7 +16623,11 @@ export class Driving3DModule {
       x: this.isOnFoot ? this.playerX : this.carX,
       y: this.isOnFoot ? this.playerY : this.carY,
       z: this.isOnFoot ? this.playerZ : this.carZ,
-      yaw: this.isOnFoot ? this.playerYaw : this.carYaw
+      yaw: this.isOnFoot ? this.playerYaw : this.carYaw,
+      carX: this.carX,
+      carY: this.carY,
+      carZ: this.carZ,
+      carYaw: this.carYaw
     });
   }
 
@@ -16517,6 +16716,45 @@ export class Driving3DModule {
     return footGroup;
   }
 
+  alignCustomCarFrontMinusZ(mesh) {
+    if (!mesh || !this.THREE) return;
+    mesh.updateMatrixWorld(true);
+    const invBody = new this.THREE.Matrix4().copy(mesh.parent ? mesh.parent.matrixWorld : new this.THREE.Matrix4()).invert();
+    const toLocal = new this.THREE.Matrix4();
+    const box = new this.THREE.Box3();
+    const center = new this.THREE.Vector3();
+    let frontSumZ = 0;
+    let frontCount = 0;
+    let rearSumZ = 0;
+    let rearCount = 0;
+    mesh.traverse((obj) => {
+      if (!obj.isMesh || !obj.geometry) return;
+      const nm = obj.name || '';
+      const isFront = /front_light|anteriori|headlight|head_lamp/i.test(nm);
+      const isRear = /brake_light|rear_light|retro_light|posteriori|taillight|tail_lamp/i.test(nm);
+      if (!isFront && !isRear) return;
+      if (!obj.geometry.boundingBox) obj.geometry.computeBoundingBox();
+      if (!obj.geometry.boundingBox) return;
+      toLocal.multiplyMatrices(invBody, obj.matrixWorld);
+      box.copy(obj.geometry.boundingBox).applyMatrix4(toLocal);
+      box.getCenter(center);
+      if (isFront) {
+        frontSumZ += center.z;
+        frontCount += 1;
+      } else if (isRear) {
+        rearSumZ += center.z;
+        rearCount += 1;
+      }
+    });
+    if (frontCount > 0 && rearCount > 0) {
+      const avgFrontZ = frontSumZ / frontCount;
+      const avgRearZ = rearSumZ / rearCount;
+      if (avgFrontZ > avgRearZ + 0.6) {
+        mesh.rotation.y = (mesh.rotation.y + Math.PI) % (Math.PI * 2);
+      }
+    }
+  }
+
   buildRemoteCarVisual(rp) {
     const THREE = this.THREE;
     if (!this.scene || !THREE) return;
@@ -16532,6 +16770,7 @@ export class Driving3DModule {
     const customWheels = [];
     const st = this.slots.car;
     let builtCarBody = false;
+    let remoteWheelSpinSign = Math.cos(st?.rotY || 0) < 0 ? -1 : 1;
 
     const resolvedColor = rp.bodyColor || (PAINT_FINISHES[(rp.paintIndex || 0) % PAINT_FINISHES.length] || PAINT_FINISHES[1]).color;
 
@@ -16541,6 +16780,9 @@ export class Driving3DModule {
         mesh.visible = true;
         mesh.rotation.y = st.rotY;
         mesh.scale.setScalar(st.scaleMul);
+        bodyGroup.add(mesh);
+        this.alignCustomCarFrontMinusZ(mesh);
+        remoteWheelSpinSign = Math.cos(mesh.rotation.y || 0) < 0 ? -1 : 1;
         mesh.traverse((obj) => {
           obj.visible = true;
           if (obj.isMesh && /wheel|tire|rim/i.test(obj.name || '')) {
@@ -16554,7 +16796,6 @@ export class Driving3DModule {
             }
           }
         });
-        bodyGroup.add(mesh);
         builtCarBody = true;
       } catch (cloneErr) {
         console.warn('Remote custom car clone fallback:', cloneErr);
@@ -16636,13 +16877,13 @@ export class Driving3DModule {
     const headLampMat = new THREE.MeshStandardMaterial({
       color: 0xeef8ff,
       emissive: 0xdcf4ff,
-      emissiveIntensity: 1.6,
+      emissiveIntensity: rp.isOnFoot ? 0.65 : 1.6,
       roughness: 0.12
     });
     const beamGeo = new THREE.ConeGeometry(2.6, 15.0, 20, 1, true);
     beamGeo.translate(0, -7.5, 0);
     beamGeo.rotateX(Math.PI / 2);
-    const beamMat = this.createVolumetricHeadlightMat(0.92, 0.94, 0.98, 0.08);
+    const beamMat = this.createVolumetricHeadlightMat(0.92, 0.94, 0.98, rp.isOnFoot ? 0.025 : 0.08);
     [-0.66, 0.66].forEach((hx) => {
       const lamp = new THREE.Mesh(headLampGeo, headLampMat);
       lamp.position.set(hx, 0.6, -2.26);
@@ -16657,38 +16898,60 @@ export class Driving3DModule {
     rp.ownedGeometries.push(headLampGeo, beamGeo);
     rp.ownedMaterials.push(headLampMat, beamMat);
 
-    // Twin rear tail & brake lamps
+    // Twin rear tail, brake & reverse lamps (+Z rear)
     const brakeGeo = new THREE.BoxGeometry(0.46, 0.11, 0.08);
     const brakeMat = new THREE.MeshStandardMaterial({
       color: 0xff2248,
       emissive: 0xff163a,
-      emissiveIntensity: 1.3,
+      emissiveIntensity: rp.isOnFoot ? 0.9 : 1.3,
       roughness: 0.15
+    });
+    const reverseGeo = new THREE.BoxGeometry(0.18, 0.08, 0.08);
+    const reverseMat = new THREE.MeshStandardMaterial({
+      color: 0xe6f0ff,
+      emissive: 0xdff2ff,
+      emissiveIntensity: (!rp.isOnFoot && rp.gearMode === 'R') ? 2.1 : 0.0,
+      roughness: 0.12
     });
     [-0.66, 0.66].forEach((tx) => {
       const tail = new THREE.Mesh(brakeGeo, brakeMat);
       tail.position.set(tx, 0.72, 2.28);
       bodyGroup.add(tail);
     });
-    rp.ownedGeometries.push(brakeGeo);
-    rp.ownedMaterials.push(brakeMat);
+    [-0.34, 0.34].forEach((rx) => {
+      const rev = new THREE.Mesh(reverseGeo, reverseMat);
+      rev.position.set(rx, 0.66, 2.285);
+      bodyGroup.add(rev);
+    });
+    rp.ownedGeometries.push(brakeGeo, reverseGeo);
+    rp.ownedMaterials.push(brakeMat, reverseMat);
 
     // On-foot avatar mesh
     const footGroup = this.buildRemoteFootVisual(rp);
     group.add(footGroup);
 
-    // Toggle visibility smoothly between car vs on-foot
-    carGroup.visible = !rp.isOnFoot;
+    // Keep parked car visible even when remote driver walks on foot!
+    carGroup.visible = true;
     footGroup.visible = Boolean(rp.isOnFoot);
+
+    carGroup.position.set(rp.carX ?? rp.x, rp.carY ?? rp.y, rp.carZ ?? rp.z);
+    carGroup.rotation.y = rp.carYaw ?? rp.yaw;
+    footGroup.position.set(rp.x, rp.y, rp.z);
+    footGroup.rotation.y = rp.yaw;
 
     // Floating driver nametag
     const { sprite, tex, mat } = this.createRemoteNameTag(rp.name);
     group.add(sprite);
     rp.ownedTextures.push(tex);
     rp.ownedMaterials.push(mat);
+    if (rp.isOnFoot) {
+      sprite.position.set(rp.x, (rp.y || 0) + 2.15, rp.z);
+    } else {
+      sprite.position.set(rp.carX ?? rp.x, (rp.carY ?? rp.y ?? 0) + 2.45, rp.carZ ?? rp.z);
+    }
 
-    group.position.set(rp.x, rp.y, rp.z);
-    group.rotation.y = rp.yaw;
+    group.position.set(0, 0, 0);
+    group.rotation.y = 0;
     this.scene.add(group);
 
     rp.group = group;
@@ -16696,7 +16959,11 @@ export class Driving3DModule {
     rp.footGroup = footGroup;
     rp.bodyGroup = bodyGroup;
     rp.customWheels = customWheels;
+    rp.wheelSpinSign = remoteWheelSpinSign;
+    rp.headLampMat = headLampMat;
+    rp.headBeamMat = beamMat;
     rp.brakeMat = brakeMat;
+    rp.reverseMat = reverseMat;
     rp.nameSprite = sprite;
     rp.renderedName = rp.name;
     rp.renderedPaintIndex = rp.paintIndex;
@@ -16721,7 +16988,11 @@ export class Driving3DModule {
     rp.footLimbs = null;
     rp.bodyGroup = null;
     rp.customWheels = [];
+    rp.wheelSpinSign = 1;
+    rp.headLampMat = null;
+    rp.headBeamMat = null;
     rp.brakeMat = null;
+    rp.reverseMat = null;
     rp.nameSprite = null;
   }
 
@@ -16738,6 +17009,15 @@ export class Driving3DModule {
     let rp = this.remotePlayers.get(id);
 
     if (!rp) {
+      const initX = Number.isFinite(Number(state.x)) ? Number(state.x) : 1.3;
+      const initY = Number.isFinite(Number(state.y)) ? Number(state.y) : 0;
+      const initZ = Number.isFinite(Number(state.z)) ? Number(state.z) : 22;
+      const initYaw = Number.isFinite(Number(state.yaw)) ? Number(state.yaw) : 0;
+      const initCarX = Number.isFinite(Number(state.carX)) ? Number(state.carX) : initX;
+      const initCarY = Number.isFinite(Number(state.carY)) ? Number(state.carY) : initY;
+      const initCarZ = Number.isFinite(Number(state.carZ)) ? Number(state.carZ) : initZ;
+      const initCarYaw = Number.isFinite(Number(state.carYaw)) ? Number(state.carYaw) : initYaw;
+
       rp = {
         id,
         name: state.name || 'Driver',
@@ -16745,17 +17025,26 @@ export class Driving3DModule {
         bodyColor: typeof state.bodyColor === 'string' ? state.bodyColor : '',
         underglowId: typeof state.underglowId === 'string' ? state.underglowId : 'none',
         isOnFoot: Boolean(state.isOnFoot),
-        x: Number.isFinite(Number(state.x)) ? Number(state.x) : 1.3,
-        y: Number.isFinite(Number(state.y)) ? Number(state.y) : 0,
-        z: Number.isFinite(Number(state.z)) ? Number(state.z) : 22,
-        yaw: Number.isFinite(Number(state.yaw)) ? Number(state.yaw) : 0,
-        targetX: Number.isFinite(Number(state.x)) ? Number(state.x) : 1.3,
-        targetY: Number.isFinite(Number(state.y)) ? Number(state.y) : 0,
-        targetZ: Number.isFinite(Number(state.z)) ? Number(state.z) : 22,
-        targetYaw: Number.isFinite(Number(state.yaw)) ? Number(state.yaw) : 0,
+        x: initX,
+        y: initY,
+        z: initZ,
+        yaw: initYaw,
+        targetX: initX,
+        targetY: initY,
+        targetZ: initZ,
+        targetYaw: initYaw,
+        carX: initCarX,
+        carY: initCarY,
+        carZ: initCarZ,
+        carYaw: initCarYaw,
+        targetCarX: initCarX,
+        targetCarY: initCarY,
+        targetCarZ: initCarZ,
+        targetCarYaw: initCarYaw,
         forwardSpeed: Number(state.forwardSpeed) || 0,
         lateralSpeed: Number(state.lateralSpeed) || 0,
         steerAngle: Number(state.steerAngle) || 0,
+        gearMode: ['P', 'D', 'R'].includes(state.gearMode) ? state.gearMode : 'D',
         braking: Boolean(state.braking),
         boost: Boolean(state.boost),
         walkPhase: 0,
@@ -16768,7 +17057,11 @@ export class Driving3DModule {
         footLimbs: null,
         bodyGroup: null,
         customWheels: [],
+        wheelSpinSign: 1,
+        headLampMat: null,
+        headBeamMat: null,
         brakeMat: null,
+        reverseMat: null,
         nameSprite: null,
         renderedName: '',
         renderedPaintIndex: -1,
@@ -16786,22 +17079,33 @@ export class Driving3DModule {
     if (Number.isFinite(Number(state.y))) rp.targetY = Number(state.y);
     if (Number.isFinite(Number(state.z))) rp.targetZ = Number(state.z);
     if (Number.isFinite(Number(state.yaw))) rp.targetYaw = Number(state.yaw);
+    if (state.isOnFoot !== undefined) rp.isOnFoot = Boolean(state.isOnFoot);
+
+    if (Number.isFinite(Number(state.carX))) rp.targetCarX = Number(state.carX);
+    else if (!rp.isOnFoot) rp.targetCarX = rp.targetX;
+
+    if (Number.isFinite(Number(state.carY))) rp.targetCarY = Number(state.carY);
+    else if (!rp.isOnFoot) rp.targetCarY = rp.targetY;
+
+    if (Number.isFinite(Number(state.carZ))) rp.targetCarZ = Number(state.carZ);
+    else if (!rp.isOnFoot) rp.targetCarZ = rp.targetZ;
+
+    if (Number.isFinite(Number(state.carYaw))) rp.targetCarYaw = Number(state.carYaw);
+    else if (!rp.isOnFoot) rp.targetCarYaw = rp.targetYaw;
+
     if (Number.isFinite(Number(state.forwardSpeed))) rp.forwardSpeed = Number(state.forwardSpeed);
     if (Number.isFinite(Number(state.lateralSpeed))) rp.lateralSpeed = Number(state.lateralSpeed);
     if (Number.isFinite(Number(state.steerAngle))) rp.steerAngle = Number(state.steerAngle);
+    if (['P', 'D', 'R'].includes(state.gearMode)) rp.gearMode = state.gearMode;
     if (state.braking !== undefined) rp.braking = Boolean(state.braking);
     if (state.boost !== undefined) rp.boost = Boolean(state.boost);
-    if (state.isOnFoot !== undefined) rp.isOnFoot = Boolean(state.isOnFoot);
     if (Number.isFinite(Number(state.paintIndex))) rp.paintIndex = Number(state.paintIndex);
     if (typeof state.bodyColor === 'string') rp.bodyColor = state.bodyColor;
     if (typeof state.underglowId === 'string') rp.underglowId = state.underglowId;
 
     if (rp.carGroup && rp.footGroup) {
-      rp.carGroup.visible = !rp.isOnFoot;
+      rp.carGroup.visible = true;
       rp.footGroup.visible = Boolean(rp.isOnFoot);
-      if (rp.nameSprite) {
-        rp.nameSprite.position.y = rp.isOnFoot ? 2.15 : 2.45;
-      }
     }
 
     const paintDirty = !this.slots.car?.isCustom && rp.renderedPaintIndex !== rp.paintIndex;
@@ -16837,34 +17141,72 @@ export class Driving3DModule {
       rp.targetX = Math.max(-660, Math.min(290, rp.targetX + (-extSin * rp.forwardSpeed + extCos * rp.lateralSpeed) * stepDt * 0.35));
       rp.targetZ = Math.max(-355, Math.min(355, rp.targetZ + (-extCos * rp.forwardSpeed - extSin * rp.lateralSpeed) * stepDt * 0.35));
 
+      if (!rp.isOnFoot) {
+        rp.targetCarX = rp.targetX;
+        rp.targetCarY = rp.targetY;
+        rp.targetCarZ = rp.targetZ;
+        rp.targetCarYaw = rp.targetYaw;
+      }
+
       const posBlend = Math.min(1, 14 * dt);
       rp.x += (rp.targetX - rp.x) * posBlend;
       rp.y += (rp.targetY - rp.y) * posBlend;
       rp.z += (rp.targetZ - rp.z) * posBlend;
 
-      let yawDiff = ((rp.targetYaw - rp.yaw + Math.PI) % (Math.PI * 2)) - Math.PI;
-      if (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
+      const yawDiff = Math.atan2(Math.sin(rp.targetYaw - rp.yaw), Math.cos(rp.targetYaw - rp.yaw));
       rp.yaw += yawDiff * Math.min(1, 16 * dt);
 
-      rp.group.position.set(rp.x, rp.y, rp.z);
-      rp.group.rotation.y = rp.yaw;
+      rp.carX += (rp.targetCarX - rp.carX) * posBlend;
+      rp.carY += (rp.targetCarY - rp.carY) * posBlend;
+      rp.carZ += (rp.targetCarZ - rp.carZ) * posBlend;
+      const carYawDiff = Math.atan2(Math.sin(rp.targetCarYaw - rp.carYaw), Math.cos(rp.targetCarYaw - rp.carYaw));
+      rp.carYaw += carYawDiff * Math.min(1, 16 * dt);
 
-      if (rp.isOnFoot && rp.footLimbs) {
-        const walkMag = Math.min(1, Math.abs(rp.forwardSpeed) / 3.5);
-        rp.walkPhase = (rp.walkPhase || 0) + dt * (2.5 + Math.abs(rp.forwardSpeed) * 2.2);
-        const swing = Math.sin(rp.walkPhase) * 0.55 * walkMag;
-        rp.footLimbs.leftLeg.rotation.x = swing;
-        rp.footLimbs.rightLeg.rotation.x = -swing;
-        rp.footLimbs.leftArm.rotation.x = -swing * 0.7;
-        rp.footLimbs.rightArm.rotation.x = swing * 0.7;
+      rp.group.position.set(0, 0, 0);
+      rp.group.rotation.y = 0;
+
+      if (rp.carGroup) {
+        rp.carGroup.visible = true;
+        rp.carGroup.position.set(rp.carX, rp.carY, rp.carZ);
+        rp.carGroup.rotation.y = rp.carYaw;
+      }
+      if (rp.footGroup) {
+        rp.footGroup.visible = Boolean(rp.isOnFoot);
+        rp.footGroup.position.set(rp.x, rp.y, rp.z);
+        rp.footGroup.rotation.y = rp.yaw;
+      }
+      if (rp.nameSprite) {
+        if (rp.isOnFoot) {
+          rp.nameSprite.position.set(rp.x, (rp.y || 0) + 2.15, rp.z);
+        } else {
+          rp.nameSprite.position.set(rp.carX, (rp.carY || 0) + 2.45, rp.carZ);
+        }
+      }
+
+      if (rp.isOnFoot) {
+        if (rp.footLimbs) {
+          const walkMag = Math.min(1, Math.abs(rp.forwardSpeed) / 3.5);
+          rp.walkPhase = (rp.walkPhase || 0) + dt * (2.5 + Math.abs(rp.forwardSpeed) * 2.2);
+          const swing = Math.sin(rp.walkPhase) * 0.55 * walkMag;
+          rp.footLimbs.leftLeg.rotation.x = swing;
+          rp.footLimbs.rightLeg.rotation.x = -swing;
+          rp.footLimbs.leftArm.rotation.x = -swing * 0.7;
+          rp.footLimbs.rightArm.rotation.x = swing * 0.7;
+        }
+        if (rp.headLampMat) rp.headLampMat.emissiveIntensity = 0.65;
+        if (rp.headBeamMat?.uniforms?.uAlpha) rp.headBeamMat.uniforms.uAlpha.value = 0.025;
+        if (rp.brakeMat) rp.brakeMat.emissiveIntensity = 0.9;
+        if (rp.reverseMat) rp.reverseMat.emissiveIntensity = 0.0;
       } else {
         const wheelSpinDelta = (rp.forwardSpeed / 0.35) * dt;
+        const spinSign = rp.wheelSpinSign || (Math.cos(this.slots?.car?.rotY || 0) < 0 ? -1 : 1);
         for (let i = 0; i < rp.customWheels.length; i += 1) {
-          rp.customWheels[i].rotation.x -= wheelSpinDelta;
+          rp.customWheels[i].rotation.x -= wheelSpinDelta * spinSign;
         }
-        if (rp.brakeMat) {
-          rp.brakeMat.emissiveIntensity = rp.braking ? 2.5 : 1.25;
-        }
+        if (rp.headLampMat) rp.headLampMat.emissiveIntensity = 1.6;
+        if (rp.headBeamMat?.uniforms?.uAlpha) rp.headBeamMat.uniforms.uAlpha.value = 0.08;
+        if (rp.brakeMat) rp.brakeMat.emissiveIntensity = rp.braking ? 2.5 : 1.25;
+        if (rp.reverseMat) rp.reverseMat.emissiveIntensity = rp.gearMode === 'R' ? 2.1 : 0.0;
       }
     });
 
@@ -16898,6 +17240,10 @@ export class Driving3DModule {
       y: Number(activeY.toFixed(3)),
       z: Number(activeZ.toFixed(3)),
       yaw: Number(activeYaw.toFixed(4)),
+      carX: Number(this.carX.toFixed(3)),
+      carY: Number((this.carY || 0).toFixed(3)),
+      carZ: Number(this.carZ.toFixed(3)),
+      carYaw: Number(this.carYaw.toFixed(4)),
       forwardSpeed: Number(activeFwd.toFixed(2)),
       lateralSpeed: Number(this.isOnFoot ? 0 : this.lateralSpeed.toFixed(2)),
       steerAngle: Number(this.isOnFoot ? 0 : this.steerAngle.toFixed(3)),

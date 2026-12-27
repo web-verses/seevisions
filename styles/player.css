@@ -3512,7 +3512,9 @@ body[data-font-size='large'] .choice-btn {
 }
 
 .driving-touch-row.is-hidden,
-.driving-touch-row.is-bar-hidden {
+.driving-touch-row.is-bar-hidden,
+.driving-foot-touch-row,
+.driving-foot-touch-row.is-hidden {
   display: none;
 }
 
@@ -5022,7 +5024,7 @@ html.is-mobile-device .driving-hud-restore {
   -webkit-backdrop-filter: blur(8px);
 }
 
-/* Keep mobile driving buttons visible cleanly in bottom corners even when bar is hidden */
+/* Keep mobile driving buttons visible cleanly in bottom corners only when inside the car and the bar is hidden */
 html.is-mobile-device .driving-touch-row,
 html.is-mobile-device .driving-touch-row.is-bar-hidden {
   position: absolute;
@@ -5041,7 +5043,101 @@ html.is-mobile-device .driving-touch-row.is-bar-hidden {
 }
 
 html.is-mobile-device .driving-touch-row.is-hidden {
-  display: none;
+  display: none !important;
+}
+
+/* Mobile on-foot touchscreen analog stick & persistent Sprint toggle */
+html.is-mobile-device .driving-foot-touch-row {
+  position: absolute;
+  left: calc(env(safe-area-inset-left, 0px) + 0.75rem);
+  right: calc(env(safe-area-inset-right, 0px) + 0.75rem);
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 0.75rem);
+  z-index: 24;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  pointer-events: none;
+  transition: bottom 0.18s ease;
+}
+
+html.is-mobile-device .driving-foot-touch-row.is-dock-open {
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 5.75rem);
+}
+
+html.is-mobile-device .driving-foot-touch-row.is-hidden {
+  display: none !important;
+}
+
+html.is-mobile-device .driving-foot-stick {
+  position: relative;
+  width: 116px;
+  height: 116px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(circle, rgba(20, 28, 46, 0.34) 0%, rgba(10, 14, 24, 0.62) 100%);
+  border: 1.5px solid rgba(255, 255, 255, 0.22);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.42), inset 0 0 14px rgba(102, 217, 255, 0.12);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  pointer-events: auto;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+html.is-mobile-device .driving-foot-stick.is-active {
+  border-color: rgba(102, 217, 255, 0.78);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5), inset 0 0 20px rgba(102, 217, 255, 0.24);
+}
+
+html.is-mobile-device .driving-foot-stick-ring {
+  position: absolute;
+  inset: 14px;
+  border-radius: 50%;
+  border: 1px dashed rgba(255, 255, 255, 0.18);
+  pointer-events: none;
+}
+
+html.is-mobile-device .driving-foot-knob {
+  position: relative;
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, rgba(220, 246, 255, 0.92), rgba(102, 217, 255, 0.68));
+  border: 1.5px solid rgba(255, 255, 255, 0.75);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.48), 0 0 14px rgba(102, 217, 255, 0.35);
+  pointer-events: none;
+  will-change: transform;
+}
+
+html.is-mobile-device .driving-foot-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  pointer-events: auto;
+}
+
+html.is-mobile-device .driving-foot-sprint-btn {
+  min-width: 88px;
+  min-height: 46px;
+  padding: 0.35rem 0.75rem;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  background: rgba(12, 18, 30, 0.64);
+  border: 1.5px solid rgba(255, 255, 255, 0.24);
+  color: #e6eefb;
+}
+
+html.is-mobile-device .driving-foot-sprint-btn.is-active {
+  background: rgba(16, 84, 72, 0.88);
+  border-color: #66ffd6;
+  color: #eafffa;
+  box-shadow: 0 0 16px rgba(90, 255, 210, 0.45);
 }
 
 html.is-mobile-device .driving-touch-group {
