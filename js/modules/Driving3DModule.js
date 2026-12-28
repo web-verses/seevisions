@@ -98,7 +98,7 @@ import {
   roundCurrency,
   normalizeWalletData
 } from '../services/AccountService.js?v=34';
-import { DriveFirstPersonArms, DriveIrisPassenger } from './DriveFirstPersonArms.js?v=4';
+import { DriveFirstPersonArms, DriveIrisPassenger } from './DriveFirstPersonArms.js?v=5';
 import { DriveWheelFFB } from './DriveWheelFFB.js?v=1';
 import {
   RACE_TRACK_CATALOG,
@@ -120,9 +120,9 @@ import {
   getPoliceTrafficSpawnSpecs,
   buildPoliceCruiserGroup
 } from './DrivePoliceSystem.js?v=1';
-import { DrivePedestrianSpawner } from './DrivePedestrians.js?v=1';
+import { DrivePedestrianSpawner } from './DrivePedestrians.js?v=2';
 import { DriveRideShareController } from './DriveRideShare.js?v=1';
-import { DriveWorldBuilder } from './DriveWorldBuilder.js?v=5';
+import { DriveWorldBuilder } from './DriveWorldBuilder.js?v=7';
 import {
   EAST_ISLAND_MIN_X,
   EAST_ISLAND_MAX_X,
@@ -813,6 +813,13 @@ export class Driving3DModule {
     this.roadCorridorSamples = [];
     this.elevatedCurveSamples = [];
     this.elevatedCurveSegments = [];
+    this._elevSegGrid = null;
+    this._elevSegGridDirty = true;
+    this._elevSegQueryStamp = 0;
+    this._corridorSampleGrid = null;
+    this._corridorSampleGridDirty = true;
+    this._streamTopIdx = [-1, -1, -1, -1];
+    this._streamTopDist = [Infinity, Infinity, Infinity, Infinity];
     this.trafficLightClock = 0;
     this.trafficSignalMats = null;
     this.bayWaterMat = null;
@@ -1481,6 +1488,9 @@ export class Driving3DModule {
       }
     }
     this.THREE = threeMod;
+    if (threeMod.Cache) {
+      threeMod.Cache.enabled = true;
+    }
     this.RoomEnvironment = roomMod.RoomEnvironment;
     this._vecA = new threeMod.Vector3();
     this._vecB = new threeMod.Vector3();
@@ -5622,6 +5632,10 @@ export class Driving3DModule {
     this.roadCorridorSamples = [];
     this.elevatedCurveSamples = [];
     this.elevatedCurveSegments = [];
+    this._elevSegGrid = null;
+    this._elevSegGridDirty = true;
+    this._corridorSampleGrid = null;
+    this._corridorSampleGridDirty = true;
     this.countryHighwayIndex = null;
     this.highwayBridgeCurves = [];
     this.coastalBridgeCurves = [];
@@ -5867,6 +5881,31 @@ export class Driving3DModule {
         }
       }
     }
+    this._corridorSampleGridDirty = true;
+    this._elevSegGridDirty = true;
+  }
+
+  freezeStaticTransforms(root) {
+    if (!root) return;
+    root.updateMatrixWorld(true);
+    const skipWheel = this.ferrisWheelAnim?.wheelGroup || null;
+    const walk = (node) => {
+      if (!node || node === skipWheel || node.userData?.isAnimated || node.userData?.noFreeze) return;
+      const bId = node.userData?.builderId;
+      if (bId === 'bldg:customs_garage' || bId === 'bldg:ferris_wheel' || bId === 'bldg:rail_subway') {
+        return;
+      }
+      if (!node.isSkinnedMesh && !bId) {
+        node.matrixAutoUpdate = false;
+      }
+      const children = node.children;
+      if (children && children.length) {
+        for (let i = 0; i < children.length; i += 1) {
+          walk(children[i]);
+        }
+      }
+    };
+    walk(root);
   }
 
   isInHighwayBridgeCorridor(x, z, radius = 19.0) {
@@ -5892,6 +5931,60 @@ export class Driving3DModule {
     return false;
   }
 
+  _ensureElevSegGrid() {
+    if (!this._elevSegGridDirty && this._elevSegGrid) return this._elevSegGrid;
+    const grid = new Map();
+    const cellSize = 64;
+    for (let i = 0; i < this.elevatedCurveSegments.length; i += 1) {
+      const seg = this.elevatedCurveSegments[i];
+      if (seg.disabled) continue;
+      seg._qStamp = 0;
+      const gx0 = Math.floor(seg.minX / cellSize);
+      const gx1 = Math.floor(seg.maxX / cellSize);
+      const gz0 = Math.floor(seg.minZ / cellSize);
+      const gz1 = Math.floor(seg.maxZ / cellSize);
+      for (let gx = gx0; gx <= gx1; gx += 1) {
+        for (let gz = gz0; gz <= gz1; gz += 1) {
+          const key = `${gx},${gz}`;
+          let bucket = grid.get(key);
+          if (!bucket) {
+            bucket = [];
+            grid.set(key, bucket);
+          }
+          bucket.push(seg);
+        }
+      }
+    }
+    this._elevSegGrid = grid;
+    this._elevSegGridDirty = false;
+    return grid;
+  }
+
+  _ensureCorridorSampleGrid() {
+    if (!this._corridorSampleGridDirty && this._corridorSampleGrid) return this._corridorSampleGrid;
+    const grid = new Map();
+    const cellSize = 64;
+    let maxR = 16;
+    for (let i = 0; i < this.roadCorridorSamples.length; i += 1) {
+      const s = this.roadCorridorSamples[i];
+      if (s.disabled) continue;
+      if (s.r > maxR) maxR = s.r;
+      const gx = Math.floor(s.x / cellSize);
+      const gz = Math.floor(s.z / cellSize);
+      const key = `${gx},${gz}`;
+      let bucket = grid.get(key);
+      if (!bucket) {
+        bucket = [];
+        grid.set(key, bucket);
+      }
+      bucket.push(s);
+    }
+    this._maxCorridorSampleR = maxR;
+    this._corridorSampleGrid = grid;
+    this._corridorSampleGridDirty = false;
+    return grid;
+  }
+
   sampleElevationAt(x, z, curY = 0) {
     // 0. Subway Station Walkable Staircases & Underground Platforms
     const subY = this.railSubwayController?.sampleSubwayElevation?.(x, z, curY);
@@ -5902,30 +5995,38 @@ export class Driving3DModule {
     // 1. Rolling Elevated Curved Boulevards, Coastal Bridges, City Skyways & Countryside Highways
     let bestY = null;
     let bestScore = Infinity;
-    for (let i = 0; i < this.elevatedCurveSegments.length; i += 1) {
-      const seg = this.elevatedCurveSegments[i];
-      if (seg.disabled) continue;
-      if (x < seg.minX || x > seg.maxX || z < seg.minZ || z > seg.maxZ) continue;
-      const px = x - seg.x0;
-      const pz = z - seg.z0;
-      let t = (px * seg.dx + pz * seg.dz) * seg.invLenSq;
-      if (t < 0) t = 0;
-      else if (t > 1) t = 1;
-      const cx = seg.x0 + seg.dx * t;
-      const cz = seg.z0 + seg.dz * t;
-      const ddx = x - cx;
-      const ddz = z - cz;
-      const dSq = ddx * ddx + ddz * ddz;
-      if (dSq <= seg.halfWSq) {
-        const segY = seg.y0 + (seg.y1 - seg.y0) * t;
-        // Never snap ground vehicles or lower-tier drivers up onto overhead skyway decks
-        if (segY > 1.6 && curY < segY - 2.6) continue;
-        const yDiff = Math.abs(segY - curY);
-        const yPenalty = curY > 0.3 && yDiff > 1.8 ? (yDiff - 1.8) * 18.0 : 0;
-        const score = dSq + yPenalty;
-        if (score < bestScore) {
-          bestScore = score;
-          bestY = segY;
+    if (this.elevatedCurveSegments.length > 0) {
+      const grid = this._ensureElevSegGrid();
+      const gx = Math.floor(x / 64);
+      const gz = Math.floor(z / 64);
+      const bucket = grid.get(`${gx},${gz}`);
+      if (bucket) {
+        for (let i = 0; i < bucket.length; i += 1) {
+          const seg = bucket[i];
+          if (seg.disabled) continue;
+          if (x < seg.minX || x > seg.maxX || z < seg.minZ || z > seg.maxZ) continue;
+          const px = x - seg.x0;
+          const pz = z - seg.z0;
+          let t = (px * seg.dx + pz * seg.dz) * seg.invLenSq;
+          if (t < 0) t = 0;
+          else if (t > 1) t = 1;
+          const cx = seg.x0 + seg.dx * t;
+          const cz = seg.z0 + seg.dz * t;
+          const ddx = x - cx;
+          const ddz = z - cz;
+          const dSq = ddx * ddx + ddz * ddz;
+          if (dSq <= seg.halfWSq) {
+            const segY = seg.y0 + (seg.y1 - seg.y0) * t;
+            // Never snap ground vehicles or lower-tier drivers up onto overhead skyway decks
+            if (segY > 1.6 && curY < segY - 2.6) continue;
+            const yDiff = Math.abs(segY - curY);
+            const yPenalty = curY > 0.3 && yDiff > 1.8 ? (yDiff - 1.8) * 18.0 : 0;
+            const score = dSq + yPenalty;
+            if (score < bestScore) {
+              bestScore = score;
+              bestY = segY;
+            }
+          }
         }
       }
     }
@@ -5949,14 +6050,28 @@ export class Driving3DModule {
   }
 
   isNearCurvedRoad(x, z, extraMargin = 0) {
-    for (let i = 0; i < this.roadCorridorSamples.length; i += 1) {
-      const s = this.roadCorridorSamples[i];
-      if (s.disabled) continue;
-      const limit = s.r + extraMargin;
-      const dx = x - s.x;
-      const dz = z - s.z;
-      if (dx * dx + dz * dz <= limit * limit) {
-        return true;
+    if (this.roadCorridorSamples.length > 0) {
+      const grid = this._ensureCorridorSampleGrid();
+      const pad = (this._maxCorridorSampleR || 16) + extraMargin;
+      const gx0 = Math.floor((x - pad) / 64);
+      const gx1 = Math.floor((x + pad) / 64);
+      const gz0 = Math.floor((z - pad) / 64);
+      const gz1 = Math.floor((z + pad) / 64);
+      for (let gx = gx0; gx <= gx1; gx += 1) {
+        for (let gz = gz0; gz <= gz1; gz += 1) {
+          const bucket = grid.get(`${gx},${gz}`);
+          if (!bucket) continue;
+          for (let i = 0; i < bucket.length; i += 1) {
+            const s = bucket[i];
+            if (s.disabled) continue;
+            const limit = s.r + extraMargin;
+            const dx = x - s.x;
+            const dz = z - s.z;
+            if (dx * dx + dz * dz <= limit * limit) {
+              return true;
+            }
+          }
+        }
       }
     }
     const cSamples = this.worldBuilder?.customRoadCorridorSamples;
@@ -6574,6 +6689,7 @@ export class Driving3DModule {
         this.applySurfaceEdit('road', edit.target, edit, { persist: false });
       }
     });
+    this.freezeStaticTransforms(root);
   }
 
   registerStreamChunk(obj, cx, cz, radius = 175, meta = {}) {
@@ -6613,7 +6729,7 @@ export class Driving3DModule {
     this._streamTickCount = (this._streamTickCount + 1) & 0x7fffffff;
     const moveSq = (fx - this._lastStreamX) * (fx - this._lastStreamX) + (fz - this._lastStreamZ) * (fz - this._lastStreamZ);
 
-    if (!force && moveSq < 6.25 && (this._streamTickCount % 6) !== 0) {
+    if (!force && moveSq < 12.25 && (this._streamTickCount % 8) !== 0) {
       return;
     }
     this._lastStreamX = fx;
@@ -6642,8 +6758,10 @@ export class Driving3DModule {
     if (!pool || pool.length === 0 || this.isSoftwareGl) return;
 
     // Pick top 4 nearest active world lights into pooled PointLights (zero shader recompiles)
-    const topIdx = [-1, -1, -1, -1];
-    const topDist = [Infinity, Infinity, Infinity, Infinity];
+    const topIdx = this._streamTopIdx;
+    const topDist = this._streamTopDist;
+    topIdx[0] = topIdx[1] = topIdx[2] = topIdx[3] = -1;
+    topDist[0] = topDist[1] = topDist[2] = topDist[3] = Infinity;
     for (let i = 0; i < this.streamLights.length; i += 1) {
       const entry = this.streamLights[i];
       const src = entry?.light;
@@ -9483,6 +9601,7 @@ export class Driving3DModule {
         this.applySurfaceEdit('road', 'sidewalk', edit, { persist: false });
       }
     });
+    this.freezeStaticTransforms(root);
   }
 
   createVolumetricHeadlightMat(r = 0.95, g = 0.91, b = 0.80, maxAlpha = 0.11) {
@@ -11603,6 +11722,7 @@ export class Driving3DModule {
 
     this.scene.add(group);
     this.parkedCarGroup = group;
+    this.freezeStaticTransforms(group);
     this.updateWorldStreaming(true);
   }
 
@@ -23337,7 +23457,6 @@ export class Driving3DModule {
 
     const W = canvas.width;
     const H = canvas.height;
-    ctx.clearRect(0, 0, W, H);
     ctx.fillStyle = '#070a13';
     ctx.fillRect(0, 0, W, H);
 

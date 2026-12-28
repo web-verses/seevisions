@@ -84,7 +84,7 @@ function createStoryCardMarkup(story) {
         <div class="card-footer">
           <span class="card-playtime">${escapeHtml(story.playtime)} &bull; ${escapeHtml(endingsLabel)}</span>
           <a
-            href="player.html?story=${encodeURIComponent(story.id)}"
+            href="player.html?story=${encodeURIComponent(story.id)}&v=46"
             class="card-action"
           >
             ${actionLabel} <span aria-hidden="true">&rarr;</span>
@@ -140,7 +140,7 @@ function renderFeatured(story) {
 
       <div class="hero-actions">
         <a
-          href="player.html?story=${encodeURIComponent(story.id)}"
+          href="player.html?story=${encodeURIComponent(story.id)}&v=46"
           class="btn btn-primary"
         >
           <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">

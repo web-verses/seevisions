@@ -1480,7 +1480,7 @@ export class DriveFirstPersonArms {
     } = state;
 
     carBodyGroup.parent?.updateMatrixWorld?.(true);
-    carBodyGroup.updateMatrixWorld(true);
+    if (!carBodyGroup.parent) carBodyGroup.updateMatrixWorld(true);
     this._carRight.setFromMatrixColumn(carBodyGroup.matrixWorld, 0).normalize();
     this._carUp.setFromMatrixColumn(carBodyGroup.matrixWorld, 1).normalize();
     this._carFwd.setFromMatrixColumn(carBodyGroup.matrixWorld, 2).multiplyScalar(-1).normalize();
@@ -1974,7 +1974,7 @@ export class DriveIrisPassenger extends DriveFirstPersonArms {
     this.rigRoot.visible = true;
 
     carBodyGroup.parent?.updateMatrixWorld?.(true);
-    carBodyGroup.updateMatrixWorld(true);
+    if (!carBodyGroup.parent) carBodyGroup.updateMatrixWorld(true);
     this._carRight.setFromMatrixColumn(carBodyGroup.matrixWorld, 0).normalize();
     this._carUp.setFromMatrixColumn(carBodyGroup.matrixWorld, 1).normalize();
     this._carFwd.setFromMatrixColumn(carBodyGroup.matrixWorld, 2).multiplyScalar(-1).normalize();

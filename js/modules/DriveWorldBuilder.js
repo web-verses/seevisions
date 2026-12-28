@@ -603,8 +603,17 @@ export class DriveWorldBuilder {
         res = await fetch(`/api/world-builder/assets?${qs}`, { cache: 'no-store' }).catch(() => null);
       }
 
-      if (!res || !res.ok) {
-        // Direct GitHub fallback when local /api asset server is unreachable or blocked
+      let payload = null;
+      if (res && res.ok) {
+        try {
+          payload = await res.json();
+        } catch (_parseErr) {
+          payload = null;
+        }
+      }
+
+      if (!res || !res.ok || !payload || !Array.isArray(payload.assets)) {
+        // Direct GitHub fallback when local /api asset server is unreachable, blocked, or returned non-JSON
         try {
           const directAssets = await this.fetchAssetsDirectFromGitHub();
           const seenUrls = new Set(directAssets.map((a) => a.glbUrl));
@@ -635,8 +644,7 @@ export class DriveWorldBuilder {
         }
       }
 
-      const payload = await res.json();
-      const rawAssets = Array.isArray(payload?.assets) ? payload.assets : [];
+      const rawAssets = payload.assets;
 
       const customDiscovered = [];
       const seenUrls = new Set();
@@ -857,6 +865,8 @@ export class DriveWorldBuilder {
         mesh.scale.set(base.sx, base.sy, base.sz);
         mesh.visible = true;
       }
+      mesh.matrixAutoUpdate = true;
+      mesh.updateMatrix();
     }
   }
 
@@ -1896,9 +1906,11 @@ export class DriveWorldBuilder {
       if (foundPart?.mesh) {
         resolvedPartIdx = partIndex;
         targetObj = foundPart.mesh;
+        targetObj.matrixAutoUpdate = true;
       }
     }
 
+    targetObj.matrixAutoUpdate = true;
     this.selectedRef = { kind, id, group, partIndex: resolvedPartIdx, targetObj };
     if (this.gizmo) {
       this.gizmo.attach(targetObj);
@@ -1991,6 +2003,8 @@ export class DriveWorldBuilder {
       targetObj.rotation.set(b.rx, b.ry, b.rz);
       targetObj.scale.set(b.sx, b.sy, b.sz);
       targetObj.visible = true;
+      targetObj.matrixAutoUpdate = true;
+      targetObj.updateMatrix();
       this.updateSelectionOutline();
       this.syncInspectorValues();
     }

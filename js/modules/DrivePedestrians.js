@@ -1,18 +1,19 @@
 /* ==========================================================================
    CORELITE 3D DRIVE — STAGGERED SIDEWALK PEDESTRIAN SPAWNER
-   - Loads & caches existing rigged character GLBs (`character___rigged.glb` &
-     `fashioncharacter___rigged.glb`) + FBX `Breathing Idle` & `Walking` clips.
-   - Clones lightweight NPC walkers using Three.js `SkeletonUtils.clone`.
-   - Walks ONLY along verified inner-curb sidewalk loops of city blocks
-     (never randomly stepping onto asphalt streets), with staggered segment
-     distances, staggered walk speeds, lateral lane offsets, and idle pauses
-     so crowds look organic and natural.
+   - Loads & caches rigged character GLBs (`character___rigged.glb` &
+     `fashioncharacter___rigged.glb`) + uploaded Mixamo FBX clips
+     (`Breathing Idle.fbx`, `Walking.fbx`, `Fast Run.fbx`).
+   - Uses world-space AnimationMixer baking (matching DriveFirstPersonArms) so
+     Mixamo FBX pre-rotations & hip bounce retarget accurately onto both rigs.
+   - Shares tinted outfit materials per template/palette and distance-throttles
+     off-distance mixers for minimal CPU/GPU overhead with zero visual change.
    ========================================================================== */
 
 const PED_MALE_URL = 'assets/character___rigged.glb';
 const PED_FEMALE_URL = 'assets/fashioncharacter___rigged.glb';
 const PED_IDLE_FBX_URL = 'assets/Breathing Idle.fbx';
 const PED_WALK_FBX_URL = 'assets/Walking.fbx';
+const PED_RUN_FBX_URL = 'assets/Fast Run.fbx';
 
 const OUTFIT_PALETTES = [
   '#ffffff',
@@ -101,7 +102,6 @@ export function sampleSidewalkLoopPose(loop, sDist, lateralJitter = 0) {
     }
   }
   const localT = s - seg.startS;
-  // Inward normal stays inside sidewalk strip and away from road curb
   const inNormX = -seg.dz;
   const inNormZ = seg.dx;
   return {
@@ -116,80 +116,188 @@ function normalizeBoneName(name) {
   return String(name || '').replace(/^mixamorig:/i, 'mixamorig');
 }
 
-function retargetFbxClip(THREE, modelRoot, fbxGroup, rawClip, outName) {
-  if (!fbxGroup || !rawClip) return null;
+function prepareCharacterTemplate(THREE, rawScene, tag) {
+  const toRemove = [];
+  rawScene.traverse((obj) => {
+    if (obj.isLight || obj.isCamera || /^(Lamp|Camera)$/i.test(obj.name || '')) {
+      toRemove.push(obj);
+    }
+  });
+  toRemove.forEach((obj) => obj.parent?.remove(obj));
+
   const bones = {};
-  const restLocal = new Map();
-  const restWorld = new Map();
-  modelRoot.updateMatrixWorld(true);
-  modelRoot.traverse((o) => {
-    if (o.isBone) {
-      const n = normalizeBoneName(o.name);
-      o.name = n;
-      bones[n] = o;
-      restLocal.set(n, o.quaternion.clone());
-      const wq = new THREE.Quaternion();
-      o.getWorldQuaternion(wq);
-      restWorld.set(n, wq);
+  const restLocalQuats = new Map();
+  const restLocalPositions = new Map();
+  const restWorldQuats = new Map();
+
+  rawScene.traverse((obj) => {
+    if (obj.isBone) {
+      const cleanName = normalizeBoneName(obj.name);
+      if (cleanName && obj.name !== cleanName) {
+        obj.name = cleanName;
+      }
+      bones[cleanName] = obj;
+      restLocalQuats.set(cleanName, obj.quaternion.clone());
+      restLocalPositions.set(cleanName, obj.position.clone());
     }
   });
 
-  fbxGroup.updateMatrixWorld(true);
-  const fbxBones = {};
+  rawScene.position.set(0, 0, 0);
+  rawScene.rotation.set(0, Math.PI, 0);
+  rawScene.scale.setScalar(1.0);
+  rawScene.updateMatrixWorld(true);
+
+  Object.entries(bones).forEach(([bName, bone]) => {
+    const wq = new THREE.Quaternion();
+    bone.getWorldQuaternion(wq);
+    restWorldQuats.set(bName, wq);
+  });
+
+  const hipsRestLocalY = bones.mixamorigHips ? bones.mixamorigHips.position.y : 0;
+
+  return {
+    scene: rawScene,
+    tag,
+    bones,
+    restLocalQuats,
+    restLocalPositions,
+    restWorldQuats,
+    hipsRestLocalY
+  };
+}
+
+function resetTemplateToRest(tpl) {
+  tpl.restLocalQuats.forEach((q, name) => {
+    const b = tpl.bones[name];
+    if (b) b.quaternion.copy(q);
+  });
+  tpl.restLocalPositions.forEach((p, name) => {
+    const b = tpl.bones[name];
+    if (b) b.position.copy(p);
+  });
+  tpl.scene.position.set(0, 0, 0);
+  tpl.scene.rotation.set(0, Math.PI, 0);
+  tpl.scene.scale.setScalar(1.0);
+  tpl.scene.updateMatrixWorld(true);
+}
+
+// World-space AnimationMixer FBX retargeting matching DriveFirstPersonArms._bakeFbxClip:
+// evaluates the FBX skeleton at sampled timestamps so FBX pre-rotations & bind offsets
+// map accurately onto character___rigged.glb and fashioncharacter___rigged.glb.
+function bakeFbxClipForModel(THREE, tpl, fbxRoot, fbxClip, outName) {
+  if (!tpl?.scene || !fbxRoot || !fbxClip) return null;
+
+  resetTemplateToRest(tpl);
+
+  fbxRoot.position.set(0, 0, 0);
+  fbxRoot.rotation.set(0, Math.PI, 0);
+  fbxRoot.scale.setScalar(1.0);
+  fbxRoot.updateMatrixWorld(true);
+
+  const fbxBones = new Map();
   const fbxRestWorld = new Map();
-  fbxGroup.traverse((o) => {
-    if (o.isBone) {
-      const n = normalizeBoneName(o.name);
-      fbxBones[n] = o;
-      const wq = new THREE.Quaternion();
-      o.getWorldQuaternion(wq);
-      fbxRestWorld.set(n, wq);
+  fbxRoot.traverse((obj) => {
+    if (!obj.isBone) return;
+    const key = normalizeBoneName(obj.name);
+    if (tpl.bones[key]) {
+      fbxBones.set(key, obj);
+      const q = new THREE.Quaternion();
+      obj.getWorldQuaternion(q);
+      fbxRestWorld.set(key, q);
     }
   });
 
-  const tracks = [];
+  const matchedKeys = [];
+  tpl.scene.traverse((obj) => {
+    if (obj.isBone && fbxBones.has(obj.name)) {
+      matchedKeys.push(obj.name);
+    }
+  });
+  if (matchedKeys.length === 0) return null;
+
+  const sampleFps = 30;
+  const duration = Math.max(0.25, fbxClip.duration || 1.2);
+  const frameCount = Math.max(8, Math.ceil(duration * sampleFps) + 1);
+  const times = new Float32Array(frameCount);
+  const quatBuffers = new Map();
+  matchedKeys.forEach((k) => {
+    quatBuffers.set(k, new Float32Array(frameCount * 4));
+  });
+
+  const fbxHipBone = fbxBones.get('mixamorigHips') || null;
+  const glbHipBone = tpl.bones.mixamorigHips || null;
+  const restHipPos = tpl.restLocalPositions.get('mixamorigHips') || null;
+  const fbxHipRestPos = new THREE.Vector3();
+  if (fbxHipBone) {
+    fbxHipBone.getWorldPosition(fbxHipRestPos);
+  }
+  const useHipPosTrack = Boolean(fbxHipBone && glbHipBone && restHipPos && fbxHipRestPos.y > 1e-3 && tpl.hipsRestLocalY > 1e-3);
+  const hipPosBuffer = useHipPosTrack ? new Float32Array(frameCount * 3) : null;
+  const hipScaleY = useHipPosTrack ? (tpl.hipsRestLocalY / fbxHipRestPos.y) : 1.0;
+
+  const fbxMixer = new THREE.AnimationMixer(fbxRoot);
+  const fbxAction = fbxMixer.clipAction(fbxClip);
+  fbxAction.play();
+
   const qFbx = new THREE.Quaternion();
-  const qDelta = new THREE.Quaternion();
-  const qGoalW = new THREE.Quaternion();
-  const qParentW = new THREE.Quaternion();
-  const qOutL = new THREE.Quaternion();
+  const pFbxHip = new THREE.Vector3();
+  const deltaW = new THREE.Quaternion();
+  const targetW = new THREE.Quaternion();
+  const parentWorldInv = new THREE.Quaternion();
+  const outLocal = new THREE.Quaternion();
 
-  rawClip.tracks.forEach((tr) => {
-    const dot = tr.name.indexOf('.');
-    if (dot <= 0) return;
-    const boneName = normalizeBoneName(tr.name.slice(0, dot));
-    const prop = tr.name.slice(dot + 1);
-    const targetBone = bones[boneName];
-    const srcBone = fbxBones[boneName];
-    if (!targetBone || !srcBone || prop !== 'quaternion') return;
+  for (let f = 0; f < frameCount; f += 1) {
+    const t = (f / (frameCount - 1)) * duration;
+    times[f] = t;
+    fbxMixer.setTime(t);
+    fbxRoot.updateMatrixWorld(true);
 
-    const times = Float32Array.from(tr.times);
-    const vals = new Float32Array(tr.values.length);
-    const srcRestInv = fbxRestWorld.get(boneName).clone().invert();
-    const tgtRestW = restWorld.get(boneName);
-    const parentName = targetBone.parent?.isBone ? normalizeBoneName(targetBone.parent.name) : null;
-    if (parentName && restWorld.has(parentName)) {
-      qParentW.copy(restWorld.get(parentName)).invert();
-    } else {
-      qParentW.identity();
+    if (hipPosBuffer && fbxHipBone) {
+      fbxHipBone.getWorldPosition(pFbxHip);
+      const hOff = f * 3;
+      hipPosBuffer[hOff] = restHipPos.x;
+      hipPosBuffer[hOff + 1] = pFbxHip.y * hipScaleY;
+      hipPosBuffer[hOff + 2] = restHipPos.z;
     }
 
-    for (let i = 0; i < times.length; i += 1) {
-      const idx = i * 4;
-      qFbx.set(tr.values[idx], tr.values[idx + 1], tr.values[idx + 2], tr.values[idx + 3]);
-      qDelta.multiplyQuaternions(qFbx, srcRestInv);
-      qGoalW.multiplyQuaternions(qDelta, tgtRestW);
-      qOutL.multiplyQuaternions(qParentW, qGoalW).normalize();
-      vals[idx] = qOutL.x;
-      vals[idx + 1] = qOutL.y;
-      vals[idx + 2] = qOutL.z;
-      vals[idx + 3] = qOutL.w;
-    }
-    tracks.push(new THREE.QuaternionKeyframeTrack(`${boneName}.quaternion`, times, vals));
-  });
+    for (let i = 0; i < matchedKeys.length; i += 1) {
+      const k = matchedKeys[i];
+      const fb = fbxBones.get(k);
+      const gb = tpl.bones[k];
+      const buf = quatBuffers.get(k);
 
-  if (tracks.length === 0) return null;
-  return new THREE.AnimationClip(outName, rawClip.duration, tracks);
+      fb.getWorldQuaternion(qFbx);
+      deltaW.copy(fbxRestWorld.get(k)).invert().premultiply(qFbx);
+      targetW.multiplyQuaternions(deltaW, tpl.restWorldQuats.get(k));
+
+      if (gb.parent) {
+        gb.parent.updateMatrixWorld(true);
+        gb.parent.getWorldQuaternion(parentWorldInv).invert();
+        outLocal.multiplyQuaternions(parentWorldInv, targetW);
+      } else {
+        outLocal.copy(targetW);
+      }
+      gb.quaternion.copy(outLocal);
+      gb.updateMatrixWorld(true);
+
+      const off = f * 4;
+      buf[off] = outLocal.x;
+      buf[off + 1] = outLocal.y;
+      buf[off + 2] = outLocal.z;
+      buf[off + 3] = outLocal.w;
+    }
+  }
+
+  try { fbxMixer.stopAllAction(); } catch (_err) {}
+  resetTemplateToRest(tpl);
+
+  const tracks = matchedKeys.map(
+    (k) => new THREE.QuaternionKeyframeTrack(`${k}.quaternion`, times, quatBuffers.get(k))
+  );
+  if (hipPosBuffer) {
+    tracks.push(new THREE.VectorKeyframeTrack('mixamorigHips.position', times, hipPosBuffer));
+  }
+  return new THREE.AnimationClip(outName, duration, tracks);
 }
 
 export class DrivePedestrianSpawner {
@@ -219,35 +327,55 @@ export class DrivePedestrianSpawner {
       : Promise.resolve(null));
 
     try {
-      const [maleGltf, femaleGltf, idleFbx, walkFbx] = await Promise.all([
+      const [maleGltf, femaleGltf, idleFbx, walkFbx, runFbx] = await Promise.all([
         loadGltf(PED_MALE_URL),
         loadGltf(PED_FEMALE_URL).catch(() => null),
         loadFbx(PED_IDLE_FBX_URL).catch(() => null),
-        loadFbx(PED_WALK_FBX_URL).catch(() => null)
+        loadFbx(PED_WALK_FBX_URL).catch(() => null),
+        loadFbx(PED_RUN_FBX_URL).catch(() => null)
       ]);
       if (this.disposed) return false;
 
       const templates = [];
       if (maleGltf?.scene) {
-        templates.push({ scene: maleGltf.scene, tag: 'male' });
+        templates.push(prepareCharacterTemplate(THREE, maleGltf.scene, 'male'));
       }
       if (femaleGltf?.scene) {
-        templates.push({ scene: femaleGltf.scene, tag: 'female' });
+        templates.push(prepareCharacterTemplate(THREE, femaleGltf.scene, 'female'));
       }
       if (templates.length === 0) {
         this.loading = false;
         return false;
       }
 
-      // Bake clips once per template
+      // Bake all uploaded FBX clips once per template rig
       const bakedClips = templates.map((tpl, tIdx) => ({
         idle: idleFbx?.animations?.[0]
-          ? retargetFbxClip(THREE, tpl.scene, idleFbx, idleFbx.animations[0], `ped_idle_${tIdx}`)
+          ? bakeFbxClipForModel(THREE, tpl, idleFbx, idleFbx.animations[0], `ped_idle_${tIdx}`)
           : null,
         walk: walkFbx?.animations?.[0]
-          ? retargetFbxClip(THREE, tpl.scene, walkFbx, walkFbx.animations[0], `ped_walk_${tIdx}`)
+          ? bakeFbxClipForModel(THREE, tpl, walkFbx, walkFbx.animations[0], `ped_walk_${tIdx}`)
+          : null,
+        run: runFbx?.animations?.[0]
+          ? bakeFbxClipForModel(THREE, tpl, runFbx, runFbx.animations[0], `ped_run_${tIdx}`)
           : null
       }));
+
+      // Share outfit-tinted cloned materials across NPCs using the same template & palette
+      const sharedPaletteMaterials = new Map();
+      const getSharedMat = (tplIdx, tintHex, srcMat) => {
+        if (!srcMat) return srcMat;
+        const key = `${tplIdx}_${tintHex}_${srcMat.uuid}`;
+        let cached = sharedPaletteMaterials.get(key);
+        if (!cached) {
+          cached = srcMat.clone();
+          if (cached.color) cached.color.set(tintHex);
+          cached.roughness = Math.max(0.6, cached.roughness ?? 0.72);
+          sharedPaletteMaterials.set(key, cached);
+          this._ownedMaterials.push(cached);
+        }
+        return cached;
+      };
 
       // Spawn 18 pedestrians distributed staggered across city block sidewalks
       const TOTAL_PEDS = 18;
@@ -273,46 +401,51 @@ export class DrivePedestrianSpawner {
           if (obj.isMesh) {
             obj.castShadow = false;
             obj.receiveShadow = true;
-            const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-            const nextMats = mats.map((m) => {
-              if (!m) return m;
-              const mc = m.clone();
-              if (mc.color) mc.color.set(tintHex);
-              mc.roughness = Math.max(0.6, mc.roughness ?? 0.72);
-              this._ownedMaterials.push(mc);
-              return mc;
-            });
-            obj.material = Array.isArray(obj.material) ? nextMats : nextMats[0];
+            obj.frustumCulled = false;
+            if (Array.isArray(obj.material)) {
+              obj.material = obj.material.map((m) => getSharedMat(tplIdx, tintHex, m));
+            } else {
+              obj.material = getSharedMat(tplIdx, tintHex, obj.material);
+            }
           }
         });
 
         const holder = new THREE.Group();
         holder.add(clone);
 
+        const isJogger = Boolean(clips.run) && (i % 7 === 1);
+        const startPaused = !isJogger && (i % 5 === 0);
+
         const mixer = new THREE.AnimationMixer(clone);
         const idleAction = clips.idle ? mixer.clipAction(clips.idle) : null;
         const walkAction = clips.walk ? mixer.clipAction(clips.walk) : null;
+        const runAction = clips.run ? mixer.clipAction(clips.run) : null;
+
         if (idleAction) {
-          idleAction.setEffectiveWeight(0);
+          idleAction.setEffectiveWeight(startPaused ? 1 : 0);
           idleAction.time = (i * 0.43) % (clips.idle.duration || 2);
           idleAction.play();
         }
         if (walkAction) {
-          walkAction.setEffectiveWeight(1);
+          walkAction.setEffectiveWeight(startPaused || isJogger ? 0 : 1);
           walkAction.time = (i * 0.37) % (clips.walk.duration || 1.2);
           walkAction.play();
         }
+        if (runAction) {
+          runAction.setEffectiveWeight(isJogger ? 1 : 0);
+          runAction.time = (i * 0.29) % (clips.run.duration || 0.9);
+          runAction.play();
+        }
+        mixer.update(0.001);
 
         const loop = this.loops[(i * 5 + 3) % this.loops.length];
-        // Staggered starting distances, directions, speeds, segment leg targets, and pauses
         const startS = ((i * 47.3 + (i % 3) * 19.7) % loop.perim);
-        const latOffset = 0.25 + ((i % 4) * 0.28); // stays inside sidewalk curb strip (0.25m..1.09m inward)
+        const latOffset = 0.25 + ((i % 4) * 0.28);
         const dir = i % 2 === 0 ? 1 : -1;
         const pose = sampleSidewalkLoopPose(loop, startS, latOffset);
 
         let safeX = pose.x;
         let safeZ = pose.z;
-        // Double check we never spawn overlapping a road/driveway or building collider
         if (host?.isOnAnyCityRoadOrLot?.(safeX, safeZ, 0.7)) {
           const altLoop = this.loops[(i + 1) % this.loops.length];
           const altPose = sampleSidewalkLoopPose(altLoop, startS + 14, 0.45);
@@ -320,7 +453,8 @@ export class DrivePedestrianSpawner {
           safeZ = altPose.z;
         }
 
-        holder.position.set(safeX, 0.12, safeZ);
+        const safeY = host?.sampleElevationAt?.(safeX, safeZ, 0.12) ?? 0.12;
+        holder.position.set(safeX, safeY, safeZ);
         const yaw = Math.atan2(-(pose.tx * dir), -(pose.tz * dir));
         holder.rotation.y = yaw;
         this.rootGroup.add(holder);
@@ -330,16 +464,22 @@ export class DrivePedestrianSpawner {
           mixer,
           idleAction,
           walkAction,
+          runAction,
           loop,
           s: startS,
           dir,
           latOffset,
-          walkSpeed: 1.15 + ((i * 17) % 10) * 0.056, // Staggered 1.15..1.66 m/s
-          segmentDistLeft: 12 + ((i * 23) % 42), // Staggered leg length 12m..53m before pausing
-          pauseTimer: i % 5 === 0 ? (1.2 + (i % 3) * 1.1) : 0,
-          walkBlend: i % 5 === 0 ? 0 : 1,
+          isJogger,
+          walkSpeed: 1.15 + ((i * 17) % 10) * 0.056,
+          jogSpeed: 2.75 + (i % 3) * 0.22,
+          segmentDistLeft: 12 + ((i * 23) % 42),
+          pauseTimer: startPaused ? (1.2 + (i % 3) * 1.1) : 0,
+          panicTimer: 0,
+          walkBlend: startPaused || isJogger ? 0 : 1,
+          runBlend: isJogger ? 1 : 0,
+          animAcc: (i % 3) * 0.014,
           x: safeX,
-          y: 0.12,
+          y: safeY,
           z: safeZ,
           yaw
         });
@@ -362,6 +502,12 @@ export class DrivePedestrianSpawner {
     if (hideAll) return;
 
     const maxVisDistSq = 105 * 105;
+    const fullRateDistSq = 45 * 45;
+    const carSpeed = Math.abs(host?.speed || 0);
+    const carX = host?.carX || 0;
+    const carZ = host?.carZ || 0;
+    const playerFastCarNear = Boolean(!host?.isOnFoot && carSpeed > 16);
+    const hasHeat = (host?.policeSystem?.heatStars || 0) > 0;
 
     for (let i = 0; i < this.peds.length; i += 1) {
       const p = this.peds[i];
@@ -370,55 +516,71 @@ export class DrivePedestrianSpawner {
       const distSq = dxCam * dxCam + dzCam * dzCam;
 
       if (distSq > maxVisDistSq) {
-        p.holder.visible = false;
+        if (p.holder.visible) p.holder.visible = false;
         continue;
       }
-      p.holder.visible = true;
+      if (!p.holder.visible) p.holder.visible = true;
 
+      if (p.panicTimer > 0) {
+        p.panicTimer = Math.max(0, p.panicTimer - dt);
+      } else if (p.runAction && !p.isJogger) {
+        if (playerFastCarNear) {
+          const cdx = p.x - carX;
+          const cdz = p.z - carZ;
+          if (cdx * cdx + cdz * cdz < 100) {
+            p.panicTimer = 3.2;
+            p.pauseTimer = 0;
+          }
+        } else if (hasHeat && distSq < 324) {
+          p.panicTimer = 2.6;
+          p.pauseTimer = 0;
+        }
+      }
+
+      const wantRun = Boolean(p.runAction && (p.isJogger || p.panicTimer > 0));
       let moving = false;
+
       if (p.pauseTimer > 0) {
         p.pauseTimer -= dt;
         if (p.pauseTimer <= 0) {
           p.pauseTimer = 0;
-          // Staggered next walking leg length (14m to 58m)
           p.segmentDistLeft = 14 + Math.random() * 44;
           if (Math.random() < 0.18) {
             p.dir *= -1;
           }
         }
       } else {
-        // Look ahead one step along sidewalk loop
-        const step = p.walkSpeed * dt;
+        const activeSpeed = wantRun ? p.jogSpeed : p.walkSpeed;
+        const step = activeSpeed * dt;
         const candS = p.s + p.dir * step;
         const candPose = sampleSidewalkLoopPose(p.loop, candS, p.latOffset);
 
-        // Hard safety guard: never step onto road/driveway asphalt!
         const blockedByRoad = Boolean(host?.isOnAnyCityRoadOrLot?.(candPose.x, candPose.z, 0.72));
         if (blockedByRoad) {
-          // Reverse neatly along sidewalk instead of crossing road
           p.dir *= -1;
-          p.pauseTimer = 1.2 + Math.random() * 2.2;
+          p.pauseTimer = wantRun ? 0.45 : (1.2 + Math.random() * 2.2);
         } else {
           moving = true;
           p.s = ((candS % p.loop.perim) + p.loop.perim) % p.loop.perim;
           let rx = candPose.x;
           let rz = candPose.z;
 
-          // Keep clear of buildings & parked objects
-          const boxes = host?.getNearbyCityColliders?.(rx, rz, 1.0) || [];
-          for (let bi = 0; bi < boxes.length; bi += 1) {
-            const b = boxes[bi];
-            if (b.maxY < 0.2 || b.minY > 1.8) continue;
-            const cx = Math.max(b.minX, Math.min(b.maxX, rx));
-            const cz = Math.max(b.minZ, Math.min(b.maxZ, rz));
-            const bx = rx - cx;
-            const bz = rz - cz;
-            const bdSq = bx * bx + bz * bz;
-            if (bdSq < 0.30 && bdSq > 0.0001) {
-              const bd = Math.sqrt(bdSq);
-              const push = 0.55 - bd;
-              rx += (bx / bd) * push;
-              rz += (bz / bd) * push;
+          const boxes = host?.getNearbyCityColliders?.(rx, rz, 1.0);
+          if (boxes && boxes.length > 0) {
+            for (let bi = 0; bi < boxes.length; bi += 1) {
+              const b = boxes[bi];
+              if (b.maxY < 0.2 || b.minY > 1.8) continue;
+              const cx = Math.max(b.minX, Math.min(b.maxX, rx));
+              const cz = Math.max(b.minZ, Math.min(b.maxZ, rz));
+              const bx = rx - cx;
+              const bz = rz - cz;
+              const bdSq = bx * bx + bz * bz;
+              if (bdSq < 0.30 && bdSq > 0.0001) {
+                const bd = Math.sqrt(bdSq);
+                const push = 0.55 - bd;
+                rx += (bx / bd) * push;
+                rz += (bz / bd) * push;
+              }
             }
           }
 
@@ -432,8 +594,7 @@ export class DrivePedestrianSpawner {
 
           p.segmentDistLeft -= step;
           if (p.segmentDistLeft <= 0) {
-            // Staggered idle pause at storefront/corner (2.0s..6.5s)
-            p.pauseTimer = 2.0 + Math.random() * 4.5;
+            p.pauseTimer = p.isJogger ? (1.2 + Math.random() * 2.0) : (2.0 + Math.random() * 4.5);
           }
         }
       }
@@ -441,13 +602,37 @@ export class DrivePedestrianSpawner {
       p.holder.position.set(p.x, p.y, p.z);
       p.holder.rotation.y = p.yaw;
 
-      const targetW = moving ? 1 : 0;
-      p.walkBlend += (targetW - p.walkBlend) * Math.min(1, 7.5 * dt);
-      if (p.walkAction) p.walkAction.setEffectiveWeight(p.walkBlend);
-      if (p.idleAction) p.idleAction.setEffectiveWeight(1 - p.walkBlend);
+      const targetRunW = moving && wantRun ? 1 : 0;
+      const targetWalkW = moving && !wantRun ? 1 : 0;
+      const blendRate = Math.min(1, 7.5 * dt);
+      p.walkBlend += (targetWalkW - p.walkBlend) * blendRate;
+      p.runBlend += (targetRunW - p.runBlend) * blendRate;
+      const idleW = Math.max(0, 1 - p.walkBlend - p.runBlend);
+
+      if (p.walkAction) {
+        p.walkAction.setEffectiveWeight(p.walkBlend);
+        p.walkAction.timeScale = Math.max(0.75, p.walkSpeed / 1.38);
+      }
+      if (p.runAction) {
+        p.runAction.setEffectiveWeight(p.runBlend);
+        p.runAction.timeScale = Math.max(0.85, p.jogSpeed / 2.95);
+      }
+      if (p.idleAction) {
+        p.idleAction.setEffectiveWeight(idleW);
+      }
+
       if (p.mixer) {
-        if (p.walkAction) p.walkAction.timeScale = Math.max(0.75, p.walkSpeed / 1.38);
-        p.mixer.update(dt);
+        if (distSq <= fullRateDistSq) {
+          const stepDt = dt + p.animAcc;
+          p.animAcc = 0;
+          p.mixer.update(stepDt);
+        } else {
+          p.animAcc += dt;
+          if (p.animAcc >= 0.038) {
+            p.mixer.update(p.animAcc);
+            p.animAcc = 0;
+          }
+        }
       }
     }
   }
