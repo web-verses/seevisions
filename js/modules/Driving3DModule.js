@@ -124,6 +124,14 @@ import { DrivePedestrianSpawner } from './DrivePedestrians.js?v=2';
 import { DriveRideShareController } from './DriveRideShare.js?v=1';
 import { DriveWorldBuilder } from './DriveWorldBuilder.js?v=8';
 import {
+  DriveWeaponsSystem,
+  WEAPON_CATALOG,
+  WEAPON_MOD_CATALOG,
+  AMMO_PACK_PRICE,
+  AMMO_PACK_ROUNDS
+} from './DriveWeaponsSystem.js?v=1';
+import { DriveInteriorsController } from './DriveInteriorsBuilder.js?v=1';
+import {
   EAST_ISLAND_MIN_X,
   EAST_ISLAND_MAX_X,
   EAST_ISLAND_MAX_Z,
@@ -241,12 +249,6 @@ const BUILTIN_CITY_BUILDINGS = [
     url: 'assets/building.glb'
   },
   {
-    id: 'gh_assets_cotton_club',
-    fileName: 'cotton_club.glb',
-    label: 'Cotton Club',
-    url: 'assets/cotton_club.glb'
-  },
-  {
     id: 'gh_assets_graffiti_building',
     fileName: 'graffiti_building.glb',
     label: 'Graffiti Building',
@@ -267,13 +269,13 @@ const BUILTIN_CITY_BUILDINGS = [
 ];
 // Curated primary placements in empty block spaces & office districts
 const CITY_BUILD1_LOTS = [
-  { id: 'empty_midtown', x: -33.5, z: 28.0, lotW: 28, lotD: 26, rotY: 0, label: 'Midtown Empty Plaza' },
+  { id: 'empty_midtown', x: -164.0, z: 28.0, lotW: 28, lotD: 26, rotY: 0, label: 'Westside Empty Plaza' },
   { id: 'office_bayfront', x: 127.0, z: -31.0, lotW: 28, lotD: 28, rotY: -Math.PI / 2, label: 'Bayfront Office District' },
   { id: 'surrounding_n2', x: 34.0, z: -230.0, lotW: 32, lotD: 26, rotY: 0, label: 'North Ocean Surrounding' }
 ];
 const CITY_BUILD2_LOTS = [
   { id: 'empty_west', x: -163.0, z: -34.0, lotW: 32, lotD: 32, rotY: Math.PI / 2, label: 'Westside Open Plaza' },
-  { id: 'office_downtown', x: 30.0, z: -62.0, lotW: 28, lotD: 22, rotY: Math.PI, label: 'Downtown Office Infill' },
+  { id: 'office_downtown', x: 132.0, z: 72.0, lotW: 28, lotD: 22, rotY: Math.PI, label: 'Marina Office Infill' },
   { id: 'surrounding_s2', x: 34.0, z: 230.0, lotW: 32, lotD: 26, rotY: Math.PI, label: 'South Ocean Surrounding' }
 ];
 // Surrounding city building perimeter lots for any newly added *build* models or uploaded buildings
@@ -586,6 +588,29 @@ export class Driving3DModule {
     this.fbxLoader = null;
     this.dracoLoader = null;
     this.footThirdPerson = false;
+
+    this.weaponsSystem = null;
+    this.interiorsController = null;
+    this.activeShopMode = null;
+    this.boutiqueStandTarget = 'taleel';
+    this.boutiquePreviewOutfitId = null;
+    this.selectedGunWallId = 'glock_18c';
+    this.isAiming = false;
+    this.isTriggerHeld = false;
+    this._aimPitchKick = 0;
+    this.streetMission = { stage: 'text_zack', coffeePickedUp: false };
+    this._interiorUpdateArg = { isDriving: true, position: { x: 0, y: 0, z: 0 } };
+    this._toastTimer = null;
+    this.crosshairHitEl = null;
+    this.weaponHudEl = null;
+    this.pickupToastEl = null;
+    this.boutiqueStandPanelEl = null;
+    this.gunWallPanelEl = null;
+    this.footShootBtnEl = null;
+    this.footAimBtnEl = null;
+    this.footReloadBtnEl = null;
+    this.footSwitchBtnEl = null;
+    this.footWeaponBtnEl = null;
 
     this.slots = this.createEmptySlotsState();
     this.cityBuildingCatalog = [];
@@ -1025,13 +1050,29 @@ export class Driving3DModule {
       this.isPointerLocked = Boolean(
         el && (document.pointerLockElement === el || document.webkitPointerLockElement === el)
       );
+      if (!this.isPointerLocked) {
+        this.isTriggerHeld = false;
+        this.isAiming = false;
+      }
     };
     this.boundMouseMove = (e) => {
-      if (!this.isActive || !this.isOnFoot || !this.isPointerLocked || this.swapDrawerOpen || this.isInsideBuilding || this.isPhoneOpen) return;
+      if (!this.isActive || !this.isOnFoot || !this.isPointerLocked || this.swapDrawerOpen || this.isInsideBuilding || this.isPhoneOpen || this.activeShopMode) return;
       this.playerYaw -= (e.movementX || 0) * 0.0022;
       this.playerPitch = Math.max(-1.22, Math.min(1.22, this.playerPitch - (e.movementY || 0) * 0.002));
     };
+    this.boundMouseUp = (e) => {
+      if (e.button === 0) this.isTriggerHeld = false;
+      if (e.button === 2) this.isAiming = false;
+    };
+    this.boundWindowBlur = () => {
+      this.isTriggerHeld = false;
+      this.isAiming = false;
+    };
     this.boundTick = (ts) => this.tick(ts);
+  }
+
+  get isDriving() {
+    return !this.isOnFoot;
   }
 
   createEmptySlotsState() {
@@ -1906,13 +1947,14 @@ export class Driving3DModule {
     if (this.phoneSystem?.phoneGroup) {
       arms.setPhoneGroup(this.phoneSystem.phoneGroup);
     }
+    if (this.weaponsSystem) {
+      arms.setWeaponsSystem(this.weaponsSystem);
+    }
     this.firstPersonArms = arms;
 
-    let iris = null;
-    if (this.isStoryInstance()) {
-      iris = new DriveIrisPassenger(this.THREE);
-      this.irisPassenger = iris;
-    }
+    // Always instantiate Iris so Boutique Stand ("Look at Iris") works in both Story & Free Drive
+    const iris = new DriveIrisPassenger(this.THREE);
+    this.irisPassenger = iris;
 
     try {
       const [loader, fbxLoader] = await Promise.all([
@@ -1929,29 +1971,27 @@ export class Driving3DModule {
         arms.load(
           loader,
           this.scene,
-          'assets/character___rigged.glb',
+          'assets/taleelhawaian.glb',
           fbxLoader,
           'assets/Breathing Idle.fbx',
           'assets/Walking.fbx',
           'assets/Fast Run.fbx'
         )
       ];
-      if (iris) {
-        loadTasks.push(
-          iris.load(
-            loader,
-            this.scene,
-            'assets/fashioncharacter___rigged.glb',
-            fbxLoader,
-            'assets/Breathing Idle.fbx',
-            'assets/Walking.fbx',
-            'assets/Fast Run.fbx'
-          ).catch((err) => {
-            console.warn('Iris companion character rig load failed:', err);
-            return false;
-          })
-        );
-      }
+      loadTasks.push(
+        iris.load(
+          loader,
+          this.scene,
+          'assets/irishawaian.glb',
+          fbxLoader,
+          'assets/Breathing Idle.fbx',
+          'assets/Walking.fbx',
+          'assets/Fast Run.fbx'
+        ).catch((err) => {
+          console.warn('Iris character rig load failed:', err);
+          return false;
+        })
+      );
 
       await Promise.all(loadTasks);
       if (!this.isActive || this.launchToken !== token || this.firstPersonArms !== arms) {
@@ -1962,11 +2002,17 @@ export class Driving3DModule {
       if (this.phoneSystem?.phoneGroup) {
         arms.setPhoneGroup(this.phoneSystem.phoneGroup);
       }
+      if (this.weaponsSystem) {
+        arms.setWeaponsSystem(this.weaponsSystem);
+      }
       // Apply saved clothing outfits to player (Taleel) and partner (Iris)
       await Promise.all([
         arms.applyOutfit(getOutfitSpec(this.outfitState?.taleel?.equipped)).catch(() => false),
         iris ? iris.applyOutfit(getOutfitSpec(this.outfitState?.iris?.equipped)).catch(() => false) : Promise.resolve()
       ]);
+      if (this.streetMission?.stage === 'meet_zack') {
+        arms.setHeldFood?.({ id: 'iced_latte', name: "Zack's Coffee" });
+      }
       // Initialize staggered sidewalk walking NPCs asynchronously using already-loaded GLTF/FBX loaders
       this.initPedestrianSpawner(token, loader, fbxLoader);
     } catch (err) {
@@ -2049,6 +2095,21 @@ export class Driving3DModule {
       this.keys.boost || this.touch.boost || this.touch.sprint || this.gamepad?.sprint
     );
 
+    const equippedWeaponId = this.weaponsSystem?.getEquippedSpec?.()?.id || null;
+    const activeAim = Boolean(
+      this.isAiming &&
+      equippedWeaponId &&
+      this.isOnFoot &&
+      !this.inRideShare &&
+      !this.activeShopMode &&
+      !this.isPhoneOpen &&
+      !this.isInsideBuilding
+    );
+    const isReloading = Boolean((this.weaponsSystem?.reloadTimer || 0) > 0);
+    const boutiqueTarget = this.activeShopMode === 'boutique' ? this.boutiqueStandTarget : null;
+    const boutiquePos = this.interiorsController?.boutiqueCharacterPos || null;
+    const boutiqueYaw = this.interiorsController?.boutiqueCharacterYaw ?? -1.32;
+
     if (this.firstPersonArms) {
       this.firstPersonArms.update(dt, {
         isOnFoot: this.isOnFoot && !this.inRideShare,
@@ -2073,7 +2134,14 @@ export class Driving3DModule {
         interiorEyeOffset: this._interiorEyeOffset,
         forwardSpeed: this.forwardSpeed,
         lateralSpeed: this.lateralSpeed,
-        steerAngle: this.steerAngle
+        steerAngle: this.steerAngle,
+        boutiquePreviewTarget: boutiqueTarget,
+        boutiqueStandPos: boutiquePos,
+        boutiqueStandYaw: boutiqueYaw,
+        equippedWeaponId,
+        isAiming: activeAim,
+        weaponRecoilKick: this.weaponsSystem?.slideKick || 0,
+        isReloading
       });
     }
 
@@ -2097,7 +2165,10 @@ export class Driving3DModule {
         playerYaw: this.playerYaw,
         isSprinting,
         sampleGroundY: (x, z, fallbackY) => this.sampleElevationAt(x, z, fallbackY),
-        resolveFootCollider: (x, y, z) => this.resolveCompanionFootCollision(x, y, z)
+        resolveFootCollider: (x, y, z) => this.resolveCompanionFootCollision(x, y, z),
+        boutiquePreviewTarget: boutiqueTarget,
+        boutiqueStandPos: boutiquePos,
+        boutiqueStandYaw: boutiqueYaw
       });
     }
   }
@@ -2309,6 +2380,11 @@ export class Driving3DModule {
     }
     this.isInsideBuilding = false;
     this.isInCustomsGarage = false;
+    this.activeShopMode = null;
+    this.isAiming = false;
+    this.isTriggerHeld = false;
+    clearTimeout(this._toastTimer);
+    this._toastTimer = null;
     this.insideZone = null;
     this.mission = null;
     this.waypoint = null;
@@ -2393,7 +2469,15 @@ export class Driving3DModule {
         <div class="cop-edge cop-edge-bottom" id="cop-edge-bottom"></div>
         <div class="cop-edge cop-edge-left" id="cop-edge-left"></div>
       </div>
-      <div class="driving-fp-crosshair is-hidden" id="driving-fp-crosshair" aria-hidden="true"></div>
+      <div class="driving-fp-crosshair is-hidden" id="driving-fp-crosshair" aria-hidden="true">
+        <span class="crosshair-tick crosshair-top"></span>
+        <span class="crosshair-tick crosshair-right"></span>
+        <span class="crosshair-tick crosshair-bottom"></span>
+        <span class="crosshair-tick crosshair-left"></span>
+        <span class="driving-hitmarker is-hidden" id="driving-hitmarker"></span>
+      </div>
+      <div class="driving-pickup-toast is-hidden" id="driving-pickup-toast" role="status" aria-live="polite"></div>
+      <div class="driving-weapon-hud is-hidden" id="driving-weapon-hud" aria-label="Equipped Weapon Telemetry"></div>
       <div class="driving-fade-curtain" id="driving-fade-curtain" aria-hidden="true">
         <div class="driving-fade-loader">
           <span class="driving-fade-spinner" aria-hidden="true"></span>
@@ -2835,11 +2919,19 @@ export class Driving3DModule {
           <div class="driving-foot-knob" id="driving-foot-knob" aria-hidden="true"></div>
         </div>
         <div class="driving-foot-actions">
+          <button type="button" class="driving-pad-btn driving-foot-weapon-btn is-hidden" id="btn-foot-shoot" aria-label="Fire Weapon">Fire</button>
+          <button type="button" class="driving-pad-btn driving-foot-weapon-btn is-hidden" id="btn-foot-aim" aria-pressed="false" aria-label="Aim Weapon">Aim</button>
+          <button type="button" class="driving-pad-btn driving-foot-weapon-btn is-hidden" id="btn-foot-reload" aria-label="Reload">Reload</button>
+          <button type="button" class="driving-pad-btn driving-foot-weapon-btn is-hidden" id="btn-foot-switch" aria-label="Toggle Fire Switch">Mode</button>
+          <button type="button" class="driving-pad-btn driving-foot-weapon-btn" id="btn-foot-weapon" aria-label="Cycle Weapon">Weapon</button>
           <button type="button" class="driving-pad-btn driving-foot-sprint-btn" id="btn-foot-sprint" aria-pressed="false">
             Sprint
           </button>
         </div>
       </div>
+
+      <section class="driving-shop-overlay is-hidden" id="driving-boutique-stand-panel" role="dialog" aria-modal="true" aria-label="Neon Threads Boutique Stand"></section>
+      <section class="driving-shop-overlay is-hidden" id="driving-gunwall-panel" role="dialog" aria-modal="true" aria-label="CoreLite Armory Gun Wall"></section>
 
       <section class="driving-interior-overlay is-hidden" id="driving-interior-overlay" role="dialog" aria-modal="true" aria-labelledby="driving-interior-title">
         <div class="driving-interior-frame">
@@ -3294,6 +3386,16 @@ export class Driving3DModule {
     this.camBtnEl = document.getElementById('btn-drive-camera');
     this.footBtnEl = document.getElementById('btn-drive-foot');
     this.crosshairEl = document.getElementById('driving-fp-crosshair');
+    this.crosshairHitEl = document.getElementById('driving-hitmarker');
+    this.weaponHudEl = document.getElementById('driving-weapon-hud');
+    this.pickupToastEl = document.getElementById('driving-pickup-toast');
+    this.boutiqueStandPanelEl = document.getElementById('driving-boutique-stand-panel');
+    this.gunWallPanelEl = document.getElementById('driving-gunwall-panel');
+    this.footShootBtnEl = document.getElementById('btn-foot-shoot');
+    this.footAimBtnEl = document.getElementById('btn-foot-aim');
+    this.footReloadBtnEl = document.getElementById('btn-foot-reload');
+    this.footSwitchBtnEl = document.getElementById('btn-foot-switch');
+    this.footWeaponBtnEl = document.getElementById('btn-foot-weapon');
     this.paintBtnEl = document.getElementById('btn-drive-paint');
     this.mechanicBtnEl = document.getElementById('btn-drive-mechanic');
     this.atmoBtnEl = document.getElementById('btn-drive-atmosphere');
@@ -3853,7 +3955,18 @@ export class Driving3DModule {
           this.customsAutoOrbit = false;
           this.customsDragLast.x = e.clientX;
           this.customsDragLast.y = e.clientY;
-        } else if (this.isOnFoot && !this.swapDrawerOpen && !this.isInsideBuilding) {
+        } else if (this.isOnFoot && !this.swapDrawerOpen && !this.isInsideBuilding && !this.activeShopMode) {
+          if (e.pointerType !== 'touch') {
+            if (e.button === 2) {
+              if (this.weaponsSystem?.getEquippedSpec?.()) {
+                this.isAiming = true;
+              }
+            } else if (e.button === 0 && this.weaponsSystem?.getEquippedSpec?.()) {
+              this.isTriggerHeld = true;
+              this.weaponsSystem.tryFire(false);
+              this.syncWeaponHUD();
+            }
+          }
           this.footDragging = true;
           this.footLookPointerId = e.pointerId;
           this.footDragLast.x = e.clientX;
@@ -3934,6 +4047,7 @@ export class Driving3DModule {
           !this.isPointerLocked &&
           !this.swapDrawerOpen &&
           !this.isInsideBuilding &&
+          !this.activeShopMode &&
           this.renderer?.domElement?.requestPointerLock
         ) {
           try {
@@ -4127,6 +4241,53 @@ export class Driving3DModule {
         this.footSprintBtnEl.blur();
       });
       this.syncFootSprintUI();
+    }
+
+    if (this.footShootBtnEl) {
+      this.footShootBtnEl.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!this.weaponsSystem?.getEquippedSpec?.()) return;
+        this.isTriggerHeld = true;
+        this.weaponsSystem.tryFire(false);
+        this.syncWeaponHUD();
+      });
+      const stopShoot = () => { this.isTriggerHeld = false; };
+      this.footShootBtnEl.addEventListener('pointerup', stopShoot);
+      this.footShootBtnEl.addEventListener('pointercancel', stopShoot);
+      this.footShootBtnEl.addEventListener('pointerleave', stopShoot);
+    }
+    if (this.footAimBtnEl) {
+      this.footAimBtnEl.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!this.weaponsSystem?.getEquippedSpec?.()) return;
+        this.isAiming = !this.isAiming;
+        this.syncWeaponHUD();
+      });
+    }
+    if (this.footReloadBtnEl) {
+      this.footReloadBtnEl.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        this.weaponsSystem?.startReload?.();
+        this.syncWeaponHUD();
+      });
+    }
+    if (this.footSwitchBtnEl) {
+      this.footSwitchBtnEl.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        this.weaponsSystem?.toggleFireMode?.();
+        this.syncWeaponHUD();
+      });
+    }
+    if (this.footWeaponBtnEl) {
+      this.footWeaponBtnEl.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        this.cycleMobileWeaponSlot();
+      });
     }
 
     this.initCustomsPanelBindings();
@@ -5274,6 +5435,13 @@ export class Driving3DModule {
     this.crosswalkTex = this.createCrosswalkTexture(maxAnisotropy);
     this.smokeTex = this.createTireSmokeTexture();
 
+    this.weaponsSystem = new DriveWeaponsSystem(this);
+    this.weaponsSystem.ensureLoaded();
+    this.interiorsController = new DriveInteriorsController(this);
+    if (this.firstPersonArms) {
+      this.firstPersonArms.setWeaponsSystem(this.weaponsSystem);
+    }
+
     this.buildLighting();
     this.buildSkyAndCityHorizon(preset);
     this.updateSkyEnvironment();
@@ -5287,6 +5455,9 @@ export class Driving3DModule {
     this.buildUnderglowSystem();
     this.buildRoadGraphForGps();
     this.resolveMissionWaypoint();
+    if (!this.mission) {
+      this.syncStreetMissionWaypoint();
+    }
     this.buildMinimapStaticLayer();
     this.updateMissionAndGpsUI(true);
 
@@ -5307,6 +5478,7 @@ export class Driving3DModule {
         this.recordWalletTransaction(label, delta);
         this.updateFuelAndStatusUI();
       },
+      onMissionMessageSent: (contactId, replyOpt) => this.handlePhoneMissionMessageSent(contactId, replyOpt),
       getRadioState: () => this.driveRadio?.getState() || null,
       onRadioCommand: (cmd, arg) => {
         this.driveAudio?.unlock();
@@ -5350,6 +5522,7 @@ export class Driving3DModule {
     this.rideShare = new DriveRideShareController(THREE);
     if (this.firstPersonArms) {
       this.firstPersonArms.setPhoneGroup(this.phoneSystem.phoneGroup);
+      this.firstPersonArms.setWeaponsSystem(this.weaponsSystem);
     }
 
     // Mobile GPUs use direct ACESFilmic WebGL rendering to avoid HalfFloat+DepthTexture framebuffer failures & context loss
@@ -6091,6 +6264,12 @@ export class Driving3DModule {
   }
 
   sampleElevationAt(x, z, curY = 0) {
+    // 0a. Walkable 3D Interiors, Elevated 2F Storage Floors & Elevator Platform
+    const intY = this.interiorsController?.sampleElevationAt?.(x, z, curY);
+    if (typeof intY === 'number' && Number.isFinite(intY)) {
+      return intY;
+    }
+
     // 0. Subway Station Walkable Staircases & Underground Platforms
     const subY = this.railSubwayController?.sampleSubwayElevation?.(x, z, curY);
     if (typeof subY === 'number' && Number.isFinite(subY)) {
@@ -9694,6 +9873,15 @@ export class Driving3DModule {
 
     this.scene.add(root);
     this.sideProps.push(root);
+
+    if (this.interiorsController) {
+      const interiorsRoot = new THREE.Group();
+      interiorsRoot.name = 'walkable-3d-interiors';
+      this.interiorsController.buildAllInteriors(interiorsRoot, mats);
+      this.scene.add(interiorsRoot);
+      this.sideProps.push(interiorsRoot);
+    }
+
     this.updateCityStreetLightsForSky(AAA_SKY_PRESETS[this.atmosphereIndex] || AAA_SKY_PRESETS[0]);
     this.rebuildParkedCars();
     this.worldBuilder?.applyLayout({ rebuildMinimap: false });
@@ -13940,6 +14128,526 @@ export class Driving3DModule {
     this.updateFuelAndStatusUI();
   }
 
+  getCashBalance() {
+    return Number(this.cash) || 0;
+  }
+
+  adjustCash(delta, label = 'Transaction') {
+    const num = Number(delta) || 0;
+    if (!Number.isFinite(num) || num === 0) return this.cash;
+    const nextCash = Math.max(0, roundCurrency((Number(this.cash) || 0) + num));
+    this.saveWalletCash(nextCash, true);
+    this.recordWalletTransaction(label, num);
+    this.updateFuelAndStatusUI();
+    this.phoneSystem?.markDirty();
+    if (num > 0) {
+      this.showPickupToast(`+$${Math.round(num)} · ${label}`, 'cash');
+    }
+    return this.cash;
+  }
+
+  showPickupToast(msg, kind = 'info') {
+    if (!this.pickupToastEl || !msg) return;
+    if (this._toastTimer) {
+      clearTimeout(this._toastTimer);
+      this._toastTimer = null;
+    }
+    this.pickupToastEl.textContent = msg;
+    this.pickupToastEl.classList.remove('is-hidden', 'is-cash', 'is-warn', 'is-mission');
+    if (kind === 'cash') this.pickupToastEl.classList.add('is-cash');
+    else if (kind === 'warning' || kind === 'warn') this.pickupToastEl.classList.add('is-warn');
+    else if (kind === 'mission') this.pickupToastEl.classList.add('is-mission');
+    this._toastTimer = setTimeout(() => {
+      this.pickupToastEl?.classList.add('is-hidden');
+      this._toastTimer = null;
+    }, 3200);
+  }
+
+  equipWeaponSlot(weaponId) {
+    if (!this.weaponsSystem) return false;
+    if (!weaponId) {
+      this.weaponsSystem.equipWeapon(null);
+      this.isAiming = false;
+      this.isTriggerHeld = false;
+      this.syncFootModeUI();
+      this.showPickupToast('Holstered weapon (Unarmed)', 'info');
+      return true;
+    }
+    const ok = this.weaponsSystem.equipWeapon(weaponId);
+    if (!ok) {
+      const spec = WEAPON_CATALOG[weaponId];
+      this.showPickupToast(`Own ${spec?.name || 'this pistol'} at CoreLite Armory first!`, 'warning');
+      return false;
+    }
+    this.syncFootModeUI();
+    this.showPickupToast(`Equipped ${WEAPON_CATALOG[weaponId]?.name || 'Pistol'}`, 'info');
+    return true;
+  }
+
+  cycleMobileWeaponSlot() {
+    if (!this.weaponsSystem) return;
+    const order = [null, 'glock_18c', 'glock_18_moonlit'].filter(
+      (id) => id === null || Boolean(this.weaponsSystem.getWeaponState(id)?.owned)
+    );
+    const cur = this.weaponsSystem.getEquippedSpec()?.id || null;
+    const idx = order.indexOf(cur);
+    const next = order[(idx + 1) % order.length];
+    this.equipWeaponSlot(next);
+  }
+
+  syncWeaponHUD() {
+    const spec = this.weaponsSystem?.getEquippedSpec?.() || null;
+    const showHud = Boolean(
+      this.isActive &&
+      this.isOnFoot &&
+      !this.inRideShare &&
+      !this.isInsideBuilding &&
+      !this.activeShopMode &&
+      !this.isPhoneOpen &&
+      spec
+    );
+    if (this.weaponHudEl) {
+      this.weaponHudEl.classList.toggle('is-hidden', !showHud);
+      if (showHud && spec) {
+        const ws = this.weaponsSystem;
+        const st = ws.getWeaponState(spec.id);
+        const maxMag = ws.getMaxMag(spec.id);
+        const hasSwitch = ws.hasAutoSwitchEquipped(spec.id);
+        const isAuto = ws.isFullAutoActive();
+        const isReload = (ws.reloadTimer || 0) > 0;
+        const modeTag = isAuto ? 'AUTO [V]' : (hasSwitch ? 'SEMI [V]' : 'SEMI');
+        this.weaponHudEl.innerHTML = `
+          <div class="weapon-hud-top">
+            <span class="weapon-hud-name">${spec.name}</span>
+            <span class="weapon-hud-mode ${isAuto ? 'is-auto' : ''}">${modeTag}</span>
+          </div>
+          <div class="weapon-hud-ammo">
+            <strong>${st?.mag ?? 0}</strong><span>/${maxMag}</span>
+            <span class="weapon-hud-reserve">+${ws.state?.ammoReserve ?? 0} 9mm</span>
+            ${isReload ? '<span class="weapon-hud-reload">RELOADING...</span>' : ''}
+          </div>
+        `;
+      }
+    }
+    const armedOnFoot = Boolean(showHud);
+    [this.footShootBtnEl, this.footAimBtnEl, this.footReloadBtnEl].forEach((btn) => {
+      if (btn) btn.classList.toggle('is-hidden', !armedOnFoot);
+    });
+    if (this.footSwitchBtnEl) {
+      const canSwitch = armedOnFoot && Boolean(this.weaponsSystem?.hasAutoSwitchEquipped?.());
+      this.footSwitchBtnEl.classList.toggle('is-hidden', !canSwitch);
+      this.footSwitchBtnEl.classList.toggle('is-active', Boolean(this.weaponsSystem?.isFullAutoActive?.()));
+    }
+    if (this.footAimBtnEl) {
+      this.footAimBtnEl.classList.toggle('is-active', Boolean(this.isAiming));
+      this.footAimBtnEl.setAttribute('aria-pressed', String(Boolean(this.isAiming)));
+    }
+  }
+
+  openBoutiqueStandShop() {
+    if (!this.isActive || !this.isOnFoot || this.activeShopMode) return;
+    if (document.pointerLockElement && typeof document.exitPointerLock === 'function') {
+      try { document.exitPointerLock(); } catch (_err) {}
+    }
+    this.isPointerLocked = false;
+    this.isTriggerHeld = false;
+    this.isAiming = false;
+    this.activeShopMode = 'boutique';
+    this.boutiqueStandTarget = this.boutiqueTarget === 'iris' ? 'iris' : 'taleel';
+    this.boutiquePreviewOutfitId = null;
+    this.renderBoutiqueStandShop();
+    this.boutiqueStandPanelEl?.classList.remove('is-hidden');
+    this.syncFootModeUI();
+    this.updateFuelAndStatusUI();
+  }
+
+  async previewBoutiqueOutfit(outfitId) {
+    const spec = getOutfitSpec(outfitId);
+    if (!spec) return;
+    this.boutiquePreviewOutfitId = outfitId;
+    if (this.boutiqueStandTarget === 'iris') {
+      await this.irisPassenger?.applyOutfit?.(spec);
+    } else {
+      await this.firstPersonArms?.applyOutfit?.(spec);
+    }
+    this.showPickupToast(`Trying on ${spec.name}`, 'info');
+    this.renderBoutiqueStandShop();
+  }
+
+  async buyOrEquipStandOutfit(outfitId) {
+    const outfit = getOutfitSpec(outfitId);
+    if (!outfit) return;
+    if (!this.outfitState) this.outfitState = loadSavedOutfitState();
+    const target = this.boutiqueStandTarget === 'iris' ? 'iris' : 'taleel';
+    const entry = this.outfitState[target] || (this.outfitState[target] = { owned: ['original_fit'], equipped: 'original_fit' });
+    const ownedSet = new Set(entry.owned || ['original_fit']);
+    const alreadyOwned = ownedSet.has(outfit.id) || outfit.price === 0;
+    const price = alreadyOwned ? 0 : Number(outfit.price || 0);
+
+    if (price > 0 && this.cash + 0.0001 < price) {
+      this.showPickupToast(`Need ${this.formatCurrency(price)} for ${outfit.name}`, 'warning');
+      return;
+    }
+
+    if (price > 0) {
+      this.adjustCash(-price, target === 'iris' ? `Boutique (Iris ♥) · ${outfit.name}` : `Boutique · ${outfit.name}`);
+    }
+
+    ownedSet.add(outfit.id);
+    entry.owned = Array.from(ownedSet);
+    entry.equipped = outfit.id;
+    saveOutfitState(this.outfitState);
+    this.boutiquePreviewOutfitId = null;
+
+    if (target === 'taleel') {
+      await this.firstPersonArms?.applyOutfit?.(outfit);
+    } else {
+      await this.irisPassenger?.applyOutfit?.(outfit);
+      this.showHeartPopup('Iris ♥');
+    }
+    this.context?.engine?.moduleManager?.getModule?.('audio')?.playSfx?.('choice');
+    this.showPickupToast(
+      alreadyOwned
+        ? `Equipped ${outfit.name} on ${target === 'iris' ? 'Iris ♥' : 'Taleel'}`
+        : `Bought & equipped ${outfit.name}!`,
+      'cash'
+    );
+    this.renderBoutiqueStandShop();
+  }
+
+  renderBoutiqueStandShop() {
+    const panel = this.boutiqueStandPanelEl;
+    if (!panel) return;
+    if (!this.outfitState) this.outfitState = loadSavedOutfitState();
+    const target = this.boutiqueStandTarget === 'iris' ? 'iris' : 'taleel';
+    const entry = this.outfitState[target] || { owned: ['original_fit'], equipped: 'original_fit' };
+    const ownedSet = new Set(entry.owned || ['original_fit']);
+    const equippedId = entry.equipped || 'original_fit';
+
+    panel.classList.remove('is-armory');
+    panel.innerHTML = `
+      <div class="shop-overlay-head">
+        <div>
+          <span class="shop-overlay-kicker">3D Clothing Stand · Locked Camera</span>
+          <h2 class="shop-overlay-title">Neon Threads Boutique</h2>
+        </div>
+        <span class="shop-overlay-cash">${this.formatCurrency(this.cash)}</span>
+      </div>
+      <div class="shop-target-toggle" role="tablist">
+        <button type="button" class="shop-target-tab ${target === 'taleel' ? 'is-active' : ''}" data-stand-target="taleel">
+          Look at Taleel
+        </button>
+        <button type="button" class="shop-target-tab ${target === 'iris' ? 'is-active' : ''}" data-stand-target="iris">
+          Look at Iris ♥
+        </button>
+      </div>
+      <div class="shop-item-list">
+        ${CHARACTER_OUTFITS.map((o) => {
+          const isOwned = ownedSet.has(o.id) || o.price === 0;
+          const isEquipped = equippedId === o.id;
+          const isPreview = this.boutiquePreviewOutfitId === o.id;
+          const priceStr = isEquipped ? 'EQUIPPED' : isOwned ? 'OWNED' : this.formatCurrency(o.price);
+          return `
+            <div class="shop-row-card ${isPreview || isEquipped ? 'is-selected' : ''}">
+              <div class="shop-row-head">
+                <span class="shop-row-title">${o.name}</span>
+                <span class="shop-row-price">${priceStr}</span>
+              </div>
+              <div class="shop-row-sub">${o.tagline}</div>
+              <div class="shop-row-actions">
+                <button type="button" class="shop-btn-mini" data-stand-try="${o.id}">Try On</button>
+                ${
+                  isEquipped
+                    ? '<button type="button" class="shop-btn-mini is-primary" disabled>Equipped</button>'
+                    : isOwned
+                      ? `<button type="button" class="shop-btn-mini is-primary" data-stand-buy="${o.id}">Equip Outfit</button>`
+                      : `<button type="button" class="shop-btn-mini is-primary" data-stand-buy="${o.id}">Buy &amp; Equip (${this.formatCurrency(o.price)})</button>`
+                }
+              </div>
+            </div>
+          `;
+        }).join('')}
+      </div>
+      <div class="shop-overlay-foot">
+        <span class="shop-row-sub">Camera locked to ${target === 'iris' ? 'Iris' : 'Taleel'}</span>
+        <button type="button" class="driving-btn driving-btn-sm" id="btn-stand-close">Step Back (Esc)</button>
+      </div>
+    `;
+
+    panel.querySelectorAll('[data-stand-target]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const nextTarget = btn.dataset.standTarget === 'iris' ? 'iris' : 'taleel';
+        if (this.boutiquePreviewOutfitId) {
+          const prevTarget = this.boutiqueStandTarget === 'iris' ? 'iris' : 'taleel';
+          const eqId = this.outfitState?.[prevTarget]?.equipped || 'original_fit';
+          const eqSpec = getOutfitSpec(eqId);
+          if (eqSpec) {
+            if (prevTarget === 'iris') await this.irisPassenger?.applyOutfit?.(eqSpec);
+            else await this.firstPersonArms?.applyOutfit?.(eqSpec);
+          }
+          this.boutiquePreviewOutfitId = null;
+        }
+        this.boutiqueStandTarget = nextTarget;
+        this.boutiqueTarget = nextTarget;
+        this.renderBoutiqueStandShop();
+      });
+    });
+    panel.querySelectorAll('[data-stand-try]').forEach((btn) => {
+      btn.addEventListener('click', () => this.previewBoutiqueOutfit(btn.dataset.standTry));
+    });
+    panel.querySelectorAll('[data-stand-buy]').forEach((btn) => {
+      btn.addEventListener('click', () => this.buyOrEquipStandOutfit(btn.dataset.standBuy));
+    });
+    panel.querySelector('#btn-stand-close')?.addEventListener('click', () => this.closeBoutiqueStandShop());
+  }
+
+  async closeBoutiqueStandShop() {
+    if (this.activeShopMode !== 'boutique') return;
+    if (this.boutiquePreviewOutfitId) {
+      const target = this.boutiqueStandTarget === 'iris' ? 'iris' : 'taleel';
+      const eqId = this.outfitState?.[target]?.equipped || 'original_fit';
+      const eqSpec = getOutfitSpec(eqId);
+      if (eqSpec) {
+        if (target === 'iris') await this.irisPassenger?.applyOutfit?.(eqSpec);
+        else await this.firstPersonArms?.applyOutfit?.(eqSpec);
+      }
+      this.boutiquePreviewOutfitId = null;
+    }
+    this.activeShopMode = null;
+    this.boutiqueStandPanelEl?.classList.add('is-hidden');
+    this.syncFootModeUI();
+    this.updateFuelAndStatusUI();
+  }
+
+  openGunWallShop() {
+    if (!this.isActive || !this.isOnFoot || this.activeShopMode) return;
+    if (document.pointerLockElement && typeof document.exitPointerLock === 'function') {
+      try { document.exitPointerLock(); } catch (_err) {}
+    }
+    this.isPointerLocked = false;
+    this.isTriggerHeld = false;
+    this.isAiming = false;
+    this.activeShopMode = 'gunstore';
+    this.weaponsSystem?.ensureLoaded?.();
+    this.renderGunWallShop();
+    this.gunWallPanelEl?.classList.remove('is-hidden');
+    this.syncFootModeUI();
+    this.updateFuelAndStatusUI();
+  }
+
+  renderGunWallShop() {
+    const panel = this.gunWallPanelEl;
+    const ws = this.weaponsSystem;
+    if (!panel || !ws) return;
+    const selectedId = WEAPON_CATALOG[this.selectedGunWallId] ? this.selectedGunWallId : 'glock_18c';
+    const spec = WEAPON_CATALOG[selectedId];
+    const st = ws.getWeaponState(selectedId);
+    const isEquipped = ws.state.equippedWeaponId === selectedId;
+
+    panel.classList.add('is-armory');
+    panel.innerHTML = `
+      <div class="shop-overlay-head">
+        <div>
+          <span class="shop-overlay-kicker">Gun Wall Locked Cam · 9x19mm</span>
+          <h2 class="shop-overlay-title">CoreLite Armory</h2>
+        </div>
+        <span class="shop-overlay-cash">${this.formatCurrency(this.cash)}</span>
+      </div>
+      <div class="shop-target-toggle" role="tablist">
+        ${Object.values(WEAPON_CATALOG).map((w) => `
+          <button type="button" class="shop-target-tab ${w.id === selectedId ? 'is-active' : ''}" data-gun-select="${w.id}">
+            ${w.id === 'glock_18c' ? 'Glock 18C' : 'Moonlit Whispers'}
+          </button>
+        `).join('')}
+      </div>
+      <div class="shop-row-card is-selected">
+        <div class="shop-row-head">
+          <span class="shop-row-title">${spec.name}</span>
+          <span class="shop-row-price">${st?.owned ? (isEquipped ? 'EQUIPPED' : 'OWNED') : this.formatCurrency(spec.price)}</span>
+        </div>
+        <div class="shop-row-sub">${spec.subtitle} · DMG ${spec.damage} · Mag ${ws.getMaxMag(spec.id)} rds</div>
+        <div class="shop-row-actions">
+          ${
+            !st?.owned
+              ? `<button type="button" class="shop-btn-mini is-gold" id="btn-gun-buy">Buy Pistol (${this.formatCurrency(spec.price)})</button>`
+              : `<button type="button" class="shop-btn-mini is-gold" id="btn-gun-equip" ${isEquipped ? 'disabled' : ''}>${isEquipped ? 'Equipped in Hand' : 'Equip Pistol'}</button>`
+          }
+          <button type="button" class="shop-btn-mini" id="btn-gun-ammo">
+            Buy 9mm Ammo +${AMMO_PACK_ROUNDS} (${this.formatCurrency(AMMO_PACK_PRICE)}) · Reserve: ${ws.state.ammoReserve}
+          </button>
+        </div>
+      </div>
+      <div class="shop-item-list">
+        ${WEAPON_MOD_CATALOG.map((m) => {
+          const ownedMod = Boolean(st?.mods?.[m.id]);
+          const equippedMod = Boolean(st?.equippedMods?.[m.id]);
+          return `
+            <div class="shop-row-card ${equippedMod ? 'is-selected' : ''}">
+              <div class="shop-row-head">
+                <span class="shop-row-title">${m.name}</span>
+                <span class="shop-row-price">${ownedMod ? (equippedMod ? 'ATTACHED' : 'OWNED') : this.formatCurrency(m.price)}</span>
+              </div>
+              <div class="shop-row-sub">${m.desc}</div>
+              <div class="shop-row-actions">
+                <button type="button" class="shop-btn-mini ${m.id === 'auto_switch' ? 'is-gold' : ''}" data-gun-mod="${m.id}" ${!st?.owned ? 'disabled' : ''}>
+                  ${!st?.owned ? 'Buy Pistol First' : !ownedMod ? `Buy Mod (${this.formatCurrency(m.price)})` : (equippedMod ? 'Detach Mod' : 'Attach Mod')}
+                </button>
+              </div>
+            </div>
+          `;
+        }).join('')}
+      </div>
+      <div class="shop-overlay-foot">
+        <span class="shop-row-sub">[1] Holster · [2]/[3] Pistols · [R] Reload · [V] Switch</span>
+        <button type="button" class="driving-btn driving-btn-sm" id="btn-gunwall-close">Leave Wall (Esc)</button>
+      </div>
+    `;
+
+    panel.querySelectorAll('[data-gun-select]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.selectedGunWallId = btn.dataset.gunSelect;
+        this.renderGunWallShop();
+      });
+    });
+    panel.querySelector('#btn-gun-buy')?.addEventListener('click', () => {
+      const res = ws.buyWeapon(selectedId);
+      if (!res.ok) this.showPickupToast(res.reason || 'Cannot buy', 'warning');
+      else this.showPickupToast(`Bought & equipped ${spec.name}!`, 'cash');
+      this.syncFootModeUI();
+      this.renderGunWallShop();
+    });
+    panel.querySelector('#btn-gun-equip')?.addEventListener('click', () => {
+      ws.equipWeapon(selectedId);
+      this.syncFootModeUI();
+      this.showPickupToast(`Equipped ${spec.name}`, 'info');
+      this.renderGunWallShop();
+    });
+    panel.querySelector('#btn-gun-ammo')?.addEventListener('click', () => {
+      const res = ws.buyAmmoPack();
+      if (!res.ok) this.showPickupToast(res.reason || 'Not enough cash', 'warning');
+      else this.showPickupToast(`+${AMMO_PACK_ROUNDS} rounds of 9mm added`, 'cash');
+      this.syncWeaponHUD();
+      this.renderGunWallShop();
+    });
+    panel.querySelectorAll('[data-gun-mod]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const res = ws.buyOrToggleMod(selectedId, btn.dataset.gunMod);
+        if (!res.ok) this.showPickupToast(res.reason || 'Unavailable', 'warning');
+        else this.showPickupToast(`${res.equipped ? 'Equipped' : 'Removed'} mod`, 'info');
+        this.syncWeaponHUD();
+        this.renderGunWallShop();
+      });
+    });
+    panel.querySelector('#btn-gunwall-close')?.addEventListener('click', () => this.closeGunWallShop());
+  }
+
+  closeGunWallShop() {
+    if (this.activeShopMode !== 'gunstore') return;
+    this.activeShopMode = null;
+    this.gunWallPanelEl?.classList.add('is-hidden');
+    this.syncFootModeUI();
+    this.updateFuelAndStatusUI();
+  }
+
+  handlePhoneMissionMessageSent(contactId) {
+    if (contactId === 'zack' && this.streetMission?.stage === 'text_zack') {
+      this.streetMission.stage = 'get_coffee';
+      this.syncStreetMissionWaypoint();
+      this.showPickupToast('GPS pinned: Midnight Roast Coffee Shop — grab Zack\'s coffee!', 'mission');
+    } else if (contactId === 'mickey' && this.streetMission?.stage === 'text_mickey') {
+      this.streetMission.stage = 'meet_mickey';
+      this.syncStreetMissionWaypoint();
+      this.showPickupToast('GPS pinned: Cotton Club Night Club — meet Mickey in VIP!', 'mission');
+    }
+    this.updateMissionAndGpsUI(true);
+  }
+
+  handleCoffeePickup() {
+    if (this.streetMission?.stage !== 'get_coffee' && this.streetMission?.stage !== 'text_zack') return;
+    this.streetMission.stage = 'meet_zack';
+    this.streetMission.coffeePickedUp = true;
+    this.firstPersonArms?.setHeldFood?.({ id: 'zack_coffee', name: "Zack's Coffee" });
+    this.showPickupToast('Picked up Zack\'s "coffee" — walk over & deliver it [E]', 'mission');
+    this.syncStreetMissionWaypoint();
+    this.updateMissionAndGpsUI(true);
+  }
+
+  handleTalkZack() {
+    const st = this.streetMission?.stage;
+    if (st === 'text_zack' || st === 'get_coffee') {
+      this.showPickupToast('Zack: "Yo, grab my coffee off the counter first, man."', 'info');
+      return;
+    }
+    if (st === 'meet_zack') {
+      this.streetMission.stage = 'text_mickey';
+      this.firstPersonArms?.clearHeldFood?.();
+      this.adjustCash(220, 'Coffee Delivery for Zack');
+      this.phoneSystem?.unlockMickeyContact?.();
+      this.syncPhoneHUDButton();
+      this.syncStreetMissionWaypoint();
+      this.showPickupToast('Delivered! New contact unlocked: Mickey — open Phone [P] & text him!', 'mission');
+      this.updateMissionAndGpsUI(true);
+      return;
+    }
+    this.showPickupToast('Zack: "Hit up Mickey at Cotton Club whenever you\'re ready."', 'info');
+  }
+
+  handleTalkMickey() {
+    const st = this.streetMission?.stage;
+    if (st === 'meet_mickey') {
+      this.streetMission.stage = 'complete';
+      this.adjustCash(450, 'Cotton Club VIP Drop (Mickey)');
+      this.syncStreetMissionWaypoint();
+      this.showPickupToast('Mickey: "Solid work Taleel. Take this $450 cut — stay sharp."', 'cash');
+      this.updateMissionAndGpsUI(true);
+      return;
+    }
+    if (st === 'complete') {
+      this.showPickupToast('Mickey: "You\'re locked in with us now, Taleel."', 'info');
+      return;
+    }
+    this.showPickupToast('Mickey: "Finish up with Zack and text me first."', 'info');
+  }
+
+  syncStreetMissionWaypoint() {
+    if (this.mission) return;
+    const st = this.streetMission?.stage || 'text_zack';
+    if (st === 'text_zack' || st === 'get_coffee' || st === 'meet_zack') {
+      this.setActiveMissionMarker(30.0, -62.0, 'Midnight Roast Coffee Shop');
+    } else if (st === 'text_mickey' || st === 'meet_mickey') {
+      this.setActiveMissionMarker(-126.0, -46.0, 'Cotton Club Night Club');
+    } else {
+      this.clearActiveMissionMarker();
+    }
+  }
+
+  drawMinimapCarIcon(ctx, x, z, yaw, bodyHex = '#f2b950', strokeHex = '#07101d', scale = 1, pulseRing = false) {
+    ctx.save();
+    ctx.translate(x, z);
+    if (pulseRing) {
+      const p = 0.5 + 0.5 * Math.sin(performance.now() * 0.008);
+      ctx.strokeStyle = `rgba(56, 242, 212, ${(0.35 + p * 0.55).toFixed(2)})`;
+      ctx.lineWidth = 2.4 * scale;
+      ctx.beginPath();
+      ctx.arc(0, 0, (11.5 + p * 4.5) * scale, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.rotate(-yaw);
+    const w = 8.4 * scale;
+    const h = 14.6 * scale;
+    ctx.fillStyle = bodyHex;
+    ctx.strokeStyle = strokeHex;
+    ctx.lineWidth = 1.6 * scale;
+    ctx.beginPath();
+    ctx.roundRect(-w * 0.5, -h * 0.5, w, h, 2.2 * scale);
+    ctx.fill();
+    ctx.stroke();
+    // Windshield visor on front (-Z in car local coords)
+    ctx.fillStyle = '#0c1626';
+    ctx.fillRect(-w * 0.34, -h * 0.28, w * 0.68, h * 0.24);
+    ctx.restore();
+  }
+
   renderInteriorMenu(sections) {
     if (!this.interiorMenuEl) return;
     this.interiorMenuEl.innerHTML = '';
@@ -14306,13 +15014,24 @@ export class Driving3DModule {
   }
 
   syncFootModeUI() {
+    const equippedSpec = this.weaponsSystem?.getEquippedSpec?.() || null;
+    const hasWeapon = Boolean(equippedSpec);
     if (this.footBtnEl) {
       this.footBtnEl.textContent = this.isOnFoot ? 'Get in Car (G)' : 'Exit Car (G)';
       this.footBtnEl.classList.toggle('is-active', this.isOnFoot);
       this.footBtnEl.setAttribute('aria-pressed', String(this.isOnFoot));
     }
     if (this.crosshairEl) {
-      this.crosshairEl.classList.toggle('is-hidden', !this.isOnFoot || Boolean(this.footThirdPerson) || this.isPhoneOpen);
+      const showCrosshair = Boolean(
+        this.isOnFoot &&
+        !this.isPhoneOpen &&
+        !this.activeShopMode &&
+        !this.isInsideBuilding &&
+        (!this.footThirdPerson || hasWeapon)
+      );
+      this.crosshairEl.classList.toggle('is-hidden', !showCrosshair);
+      this.crosshairEl.classList.toggle('is-armed', hasWeapon);
+      this.crosshairEl.classList.toggle('is-aiming', Boolean(hasWeapon && this.isAiming));
     }
     if (this.camBtnEl) {
       this.camBtnEl.textContent = this.isOnFoot
@@ -14322,6 +15041,7 @@ export class Driving3DModule {
     }
     this.syncFootSprintUI();
     this.syncTouchControlsVisibility();
+    this.syncWeaponHUD();
   }
 
   openPhone() {
@@ -14484,29 +15204,10 @@ export class Driving3DModule {
       this.gpsMapWrapEl.classList.toggle('is-cop-evading', stars > 0 && evading);
     }
 
-    if (this.copEdgePulseEl && this.policeSystem) {
-      const hiddenByModal = Boolean(this.isInsideBuilding || this.isInCustomsGarage);
-      if (stars <= 0 || hiddenByModal) {
-        this.copEdgePulseEl.classList.add('is-hidden');
-        this.copEdgePulseEl.classList.remove('is-targeting', 'is-evading');
-      } else {
-        const viewX = this.isOnFoot ? this.playerX : this.carX;
-        const viewZ = this.isOnFoot ? this.playerZ : this.carZ;
-        const viewYaw = this.isOnFoot ? this.playerYaw : (this.camYaw ?? this.carYaw);
-        const tel = this.policeSystem.getVisualTelemetry(viewX, viewZ, viewYaw, this);
-        this.copEdgePulseEl.classList.remove('is-hidden');
-        this.copEdgePulseEl.classList.toggle('is-targeting', tel.isTargeting || !tel.isEvading);
-        this.copEdgePulseEl.classList.toggle('is-evading', tel.isEvading);
-        const flashPhase = (this.policeSystem.flashClock || 0) * 10.5;
-        const redAlpha = (0.35 + 0.65 * Math.max(0, Math.sin(flashPhase))).toFixed(3);
-        const blueAlpha = (0.35 + 0.65 * Math.max(0, -Math.sin(flashPhase))).toFixed(3);
-        this.copEdgePulseEl.style.setProperty('--cop-red-pulse', redAlpha);
-        this.copEdgePulseEl.style.setProperty('--cop-blue-pulse', blueAlpha);
-        if (this.copEdgeTopEl) this.copEdgeTopEl.style.opacity = tel.edgeTop.toFixed(3);
-        if (this.copEdgeRightEl) this.copEdgeRightEl.style.opacity = tel.edgeRight.toFixed(3);
-        if (this.copEdgeBottomEl) this.copEdgeBottomEl.style.opacity = tel.edgeBottom.toFixed(3);
-        if (this.copEdgeLeftEl) this.copEdgeLeftEl.style.opacity = tel.edgeLeft.toFixed(3);
-      }
+    if (this.copEdgePulseEl) {
+      // Police red/blue pulse lives strictly INSIDE the minimap border, never on the outer viewport edges
+      this.copEdgePulseEl.classList.add('is-hidden');
+      this.copEdgePulseEl.classList.remove('is-targeting', 'is-evading');
     }
 
     if (!this.heatHudEl) return;
@@ -14783,9 +15484,16 @@ export class Driving3DModule {
   }
 
   canTriggerEnterOrBoard() {
+    if (this.activeShopMode) return false;
     const px = this.isOnFoot ? this.playerX : this.carX;
     const pz = this.isOnFoot ? this.playerZ : this.carZ;
     if (this.rideShare?.getSnapshot(px, pz).canBoard) return true;
+    if (
+      this.isOnFoot &&
+      this.interiorsController?.getNearestInteractable?.({ x: px, y: this.playerY, z: pz })
+    ) {
+      return true;
+    }
     return (
       (
         this.nearbyZone?.kind === 'motel_lot' ||
@@ -14797,7 +15505,7 @@ export class Driving3DModule {
   }
 
   triggerEnterBuildingAction() {
-    if (!this.isActive) return;
+    if (!this.isActive || this.activeShopMode) return;
     if (this.isInsideBuilding) {
       this.closeStoreInterior();
       return;
@@ -14808,6 +15516,15 @@ export class Driving3DModule {
       this.rideShare.boardRide(this);
       this.updateFuelAndStatusUI();
       return;
+    }
+    if (this.isOnFoot && this.interiorsController) {
+      const pPos = { x: px, y: this.playerY, z: pz };
+      const inter = this.interiorsController.getNearestInteractable(pPos);
+      if (inter?.action) {
+        inter.action();
+        this.updateFuelAndStatusUI();
+        return;
+      }
     }
     const canEnterSpeed = this.isOnFoot || this.speed <= 2.6;
     if (this.nearbyZone && this.isMissionTargetZone(this.nearbyZone) && canEnterSpeed && this.mission?.arriveScene) {
@@ -14921,6 +15638,21 @@ export class Driving3DModule {
     this.driveRadio?.unlock();
     this.carIdleTime = 0;
 
+    if (this.activeShopMode === 'boutique') {
+      if (e.code === 'Escape') {
+        e.preventDefault();
+        this.closeBoutiqueStandShop();
+      }
+      return;
+    }
+    if (this.activeShopMode === 'gunstore') {
+      if (e.code === 'Escape') {
+        e.preventDefault();
+        this.closeGunWallShop();
+      }
+      return;
+    }
+
     if (this.isInCustomsGarage) {
       if (e.code === 'KeyE' || e.code === 'Escape') {
         e.preventDefault();
@@ -15023,6 +15755,30 @@ export class Driving3DModule {
       return;
     }
 
+    if (this.isOnFoot && !this.inRideShare && !e.repeat) {
+      if (e.code === 'Digit1') {
+        e.preventDefault();
+        this.equipWeaponSlot(null);
+        return;
+      }
+      if (e.code === 'Digit2') {
+        e.preventDefault();
+        this.equipWeaponSlot('glock_18c');
+        return;
+      }
+      if (e.code === 'Digit3') {
+        e.preventDefault();
+        this.equipWeaponSlot('glock_18_moonlit');
+        return;
+      }
+      if (e.code === 'KeyV') {
+        e.preventDefault();
+        this.weaponsSystem?.toggleFireMode?.();
+        this.syncWeaponHUD();
+        return;
+      }
+    }
+
     if (e.code === 'ArrowLeft' || e.code === 'KeyA') {
       e.preventDefault();
       this.keys.left = true;
@@ -15058,7 +15814,14 @@ export class Driving3DModule {
       this.keys.refuel = true;
     } else if (e.code === 'KeyR') {
       e.preventDefault();
-      this.keys.rev = true;
+      if (this.isOnFoot && !this.inRideShare && this.weaponsSystem?.getEquippedSpec?.()) {
+        if (!e.repeat) {
+          this.weaponsSystem.startReload();
+          this.syncWeaponHUD();
+        }
+      } else {
+        this.keys.rev = true;
+      }
     } else if (e.code === 'KeyC') {
       e.preventDefault();
       if (!e.repeat) {
@@ -15543,6 +16306,8 @@ export class Driving3DModule {
     document.addEventListener('pointerlockchange', this.boundPointerLockChange);
     document.addEventListener('webkitpointerlockchange', this.boundPointerLockChange);
     window.addEventListener('mousemove', this.boundMouseMove);
+    window.addEventListener('mouseup', this.boundMouseUp);
+    window.addEventListener('blur', this.boundWindowBlur);
     this.unsubFullscreenLock?.();
     this.unsubFullscreenLock = onFullscreenLockChange(({ locked }) => {
       if (!this.isActive) return;
@@ -15568,6 +16333,8 @@ export class Driving3DModule {
     document.removeEventListener('pointerlockchange', this.boundPointerLockChange);
     document.removeEventListener('webkitpointerlockchange', this.boundPointerLockChange);
     window.removeEventListener('mousemove', this.boundMouseMove);
+    window.removeEventListener('mouseup', this.boundMouseUp);
+    window.removeEventListener('blur', this.boundWindowBlur);
     this.unsubFullscreenLock?.();
     this.unsubFullscreenLock = null;
   }
@@ -15620,6 +16387,7 @@ export class Driving3DModule {
     const hiddenByModal = Boolean(
       this.isInsideBuilding ||
       this.isInCustomsGarage ||
+      this.activeShopMode ||
       this.isPhoneOpen ||
       this.swapDrawerOpen ||
       this.crewModalOpen ||
@@ -15646,6 +16414,7 @@ export class Driving3DModule {
         this.resetFootStickVisual();
       }
     }
+    this.syncWeaponHUD();
   }
 
   toggleHudDock() {
@@ -16052,6 +16821,9 @@ export class Driving3DModule {
     const px = this.isOnFoot ? this.playerX : this.carX;
     const pz = this.isOnFoot ? this.playerZ : this.carZ;
     const rideSnap = this.rideShare?.getSnapshot(px, pz) || { state: 'idle' };
+    const footInteractable = (this.isOnFoot && !this.activeShopMode && !rideSnap.canBoard)
+      ? this.interiorsController?.getNearestInteractable?.({ x: px, y: this.playerY, z: pz })
+      : null;
 
     const parkedInMotel = Boolean(this.nearbyZone?.kind === 'motel_lot' && (this.isOnFoot || this.speed <= 2.2));
     const parkedInGasStore = Boolean(this.nearbyZone?.kind === 'gas_store' && stopOk);
@@ -16061,10 +16833,12 @@ export class Driving3DModule {
     const parkedInDistrict = Boolean(districtCfg && stopOk);
     const parkedAtMissionTarget = Boolean(this.nearbyZone && this.isMissionTargetZone(this.nearbyZone) && stopOk);
 
-    const enterHidden = !rideSnap.canBoard && !parkedInMotel && !parkedInGasStore && !parkedInFoodShop && !parkedInDistrict && !parkedInPaddock;
+    const enterHidden = !rideSnap.canBoard && !footInteractable && !parkedInMotel && !parkedInGasStore && !parkedInFoodShop && !parkedInDistrict && !parkedInPaddock;
     let enterText = 'Go Inside (E)';
     if (rideSnap.canBoard) {
       enterText = `Board RideShare (E)`;
+    } else if (footInteractable) {
+      enterText = `${footInteractable.label} (E)`;
     } else if (parkedAtMissionTarget) {
       enterText = 'Go Inside Restaurant (E)';
     } else if (parkedInMotel) {
@@ -16141,10 +16915,12 @@ export class Driving3DModule {
         } else {
           badgeText = `Beside Pump ($${FUEL_PRICE_PER_GALLON.toFixed(2)}/gal · Fill ~${this.formatCurrency(fullFillCost)}) — Hold or Tap [F] / Refuel`;
         }
+      } else if (footInteractable) {
+        badgeText = `Press [E] · ${footInteractable.label}`;
       } else if (this.isOnFoot) {
         badgeText = distToCar <= 5
-          ? 'On Foot · WASD Walk · Shift / L3 Sprint · Drag/Click Look · Press [G] / △ to Get in Car'
-          : `On Foot · Car parked ${distToCar}m away · Walk back & press [G] / △ to drive`;
+          ? 'On Foot · WASD Walk · LMB Shoot / RMB Aim · [1][2][3] Weapons · [G] Get in Car'
+          : `On Foot · Car parked ${distToCar}m away · Walk back & press [G] to drive`;
       } else if (this.fuel <= 0.1) {
         badgeText = 'Out of fuel! Click Reserve Can or pull beside a Gas Pump.';
       } else if (this.isParked && this.nearbyZone) {
@@ -16280,6 +17056,15 @@ export class Driving3DModule {
       if (this.bmwTailMat) this.bmwTailMat.emissiveIntensity = 1.1;
       if (this.bmwReverseMat) this.bmwReverseMat.emissiveIntensity = 0.0;
       if (this.taillightGlowLight) this.taillightGlowLight.intensity = 0.65;
+
+      if (this.activeShopMode) {
+        this.footSpeed = 0;
+        this.footVelX = 0;
+        this.footVelZ = 0;
+        this.wheelFfb?.updateFfbTelemetry({ isPaused: true });
+        this.updateFuelAndStatusUI();
+        return;
+      }
 
       // Controller right stick look when on foot
       const lookX = this.gamepad?.lookX || 0;
@@ -17420,6 +18205,40 @@ export class Driving3DModule {
     }
     this.railSubwayController?.update(dt, focusX, focusZ, this);
 
+    if (this.interiorsController) {
+      this._interiorUpdateArg.isDriving = !this.isOnFoot;
+      this._interiorUpdateArg.position.x = this.playerX;
+      this._interiorUpdateArg.position.y = this.playerY;
+      this._interiorUpdateArg.position.z = this.playerZ;
+      this.interiorsController.update(dt, this._interiorUpdateArg);
+      if (this.isOnFoot) {
+        this.playerY = this._interiorUpdateArg.position.y;
+      }
+    }
+
+    if (this.weaponsSystem) {
+      const wasReloading = (this.weaponsSystem.reloadTimer || 0) > 0;
+      const triggerHeld = Boolean(
+        this.isTriggerHeld &&
+        this.isOnFoot &&
+        !this.activeShopMode &&
+        !this.isInsideBuilding &&
+        !this.isPhoneOpen &&
+        !this.inRideShare
+      );
+      this.weaponsSystem.update(dt, triggerHeld);
+      if ((this.weaponsSystem.lastRecoilKickPitch || 0) > 0) {
+        this.playerPitch = Math.min(1.22, this.playerPitch + this.weaponsSystem.lastRecoilKickPitch);
+        this.weaponsSystem.lastRecoilKickPitch = 0;
+        this.syncWeaponHUD();
+      } else if (wasReloading && (this.weaponsSystem.reloadTimer || 0) === 0) {
+        this.syncWeaponHUD();
+      }
+      if (this.crosshairHitEl) {
+        this.crosshairHitEl.classList.toggle('is-hidden', (this.weaponsSystem.hitmarkerTimer || 0) <= 0);
+      }
+    }
+
     const carFwdX = -Math.sin(this.carYaw);
     const carFwdZ = -Math.cos(this.carYaw);
     const carRightX = Math.cos(this.carYaw);
@@ -17955,13 +18774,49 @@ export class Driving3DModule {
     }
 
     if (this.isOnFoot) {
+      if (this.activeShopMode === 'boutique' && this.interiorsController?.boutiqueCamPos) {
+        if (Math.abs(48 - this.camera.fov) > 0.05) {
+          this.camera.fov += (48 - this.camera.fov) * (1 - Math.exp(-8.0 * dt));
+          this.camera.updateProjectionMatrix();
+        }
+        const blend = 1 - Math.exp(-9.0 * dt);
+        this.camera.position.lerp(this.interiorsController.boutiqueCamPos, blend);
+        this._camLookPos.lerp(this.interiorsController.boutiqueCamLookAt, blend);
+        this.camera.lookAt(this._camLookPos);
+        if (this.skyDomeMesh) {
+          this.skyDomeMesh.position.set(this.camera.position.x, 0, this.camera.position.z);
+        }
+        return;
+      }
+
+      if (this.activeShopMode === 'gunstore' && this.interiorsController?.gunWallSlots) {
+        const slot = this.interiorsController.gunWallSlots[this.selectedGunWallId || 'glock_18c'];
+        if (slot) {
+          if (Math.abs(42 - this.camera.fov) > 0.05) {
+            this.camera.fov += (42 - this.camera.fov) * (1 - Math.exp(-8.0 * dt));
+            this.camera.updateProjectionMatrix();
+          }
+          const blend = 1 - Math.exp(-9.0 * dt);
+          this.camera.position.lerp(slot.camPos, blend);
+          this._camLookPos.lerp(slot.lookAt, blend);
+          this.camera.lookAt(this._camLookPos);
+          if (this.skyDomeMesh) {
+            this.skyDomeMesh.position.set(this.camera.position.x, 0, this.camera.position.z);
+          }
+          return;
+        }
+      }
+
       const running = Boolean(this.keys.boost || this.touch.boost || this.touch.sprint || this.gamepad?.sprint) && this.footSpeed > 5.0;
-      const targetFootFov = this.footThirdPerson ? (running ? 64 : 58) : (running ? 70 : 66);
+      const aimingWeapon = Boolean(this.isAiming && this.weaponsSystem?.getEquippedSpec?.() && !this.isPhoneOpen);
+      const targetFootFov = this.footThirdPerson
+        ? (aimingWeapon ? 46 : (running ? 64 : 58))
+        : (aimingWeapon ? 48 : (running ? 70 : 66));
       if (Math.abs(targetFootFov - this.camera.fov) > 0.05) {
-        this.camera.fov += (targetFootFov - this.camera.fov) * (1 - Math.exp(-7.0 * dt));
+        this.camera.fov += (targetFootFov - this.camera.fov) * (1 - Math.exp(-9.0 * dt));
         this.camera.updateProjectionMatrix();
       }
-      const strideAmp = Math.min(1, this.footSpeed / 6.0);
+      const strideAmp = Math.min(1, this.footSpeed / 6.0) * (aimingWeapon ? 0.35 : 1.0);
       const bobY = Math.sin(this.footBobPhase) * 0.052 * strideAmp;
       const swayX = Math.cos(this.footBobPhase * 0.5) * 0.024 * strideAmp;
       const pSin = Math.sin(this.playerYaw);
@@ -17974,12 +18829,13 @@ export class Driving3DModule {
       const sinPitch = Math.sin(this.playerPitch);
 
       if (this.footThirdPerson) {
-        // Sleek over-right-shoulder 3rd-person orbit camera around Taleel with terrain & collider safety
+        // GTA 6 over-right-shoulder orbit camera around Taleel (tighter ADS shoulder framing when aiming)
         const baseY = this.playerY || 0;
-        const pivotX = this.playerX + rightX * 0.34;
-        const pivotY = baseY + 1.44 + Math.abs(Math.sin(this.footBobPhase)) * 0.02 * strideAmp;
-        const pivotZ = this.playerZ + rightZ * 0.34;
-        const desiredDist = running ? 3.45 : 3.05;
+        const shoulderOff = aimingWeapon ? 0.56 : 0.34;
+        const pivotX = this.playerX + rightX * shoulderOff;
+        const pivotY = baseY + (aimingWeapon ? 1.50 : 1.44) + Math.abs(Math.sin(this.footBobPhase)) * 0.02 * strideAmp;
+        const pivotZ = this.playerZ + rightZ * shoulderOff;
+        const desiredDist = aimingWeapon ? 1.78 : (running ? 3.45 : 3.05);
 
         // Shrink distance cleanly if wall collider sits behind Taleel
         let safeDist = desiredDist;
@@ -18444,6 +19300,11 @@ export class Driving3DModule {
       this.irisPassenger.dispose();
       this.irisPassenger = null;
     }
+    if (this.weaponsSystem) {
+      this.weaponsSystem.dispose();
+      this.weaponsSystem = null;
+    }
+    this.interiorsController = null;
     if (this.phoneSystem) {
       this.phoneSystem.dispose();
       this.phoneSystem = null;
@@ -21297,7 +22158,7 @@ export class Driving3DModule {
     return poly;
   }
 
-  resolveMissionWaypoint() {
+  clearActiveMissionMarker() {
     if (this.waypointGroup && this.scene) {
       this.scene.remove(this.waypointGroup);
       this.disposeObject3D(this.waypointGroup, false);
@@ -21307,34 +22168,15 @@ export class Driving3DModule {
     this.waypointDiamondMesh = null;
     this.waypointBeamMat = null;
     this.waypoint = null;
+  }
 
-    if (!this.mission) return;
-
-    const targetKind = this.mission.targetKind || 'food_shop';
-    const targetName = String(this.mission.targetShopName || '').toUpperCase();
-    let matchedZone = null;
-
-    if (targetName) {
-      matchedZone = this.stopZones.find(
-        (z) => z.kind === targetKind && String(z.shopName || z.label || '').toUpperCase().includes(targetName)
-      );
-    }
-    if (!matchedZone) {
-      matchedZone = this.stopZones.find((z) => z.kind === targetKind);
-    }
-
-    const wx = matchedZone
-      ? (matchedZone.minX + matchedZone.maxX) * 0.5
-      : Number(this.mission.targetX ?? -17.5);
-    const wz = matchedZone
-      ? (matchedZone.minZ + matchedZone.maxZ) * 0.5
-      : Number(this.mission.targetZ ?? -59.0);
-
+  setActiveMissionMarker(wx, wz, label = 'Objective', matchedZone = null) {
+    this.clearActiveMissionMarker();
     this.waypoint = {
       x: wx,
       z: wz,
-      label: matchedZone?.shopName || this.mission.targetShopName || 'Restaurant',
-      zone: matchedZone || null
+      label,
+      zone: matchedZone
     };
 
     if (this.scene && this.THREE) {
@@ -21396,7 +22238,42 @@ export class Driving3DModule {
 
     this.lastGpsSolveX = Infinity;
     this.lastGpsSolveZ = Infinity;
-    this.gpsRoute = this.solveGpsRoute(this.carX, this.carZ, wx, wz);
+    const actX = this.isOnFoot ? this.playerX : this.carX;
+    const actZ = this.isOnFoot ? this.playerZ : this.carZ;
+    this.gpsRoute = this.solveGpsRoute(actX, actZ, wx, wz);
+  }
+
+  resolveMissionWaypoint() {
+    this.clearActiveMissionMarker();
+
+    if (!this.mission) return;
+
+    const targetKind = this.mission.targetKind || 'food_shop';
+    const targetName = String(this.mission.targetShopName || '').toUpperCase();
+    let matchedZone = null;
+
+    if (targetName) {
+      matchedZone = this.stopZones.find(
+        (z) => z.kind === targetKind && String(z.shopName || z.label || '').toUpperCase().includes(targetName)
+      );
+    }
+    if (!matchedZone) {
+      matchedZone = this.stopZones.find((z) => z.kind === targetKind);
+    }
+
+    const wx = matchedZone
+      ? (matchedZone.minX + matchedZone.maxX) * 0.5
+      : Number(this.mission.targetX ?? -17.5);
+    const wz = matchedZone
+      ? (matchedZone.minZ + matchedZone.maxZ) * 0.5
+      : Number(this.mission.targetZ ?? -59.0);
+
+    this.setActiveMissionMarker(
+      wx,
+      wz,
+      matchedZone?.shopName || this.mission.targetShopName || 'Restaurant',
+      matchedZone || null
+    );
   }
 
   getMapsPoiList() {
@@ -21442,6 +22319,11 @@ export class Driving3DModule {
     if (this.motelLocation) {
       pushPoi(this.motelLocation.label || 'Neon Moonlight Motel', 'Motel & Home', this.motelLocation.x, this.motelLocation.z, '#f2b950');
     }
+    pushPoi('Neon Threads Boutique', '3D Clothing Store', -30, 26, '#ff4ad8');
+    pushPoi('CoreLite Armory', 'Gun Store, Mods & Ammo', -30, 57, '#ffaa38');
+    pushPoi('CoreLite Storage Lock-Up', '2-Story Elevator & Units', -30, 81, '#f2b950');
+    pushPoi('Midnight Roast Coffee', 'Coffee Shop · Zack', 30, -62, '#ff9f43');
+    pushPoi('Cotton Club Night Club', 'VIP Club · Mickey', -126, -46, '#ff4ad8');
 
     const curX = this.isOnFoot ? this.playerX : this.carX;
     const curZ = this.isOnFoot ? this.playerZ : this.carZ;
@@ -23672,6 +24554,22 @@ export class Driving3DModule {
       });
     }
 
+    [
+      { x: -30, z: 26, color: '#ff4ad8' },
+      { x: -30, z: 57, color: '#ffaa38' },
+      { x: -30, z: 81, color: '#f2b950' },
+      { x: 30, z: -62, color: '#ff9f43' },
+      { x: -126, z: -46, color: '#ff4ad8' }
+    ].forEach((lm) => {
+      ctx.fillStyle = lm.color;
+      ctx.strokeStyle = '#09111f';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(ox + lm.x, oz + lm.z, 5.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    });
+
     this.worldBuilder?.drawMinimapCustomizations(ctx, ox, oz);
 
     this.minimapStaticCanvas = c;
@@ -23698,7 +24596,35 @@ export class Driving3DModule {
     }
 
     if (!this.missionCardEl) return;
-    if (!this.mission || !this.waypoint) {
+    if (!this.mission) {
+      const st = this.streetMission?.stage;
+      if (!st || st === 'complete' || !this.waypoint) {
+        this.missionCardEl.classList.add('is-hidden');
+        return;
+      }
+      this.missionCardEl.classList.remove('is-hidden');
+      const titleTxt = st === 'text_mickey' || st === 'meet_mickey' ? 'COTTON CLUB VIP' : 'COFFEE FOR ZACK';
+      if (this.missionTitleEl && this.missionTitleEl.textContent !== titleTxt) {
+        this.missionTitleEl.textContent = titleTxt;
+      }
+      const dist = Math.max(0, Math.round(Math.hypot(this.waypoint.x - activeX, this.waypoint.z - activeZ)));
+      const distText = dist <= 12 ? 'INSIDE' : `${dist} m`;
+      if (this.missionDistEl && this.lastMissionDistText !== distText) {
+        this.lastMissionDistText = distText;
+        this.missionDistEl.textContent = distText;
+      }
+      let objText = 'Open Phone [P] -> Messages & text Zack';
+      if (st === 'get_coffee') objText = 'Walk inside Midnight Roast & grab Zack\'s coffee [E]';
+      else if (st === 'meet_zack') objText = 'Deliver the coffee to Zack inside [E]';
+      else if (st === 'text_mickey') objText = 'Open Phone [P] -> text new contact Mickey';
+      else if (st === 'meet_mickey') objText = 'Drive to Cotton Club & talk to Mickey [E]';
+      if (this.missionObjectiveEl && this.missionObjectiveEl.textContent !== objText) {
+        this.missionObjectiveEl.textContent = objText;
+      }
+      this.missionCardEl.classList.toggle('is-arrived', dist <= 12);
+      return;
+    }
+    if (!this.waypoint) {
       this.missionCardEl.classList.add('is-hidden');
       return;
     }
@@ -23824,16 +24750,13 @@ export class Driving3DModule {
         ctx.stroke();
       });
 
+      if (this.rideShare && this.rideShare.state !== 'idle') {
+        const rsSnapOv = this.rideShare.getSnapshot(activeX, activeZ);
+        this.drawMinimapCarIcon(ctx, this.rideShare.x, this.rideShare.z, this.rideShare.yaw || 0, '#38f2d4', '#07101d', 2.1, Boolean(rsSnapOv.canBoard));
+      }
+
       if (this.isOnFoot) {
-        ctx.save();
-        ctx.translate(this.carX, this.carZ);
-        ctx.rotate(-this.carYaw);
-        ctx.fillStyle = '#f2b950';
-        ctx.strokeStyle = '#07101d';
-        ctx.lineWidth = 3;
-        ctx.fillRect(-10, -16, 20, 32);
-        ctx.strokeRect(-10, -16, 20, 32);
-        ctx.restore();
+        this.drawMinimapCarIcon(ctx, this.carX, this.carZ, this.carYaw, '#f2b950', '#07101d', 2.0, false);
       }
 
       ctx.save();
@@ -23931,25 +24854,12 @@ export class Driving3DModule {
       });
 
       if (this.rideShare && this.rideShare.state !== 'idle') {
-        ctx.fillStyle = '#38f2d4';
-        ctx.strokeStyle = '#ffffff';
-        ctx.lineWidth = 1.8;
-        ctx.beginPath();
-        ctx.arc(this.rideShare.x, this.rideShare.z, 5.4, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
+        const rsSnapRad = this.rideShare.getSnapshot(activeX, activeZ);
+        this.drawMinimapCarIcon(ctx, this.rideShare.x, this.rideShare.z, this.rideShare.yaw || 0, '#38f2d4', '#07101d', 1.0, Boolean(rsSnapRad.canBoard));
       }
 
       if (this.isOnFoot) {
-        ctx.save();
-        ctx.translate(this.carX, this.carZ);
-        ctx.rotate(-this.carYaw);
-        ctx.fillStyle = '#f2b950';
-        ctx.strokeStyle = '#07101d';
-        ctx.lineWidth = 1.5;
-        ctx.fillRect(-3.8, -6.4, 7.6, 12.8);
-        ctx.strokeRect(-3.8, -6.4, 7.6, 12.8);
-        ctx.restore();
+        this.drawMinimapCarIcon(ctx, this.carX, this.carZ, this.carYaw, '#f2b950', '#07101d', 1.0, false);
       }
 
       if (this.waypoint) {

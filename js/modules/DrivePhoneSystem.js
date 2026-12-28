@@ -130,6 +130,24 @@ const DEFAULT_CONTACTS = [
     color: '#a38bff',
     initials: 'MM',
     status: 'Check-in active'
+  },
+  {
+    id: 'zack',
+    name: 'Zack',
+    role: 'Midnight Roast · Connect',
+    phone: '(305) 555-0183',
+    color: '#ffb347',
+    initials: 'ZK',
+    status: 'Waiting at Midnight Roast'
+  },
+  {
+    id: 'mickey',
+    name: 'Mickey',
+    role: 'Cotton Club · VIP Promoter',
+    phone: '(305) 555-0199',
+    color: '#ff3ea5',
+    initials: 'MK',
+    status: 'VIP Booth · Cotton Club'
   }
 ];
 
@@ -180,6 +198,45 @@ function createInitialThreads() {
       replies: [
         { label: 'Thanks, tank is good', reply: 'Drive safe. Snacks inside 24/7.' }
       ]
+    },
+    zack: {
+      contactId: 'zack',
+      unread: true,
+      messages: [
+        { from: 'them', text: 'Yo Taleel, hit me back when you are free. Need a favor across Grand Ocean Blvd.', time: '11:32 PM' }
+      ],
+      replies: [
+        {
+          label: 'What is good Zack? Where we linking?',
+          reply: 'Meet me inside Midnight Roast Coffee Shop across the street. Grab my "coffee" off the counter & bring it to me.',
+          missionTrigger: 'zack_coffee'
+        },
+        {
+          label: 'Heading out now, see you at the spot.',
+          reply: 'Bet. I am posted inside Midnight Roast Coffee Shop. Grab my "coffee" at the counter first!',
+          missionTrigger: 'zack_coffee'
+        }
+      ]
+    },
+    mickey: {
+      contactId: 'mickey',
+      unread: true,
+      locked: true,
+      messages: [
+        { from: 'them', text: 'Zack told me you came through clutch with that coffee. Text me when you ready to pull up.', time: '11:45 PM' }
+      ],
+      replies: [
+        {
+          label: 'On my way Mickey, where are you posted?',
+          reply: 'Pull up to Cotton Club Night Club on Westside Ave. Come inside to VIP booth — I got work & cash waiting.',
+          missionTrigger: 'mickey_club'
+        },
+        {
+          label: 'Got Zack’s number, linking tonight.',
+          reply: 'Cotton Club Night Club, Westside Ave. Walk past the velvet ropes straight to my booth.',
+          missionTrigger: 'mickey_club'
+        }
+      ]
     }
   };
 }
@@ -204,6 +261,7 @@ export class DrivePhoneSystem {
     this.onCancelRideShare = callbacks.onCancelRideShare || (() => {});
     this.getMechanicDeliveryInfo = callbacks.getMechanicDeliveryInfo || (() => ({ fee: 75, canAfford: true, distMeters: 0, blockedReason: '' }));
     this.onRequestMechanicDelivery = callbacks.onRequestMechanicDelivery || (() => ({ ok: false, message: 'Mechanic unavailable' }));
+    this.onMissionMessageSent = callbacks.onMissionMessageSent || (() => {});
     this.onClosePhone = callbacks.onClosePhone || (() => {});
     this.onFeedback = callbacks.onFeedback || (() => {});
     this.getAudioContext = callbacks.getAudioContext || (() => null);
@@ -259,10 +317,14 @@ export class DrivePhoneSystem {
   }
 
   _loadState() {
+    const defaults = createInitialThreads();
     try {
       const raw = localStorage.getItem(PHONE_STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw);
+        const threads = parsed.threads && typeof parsed.threads === 'object' ? parsed.threads : {};
+        if (!threads.zack) threads.zack = defaults.zack;
+        if (!threads.mickey) threads.mickey = defaults.mickey;
         return {
           wallpaperId: PHONE_WALLPAPERS.some((w) => w.id === parsed.wallpaperId)
             ? parsed.wallpaperId
@@ -276,9 +338,8 @@ export class DrivePhoneSystem {
                 { id: 't1', label: 'CoreLite 93 Octane', amount: -28.4, time: '10:15 PM' },
                 { id: 't2', label: 'Moonlight Ramen', amount: -16.5, time: '10:42 PM' }
               ],
-          threads: parsed.threads && typeof parsed.threads === 'object'
-            ? parsed.threads
-            : createInitialThreads(),
+          threads,
+          mickeyUnlocked: Boolean(parsed.mickeyUnlocked),
           lastBonusAt: Number(parsed.lastBonusAt) || 0
         };
       }
@@ -292,9 +353,22 @@ export class DrivePhoneSystem {
         { id: 't1', label: 'CoreLite 93 Octane', amount: -28.4, time: '10:15 PM' },
         { id: 't2', label: 'Moonlight Ramen', amount: -16.5, time: '10:42 PM' }
       ],
-      threads: createInitialThreads(),
+      threads: defaults,
+      mickeyUnlocked: false,
       lastBonusAt: 0
     };
+  }
+
+  unlockMickeyContact() {
+    this.state.mickeyUnlocked = true;
+    if (this.state.threads?.mickey) {
+      this.state.threads.mickey.locked = false;
+      this.state.threads.mickey.unread = true;
+    }
+    this._saveState();
+    this._playUiTone('notify');
+    this.dirty = true;
+    this.render(true);
   }
 
   _saveState() {
@@ -1595,7 +1669,7 @@ export class DrivePhoneSystem {
     ctx.rect(0, 158, CANVAS_W, CANVAS_H - 274);
     ctx.clip();
 
-    const entries = Object.values(this.state.threads || {});
+    const entries = Object.values(this.state.threads || {}).filter((t) => t.contactId !== 'mickey' || this.state.mickeyUnlocked);
     let cy = 180 - this.scrollY;
 
     entries.forEach((thread) => {
@@ -1752,9 +1826,10 @@ export class DrivePhoneSystem {
           }
           this._saveState();
           this._playUiTone('notify');
+          this.onMissionMessageSent?.(thread.contactId, rep);
           this.dirty = true;
           this.render(true);
-        }, 1100);
+        }, 900);
         this.pendingTimers.push(timer);
       });
 
@@ -1766,7 +1841,8 @@ export class DrivePhoneSystem {
   }
 
   _renderContacts(ctx, wp) {
-    this._drawAppHeader(ctx, 'Contacts', `${DEFAULT_CONTACTS.length} Boulevard Contacts`, wp);
+    const visibleContacts = DEFAULT_CONTACTS.filter((c) => c.id !== 'mickey' || this.state.mickeyUnlocked);
+    this._drawAppHeader(ctx, 'Contacts', `${visibleContacts.length} Boulevard Contacts`, wp);
 
     ctx.save();
     ctx.beginPath();
@@ -1774,7 +1850,7 @@ export class DrivePhoneSystem {
     ctx.clip();
 
     let cy = 180 - this.scrollY;
-    DEFAULT_CONTACTS.forEach((c) => {
+    visibleContacts.forEach((c) => {
       const h = 116;
       this._roundRect(ctx, 26, cy, CANVAS_W - 52, h, 22);
       ctx.fillStyle = 'rgba(18, 24, 42, 0.9)';
@@ -2868,55 +2944,6 @@ export class DrivePhoneSystem {
       ctx.font = '700 16px Inter, system-ui, sans-serif';
       ctx.fillText(this.rideNotice.slice(0, 44), 32, cy + 14);
       cy += 34;
-    }
-
-    // Mechanic Personal Vehicle Delivery card
-    {
-      const mInfo = this.getMechanicDeliveryInfo?.() || { fee: 75, canAfford: true };
-      const fee = Number(mInfo.fee) || 75;
-      const mH = 92;
-      this._roundRect(ctx, 28, cy, CANVAS_W - 56, mH, 20);
-      ctx.fillStyle = 'rgba(42, 26, 12, 0.92)';
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(255, 184, 77, 0.55)';
-      ctx.lineWidth = 1.8;
-      ctx.stroke();
-
-      ctx.textAlign = 'left';
-      ctx.fillStyle = '#ffcb73';
-      ctx.font = '800 19px Inter, system-ui, sans-serif';
-      ctx.fillText('Mechanic Ride Delivery', 46, cy + 32);
-
-      ctx.fillStyle = 'rgba(245, 224, 195, 0.78)';
-      ctx.font = '600 15px Inter, system-ui, sans-serif';
-      const distStr = mInfo.distMeters > 10 ? `Your car is ${Math.round(mInfo.distMeters)}m away` : 'Tow / bring personal ride curbside';
-      ctx.fillText(distStr, 46, cy + 62);
-
-      this._roundRect(ctx, CANVAS_W - 178, cy + 20, 132, 52, 15);
-      ctx.fillStyle = mInfo.canAfford && !mInfo.blockedReason ? '#c96f14' : 'rgba(105, 85, 65, 0.65)';
-      ctx.fill();
-      ctx.fillStyle = '#ffffff';
-      ctx.font = '800 18px Inter, system-ui, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText(`Tow $${fee}`, CANVAS_W - 112, cy + 47);
-
-      this._drawFocusOutline(ctx, 'ride_mechanic_deliver', 28, cy, CANVAS_W - 56, mH, 20, '#ffba52');
-      this._registerHitbox('ride_mechanic_deliver', 28, cy, CANVAS_W - 56, mH, () => {
-        const res = this.onRequestMechanicDelivery?.();
-        if (res?.ok) {
-          this.rideNotice = res.message || `Mechanic delivered your car (-$${fee})!`;
-          this.rideNoticeOk = true;
-          this._playUiTone('notify');
-        } else {
-          this.rideNotice = res?.message || 'Cannot deliver car right now.';
-          this.rideNoticeOk = false;
-          this._playUiTone('back');
-        }
-        this.rideNoticeUntil = performance.now() + 3400;
-        this.dirty = true;
-      });
-
-      cy += mH + 16;
     }
 
     ctx.textAlign = 'left';

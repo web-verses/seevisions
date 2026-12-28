@@ -4781,17 +4781,17 @@ body[data-font-size='large'] .choice-btn {
 
 .driving-gps-map-wrap.is-cop-evading {
   border-color: rgba(82, 224, 255, 0.85);
-  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.68), 0 0 14px rgba(46, 140, 255, 0.36);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.68), inset 0 0 14px rgba(46, 140, 255, 0.58);
 }
 
 @keyframes copMapPulse {
   0% {
     border-color: #ff2848;
-    box-shadow: 0 12px 28px rgba(0, 0, 0, 0.72), 0 0 18px rgba(255, 40, 72, 0.72);
+    box-shadow: 0 12px 28px rgba(0, 0, 0, 0.72), inset 0 0 18px 2px rgba(255, 40, 72, 0.86);
   }
   100% {
     border-color: #2e8cff;
-    box-shadow: 0 12px 28px rgba(0, 0, 0, 0.72), 0 0 18px rgba(46, 140, 255, 0.72);
+    box-shadow: 0 12px 28px rgba(0, 0, 0, 0.72), inset 0 0 18px 2px rgba(46, 140, 255, 0.86);
   }
 }
 
@@ -5861,7 +5861,7 @@ html.is-mobile-device.is-mobile-landscape .driving-customs-panel {
   max-height: min(56dvh, calc(var(--app-vh, 100dvh) - 4.5rem));
 }
 
-/* First-person on-foot reticle */
+/* First-person / Third-person Tactical Reticle & Hitmarker */
 .driving-fp-crosshair {
   position: absolute;
   left: 50%;
@@ -5870,10 +5870,89 @@ html.is-mobile-device.is-mobile-landscape .driving-customs-panel {
   height: 6px;
   margin: -3px 0 0 -3px;
   border-radius: 50%;
-  background: rgba(238, 246, 255, 0.85);
+  background: rgba(238, 246, 255, 0.9);
   box-shadow: 0 0 0 2px rgba(8, 12, 22, 0.55), 0 0 8px rgba(82, 236, 255, 0.45);
   pointer-events: none;
-  z-index: 12;
+  z-index: 16;
+  transition: transform 0.1s ease;
+}
+
+.driving-fp-crosshair.is-armed .crosshair-tick {
+  position: absolute;
+  background: rgba(255, 255, 255, 0.88);
+  box-shadow: 0 0 4px rgba(0, 0, 0, 0.85);
+}
+
+.driving-fp-crosshair.is-armed .crosshair-top {
+  width: 2px;
+  height: 7px;
+  left: 2px;
+  top: -12px;
+}
+
+.driving-fp-crosshair.is-armed .crosshair-bottom {
+  width: 2px;
+  height: 7px;
+  left: 2px;
+  bottom: -12px;
+}
+
+.driving-fp-crosshair.is-armed .crosshair-left {
+  height: 2px;
+  width: 7px;
+  top: 2px;
+  left: -12px;
+}
+
+.driving-fp-crosshair.is-armed .crosshair-right {
+  height: 2px;
+  width: 7px;
+  top: 2px;
+  right: -12px;
+}
+
+.driving-fp-crosshair.is-aiming .crosshair-top { top: -8px; }
+.driving-fp-crosshair.is-aiming .crosshair-bottom { bottom: -8px; }
+.driving-fp-crosshair.is-aiming .crosshair-left { left: -8px; }
+.driving-fp-crosshair.is-aiming .crosshair-right { right: -8px; }
+.driving-fp-crosshair.is-aiming {
+  background: #ff4a68;
+}
+
+.driving-hitmarker {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 22px;
+  height: 22px;
+  transform: translate(-50%, -50%) rotate(45deg);
+  pointer-events: none;
+}
+
+.driving-hitmarker::before,
+.driving-hitmarker::after {
+  content: '';
+  position: absolute;
+  background: #ff4757;
+  box-shadow: 0 0 6px rgba(255, 71, 87, 0.9);
+}
+
+.driving-hitmarker::before {
+  left: 10px;
+  top: 0;
+  width: 2px;
+  height: 22px;
+}
+
+.driving-hitmarker::after {
+  top: 10px;
+  left: 0;
+  height: 2px;
+  width: 22px;
+}
+
+.driving-hitmarker.is-hidden {
+  display: none;
 }
 
 .driving-fp-crosshair.is-hidden {
@@ -7999,5 +8078,312 @@ html.is-mobile-device .driving-heat-star svg {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+  }
+}
+
+/* 18. Weapon HUD, Pickup Toasts & Locked 3D Boutique/Armory Overlays */
+.driving-pickup-toast {
+  position: fixed;
+  top: calc(env(safe-area-inset-top, 0px) + 4.4rem);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 34;
+  padding: 0.5rem 1.05rem;
+  border-radius: 10px;
+  background: rgba(10, 14, 24, 0.94);
+  border: 1px solid rgba(82, 236, 255, 0.72);
+  color: #f4f7ff;
+  font-size: 0.82rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.65);
+  pointer-events: none;
+}
+
+.driving-pickup-toast.is-success {
+  border-color: rgba(94, 255, 178, 0.85);
+  color: #a8ffd6;
+}
+
+.driving-pickup-toast.is-warning {
+  border-color: rgba(255, 170, 68, 0.88);
+  color: #ffd38a;
+}
+
+.driving-pickup-toast.is-hidden {
+  display: none;
+}
+
+.driving-weapon-hud {
+  position: fixed;
+  right: clamp(0.85rem, 2.5vw, 1.75rem);
+  bottom: 5.5rem;
+  z-index: 22;
+  min-width: 190px;
+  padding: 0.55rem 0.78rem;
+  border-radius: 10px;
+  background: rgba(9, 13, 22, 0.9);
+  border: 1px solid rgba(242, 185, 80, 0.58);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.6);
+  color: #f6f8ff;
+  display: flex;
+  flex-direction: column;
+  gap: 0.28rem;
+  pointer-events: none;
+}
+
+.driving-weapon-hud.is-hidden {
+  display: none;
+}
+
+.weapon-hud-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.55rem;
+}
+
+.weapon-hud-name {
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: #f2b950;
+}
+
+.weapon-hud-mode {
+  font-size: 0.62rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  padding: 0.1rem 0.36rem;
+  border-radius: 4px;
+  background: rgba(82, 236, 255, 0.16);
+  color: #52ecff;
+  border: 1px solid rgba(82, 236, 255, 0.45);
+}
+
+.weapon-hud-mode.is-auto {
+  background: rgba(255, 74, 104, 0.22);
+  color: #ff7a92;
+  border-color: rgba(255, 74, 104, 0.6);
+}
+
+.weapon-hud-ammo {
+  font-size: 1.05rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: #ffffff;
+}
+
+.weapon-hud-ammo small {
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: rgba(210, 222, 245, 0.72);
+}
+
+.weapon-hud-hints {
+  font-size: 0.63rem;
+  color: rgba(196, 210, 235, 0.78);
+}
+
+.driving-foot-weapon-btn {
+  padding: 0.45rem 0.68rem;
+  font-size: 0.74rem;
+  font-weight: 700;
+}
+
+.driving-foot-weapon-btn.is-active {
+  border-color: #ff4a68;
+  color: #ff9eb0;
+}
+
+/* Locked Camera 3D Shop Overlay (Boutique Stand & Armory Gun Wall) */
+.driving-shop-overlay {
+  position: fixed;
+  top: clamp(4.2rem, 10vh, 5.6rem);
+  right: clamp(0.85rem, 2.5vw, 1.8rem);
+  bottom: clamp(4.6rem, 10vh, 5.8rem);
+  z-index: 32;
+  width: min(410px, calc(100vw - 1.7rem));
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  padding: 0.9rem 1rem;
+  border-radius: 14px;
+  background: rgba(8, 12, 22, 0.92);
+  border: 1px solid rgba(255, 74, 216, 0.55);
+  box-shadow: 0 22px 48px rgba(0, 0, 0, 0.78);
+  color: #f6f8ff;
+  overflow-y: auto;
+}
+
+.driving-shop-overlay.is-armory {
+  border-color: rgba(242, 185, 80, 0.65);
+}
+
+.driving-shop-overlay.is-hidden {
+  display: none;
+}
+
+.shop-overlay-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.65rem;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+  padding-bottom: 0.55rem;
+}
+
+.shop-overlay-kicker {
+  display: block;
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #52ecff;
+}
+
+.shop-overlay-title {
+  margin: 0.1rem 0 0;
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.shop-overlay-cash {
+  font-size: 0.85rem;
+  font-weight: 800;
+  color: #7dffbe;
+  white-space: nowrap;
+}
+
+.shop-target-toggle {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.45rem;
+}
+
+.shop-target-tab {
+  padding: 0.48rem 0.6rem;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.05);
+  color: #d7e2f8;
+  font-size: 0.76rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.shop-target-tab.is-active {
+  background: rgba(255, 74, 216, 0.22);
+  border-color: #ff4ad8;
+  color: #ffffff;
+}
+
+.driving-shop-overlay.is-armory .shop-target-tab.is-active {
+  background: rgba(242, 185, 80, 0.22);
+  border-color: #f2b950;
+  color: #ffe39c;
+}
+
+.shop-item-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.48rem;
+}
+
+.shop-row-card {
+  padding: 0.58rem 0.68rem;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.shop-row-card.is-selected {
+  border-color: #52ecff;
+  background: rgba(82, 236, 255, 0.09);
+}
+
+.shop-row-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem;
+}
+
+.shop-row-title {
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.shop-row-sub {
+  font-size: 0.7rem;
+  color: rgba(204, 218, 240, 0.78);
+}
+
+.shop-row-price {
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: #7dffbe;
+}
+
+.shop-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.36rem;
+}
+
+.shop-btn-mini {
+  padding: 0.34rem 0.62rem;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.08);
+  color: #eef4ff;
+  font-size: 0.71rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.shop-btn-mini:hover:not(:disabled) {
+  border-color: #52ecff;
+  background: rgba(82, 236, 255, 0.18);
+}
+
+.shop-btn-mini.is-primary {
+  background: rgba(255, 74, 216, 0.26);
+  border-color: #ff4ad8;
+}
+
+.shop-btn-mini.is-gold {
+  background: rgba(242, 185, 80, 0.24);
+  border-color: #f2b950;
+  color: #ffe39c;
+}
+
+.shop-btn-mini:disabled {
+  opacity: 0.46;
+  cursor: not-allowed;
+}
+
+.shop-overlay-foot {
+  margin-top: auto;
+  padding-top: 0.5rem;
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+}
+
+@media (max-width: 640px) {
+  .driving-shop-overlay {
+    top: auto;
+    right: 0.5rem;
+    left: 0.5rem;
+    bottom: 0.5rem;
+    width: auto;
+    max-height: 46dvh;
   }
 }

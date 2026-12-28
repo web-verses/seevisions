@@ -67,7 +67,13 @@ const NON_WORLD_ROOT_MODELS = new Set([
   'nissan_silvia_s14.glb',
   'character___rigged.glb',
   'fashioncharacter___rigged.glb',
-  'rigged_arms.glb'
+  'rigged_arms.glb',
+  'taleelhawaian.glb',
+  'irishawaian.glb',
+  'zack.glb',
+  'glock_18c.glb',
+  'glock-18__moonlit_whispers.glb',
+  'cotton_club.glb'
 ]);
 
 function formatDiscoveredBuildingLabel(fileName) {

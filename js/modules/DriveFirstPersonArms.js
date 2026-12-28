@@ -12,11 +12,11 @@
 
 import { applyOutfitToCharacterRig, getOutfitSpec } from './DriveOutfits.js?v=1';
 
-const DEFAULT_CHARACTER_URL = 'assets/character___rigged.glb';
+const DEFAULT_CHARACTER_URL = 'assets/taleelhawaian.glb';
 const DEFAULT_IDLE_FBX_URL = 'assets/Breathing Idle.fbx';
 const DEFAULT_WALK_FBX_URL = 'assets/Walking.fbx';
 const DEFAULT_RUN_FBX_URL = 'assets/Fast Run.fbx';
-const DEFAULT_IRIS_URL = 'assets/fashioncharacter___rigged.glb';
+const DEFAULT_IRIS_URL = 'assets/irishawaian.glb';
 
 function dampAlpha(rate, dt) {
   return 1 - Math.exp(-Math.max(0.001, rate) * Math.min(0.1, Math.max(0.001, dt)));
@@ -102,6 +102,29 @@ export class DriveFirstPersonArms {
 
     this._phoneAttachOffsetPos = new THREE.Vector3(-0.014, 0.082, 0.044);
     this._phoneAttachOffsetQuat = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, -Math.PI * 0.25));
+
+    // Weapon holding & shooting IK state (GTA 6 TPS + COD FPS ADS)
+    this.weaponsSystem = null;
+    this.weaponBlend = 0;
+    this.aimBlend = 0;
+    this.weaponRecoilKick = 0;
+    this.reloadPoseBlend = 0;
+    this._activeWeaponId = null;
+    this._weaponAttachOffsetPos = new THREE.Vector3(0.018, 0.082, 0.036);
+    // Align canonical pistol (-Z barrel, +Y slide) cleanly inside anatomical right-hand frame
+    // Right hand anat frame for pistol: +Y_anat = forward (-Z), +X_anat = up (+Y), +Z_anat = palm inward (-X)
+    this._weaponAttachOffsetQuat = new THREE.Quaternion().setFromRotationMatrix(
+      new THREE.Matrix4().makeBasis(
+        new THREE.Vector3(0, 0, -1),
+        new THREE.Vector3(1, 0, 0),
+        new THREE.Vector3(0, -1, 0)
+      )
+    );
+    this._gunWristGoal = new THREE.Vector3();
+    this._gunLeftWristGoal = new THREE.Vector3();
+    this._gunQuatGoal = new THREE.Quaternion();
+    this._gunLeftQuatGoal = new THREE.Quaternion();
+
     this._anchorMat = new THREE.Matrix4();
     this._anchorPos = new THREE.Vector3();
     this._anchorQuat = new THREE.Quaternion();
@@ -713,8 +736,8 @@ export class DriveFirstPersonArms {
         ? 0xff5ac8
         : /energy/.test(idAndName)
           ? 0x1ee8b5
-          : /latte/.test(idAndName)
-            ? 0xd69a62
+          : /latte|coffee/.test(idAndName)
+            ? 0xefe6d8
             : /tea/.test(idAndName)
               ? 0x7acc62
               : /soda/.test(idAndName)
@@ -845,6 +868,17 @@ export class DriveFirstPersonArms {
     this.phoneGroup = phoneGroup || null;
   }
 
+  setWeaponsSystem(weaponsSystem) {
+    this.weaponsSystem = weaponsSystem || null;
+  }
+
+  _hideAllHeldWeapons() {
+    if (!this.weaponsSystem?.heldInstances) return;
+    Object.values(this.weaponsSystem.heldInstances).forEach((inst) => {
+      if (inst?.root) inst.root.visible = false;
+    });
+  }
+
   hide() {
     if (this.rigRoot) {
       this.rigRoot.visible = false;
@@ -855,6 +889,7 @@ export class DriveFirstPersonArms {
     if (this.foodPropGroup) {
       this.foodPropGroup.visible = false;
     }
+    this._hideAllHeldWeapons();
     this.currentMode = 'none';
     this.hasInitializedTargets = false;
   }
@@ -895,7 +930,14 @@ export class DriveFirstPersonArms {
       isInsideBuilding,
       isPhoneOpen = false,
       idleOrbitBlend = 0,
-      camera
+      camera,
+      boutiquePreviewTarget = null,
+      boutiqueStandPos = null,
+      boutiqueStandYaw = 0,
+      equippedWeaponId = null,
+      isAiming = false,
+      weaponRecoilKick = 0,
+      isReloading = false
     } = state;
 
     if (isInCustomsGarage || isInsideBuilding) {
@@ -903,14 +945,54 @@ export class DriveFirstPersonArms {
       return;
     }
 
-    const phoneActive = Boolean(isPhoneOpen);
+    // Locked Boutique Stand Preview for Taleel vs Iris
+    if (boutiquePreviewTarget === 'iris') {
+      this.hide();
+      return;
+    }
+
+    const phoneActive = Boolean(isPhoneOpen) && !boutiquePreviewTarget;
     const phoneTarget = phoneActive ? 1 : 0;
     this.phoneBlend += (phoneTarget - this.phoneBlend) * dampAlpha(12, dt);
     if (this.phoneBlend < 0.002 && !phoneActive) this.phoneBlend = 0;
     if (this.phoneBlend > 0.998 && phoneActive) this.phoneBlend = 1;
 
+    const showWeapon = Boolean(
+      isOnFoot &&
+      equippedWeaponId &&
+      !boutiquePreviewTarget &&
+      !phoneActive &&
+      this.phoneBlend < 0.25 &&
+      !this.heldFoodItem
+    );
+    this._activeWeaponId = showWeapon ? equippedWeaponId : null;
+    this.weaponBlend += ((showWeapon ? 1 : 0) - this.weaponBlend) * dampAlpha(16, dt);
+    this.aimBlend += (((showWeapon && isAiming) ? 1 : 0) - this.aimBlend) * dampAlpha(22, dt);
+    this.reloadPoseBlend += (((showWeapon && isReloading) ? 1 : 0) - this.reloadPoseBlend) * dampAlpha(14, dt);
+    this.weaponRecoilKick = weaponRecoilKick || 0;
+
     this.breathTime = (this.breathTime + dt) % 1000;
     this.rigRoot.visible = true;
+
+    if (boutiquePreviewTarget === 'taleel' && boutiqueStandPos) {
+      this.currentMode = 'foot_tp';
+      this._updateThirdPersonFoot(dt, {
+        ...state,
+        playerX: boutiqueStandPos.x,
+        playerY: boutiqueStandPos.y,
+        playerZ: boutiqueStandPos.z,
+        playerYaw: boutiqueStandYaw,
+        footSpeed: 0,
+        isSprinting: false,
+        isRefueling: false,
+        isAiming: false,
+        equippedWeaponId: null
+      });
+      this._syncPhoneAttachment();
+      this._syncFoodAttachment();
+      this._syncWeaponAttachment();
+      return;
+    }
 
     if (isOnFoot) {
       if (footThirdPerson) {
@@ -960,6 +1042,35 @@ export class DriveFirstPersonArms {
 
     this._syncPhoneAttachment();
     this._syncFoodAttachment();
+    this._syncWeaponAttachment();
+  }
+
+  _syncWeaponAttachment() {
+    this._hideAllHeldWeapons();
+    if (!this.weaponsSystem || !this._activeWeaponId || !this.rigRoot?.visible || !this.sides.right?.hand) {
+      return;
+    }
+    const inst = this.weaponsSystem.getOrCreateHeldInstance(this._activeWeaponId);
+    if (!inst?.root) return;
+
+    if (this.rigRoot.parent && inst.root.parent !== this.rigRoot.parent) {
+      this.rigRoot.parent.add(inst.root);
+    }
+
+    const rightSide = this.sides.right;
+    rightSide.hand.updateMatrixWorld(true);
+    rightSide.hand.getWorldPosition(this._v1);
+    rightSide.hand.getWorldQuaternion(this._q1);
+    this._q2.multiplyQuaternions(this._q1, rightSide.handAnatQuat);
+
+    this._v2.copy(this._weaponAttachOffsetPos).applyQuaternion(this._q2).add(this._v1);
+    this._q3.multiplyQuaternions(this._q2, this._weaponAttachOffsetQuat);
+
+    inst.root.position.copy(this._v2);
+    inst.root.quaternion.copy(this._q3);
+    inst.root.scale.setScalar(1.0);
+    inst.root.visible = true;
+    inst.root.updateMatrixWorld(true);
   }
 
   _syncPhoneAttachment() {
@@ -1143,12 +1254,68 @@ export class DriveFirstPersonArms {
       }
     }
 
-    // If refuel, Phone Open, or holding/eating food in 3rd-person, pose Taleel's right arm cleanly
+    // If refuel, Phone Open, Weapon Aiming/Holding, or holding/eating food in 3rd-person, pose arms cleanly
     const refuelTarget = isRefueling && this.phoneBlend < 0.2 ? 1 : 0;
     this.smoothedReachRight += (refuelTarget - this.smoothedReachRight) * dampAlpha(10, dt);
 
-    const foodPoseWeight = this.phoneBlend < 0.2 ? Math.max(this.holdFoodBlend * 0.85, this.eatBlend) : 0;
-    if (this.phoneBlend > 0.02 || this.smoothedReachRight > 0.02 || foodPoseWeight > 0.02) {
+    const gunPoseW = this.phoneBlend < 0.2 && this._activeWeaponId ? this.weaponBlend : 0;
+    const foodPoseWeight = this.phoneBlend < 0.2 && !gunPoseW ? Math.max(this.holdFoodBlend * 0.85, this.eatBlend) : 0;
+
+    if (gunPoseW > 0.05) {
+      // GTA 6 Style 3rd-person pistol carry & over-shoulder aim IK
+      const pitchClamp = Math.max(-0.68, Math.min(0.68, state.playerPitch || 0));
+      const aimW = Math.max(0.15, this.aimBlend);
+      if (this.aimBlend > 0.08) {
+        this._applyWorldBoneOffset('mixamorigSpine', -pitchClamp * 0.35 * this.aimBlend, -0.18 * this.aimBlend, 0, 1.0);
+        this._applyWorldBoneOffset('mixamorigSpine1', -pitchClamp * 0.35 * this.aimBlend, -0.12 * this.aimBlend, 0, 1.0);
+      }
+      this.rigRoot.updateMatrixWorld(true);
+      this.sides.right.upper.getWorldPosition(this._shoulderPos);
+
+      const fwdX = -Math.sin(playerYaw) * Math.cos(pitchClamp);
+      const fwdY = Math.sin(pitchClamp);
+      const fwdZ = -Math.cos(playerYaw) * Math.cos(pitchClamp);
+      const rightX = Math.cos(playerYaw);
+      const rightZ = -Math.sin(playerYaw);
+
+      const kickBack = this.weaponRecoilKick * 0.06;
+      const shoulderH = 1.43 - (1 - this.aimBlend) * 0.22;
+      const fwdLen = (0.34 + this.aimBlend * 0.20) - kickBack;
+      const sideX = 0.17 - this.aimBlend * 0.04;
+
+      this._gunWristGoal
+        .set(playerX, playerY + shoulderH, playerZ)
+        .addScaledVector(this._v6.set(rightX, 0, rightZ), sideX)
+        .addScaledVector(this._v5.set(fwdX, fwdY * aimW, fwdZ), fwdLen);
+
+      this._polePos
+        .copy(this._shoulderPos)
+        .addScaledVector(this._v6, 0.26)
+        .add(this._v4.set(0, -0.34, 0));
+
+      this._anchorEuler.set(pitchClamp * aimW + this.weaponRecoilKick * 0.25, playerYaw, 0, 'YXZ');
+      this._anchorQuat.setFromEuler(this._anchorEuler);
+      this._buildGunHandQuatLocal(1, this._gunQuatGoal);
+      this._qRightGoal.multiplyQuaternions(this._anchorQuat, this._gunQuatGoal);
+      this._solveArmIK(this.sides.right, this._gunWristGoal, this._qRightGoal, this._polePos, 0.92);
+
+      // Left support hand meets right pistol grip when aiming (GTA 6 two-handed pistol stance!)
+      if (this.aimBlend > 0.18) {
+        this.sides.left.upper.getWorldPosition(this._shoulderPos);
+        this._gunLeftWristGoal
+          .copy(this._gunWristGoal)
+          .addScaledVector(this._v6, -0.045)
+          .addScaledVector(this._v5, 0.015)
+          .add(this._v4.set(0, -0.02, 0));
+        this._polePos
+          .copy(this._shoulderPos)
+          .addScaledVector(this._v6, -0.24)
+          .add(this._v4.set(0, -0.34, 0));
+        this._buildGunHandQuatLocal(-1, this._gunLeftQuatGoal);
+        this._qLeftGoal.multiplyQuaternions(this._anchorQuat, this._gunLeftQuatGoal);
+        this._solveArmIK(this.sides.left, this._gunLeftWristGoal, this._qLeftGoal, this._polePos, 0.85 * this.aimBlend);
+      }
+    } else if (this.phoneBlend > 0.02 || this.smoothedReachRight > 0.02 || foodPoseWeight > 0.02) {
       this.rigRoot.updateMatrixWorld(true);
       this.sides.right.upper.getWorldPosition(this._shoulderPos);
 
@@ -1268,9 +1435,9 @@ export class DriveFirstPersonArms {
     const refuelBlendTarget = isRefueling && this.phoneBlend < 0.2 ? 1 : 0;
     this.smoothedReachRight += (refuelBlendTarget - this.smoothedReachRight) * dampAlpha(10, dt);
 
-    const lx = -0.228 + this.swayYaw * 0.16 + Math.max(0, swingL) * 0.014;
-    const ly = -0.295 + runRaise + liftL + breathY + this.swayPitch * 0.14 - this.phoneBlend * 0.04;
-    const lz = 0.365 + swingL * 0.092 - this.phoneBlend * 0.04;
+    let lx = -0.228 + this.swayYaw * 0.16 + Math.max(0, swingL) * 0.014;
+    let ly = -0.295 + runRaise + liftL + breathY + this.swayPitch * 0.14 - this.phoneBlend * 0.04;
+    let lz = 0.365 + swingL * 0.092 - this.phoneBlend * 0.04;
 
     const rxBase = 0.228 + this.swayYaw * 0.16 - Math.max(0, swingR) * 0.014;
     const ryBase = -0.295 + runRaise + liftR + breathY + this.swayPitch * 0.14;
@@ -1280,7 +1447,39 @@ export class DriveFirstPersonArms {
     let ry = ryBase + (-0.135 - ryBase) * this.smoothedReachRight;
     let rz = rzBase + (0.450 - rzBase) * this.smoothedReachRight;
 
-    const foodHold = this.phoneBlend < 0.2 ? this.holdFoodBlend : 0;
+    const gunActiveW = this.phoneBlend < 0.2 && this._activeWeaponId ? this.weaponBlend : 0;
+    if (gunActiveW > 0.01) {
+      // COD-Style 1st-Person Pistol Hip-Fire + True Eye-Centered ADS + Recoil Kick & Reload Tilt
+      const adsW = this.aimBlend;
+      const kick = this.weaponRecoilKick;
+      const relDrop = this.reloadPoseBlend * 0.095;
+
+      // Hip-fire -> Centered ADS
+      const hipRx = 0.168 + this.swayYaw * 0.12;
+      const hipRy = -0.185 + breathY * 0.7 - relDrop;
+      const hipRz = 0.435 - kick * 0.042;
+
+      const hasOptic = Boolean(this.weaponsSystem?.hasRedDotEquipped?.());
+      const adsRx = 0.018 + this.swayYaw * 0.03; // aligns pistol grip + slide center horizontally with eye
+      const adsRy = (hasOptic ? -0.138 : -0.126) + kick * 0.014 - relDrop; // aligns iron sights / red dot to center reticle!
+      const adsRz = 0.365 - kick * 0.048;
+
+      const gx = hipRx + (adsRx - hipRx) * adsW;
+      const gy = hipRy + (adsRy - hipRy) * adsW;
+      const gz = hipRz + (adsRz - hipRz) * adsW;
+
+      rx = rx + (gx - rx) * gunActiveW;
+      ry = ry + (gy - ry) * gunActiveW;
+      rz = rz + (gz - rz) * gunActiveW;
+
+      // Left support hand cradles below grip during ADS
+      const supW = gunActiveW * (0.35 + adsW * 0.65) * (1 - this.reloadPoseBlend);
+      lx = lx + ((gx - 0.045) - lx) * supW;
+      ly = ly + ((gy - 0.055) - ly) * supW;
+      lz = lz + ((gz - 0.018) - lz) * supW;
+    }
+
+    const foodHold = this.phoneBlend < 0.2 && !gunActiveW ? this.holdFoodBlend : 0;
     if (foodHold > 0.01) {
       const eatBob = this.eatActive ? Math.sin(this.eatTimer * 6.8) * 0.045 : 0;
       const foodHoldX = 0.175;
@@ -1311,6 +1510,18 @@ export class DriveFirstPersonArms {
 
     this._buildFootHandQuatLocal(-1, 0, this._qLeftGoal);
     this._buildFootHandQuatLocal(1, Math.max(this.smoothedReachRight, foodHold * 0.6), this._qRightGoal);
+    if (gunActiveW > 0.01) {
+      this._buildGunHandQuatLocal(1, this._gunQuatGoal);
+      if (this.weaponRecoilKick > 0.01 || this.reloadPoseBlend > 0.01) {
+        this._euler.set(this.weaponRecoilKick * 0.26 - this.reloadPoseBlend * 0.55, 0, this.reloadPoseBlend * 0.45, 'YXZ');
+        this._q1.setFromEuler(this._euler);
+        this._gunQuatGoal.premultiply(this._q1);
+      }
+      this._qRightGoal.slerp(this._gunQuatGoal, gunActiveW);
+
+      this._buildGunHandQuatLocal(-1, this._gunLeftQuatGoal);
+      this._qLeftGoal.slerp(this._gunLeftQuatGoal, gunActiveW * (0.35 + this.aimBlend * 0.65));
+    }
     if (foodHold > 0.01) {
       this._buildPhoneHandQuatLocal(this._foodQuatGoal);
       this._qRightGoal.slerp(this._foodQuatGoal, Math.max(foodHold * 0.75, this.eatBlend) * (1 - this.phoneBlend));
@@ -1320,8 +1531,8 @@ export class DriveFirstPersonArms {
       this._qRightGoal.slerp(this._phoneQuatGoal, this.phoneBlend);
     }
 
-    const posAlpha = this.hasInitializedTargets ? dampAlpha(22, dt) : 1;
-    const rotAlpha = this.hasInitializedTargets ? dampAlpha(20, dt) : 1;
+    const posAlpha = this.hasInitializedTargets ? dampAlpha(gunActiveW > 0.2 ? 32 : 22, dt) : 1;
+    const rotAlpha = this.hasInitializedTargets ? dampAlpha(gunActiveW > 0.2 ? 30 : 20, dt) : 1;
     this.leftTargetPos.lerp(this._v1, posAlpha);
     this.rightTargetPos.lerp(this._v2, posAlpha);
     this.leftTargetQuat.slerp(this._qLeftGoal, rotAlpha);
@@ -1335,18 +1546,35 @@ export class DriveFirstPersonArms {
     this._qRightGoal.multiplyQuaternions(this._q3, this.rightTargetQuat);
 
     this._polePos.copy(this.rigRoot.position)
-      .addScaledVector(this._camRight, -0.32)
+      .addScaledVector(this._camRight, -0.32 + (gunActiveW * 0.14))
       .addScaledVector(this._camUp, -0.40)
       .addScaledVector(this._camFwd, -0.24);
     this._solveArmIK(this.sides.left, this._v1, this._qLeftGoal, this._polePos, 0.84);
 
     this._polePos.copy(this.rigRoot.position)
-      .addScaledVector(this._camRight, 0.30 - this.phoneBlend * 0.08)
+      .addScaledVector(this._camRight, 0.30 - this.phoneBlend * 0.08 - gunActiveW * 0.06)
       .addScaledVector(this._camUp, -0.40 + this.phoneBlend * 0.04)
       .addScaledVector(this._camFwd, -0.24 + this.phoneBlend * 0.08);
     this._solveArmIK(this.sides.right, this._v2, this._qRightGoal, this._polePos, 0.84);
 
     this.rigRoot.updateMatrixWorld(true);
+  }
+
+  _buildGunHandQuatLocal(sideSign, outQuat) {
+    if (sideSign > 0) {
+      // Right trigger hand: +Y_anat forward (-Z), +Z_anat palm left (-X), +X_anat thumb up (+Y)
+      this._handY.set(0.0, 0.02, -0.998).normalize();
+      this._handZ.set(-0.995, -0.05, 0.0);
+    } else {
+      // Left support hand: +Y_anat cradles forward-right around right hand
+      this._handY.set(0.55, 0.08, -0.83).normalize();
+      this._handZ.set(0.75, 0.35, 0.55);
+    }
+    this._handZ.addScaledVector(this._handY, -this._handY.dot(this._handZ)).normalize();
+    this._handX.crossVectors(this._handY, this._handZ).normalize();
+    this._handZ.crossVectors(this._handX, this._handY).normalize();
+    this._mat4.makeBasis(this._handX, this._handY, this._handZ);
+    outQuat.setFromRotationMatrix(this._mat4);
   }
 
   _buildPhoneHandQuatLocal(outQuat) {
@@ -1923,8 +2151,36 @@ export class DriveIrisPassenger extends DriveFirstPersonArms {
       playerYaw = 0,
       isSprinting = false,
       sampleGroundY = null,
-      resolveFootCollider = null
+      resolveFootCollider = null,
+      boutiquePreviewTarget = null,
+      boutiqueStandPos = null,
+      boutiqueStandYaw = 0
     } = state;
+
+    if (boutiquePreviewTarget === 'iris' && boutiqueStandPos) {
+      this._setHeadHidden(false);
+      this.rigRoot.visible = true;
+      this.modelRoot.scale.setScalar(0.95);
+      this.modelRoot.rotation.set(0, Math.PI, 0);
+      this.rigRoot.position.set(boutiqueStandPos.x, boutiqueStandPos.y, boutiqueStandPos.z);
+      this._euler.set(0, boutiqueStandYaw, 0, 'YXZ');
+      this.rigRoot.quaternion.setFromEuler(this._euler);
+      if (this.idleMixer && this.idleClipLoaded) {
+        this._setClipWeights(1, 0, 0, 1, 1);
+        this.idleMixer.update(dt);
+        this.modelRoot.position.set(0, 0, 0);
+      } else {
+        this._resetAllBonesToRest();
+      }
+      this.rigRoot.updateMatrixWorld(true);
+      this.hideWeaponAndExtras?.();
+      return;
+    }
+
+    if (boutiquePreviewTarget === 'taleel') {
+      this.hide();
+      return;
+    }
 
     const shouldShow = Boolean(
       isCompanionActive &&

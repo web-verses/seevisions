@@ -1,0 +1,1405 @@
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
+import { WEAPON_CATALOG } from './DriveWeaponsSystem.js';
+
+function createSignCanvasTexture(title, subtitle, primary = '#ff4ad8', secondary = '#52ecff', bg = '#120d22') {
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 160;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, 512, 160);
+  ctx.strokeStyle = primary;
+  ctx.lineWidth = 6;
+  ctx.strokeRect(8, 8, 496, 144);
+  ctx.fillStyle = primary;
+  ctx.font = 'bold 42px Inter, system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(title, 256, 62);
+  ctx.fillStyle = secondary;
+  ctx.font = '700 22px Inter, system-ui, sans-serif';
+  ctx.fillText(subtitle, 256, 114);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function createCheckeredFloorTexture(colA = '#181426', colB = '#241d38', accent = '#40315c') {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 256;
+  const ctx = c.getContext('2d');
+  for (let y = 0; y < 4; y += 1) {
+    for (let x = 0; x < 4; x += 1) {
+      ctx.fillStyle = (x + y) % 2 === 0 ? colA : colB;
+      ctx.fillRect(x * 64, y * 64, 64, 64);
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = 2;
+      ctx.strokeRect(x * 64, y * 64, 64, 64);
+    }
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(4, 4);
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function createCorrugatedDoorTexture(unitNum) {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 256;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#384658';
+  ctx.fillRect(0, 0, 256, 256);
+  for (let y = 0; y < 256; y += 16) {
+    ctx.fillStyle = 'rgba(255,255,255,0.08)';
+    ctx.fillRect(0, y, 256, 4);
+    ctx.fillStyle = 'rgba(0,0,0,0.22)';
+    ctx.fillRect(0, y + 10, 256, 4);
+  }
+  ctx.fillStyle = '#f2b950';
+  ctx.fillRect(82, 26, 92, 44);
+  ctx.fillStyle = '#11161f';
+  ctx.font = 'bold 28px Inter, system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(String(unitNum), 128, 49);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+export class DriveInteriorsController {
+  constructor(moduleRef) {
+    this.moduleRef = moduleRef;
+    this.gltfLoader = new GLTFLoader();
+    this.fbxLoader = new FBXLoader();
+
+    this.floorRects = []; // { minX, maxX, minZ, maxZ, minYFilter, y }
+    this.storageUnits = []; // { id, label, floor, doorMesh, closedY, openY, openAmount, targetOpen, stashTaken, x, y, z, doorCollider }
+    this.elevator = {
+      minX: -24.6,
+      maxX: -20.8,
+      minZ: 74.0,
+      maxZ: 77.6,
+      floor1Y: 0.14,
+      floor2Y: 4.14,
+      y: 0.14,
+      targetY: 0.14,
+      moving: false,
+      cabGroup: null,
+      sign1Mat: null,
+      sign2Mat: null,
+      shaftGate1Collider: null,
+      shaftGate2Collider: null,
+      cabFloorCollider: null
+    };
+
+    // Anchors & camera views for locked shop modes
+    this.boutiqueStandPos = new THREE.Vector3(-29.8, 0.14, 26.0);
+    this.boutiqueCharacterPos = new THREE.Vector3(-30.6, 0.14, 25.9);
+    this.boutiqueCharacterYaw = -Math.PI * 0.42;
+    this.boutiqueCamPos = new THREE.Vector3(-26.1, 1.56, 25.2);
+    this.boutiqueCamLookAt = new THREE.Vector3(-30.4, 1.15, 25.95);
+
+    this.gunWallPos = new THREE.Vector3(-37.9, 1.78, 57.0);
+    this.gunWallSlots = {
+      glock_18c: {
+        mount: null,
+        pos: new THREE.Vector3(-37.92, 1.86, 55.2),
+        camPos: new THREE.Vector3(-36.55, 1.90, 55.2),
+        lookAt: new THREE.Vector3(-37.92, 1.85, 55.2)
+      },
+      glock_18_moonlit: {
+        mount: null,
+        pos: new THREE.Vector3(-37.92, 1.86, 58.8),
+        camPos: new THREE.Vector3(-36.55, 1.90, 58.8),
+        lookAt: new THREE.Vector3(-37.92, 1.85, 58.8)
+      }
+    };
+
+    // Mission & interior interactive spots
+    this.coffeePickupPos = new THREE.Vector3(32.2, 0.14, -61.2);
+    this.coffeeCupMesh = null;
+    this.zackPos = new THREE.Vector3(30.2, 0.14, -66.0);
+    this.mickeyPos = new THREE.Vector3(-130.6, 0.14, -37.5);
+    this.cottonClubEntrancePos = new THREE.Vector3(-113.0, 0.14, -46.0);
+    this.coffeeShopEntrancePos = new THREE.Vector3(21.0, 0.14, -62.0);
+    this.gunStoreEntrancePos = new THREE.Vector3(-21.0, 0.14, 57.0);
+    this.storageEntrancePos = new THREE.Vector3(-19.0, 0.14, 81.0);
+    this.clothingEntrancePos = new THREE.Vector3(-21.0, 0.14, 26.0);
+
+    this.npcs = []; // { id, name, group, mixer, action, idleTime, fallbackPhase }
+    this._idleFbxClipRaw = null;
+    this._clubLights = [];
+    this._danceTiles = [];
+    this._neonElapsed = 0;
+
+    // Key landmark coordinates for GPS / mission waypoints
+    this.landmarks = {
+      clothing_store: { x: -20.5, z: 26.0, label: 'Neon Threads Boutique' },
+      gun_store: { x: -20.5, z: 57.0, label: 'CoreLite Armory' },
+      storage_lockup: { x: -18.5, z: 81.0, label: 'CoreLite Self-Storage' },
+      coffee_shop: { x: 20.5, z: -62.0, label: 'Midnight Roast Coffee' },
+      night_club: { x: -112.0, z: -46.0, label: 'Cotton Club Night Club' }
+    };
+  }
+
+  sampleElevationAt(x, z, curY = 0.14) {
+    // Elevator cab takes priority when standing inside elevator footprint
+    const el = this.elevator;
+    if (x >= el.minX - 0.15 && x <= el.maxX + 0.15 && z >= el.minZ - 0.15 && z <= el.maxZ + 0.15) {
+      if (curY >= el.y - 1.2) {
+        return el.y;
+      }
+    }
+
+    let best = null;
+    for (let i = 0; i < this.floorRects.length; i += 1) {
+      const r = this.floorRects[i];
+      if (x >= r.minX && x <= r.maxX && z >= r.minZ && z <= r.maxZ) {
+        if (curY >= r.minYFilter) {
+          if (best === null || r.y > best) best = r.y;
+        }
+      }
+    }
+    return best;
+  }
+
+  _addWallBox(grp, x1, x2, z1, z2, yBottom, yTop, mat, addCollider = true) {
+    const cx = (x1 + x2) * 0.5;
+    const cz = (z1 + z2) * 0.5;
+    const w = Math.max(0.08, x2 - x1);
+    const d = Math.max(0.08, z2 - z1);
+    const h = Math.max(0.08, yTop - yBottom);
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+    mesh.position.set(cx, yBottom + h * 0.5, cz);
+    mesh.castShadow = !this.moduleRef.isSoftwareGl;
+    mesh.receiveShadow = true;
+    grp.add(mesh);
+    if (addCollider) {
+      this.moduleRef.addCityCollider(x1, x2, z1, z2, yBottom - 0.5, yTop + 0.5);
+    }
+    return mesh;
+  }
+
+  _buildOpenableBoxBuilding(grp, opts) {
+    const {
+      minX,
+      maxX,
+      minZ,
+      maxZ,
+      floorY = 0.14,
+      wallH = 4.3,
+      doorSide = '+X',
+      doorCenter,
+      doorWidth = 4.8,
+      doorHeight = 3.2,
+      wallMat,
+      interiorWallMat,
+      floorMat,
+      roofMat
+    } = opts;
+
+    const w = maxX - minX;
+    const d = maxZ - minZ;
+    const cx = (minX + maxX) * 0.5;
+    const cz = (minZ + maxZ) * 0.5;
+    const t = 0.36;
+
+    // Floor slab
+    const floorMesh = new THREE.Mesh(new THREE.BoxGeometry(w + 0.4, 0.28, d + 0.4), floorMat);
+    floorMesh.position.set(cx, floorY - 0.14, cz);
+    floorMesh.receiveShadow = true;
+    grp.add(floorMesh);
+
+    this.floorRects.push({ minX: minX - 0.3, maxX: maxX + 0.3, minZ: minZ - 0.3, maxZ: maxZ + 0.3, minYFilter: -2, y: floorY });
+
+    // Roof slab + roof collider so camera/jump doesn't clip out
+    const roofY = floorY + wallH;
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(w + 0.8, 0.45, d + 0.8), roofMat || wallMat);
+    roof.position.set(cx, roofY + 0.22, cz);
+    roof.castShadow = !this.moduleRef.isSoftwareGl;
+    grp.add(roof);
+    this.moduleRef.addCityCollider(minX - 0.4, maxX + 0.4, minZ - 0.4, maxZ + 0.4, roofY - 0.15, roofY + 1.2);
+
+    const sideMat = interiorWallMat || wallMat;
+
+    // West wall (-X)
+    if (doorSide === '-X') {
+      const d1 = doorCenter - doorWidth * 0.5;
+      const d2 = doorCenter + doorWidth * 0.5;
+      this._addWallBox(grp, minX, minX + t, minZ, d1, floorY, roofY, sideMat);
+      this._addWallBox(grp, minX, minX + t, d2, maxZ, floorY, roofY, sideMat);
+      // Lintel above doorway (visual + overhead collider)
+      this._addWallBox(grp, minX, minX + t, d1, d2, floorY + doorHeight, roofY, sideMat, false);
+      this.moduleRef.addCityCollider(minX, minX + t, d1, d2, floorY + doorHeight, roofY + 0.5);
+    } else {
+      this._addWallBox(grp, minX, minX + t, minZ, maxZ, floorY, roofY, sideMat);
+    }
+
+    // East wall (+X)
+    if (doorSide === '+X') {
+      const d1 = doorCenter - doorWidth * 0.5;
+      const d2 = doorCenter + doorWidth * 0.5;
+      this._addWallBox(grp, maxX - t, maxX, minZ, d1, floorY, roofY, sideMat);
+      this._addWallBox(grp, maxX - t, maxX, d2, maxZ, floorY, roofY, sideMat);
+      this._addWallBox(grp, maxX - t, maxX, d1, d2, floorY + doorHeight, roofY, sideMat, false);
+      this.moduleRef.addCityCollider(maxX - t, maxX, d1, d2, floorY + doorHeight, roofY + 0.5);
+    } else {
+      this._addWallBox(grp, maxX - t, maxX, minZ, maxZ, floorY, roofY, sideMat);
+    }
+
+    // North wall (-Z) & South wall (+Z)
+    this._addWallBox(grp, minX + t, maxX - t, minZ, minZ + t, floorY, roofY, sideMat);
+    this._addWallBox(grp, minX + t, maxX - t, maxZ - t, maxZ, floorY, roofY, sideMat);
+  }
+
+  buildAllInteriors(root, mats) {
+    this.buildClothingBoutiqueInterior(root, mats);
+    this.buildGunStoreInterior(root, mats);
+    this.buildStorageLockupBuilding(root, mats);
+    this.buildCoffeeShopInterior(root, mats);
+    this.buildNightClubInterior(root, mats);
+    this._loadSharedIdleFbxAndAttachNpcs();
+  }
+
+  // ---------------------------------------------------------------------------
+  // 1. WALK-IN 3D CLOTHING STORE (Neon Threads Boutique, Block 1:2, cx=-30, cz=26)
+  // ---------------------------------------------------------------------------
+  buildClothingBoutiqueInterior(root, mats) {
+    const grp = new THREE.Group();
+    grp.name = 'interior-clothing-boutique';
+    const cx = -30.0;
+    const cz = 26.0;
+
+    const terraceMat = mats?.sidewalkMat || new THREE.MeshStandardMaterial({ color: 0x383d52, roughness: 0.72 });
+    const terrace = new THREE.Mesh(new THREE.BoxGeometry(24, 0.24, 22), terraceMat);
+    terrace.position.set(cx, 0.0, cz);
+    terrace.receiveShadow = true;
+    grp.add(terrace);
+    this.moduleRef.addCurbArea?.(cx - 12, cx + 12, cz - 11, cz + 11, 0.14);
+
+    const wallMat = new THREE.MeshStandardMaterial({ color: 0x221738, roughness: 0.45, metalness: 0.22 });
+    const interiorMat = new THREE.MeshStandardMaterial({ color: 0x2d1f48, roughness: 0.55 });
+    const floorTex = createCheckeredFloorTexture('#181326', '#251c3d', '#49306e');
+    const floorMat = new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.32, metalness: 0.18 });
+    const pinkNeon = new THREE.MeshBasicMaterial({ color: 0xff4ad8 });
+    const cyanNeon = new THREE.MeshBasicMaterial({ color: 0x52ecff });
+    const chromeMat = new THREE.MeshStandardMaterial({ color: 0xd0d6e4, metalness: 0.88, roughness: 0.18 });
+
+    this._buildOpenableBoxBuilding(grp, {
+      minX: -39.0,
+      maxX: -21.0,
+      minZ: 17.0,
+      maxZ: 35.0,
+      floorY: 0.14,
+      wallH: 4.4,
+      doorSide: '+X',
+      doorCenter: 26.0,
+      doorWidth: 4.8,
+      doorHeight: 3.3,
+      wallMat,
+      interiorWallMat: interiorMat,
+      floorMat,
+      roofMat: new THREE.MeshStandardMaterial({ color: 0x151122, roughness: 0.35, metalness: 0.6 })
+    });
+
+    // Exterior Sign + Awning + Neon framing open doorway
+    const signTex = createSignCanvasTexture('NEON THREADS', 'WALK-IN BOUTIQUE · OUTFITS', '#ff4ad8', '#52ecff');
+    const signMesh = new THREE.Mesh(new THREE.BoxGeometry(0.28, 1.25, 8.2), new THREE.MeshBasicMaterial({ map: signTex }));
+    signMesh.position.set(-20.82, 4.95, cz);
+    grp.add(signMesh);
+
+    const awning = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.24, 9.2), new THREE.MeshStandardMaterial({ color: 0x141020, metalness: 0.5 }));
+    awning.position.set(-19.8, 3.65, cz);
+    grp.add(awning);
+    const awningStrip = new THREE.Mesh(new THREE.BoxGeometry(2.46, 0.09, 9.3), pinkNeon);
+    awningStrip.position.set(-19.8, 3.52, cz);
+    grp.add(awningStrip);
+
+    // Interior Full-Length Mirror & Neon Wall Strips
+    const mirrorGlass = new THREE.Mesh(
+      new THREE.PlaneGeometry(3.8, 2.7),
+      new THREE.MeshStandardMaterial({ color: 0xaad8ff, metalness: 0.92, roughness: 0.08, emissive: 0x192a40, emissiveIntensity: 0.45 })
+    );
+    mirrorGlass.rotation.y = Math.PI * 0.5;
+    mirrorGlass.position.set(-38.55, 1.65, cz);
+    grp.add(mirrorGlass);
+    const mirrorFrame = new THREE.Mesh(new THREE.BoxGeometry(0.08, 2.86, 4.0), pinkNeon);
+    mirrorFrame.position.set(-38.6, 1.65, cz);
+    grp.add(mirrorFrame);
+
+    // Central 3D Clothing Stand (interactive centerpiece)
+    const standGroup = new THREE.Group();
+    standGroup.position.copy(this.boutiqueStandPos);
+    const baseDisc = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.25, 0.16, 24), new THREE.MeshStandardMaterial({ color: 0x171226, roughness: 0.25, metalness: 0.4 }));
+    baseDisc.position.y = 0.08;
+    const baseRing = new THREE.Mesh(new THREE.TorusGeometry(1.18, 0.03, 8, 32), cyanNeon);
+    baseRing.rotation.x = Math.PI * 0.5;
+    baseRing.position.y = 0.16;
+    standGroup.add(baseDisc, baseRing);
+
+    // Clothing rack attached neatly slightly behind/beside stand center so Taleel/Iris stand cleanly next to it
+    const rackGroup = new THREE.Group();
+    rackGroup.position.set(-0.35, 0, -1.25);
+    const postL = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 1.75, 10), chromeMat);
+    postL.position.set(-0.75, 0.92, 0);
+    const postR = postL.clone();
+    postR.position.set(0.75, 0.92, 0);
+    const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 1.65, 10), chromeMat);
+    bar.rotation.z = Math.PI * 0.5;
+    bar.position.set(0, 1.78, 0);
+    rackGroup.add(postL, postR, bar);
+    [0xff4ad8, 0x52ecff, 0xf2b950, 0x7b5cff, 0x4df2a4].forEach((col, i) => {
+      const shirt = new THREE.Mesh(
+        new THREE.BoxGeometry(0.16, 0.72, 0.44),
+        new THREE.MeshStandardMaterial({ color: col, roughness: 0.68 })
+      );
+      shirt.position.set(-0.52 + i * 0.26, 1.32, 0);
+      rackGroup.add(shirt);
+    });
+    standGroup.add(rackGroup);
+    grp.add(standGroup);
+
+    // Side wall hanging racks + Boutique Checkout Counter
+    [-5.8, 5.8].forEach((dz) => {
+      const sideBar = new THREE.Mesh(new THREE.BoxGeometry(5.5, 0.08, 0.18), chromeMat);
+      sideBar.position.set(-30.0, 1.9, cz + dz * 1.35);
+      grp.add(sideBar);
+      for (let i = 0; i < 6; i += 1) {
+        const garment = new THREE.Mesh(
+          new THREE.BoxGeometry(0.55, 0.9, 0.22),
+          new THREE.MeshStandardMaterial({ color: i % 2 === 0 ? 0xff4ad8 : 0x52ecff, roughness: 0.7 })
+        );
+        garment.position.set(-32.2 + i * 0.9, 1.4, cz + dz * 1.35);
+        grp.add(garment);
+      }
+    });
+
+    const counter = new THREE.Mesh(new THREE.BoxGeometry(2.6, 1.05, 1.4), wallMat);
+    counter.position.set(-35.5, 0.66, 20.0);
+    grp.add(counter);
+    this.moduleRef.addCityCollider(-36.9, -34.1, 19.2, 20.8, 0, 2.0);
+
+    if (!this.moduleRef.isSoftwareGl) {
+      const inLight = new THREE.PointLight(0xff92ec, 9.5, 22, 1.3);
+      inLight.position.set(-30.0, 3.8, cz);
+      grp.add(inLight);
+      this.moduleRef.registerStreamLight?.(inLight, -30.0, cz, 45);
+    }
+
+    if (typeof this.moduleRef.createWorldTagSprite === 'function') {
+      const tag = this.moduleRef.createWorldTagSprite('NEON THREADS BOUTIQUE', 'Walk Inside · Stand [E]', '#ff7be8', 0.94);
+      tag.position.set(-20.2, 6.4, cz);
+      grp.add(tag);
+    }
+
+    root.add(grp);
+    this.moduleRef.registerStreamChunk?.(grp, cx, cz, 160);
+  }
+
+  // ---------------------------------------------------------------------------
+  // 2. GTA-STYLE 3D GUN STORE (CoreLite Armory, Block 1:2, cx=-30, cz=57)
+  // ---------------------------------------------------------------------------
+  buildGunStoreInterior(root, mats) {
+    const grp = new THREE.Group();
+    grp.name = 'interior-gun-store';
+    const cx = -30.0;
+    const cz = 57.0;
+
+    const terraceMat = mats?.sidewalkMat || new THREE.MeshStandardMaterial({ color: 0x353946, roughness: 0.75 });
+    const terrace = new THREE.Mesh(new THREE.BoxGeometry(24, 0.24, 19), terraceMat);
+    terrace.position.set(cx, 0.0, cz);
+    terrace.receiveShadow = true;
+    grp.add(terrace);
+    this.moduleRef.addCurbArea?.(cx - 12, cx + 12, cz - 9.5, cz + 9.5, 0.14);
+
+    const wallMat = new THREE.MeshStandardMaterial({ color: 0x1e232c, roughness: 0.55, metalness: 0.28 });
+    const interiorMat = new THREE.MeshStandardMaterial({ color: 0x242a34, roughness: 0.6 });
+    const floorMat = new THREE.MeshStandardMaterial({ map: createCheckeredFloorTexture('#181c22', '#202630', '#384152'), roughness: 0.45 });
+    const steelMat = new THREE.MeshStandardMaterial({ color: 0x2f3644, metalness: 0.78, roughness: 0.32 });
+    const amberNeon = new THREE.MeshBasicMaterial({ color: 0xffaa38 });
+    const crateMat = new THREE.MeshStandardMaterial({ color: 0x354730, roughness: 0.75 });
+
+    this._buildOpenableBoxBuilding(grp, {
+      minX: -39.0,
+      maxX: -21.0,
+      minZ: 49.0,
+      maxZ: 65.0,
+      floorY: 0.14,
+      wallH: 4.3,
+      doorSide: '+X',
+      doorCenter: cz,
+      doorWidth: 4.8,
+      doorHeight: 3.2,
+      wallMat,
+      interiorWallMat: interiorMat,
+      floorMat
+    });
+
+    const signTex = createSignCanvasTexture('CORELITE ARMORY', 'PISTOLS · MODS · SWITCHES · AMMO', '#ffaa38', '#ff5449', '#14171e');
+    const signMesh = new THREE.Mesh(new THREE.BoxGeometry(0.28, 1.25, 8.8), new THREE.MeshBasicMaterial({ map: signTex }));
+    signMesh.position.set(-20.82, 4.85, cz);
+    grp.add(signMesh);
+
+    // Glass Display Counter
+    const counterBase = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.88, 6.2), steelMat);
+    counterBase.position.set(-32.2, 0.58, 53.0);
+    const counterGlass = new THREE.Mesh(
+      new THREE.BoxGeometry(1.36, 0.36, 6.16),
+      new THREE.MeshStandardMaterial({ color: 0x90b4cc, transparent: true, opacity: 0.42, roughness: 0.12 })
+    );
+    counterGlass.position.set(-32.2, 1.20, 53.0);
+    grp.add(counterBase, counterGlass);
+    this.moduleRef.addCityCollider(-33.0, -31.4, 49.8, 56.2, 0, 2.0);
+
+    // Ammo crates stacked beside wall
+    [
+      [-35.0, 0.54, 62.6],
+      [-36.5, 0.54, 62.8],
+      [-35.6, 1.24, 62.7]
+    ].forEach(([bx, by, bz]) => {
+      const crate = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.72, 0.85), crateMat);
+      crate.position.set(bx, by, bz);
+      grp.add(crate);
+    });
+
+    // Illuminated GTA-Style Gun Wall along Back Wall (x = -38.45)
+    const pegBoard = new THREE.Mesh(new THREE.BoxGeometry(0.18, 2.5, 8.6), new THREE.MeshStandardMaterial({ color: 0x11151b, roughness: 0.5, metalness: 0.55 }));
+    pegBoard.position.set(-38.48, 1.95, cz);
+    const topBar = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.08, 8.6), amberNeon);
+    topBar.position.set(-38.44, 3.22, cz);
+    const botBar = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.08, 8.6), amberNeon);
+    botBar.position.set(-38.44, 0.70, cz);
+    grp.add(pegBoard, topBar, botBar);
+
+    // Mount slots on the Gun Wall for live 3D weapon instances
+    Object.entries(this.gunWallSlots).forEach(([weaponId, slot]) => {
+      const plaque = new THREE.Mesh(new THREE.BoxGeometry(0.12, 1.35, 2.5), steelMat);
+      plaque.position.set(-38.32, slot.pos.y, slot.pos.z);
+      const labelTex = createSignCanvasTexture(
+        WEAPON_CATALOG[weaponId].name.toUpperCase(),
+        `$${WEAPON_CATALOG[weaponId].price} · SELECT`,
+        '#f2b950',
+        '#ffffff',
+        '#151a22'
+      );
+      const plaqueSign = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.34, 1.6), new THREE.MeshBasicMaterial({ map: labelTex }));
+      plaqueSign.position.set(-38.22, slot.pos.y - 0.52, slot.pos.z);
+      grp.add(plaque, plaqueSign);
+
+      const mount = new THREE.Group();
+      mount.position.copy(slot.pos);
+      // Normalized weapon points along -Z; rotate Y = -Math.PI/2 so barrel faces +Z (right along the wall)
+      // Wait: if camera is at x = -36.55 looking -X at x = -37.92, barrel pointing +Z faces right!
+      mount.rotation.set(0, Math.PI, 0); // wait: -Z rotated by Math.PI/2 around Y points -X? Wait:
+      // Let's check: local -Z rotated +90deg around Y -> local (0,0,-1) -> (-1, 0, 0). Rotated -90deg around Y -> (+1, 0, 0).
+      // Wait we want the gun's SIDE profile facing +X (camera), so barrel along +Z or -Z!
+      // At rotation.y = 0, barrel points -Z (left on camera screen from +X looking -X). At rotation.y = Math.PI, barrel points +Z (right on camera screen!).
+      mount.rotation.set(0, Math.PI, 0);
+      mount.scale.setScalar(2.65); // slightly heroic display scale on wall rack so mods are super clear!
+      grp.add(mount);
+      slot.mount = mount;
+    });
+
+    // Attach 3D weapons onto wall once DriveWeaponsSystem loads
+    const attachWallGuns = async () => {
+      const ws = this.moduleRef.weaponsSystem;
+      if (!ws) return;
+      await ws.ensureLoaded();
+      Object.entries(this.gunWallSlots).forEach(([weaponId, slot]) => {
+        if (!slot.mount || slot.mount.children.length > 0) return;
+        const inst = ws.getOrCreateWallInstance(weaponId);
+        if (inst?.root) {
+          slot.mount.add(inst.root);
+        }
+      });
+    };
+    attachWallGuns();
+
+    if (!this.moduleRef.isSoftwareGl) {
+      const gLight = new THREE.PointLight(0xffbe66, 9.5, 22, 1.35);
+      gLight.position.set(-34.5, 3.6, cz);
+      grp.add(gLight);
+      this.moduleRef.registerStreamLight?.(gLight, -34.5, cz, 45);
+    }
+    if (typeof this.moduleRef.createWorldTagSprite === 'function') {
+      const tag = this.moduleRef.createWorldTagSprite('CORELITE ARMORY', 'Walk Inside · Gun Wall [E]', '#ffaa38', 0.94);
+      tag.position.set(-20.2, 6.2, cz);
+      grp.add(tag);
+    }
+
+    root.add(grp);
+    this.moduleRef.registerStreamChunk?.(grp, cx, cz, 160);
+  }
+
+  // ---------------------------------------------------------------------------
+  // 3. 2-STORY STORAGE UNIT LOCK-UP + WORKING 3D ELEVATOR (Block 1:2, cx=-30, cz=81)
+  // ---------------------------------------------------------------------------
+  buildStorageLockupBuilding(root, mats) {
+    const grp = new THREE.Group();
+    grp.name = 'interior-storage-lockup';
+    const cx = -30.0;
+    const cz = 81.0;
+
+    const minX = -41.0;
+    const maxX = -19.0;
+    const minZ = 71.0;
+    const maxZ = 91.0;
+    const f1Y = 0.14;
+    const f2Y = 4.14;
+    const roofY = 8.2;
+
+    const terraceMat = mats?.sidewalkMat || new THREE.MeshStandardMaterial({ color: 0x353b48, roughness: 0.78 });
+    const terrace = new THREE.Mesh(new THREE.BoxGeometry(26, 0.24, 24), terraceMat);
+    terrace.position.set(cx, 0.0, cz);
+    terrace.receiveShadow = true;
+    grp.add(terrace);
+    this.moduleRef.addCurbArea?.(minX - 2, maxX + 2, minZ - 2, maxZ + 2, 0.14);
+
+    const extMat = new THREE.MeshStandardMaterial({ color: 0x2a3444, roughness: 0.58, metalness: 0.25 });
+    const intMat = new THREE.MeshStandardMaterial({ color: 0x323d4e, roughness: 0.65 });
+    const concreteMat = new THREE.MeshStandardMaterial({ color: 0x454c59, roughness: 0.8 });
+    const steelMat = new THREE.MeshStandardMaterial({ color: 0x627084, metalness: 0.72, roughness: 0.35 });
+    const amberNeon = new THREE.MeshBasicMaterial({ color: 0xffc14a });
+
+    // Outer 2-story shell with open doorway facing +X (x = -19.0, z: 78.6..83.4)
+    this._buildOpenableBoxBuilding(grp, {
+      minX,
+      maxX,
+      minZ,
+      maxZ,
+      floorY: f1Y,
+      wallH: roofY - f1Y,
+      doorSide: '+X',
+      doorCenter: 81.0,
+      doorWidth: 4.8,
+      doorHeight: 3.3,
+      wallMat: extMat,
+      interiorWallMat: intMat,
+      floorMat: concreteMat,
+      roofMat: new THREE.MeshStandardMaterial({ color: 0x1e2530, roughness: 0.5 })
+    });
+
+    const signTex = createSignCanvasTexture('CORELITE STORAGE', '2-STORY LOCK-UP · ELEVATOR & UNITS', '#f2b950', '#9ee8ff', '#161c26');
+    const signMesh = new THREE.Mesh(new THREE.BoxGeometry(0.28, 1.35, 10.2), new THREE.MeshBasicMaterial({ map: signTex }));
+    signMesh.position.set(maxX + 0.18, 7.2, cz);
+    grp.add(signMesh);
+
+    // 2nd Floor Deck with rectangular shaft cutout for the elevator (x: -24.6..-20.8, z: 74.0..77.6)
+    const addDeckPart = (x1, x2, z1, z2) => {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(x2 - x1, 0.24, z2 - z1), concreteMat);
+      m.position.set((x1 + x2) * 0.5, f2Y - 0.12, (z1 + z2) * 0.5);
+      m.receiveShadow = true;
+      grp.add(m);
+      this.floorRects.push({ minX: x1, maxX: x2, minZ: z1, maxZ: z2, minYFilter: 2.8, y: f2Y });
+    };
+    // West portion covering units + hall (x: -40.6 .. -24.6)
+    addDeckPart(-40.6, -24.6, 71.4, 90.6);
+    // South landing on East side (z: 77.6 .. 90.6)
+    addDeckPart(-24.6, -19.4, 77.6, 90.6);
+    // Narrow strip north of shaft (z: 71.4 .. 74.0)
+    addDeckPart(-24.6, -19.4, 71.4, 74.0);
+    // East edge strip (x: -20.8 .. -19.4)
+    addDeckPart(-20.8, -19.4, 74.0, 77.6);
+
+    // 2F floor collider slab when above 2F? Actually sampleElevationAt handles walking cleanly!
+    // Add safety guardrails around the elevator shaft on 2F (North & West sides of shaft; South side is entry gate!)
+    this._addWallBox(grp, -24.75, -24.55, 73.9, 77.7, f2Y, f2Y + 1.05, steelMat, true);
+    this._addWallBox(grp, -24.6, -20.7, 73.85, 74.05, f2Y, f2Y + 1.05, steelMat, true);
+    this._addWallBox(grp, -20.9, -20.7, 74.0, 77.7, f2Y, f2Y + 1.05, steelMat, true);
+    // Shaft entry gate colliders (South edge z=77.6): dynamically toggled by elevator position!
+    this.elevator.shaftGate1Collider = this.moduleRef.addCityCollider(-24.6, -20.8, 77.45, 77.75, f1Y, f1Y + 2.4);
+    this.elevator.shaftGate2Collider = this.moduleRef.addCityCollider(-24.6, -20.8, 77.45, 77.75, f2Y, f2Y + 2.4);
+
+    // Working 3D Elevator Cab + Shaft Columns
+    const el = this.elevator;
+    [
+      [el.minX + 0.08, el.minZ + 0.08],
+      [el.maxX - 0.08, el.minZ + 0.08],
+      [el.minX + 0.08, el.maxZ - 0.08],
+      [el.maxX - 0.08, el.maxZ - 0.08]
+    ].forEach(([px, pz]) => {
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(0.14, roofY - f1Y, 0.14), steelMat);
+      rail.position.set(px, (roofY + f1Y) * 0.5, pz);
+      grp.add(rail);
+    });
+
+    const cab = new THREE.Group();
+    cab.position.set((el.minX + el.maxX) * 0.5, el.floor1Y, (el.minZ + el.maxZ) * 0.5);
+    const cabW = el.maxX - el.minX - 0.24;
+    const cabD = el.maxZ - el.minZ - 0.24;
+    const cabFloor = new THREE.Mesh(new THREE.BoxGeometry(cabW, 0.18, cabD), new THREE.MeshStandardMaterial({ color: 0x262f3d, metalness: 0.6, roughness: 0.35 }));
+    cabFloor.position.y = -0.09;
+    const cabRoof = new THREE.Mesh(new THREE.BoxGeometry(cabW, 0.14, cabD), steelMat);
+    cabRoof.position.y = 2.68;
+    const cabBack = new THREE.Mesh(
+      new THREE.BoxGeometry(cabW, 2.6, 0.08),
+      new THREE.MeshStandardMaterial({ color: 0x455b75, transparent: true, opacity: 0.45 })
+    );
+    cabBack.position.set(0, 1.32, -cabD * 0.5 + 0.05);
+    const cabStrip = new THREE.Mesh(new THREE.BoxGeometry(cabW * 0.8, 0.08, 0.22), amberNeon);
+    cabStrip.position.set(0, 2.58, 0);
+    // Illuminated in-cab floor control button panel
+    const btnPanel = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.45, 0.28), new THREE.MeshBasicMaterial({ color: 0x52ecff }));
+    btnPanel.position.set(-cabW * 0.45, 1.28, 0.8);
+    cab.add(cabFloor, cabRoof, cabBack, cabStrip, btnPanel);
+    grp.add(cab);
+    el.cabGroup = cab;
+
+    // Exterior Call Buttons on 1F & 2F (just outside south shaft edge x=-25.1, z=77.9)
+    [f1Y, f2Y].forEach((fy, idx) => {
+      const box = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.42, 0.16), steelMat);
+      box.position.set(-25.0, fy + 1.25, 77.9);
+      const glowBtn = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.12, 0.18), new THREE.MeshBasicMaterial({ color: idx === 0 ? 0x52ecff : 0xf2b950 }));
+      glowBtn.position.set(-25.0, fy + 1.28, 77.9);
+      grp.add(box, glowBtn);
+    });
+
+    // 6 Real Walk-In Storage Units (101-103 on 1F, 201-203 on 2F)
+    const crateWoodMat = new THREE.MeshStandardMaterial({ color: 0x7c5838, roughness: 0.78 });
+    const shelfMat = new THREE.MeshStandardMaterial({ color: 0x586270, metalness: 0.75, roughness: 0.35 });
+    const unitDefs = [
+      { id: '101', floor: 1, fy: f1Y, zCenter: 74.5, hasStash: false },
+      { id: '102', floor: 1, fy: f1Y, zCenter: 81.0, hasStash: false },
+      { id: '103', floor: 1, fy: f1Y, zCenter: 87.5, hasStash: false },
+      { id: '201', floor: 2, fy: f2Y, zCenter: 74.5, hasStash: false },
+      { id: '202', floor: 2, fy: f2Y, zCenter: 81.0, hasStash: true },
+      { id: '203', floor: 2, fy: f2Y, zCenter: 87.5, hasStash: false }
+    ];
+
+    unitDefs.forEach((u) => {
+      const uMinX = -40.5;
+      const uMaxX = -34.2; // 6.3m deep units!
+      const uMinZ = u.zCenter - 2.6;
+      const uMaxZ = u.zCenter + 2.6;
+      const uTopY = u.fy + 3.4;
+
+      // Partition walls between units
+      this._addWallBox(grp, uMinX, uMaxX, uMinZ - 0.14, uMinZ + 0.14, u.fy, uTopY, intMat, true);
+      this._addWallBox(grp, uMinX, uMaxX, uMaxZ - 0.14, uMaxZ + 0.14, u.fy, uTopY, intMat, true);
+      // Side jambs framing roll-up door
+      this._addWallBox(grp, uMaxX - 0.16, uMaxX + 0.16, uMinZ, uMinZ + 0.55, u.fy, uTopY, steelMat, true);
+      this._addWallBox(grp, uMaxX - 0.16, uMaxX + 0.16, uMaxZ - 0.55, uMaxZ, u.fy, uTopY, steelMat, true);
+
+      // Animated Roll-up Door + dynamic collider
+      const doorW = 3.85;
+      const doorH = 2.75;
+      const doorTex = createCorrugatedDoorTexture(u.id);
+      const doorMesh = new THREE.Mesh(
+        new THREE.BoxGeometry(0.12, doorH, doorW),
+        new THREE.MeshStandardMaterial({ map: doorTex, roughness: 0.45, metalness: 0.55 })
+      );
+      const closedY = u.fy + doorH * 0.5;
+      const openY = u.fy + doorH + 0.95;
+      doorMesh.position.set(uMaxX, closedY, u.zCenter);
+      grp.add(doorMesh);
+
+      const doorCollider = this.moduleRef.addCityCollider(
+        uMaxX - 0.22,
+        uMaxX + 0.22,
+        u.zCenter - doorW * 0.5,
+        u.zCenter + doorW * 0.5,
+        u.fy,
+        u.fy + doorH
+      );
+
+      // Interior unit contents: storage rack + stacked crates + warm ceiling bulb
+      const rack = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.9, 2.2), shelfMat);
+      rack.position.set(uMinX + 1.0, u.fy + 0.95, u.zCenter - 1.0);
+      const crate1 = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.85, 1.1), crateWoodMat);
+      crate1.position.set(uMinX + 1.6, u.fy + 0.42, u.zCenter + 1.15);
+      const crate2 = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.65, 0.75), crateWoodMat);
+      crate2.position.set(uMinX + 1.55, u.fy + 1.16, u.zCenter + 1.15);
+      const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.12, 8, 8), amberNeon);
+      bulb.position.set((uMinX + uMaxX) * 0.5, uTopY - 0.25, u.zCenter);
+      grp.add(rack, crate1, crate2, bulb);
+
+      let stashMesh = null;
+      if (u.hasStash) {
+        stashMesh = new THREE.Mesh(
+          new THREE.BoxGeometry(0.55, 0.28, 0.36),
+          new THREE.MeshStandardMaterial({ color: 0x3cf08c, emissive: 0x166d3c, emissiveIntensity: 0.7, roughness: 0.35 })
+        );
+        stashMesh.position.set(uMinX + 2.7, u.fy + 0.22, u.zCenter);
+        grp.add(stashMesh);
+      }
+
+      this.storageUnits.push({
+        id: u.id,
+        label: `Unit ${u.id}`,
+        floor: u.floor,
+        fy: u.fy,
+        x: uMaxX + 1.1,
+        z: u.zCenter,
+        doorMesh,
+        closedY,
+        openY,
+        openAmount: 0,
+        targetOpen: 0,
+        doorCollider,
+        hasStash: u.hasStash,
+        stashTaken: false,
+        stashMesh
+      });
+    });
+
+    if (!this.moduleRef.isSoftwareGl) {
+      const sLight = new THREE.PointLight(0xffd288, 9.0, 26, 1.3);
+      sLight.position.set(-28.0, 3.6, cz);
+      grp.add(sLight);
+      this.moduleRef.registerStreamLight?.(sLight, -28.0, cz, 48);
+    }
+    if (typeof this.moduleRef.createWorldTagSprite === 'function') {
+      const tag = this.moduleRef.createWorldTagSprite('CORELITE SELF-STORAGE', 'Elevator & 2F Lock-Ups (E)', '#f2b950', 0.94);
+      tag.position.set(maxX + 0.8, 8.6, cz);
+      grp.add(tag);
+    }
+
+    root.add(grp);
+    this.moduleRef.registerStreamChunk?.(grp, cx, cz, 165);
+  }
+
+  // ---------------------------------------------------------------------------
+  // 4. WALK-IN COFFEE SHOP FOR ZACK'S MISSION (Block 2:1, cx=30, cz=-62, door -X)
+  // ---------------------------------------------------------------------------
+  buildCoffeeShopInterior(root, mats) {
+    const grp = new THREE.Group();
+    grp.name = 'interior-coffee-shop';
+    const cx = 30.0;
+    const cz = -62.0;
+
+    const terraceMat = mats?.sidewalkMat || new THREE.MeshStandardMaterial({ color: 0x3f3936, roughness: 0.78 });
+    const terrace = new THREE.Mesh(new THREE.BoxGeometry(24, 0.24, 20), terraceMat);
+    terrace.position.set(cx, 0.0, cz);
+    terrace.receiveShadow = true;
+    grp.add(terrace);
+    this.moduleRef.addCurbArea?.(cx - 12, cx + 12, cz - 10, cz + 10, 0.14);
+
+    const wallMat = new THREE.MeshStandardMaterial({ color: 0x2c1d18, roughness: 0.65 });
+    const interiorMat = new THREE.MeshStandardMaterial({ color: 0x3a2820, roughness: 0.68 });
+    const woodMat = new THREE.MeshStandardMaterial({ color: 0x6b4226, roughness: 0.52 });
+    const floorMat = new THREE.MeshStandardMaterial({ map: createCheckeredFloorTexture('#281c16', '#38271e', '#523a2d'), roughness: 0.45 });
+    const steelMat = new THREE.MeshStandardMaterial({ color: 0xc5ccd6, metalness: 0.82, roughness: 0.22 });
+    const warmNeon = new THREE.MeshBasicMaterial({ color: 0xffb347 });
+
+    this._buildOpenableBoxBuilding(grp, {
+      minX: 21.0,
+      maxX: 39.0,
+      minZ: -70.0,
+      maxZ: -54.0,
+      floorY: 0.14,
+      wallH: 4.3,
+      doorSide: '-X',
+      doorCenter: cz,
+      doorWidth: 4.8,
+      doorHeight: 3.2,
+      wallMat,
+      interiorWallMat: interiorMat,
+      floorMat
+    });
+
+    const signTex = createSignCanvasTexture('MIDNIGHT ROAST', 'ESPRESSO · PASTRIES · 24/7', '#ffb347', '#fff0d4', '#1d120c');
+    const signMesh = new THREE.Mesh(new THREE.BoxGeometry(0.28, 1.25, 8.4), new THREE.MeshBasicMaterial({ map: signTex }));
+    signMesh.position.set(20.82, 4.85, cz);
+    grp.add(signMesh);
+
+    // Espresso Counter + Espresso Machine
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(1.6, 1.05, 8.4), woodMat);
+    bar.position.set(33.4, 0.66, -61.8);
+    grp.add(bar);
+    this.moduleRef.addCityCollider(32.5, 34.3, -66.1, -57.5, 0, 2.0);
+
+    const espressoBody = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.72, 1.4), steelMat);
+    espressoBody.position.set(33.6, 1.54, -63.0);
+    const espressoGlow = new THREE.Mesh(new THREE.BoxGeometry(0.88, 0.12, 1.2), warmNeon);
+    espressoGlow.position.set(33.6, 1.88, -63.0);
+    grp.add(espressoBody, espressoGlow);
+
+    // Pickup Coffee Cup on Counter (for Zack's Mission!)
+    const cupGroup = new THREE.Group();
+    const cupBody = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.085, 0.24, 12), new THREE.MeshStandardMaterial({ color: 0xf6efe6, roughness: 0.4 }));
+    const cupSleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.105, 0.095, 0.10, 12), woodMat);
+    const cupLid = new THREE.Mesh(new THREE.CylinderGeometry(0.115, 0.115, 0.03, 12), new THREE.MeshStandardMaterial({ color: 0x1a1a1d }));
+    cupLid.position.y = 0.13;
+    const cupRing = new THREE.Mesh(new THREE.TorusGeometry(0.26, 0.025, 8, 24), warmNeon);
+    cupRing.rotation.x = Math.PI * 0.5;
+    cupRing.position.y = -0.10;
+    cupGroup.add(cupBody, cupSleeve, cupLid, cupRing);
+    cupGroup.position.set(32.8, 1.32, -61.2);
+    grp.add(cupGroup);
+    this.coffeeCupMesh = cupGroup;
+
+    // Cozy Booths
+    [
+      [25.5, -56.4],
+      [25.5, -67.6]
+    ].forEach(([tx, tz]) => {
+      const tbl = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.78, 1.4), woodMat);
+      tbl.position.set(tx, 0.53, tz);
+      const seat = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.55, 0.65), new THREE.MeshStandardMaterial({ color: 0x5c2222, roughness: 0.75 }));
+      seat.position.set(tx, 0.41, tz + (tz < cz ? -1.1 : 1.1));
+      grp.add(tbl, seat);
+      this.moduleRef.addCityCollider(tx - 0.85, tx + 0.85, tz - 0.85, tz + 0.85, 0, 1.6);
+    });
+
+    if (!this.moduleRef.isSoftwareGl) {
+      const cLight = new THREE.PointLight(0xffbe72, 10, 22, 1.35);
+      cLight.position.set(29.5, 3.6, cz);
+      grp.add(cLight);
+      this.moduleRef.registerStreamLight?.(cLight, 29.5, cz, 45);
+    }
+    if (typeof this.moduleRef.createWorldTagSprite === 'function') {
+      const tag = this.moduleRef.createWorldTagSprite('MIDNIGHT ROAST COFFEE', 'Walk Inside · Meet Zack (E)', '#ffb347', 0.96);
+      tag.position.set(20.2, 6.2, cz);
+      grp.add(tag);
+    }
+
+    root.add(grp);
+    this.moduleRef.registerStreamChunk?.(grp, cx, cz, 160);
+  }
+
+  // ---------------------------------------------------------------------------
+  // 5. WALK-IN COTTON CLUB NIGHT CLUB FOR MICKEY (Block 0:1, cx=-126, cz=-46, door +X)
+  // ---------------------------------------------------------------------------
+  buildNightClubInterior(root, mats) {
+    const grp = new THREE.Group();
+    grp.name = 'interior-night-club';
+    const cx = -126.0;
+    const cz = -46.0;
+
+    const terraceMat = mats?.sidewalkMat || new THREE.MeshStandardMaterial({ color: 0x252236, roughness: 0.72 });
+    const terrace = new THREE.Mesh(new THREE.BoxGeometry(32, 0.24, 30), terraceMat);
+    terrace.position.set(cx, 0.0, cz);
+    terrace.receiveShadow = true;
+    grp.add(terrace);
+    this.moduleRef.addCurbArea?.(cx - 16, cx + 16, cz - 15, cz + 15, 0.14);
+
+    const wallMat = new THREE.MeshStandardMaterial({ color: 0x161124, roughness: 0.5, metalness: 0.3 });
+    const intMat = new THREE.MeshStandardMaterial({ color: 0x1c142e, roughness: 0.55 });
+    const floorMat = new THREE.MeshStandardMaterial({ map: createCheckeredFloorTexture('#120c20', '#1d1233', '#61257c'), roughness: 0.25, metalness: 0.22 });
+    const velvetMat = new THREE.MeshStandardMaterial({ color: 0xa6163a, roughness: 0.8 });
+    const goldMat = new THREE.MeshStandardMaterial({ color: 0xf2b950, metalness: 0.82, roughness: 0.25 });
+
+    this._buildOpenableBoxBuilding(grp, {
+      minX: -139.0,
+      maxX: -113.0,
+      minZ: -59.0,
+      maxZ: -33.0,
+      floorY: 0.14,
+      wallH: 5.8,
+      doorSide: '+X',
+      doorCenter: cz,
+      doorWidth: 5.6,
+      doorHeight: 3.5,
+      wallMat,
+      interiorWallMat: intMat,
+      floorMat
+    });
+
+    // Red VIP carpet at entrance
+    const carpet = new THREE.Mesh(new THREE.BoxGeometry(7.0, 0.03, 4.2), velvetMat);
+    carpet.position.set(-112.5, 0.155, cz);
+    grp.add(carpet);
+
+    // Sign + Velvet posts
+    const signTex = createSignCanvasTexture('COTTON CLUB', 'NIGHT CLUB · VIP LOUNGE · MICKEY', '#ff3ea5', '#f2b950', '#11081c');
+    const signMesh = new THREE.Mesh(new THREE.BoxGeometry(0.32, 1.4, 10.6), new THREE.MeshBasicMaterial({ map: signTex }));
+    signMesh.position.set(-112.8, 5.2, cz);
+    grp.add(signMesh);
+
+    // Load uploaded cotton_club.glb as iconic architectural rooftop marquee crown!
+    this.gltfLoader.load(
+      './assets/cotton_club.glb',
+      (gltf) => {
+        if (!gltf?.scene) return;
+        const model = gltf.scene;
+        model.scale.setScalar(0.0052);
+        // Position visibly as an authentic Cotton Club architectural rooftop sign/facade centerpiece!
+        model.position.set(-113.6, 5.75, cz - 2.6);
+        model.rotation.y = Math.PI * 0.5;
+        grp.add(model);
+      },
+      undefined,
+      () => {}
+    );
+
+    // Neon Dance Floor Grid (pulsing tiles)
+    const danceColors = [0xff3ea5, 0x52ecff, 0x9b5cff, 0xf2b950];
+    for (let ix = 0; ix < 4; ix += 1) {
+      for (let iz = 0; iz < 4; iz += 1) {
+        const tileMat = new THREE.MeshBasicMaterial({
+          color: danceColors[(ix + iz) % danceColors.length],
+          transparent: true,
+          opacity: 0.45
+        });
+        const tile = new THREE.Mesh(new THREE.PlaneGeometry(2.1, 2.1), tileMat);
+        tile.rotation.x = -Math.PI * 0.5;
+        tile.position.set(-127.0 + ix * 2.25, 0.16, -49.5 + iz * 2.25);
+        grp.add(tile);
+        this._danceTiles.push({ mat: tileMat, phase: (ix + iz) * 0.85 });
+      }
+    }
+
+    // DJ Booth + Speaker Stacks on West side
+    const djBooth = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.35, 6.2), wallMat);
+    djBooth.position.set(-136.2, 0.81, cz);
+    const djLed = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.9, 5.4), new THREE.MeshBasicMaterial({ color: 0x52ecff }));
+    djLed.position.set(-135.05, 0.82, cz);
+    grp.add(djBooth, djLed);
+    this.moduleRef.addCityCollider(-137.4, -135.0, cz - 3.2, cz + 3.2, 0, 2.2);
+
+    // Club Bar along North Wall
+    const clubBar = new THREE.Mesh(new THREE.BoxGeometry(9.2, 1.15, 1.6), new THREE.MeshStandardMaterial({ color: 0x20152e, roughness: 0.35 }));
+    clubBar.position.set(-125.5, 0.71, -56.4);
+    const barGlow = new THREE.Mesh(new THREE.BoxGeometry(8.8, 0.12, 0.12), new THREE.MeshBasicMaterial({ color: 0xff3ea5 }));
+    barGlow.position.set(-125.5, 1.26, -55.58);
+    grp.add(clubBar, barGlow);
+    this.moduleRef.addCityCollider(-130.2, -120.8, -57.3, -55.5, 0, 2.0);
+
+    // VIP Lounge Sofa for Mickey (South-West corner)
+    const vipSofa = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.75, 1.3), velvetMat);
+    vipSofa.position.set(-130.6, 0.51, -35.8);
+    const vipTable = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 0.65, 0.62, 16), goldMat);
+    vipTable.position.set(-128.2, 0.45, -37.8);
+    grp.add(vipSofa, vipTable);
+    this.moduleRef.addCityCollider(-132.6, -128.6, -36.5, -35.1, 0, 1.5);
+
+    if (!this.moduleRef.isSoftwareGl) {
+      const clubLightA = new THREE.PointLight(0xff3ea5, 11, 28, 1.35);
+      clubLightA.position.set(-124.0, 4.9, -46.0);
+      const clubLightB = new THREE.PointLight(0x52ecff, 10, 26, 1.35);
+      clubLightB.position.set(-131.0, 4.8, -42.0);
+      grp.add(clubLightA, clubLightB);
+      this.moduleRef.registerStreamLight?.(clubLightA, -124.0, -46.0, 52);
+      this.moduleRef.registerStreamLight?.(clubLightB, -131.0, -42.0, 52);
+      this._clubLights.push(clubLightA, clubLightB);
+    }
+
+    if (typeof this.moduleRef.createWorldTagSprite === 'function') {
+      const tag = this.moduleRef.createWorldTagSprite('COTTON CLUB', 'Night Club · Meet Mickey Inside (E)', '#ff5ce0', 1.0);
+      tag.position.set(-112.2, 8.2, cz);
+      grp.add(tag);
+    }
+
+    root.add(grp);
+    this.moduleRef.registerStreamChunk?.(grp, cx, cz, 175);
+  }
+
+  // ---------------------------------------------------------------------------
+  // NPC RIGGING (Zack & Mickey using assets/zack.glb + Breathing Idle.fbx)
+  // ---------------------------------------------------------------------------
+  async _loadSharedIdleFbxAndAttachNpcs() {
+    let fbxClip = null;
+    try {
+      const fbxObj = await new Promise((resolve, reject) => {
+        this.fbxLoader.load(encodeURI('./assets/Breathing Idle.fbx'), resolve, undefined, reject);
+      });
+      if (fbxObj?.animations?.length) {
+        this._idleFbxClipRaw = { fbxObj, anim: fbxObj.animations[0] };
+        fbxClip = this._idleFbxClipRaw;
+      }
+    } catch {
+      // Fallback breathing motion will be used
+    }
+
+    await Promise.all([
+      this._spawnNpc({
+        id: 'zack',
+        name: 'Zack',
+        url: './assets/zack.glb',
+        pos: this.zackPos,
+        yaw: -Math.PI * 0.32,
+        fbxData: fbxClip
+      }),
+      this._spawnNpc({
+        id: 'mickey',
+        name: 'Mickey',
+        url: './assets/zack.glb',
+        pos: this.mickeyPos,
+        yaw: Math.PI * 0.65,
+        fbxData: fbxClip,
+        tintJacket: 0x3b1f4a
+      })
+    ]);
+  }
+
+  async _spawnNpc({ id, name, url, pos, yaw, fbxData, tintJacket = null }) {
+    try {
+      const gltf = await new Promise((resolve, reject) => {
+        this.gltfLoader.load(url, resolve, undefined, reject);
+      });
+      if (!gltf?.scene || this.moduleRef.disposed) return;
+
+      const root = new THREE.Group();
+      root.name = `npc_${id}`;
+      root.position.copy(pos);
+      root.rotation.y = yaw;
+
+      const model = gltf.scene;
+      const bones = {};
+      const restLocalQuats = new Map();
+      model.traverse((obj) => {
+        if (obj.isLight || obj.isCamera) return;
+        if (obj.isBone) {
+          const clean = String(obj.name || '').replace(/^mixamorig:/i, 'mixamorig');
+          obj.name = clean;
+          bones[clean] = obj;
+          restLocalQuats.set(clean, obj.quaternion.clone());
+        }
+        if (obj.isMesh) {
+          obj.frustumCulled = false;
+          obj.castShadow = !this.moduleRef.isSoftwareGl;
+          obj.receiveShadow = true;
+          if (tintJacket && obj.material && !Array.isArray(obj.material)) {
+            obj.material = obj.material.clone();
+            obj.material.color.lerp(new THREE.Color(tintJacket), 0.35);
+          }
+        }
+      });
+
+      root.add(model);
+      this.moduleRef.scene.add(root);
+
+      let mixer = null;
+      if (fbxData?.fbxObj && fbxData?.anim && bones.mixamorigHips) {
+        const baked = this._retargetIdleClip(fbxData.fbxObj, fbxData.anim, bones, restLocalQuats, model);
+        if (baked) {
+          mixer = new THREE.AnimationMixer(model);
+          const action = mixer.clipAction(baked);
+          action.setLoop(THREE.LoopRepeat);
+          action.play();
+        }
+      }
+
+      if (typeof this.moduleRef.createWorldTagSprite === 'function') {
+        const tag = this.moduleRef.createWorldTagSprite(name, id === 'zack' ? 'Mission Contact' : 'Club Contact', '#52ecff', 0.52);
+        tag.position.set(0, 2.05, 0);
+        root.add(tag);
+      }
+
+      this.npcs.push({ id, name, root, mixer, bones, phase: Math.random() * 6.28 });
+    } catch (err) {
+      console.warn('[DriveInteriorsBuilder] Failed spawning NPC', id, err);
+    }
+  }
+
+  _retargetIdleClip(fbxObj, rawClip, targetBones, targetRestLocalQuats, model) {
+    // Minimal Mixamo rest-to-rest rotation retargeting (same pattern as DriveFirstPersonArms)
+    model.updateMatrixWorld(true);
+    fbxObj.updateMatrixWorld(true);
+
+    const targetWorldRest = new Map();
+    Object.entries(targetBones).forEach(([k, b]) => {
+      const q = new THREE.Quaternion();
+      b.getWorldQuaternion(q);
+      targetWorldRest.set(k, q);
+    });
+
+    const srcBones = {};
+    const srcWorldRest = new Map();
+    fbxObj.traverse((o) => {
+      const clean = String(o.name || '').replace(/^mixamorig:/i, 'mixamorig');
+      if (clean.startsWith('mixamorig')) {
+        srcBones[clean] = o;
+        const q = new THREE.Quaternion();
+        o.getWorldQuaternion(q);
+        srcWorldRest.set(clean, q);
+      }
+    });
+
+    const tracks = [];
+    const srcQ = new THREE.Quaternion();
+    const outQ = new THREE.Quaternion();
+    const srcParentRestW = new THREE.Quaternion();
+    const srcBoneRestW = new THREE.Quaternion();
+    const tgtParentRestW = new THREE.Quaternion();
+    const tgtBoneRestW = new THREE.Quaternion();
+    const deltaW = new THREE.Quaternion();
+
+    for (const track of rawClip.tracks) {
+      if (!track.name.endsWith('.quaternion')) continue;
+      const rawBone = track.name.split('.')[0];
+      const bKey = String(rawBone || '').replace(/^mixamorig:/i, 'mixamorig');
+      const tgtBone = targetBones[bKey];
+      const srcBone = srcBones[bKey];
+      if (!tgtBone || !srcBone) continue;
+
+      const srcPKey = srcBone.parent ? String(srcBone.parent.name || '').replace(/^mixamorig:/i, 'mixamorig') : null;
+      const tgtPKey = tgtBone.parent ? String(tgtBone.parent.name || '').replace(/^mixamorig:/i, 'mixamorig') : null;
+
+      srcBoneRestW.copy(srcWorldRest.get(bKey));
+      if (srcPKey && srcWorldRest.has(srcPKey)) srcParentRestW.copy(srcWorldRest.get(srcPKey));
+      else srcParentRestW.identity();
+
+      tgtBoneRestW.copy(targetWorldRest.get(bKey));
+      if (tgtPKey && targetWorldRest.has(tgtPKey)) tgtParentRestW.copy(targetWorldRest.get(tgtPKey));
+      else tgtParentRestW.identity();
+
+      const tgtLocalRest = targetRestLocalQuats.get(bKey) || new THREE.Quaternion();
+      const times = track.times;
+      const vals = new Float32Array(track.values.length);
+
+      for (let i = 0; i < times.length; i += 1) {
+        srcQ.set(track.values[i * 4], track.values[i * 4 + 1], track.values[i * 4 + 2], track.values[i * 4 + 3]);
+        // World delta of source bone from rest
+        deltaW
+          .copy(srcParentRestW)
+          .multiply(srcQ)
+          .multiply(srcBoneRestW.clone().invert());
+        // Apply world delta onto target rest pose, convert to target parent local space
+        outQ
+          .copy(tgtParentRestW)
+          .invert()
+          .multiply(deltaW)
+          .multiply(tgtBoneRestW);
+        // Normalize safely
+        outQ.normalize();
+        if (Number.isNaN(outQ.x)) outQ.copy(tgtLocalRest);
+        vals[i * 4] = outQ.x;
+        vals[i * 4 + 1] = outQ.y;
+        vals[i * 4 + 2] = outQ.z;
+        vals[i * 4 + 3] = outQ.w;
+      }
+
+      tracks.push(new THREE.QuaternionKeyframeTrack(`${bKey}.quaternion`, times, vals));
+    }
+
+    if (!tracks.length) return null;
+    return new THREE.AnimationClip(`npc_idle_${Math.random()}`, rawClip.duration, tracks);
+  }
+
+  // ---------------------------------------------------------------------------
+  // INTERACTION & ANIMATION TICK (Elevator, Roll-Up Doors, NPCs, Club Lights)
+  // ---------------------------------------------------------------------------
+  toggleElevatorRide(playerPos) {
+    const el = this.elevator;
+    if (el.moving) return false;
+    const isNear2F = el.y > 2.0;
+    const nextY = isNear2F ? el.floor1Y : el.floor2Y;
+    el.targetY = nextY;
+    el.moving = true;
+
+    // If called from outside cab, summon cab to player's floor instead
+    const inCab =
+      playerPos &&
+      playerPos.x >= el.minX - 0.1 &&
+      playerPos.x <= el.maxX + 0.1 &&
+      playerPos.z >= el.minZ - 0.1 &&
+      playerPos.z <= el.maxZ + 0.1;
+
+    if (!inCab && playerPos) {
+      const playerOn2F = playerPos.y > 2.5;
+      const desired = playerOn2F ? el.floor2Y : el.floor1Y;
+      if (Math.abs(el.y - desired) < 0.25) {
+        // Already on player's floor; step inside or toggle
+        el.targetY = desired === el.floor1Y ? el.floor2Y : el.floor1Y;
+      } else {
+        el.targetY = desired;
+      }
+    }
+
+    this.moduleRef?.showPickupToast?.(
+      el.targetY > 2.0 ? 'Elevator moving UP to 2F...' : 'Elevator moving DOWN to 1F...',
+      'info'
+    );
+    return true;
+  }
+
+  toggleStorageUnit(unit) {
+    if (!unit) return false;
+    unit.targetOpen = unit.targetOpen > 0.5 ? 0 : 1;
+    if (unit.targetOpen > 0.5 && unit.hasStash && !unit.stashTaken) {
+      unit.stashTaken = true;
+      if (unit.stashMesh) unit.stashMesh.visible = false;
+      this.moduleRef?.adjustCash?.(90, `Opened ${unit.label} Stash`);
+    } else {
+      this.moduleRef?.showPickupToast?.(
+        unit.targetOpen > 0.5 ? `Opened ${unit.label}` : `Closed ${unit.label}`,
+        'info'
+      );
+    }
+    return true;
+  }
+
+  getNearestInteractable(playerPos) {
+    if (!playerPos) return null;
+    const px = playerPos.x;
+    const py = playerPos.y;
+    const pz = playerPos.z;
+
+    // 1. Elevator inside cab OR outside call panel
+    const el = this.elevator;
+    const inCab = px >= el.minX && px <= el.maxX && pz >= el.minZ && pz <= el.maxZ && Math.abs(py - el.y) < 1.3;
+    if (inCab) {
+      return {
+        kind: 'elevator_ride',
+        label: el.y > 2.0 ? 'Ride Elevator to 1F' : 'Ride Elevator to 2F',
+        action: () => this.toggleElevatorRide(playerPos)
+      };
+    }
+    const dCall = Math.hypot(px - -25.0, pz - 78.3);
+    if (dCall < 2.2 && (py < 2.0 || py > 2.5)) {
+      return {
+        kind: 'elevator_call',
+        label: el.moving ? 'Elevator Moving...' : 'Call / Toggle Elevator',
+        action: () => this.toggleElevatorRide(playerPos)
+      };
+    }
+
+    // 2. Storage Unit roll-up doors
+    for (let i = 0; i < this.storageUnits.length; i += 1) {
+      const u = this.storageUnits[i];
+      if (Math.abs(py - u.fy) > 1.35) continue;
+      const dist = Math.hypot(px - u.x, pz - u.z);
+      if (dist < 2.35) {
+        return {
+          kind: 'storage_unit',
+          label: u.targetOpen > 0.5 ? `Close ${u.label}` : `Open ${u.label}`,
+          action: () => this.toggleStorageUnit(u)
+        };
+      }
+    }
+
+    // 3. Boutique 3D Clothing Stand
+    const dStand = Math.hypot(px - this.boutiqueStandPos.x, pz - this.boutiqueStandPos.z);
+    if (dStand < 2.7 && py < 2.0) {
+      return {
+        kind: 'boutique_stand',
+        label: 'Browse Outfits (Clothing Stand)',
+        action: () => this.moduleRef?.openBoutiqueStandShop?.()
+      };
+    }
+
+    // 4. Gun Store Wall
+    const dGunWall = Math.hypot(px - -35.8, pz - 57.0);
+    if (dGunWall < 3.6 && py < 2.0) {
+      return {
+        kind: 'gun_wall',
+        label: 'Browse Gun Wall (CoreLite Armory)',
+        action: () => this.moduleRef?.openGunWallShop?.()
+      };
+    }
+
+    // 5. Coffee Pickup & Zack (Mission-aware + always readable!)
+    const mStage = this.moduleRef?.streetMission?.stage;
+    const dCoffee = Math.hypot(px - 32.0, pz - -61.2);
+    if (dCoffee < 2.4 && py < 2.0 && (mStage === 'get_coffee' || mStage === 'text_zack')) {
+      return {
+        kind: 'grab_coffee',
+        label: "Grab Zack's Coffee",
+        action: () => this.moduleRef?.handleCoffeePickup?.()
+      };
+    }
+
+    const dZack = Math.hypot(px - this.zackPos.x, pz - this.zackPos.z);
+    if (dZack < 2.7 && py < 2.0) {
+      return {
+        kind: 'talk_zack',
+        label: mStage === 'meet_zack' ? "Deliver Zack's Coffee" : 'Talk to Zack',
+        action: () => this.moduleRef?.handleTalkZack?.()
+      };
+    }
+
+    const dMickey = Math.hypot(px - this.mickeyPos.x, pz - this.mickeyPos.z);
+    if (dMickey < 2.9 && py < 2.0) {
+      return {
+        kind: 'talk_mickey',
+        label: mStage === 'meet_mickey' ? 'Meet Mickey (Night Club Deal)' : 'Talk to Mickey',
+        action: () => this.moduleRef?.handleTalkMickey?.()
+      };
+    }
+
+    return null;
+  }
+
+  update(dt, playerState = null) {
+    this._neonElapsed += dt;
+
+    // 1. Animate Elevator vertical motion + carry player smoothly
+    const el = this.elevator;
+    if (el.moving) {
+      const prevY = el.y;
+      const diff = el.targetY - el.y;
+      const step = Math.sign(diff) * Math.min(Math.abs(diff), dt * 1.85);
+      el.y += step;
+      if (Math.abs(el.targetY - el.y) < 0.015) {
+        el.y = el.targetY;
+        el.moving = false;
+      }
+      if (el.cabGroup) {
+        el.cabGroup.position.y = el.y;
+      }
+      if (playerState && !playerState.isDriving) {
+        const p = playerState.position;
+        if (p.x >= el.minX - 0.1 && p.x <= el.maxX + 0.1 && p.z >= el.minZ - 0.1 && p.z <= el.maxZ + 0.1) {
+          p.y += el.y - prevY;
+        }
+      }
+    }
+
+    // Update elevator shaft gate colliders cleanly (open only on floor where elevator sits!)
+    if (el.shaftGate1Collider) {
+      const at1F = Math.abs(el.y - el.floor1Y) < 0.35;
+      el.shaftGate1Collider.minY = at1F ? -999 : el.floor1Y;
+      el.shaftGate1Collider.maxY = at1F ? -998 : el.floor1Y + 2.4;
+    }
+    if (el.shaftGate2Collider) {
+      const at2F = Math.abs(el.y - el.floor2Y) < 0.35;
+      el.shaftGate2Collider.minY = at2F ? -999 : el.floor2Y;
+      el.shaftGate2Collider.maxY = at2F ? -998 : el.floor2Y + 2.4;
+    }
+
+    // 2. Animate Storage Unit roll-up doors & update colliders
+    for (let i = 0; i < this.storageUnits.length; i += 1) {
+      const u = this.storageUnits[i];
+      if (Math.abs(u.openAmount - u.targetOpen) > 0.005) {
+        const dir = Math.sign(u.targetOpen - u.openAmount);
+        u.openAmount = Math.max(0, Math.min(1, u.openAmount + dir * dt * 1.9));
+        u.doorMesh.position.y = u.closedY + (u.openY - u.closedY) * u.openAmount;
+        if (u.doorCollider) {
+          const openNow = u.openAmount > 0.65;
+          u.doorCollider.minY = openNow ? -999 : u.fy;
+          u.doorCollider.maxY = openNow ? -998 : u.fy + 2.75;
+        }
+      }
+    }
+
+    // 3. Coffee cup visibility synced with mission stage
+    if (this.coffeeCupMesh) {
+      const stage = this.moduleRef?.streetMission?.stage;
+      this.coffeeCupMesh.visible = stage !== 'meet_zack' && stage !== 'text_mickey' && stage !== 'meet_mickey' && stage !== 'complete';
+      if (this.coffeeCupMesh.visible) {
+        this.coffeeCupMesh.rotation.y += dt * 1.1;
+      }
+    }
+
+    // 4. Night club dance tiles & pulsing club lights
+    for (let i = 0; i < this._danceTiles.length; i += 1) {
+      const t = this._danceTiles[i];
+      t.mat.opacity = 0.25 + 0.45 * (0.5 + 0.5 * Math.sin(this._neonElapsed * 4.2 + t.phase));
+    }
+    if (this._clubLights.length === 2) {
+      this._clubLights[0].intensity = 8 + Math.sin(this._neonElapsed * 3.8) * 3.5;
+      this._clubLights[1].intensity = 8 + Math.cos(this._neonElapsed * 4.3) * 3.5;
+    }
+
+    // 5. Update NPCs (Zack & Mickey)
+    for (let i = 0; i < this.npcs.length; i += 1) {
+      const npc = this.npcs[i];
+      if (npc.mixer) {
+        npc.mixer.update(dt);
+      } else if (npc.root) {
+        npc.root.position.y = (npc.id === 'zack' ? this.zackPos.y : this.mickeyPos.y) + Math.sin(this._neonElapsed * 2.2 + npc.phase) * 0.015;
+      }
+    }
+  }
+}

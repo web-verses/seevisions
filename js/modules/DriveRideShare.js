@@ -73,7 +73,7 @@ export class DriveRideShareController {
       driverName: this.driverName,
       distToPlayer: Math.round(distToPlayer),
       distToDest: Math.round(distToDest),
-      canBoard: this.state === 'waiting_pickup' && distToPlayer <= 8.0,
+      canBoard: this.state === 'waiting_pickup' && distToPlayer <= 9.5,
       isRiding: this.state === 'enroute_dest'
     };
   }
@@ -179,7 +179,7 @@ export class DriveRideShareController {
     const px = host.isOnFoot ? host.playerX : host.carX;
     const pz = host.isOnFoot ? host.playerZ : host.carZ;
     const tripDist = Math.hypot(destinationPoi.x - px, destinationPoi.z - pz);
-    if (tripDist < 16) {
+    if (tripDist < 12) {
       return { ok: false, message: 'You are already right next to that destination!' };
     }
 
@@ -197,25 +197,29 @@ export class DriveRideShareController {
     const pickupPt = pickupProj ? { x: pickupProj.x, z: pickupProj.z } : { x: px, z: pz };
     const dropoffPt = destProj ? { x: destProj.x, z: destProj.z } : { x: destinationPoi.x, z: destinationPoi.z };
 
-    // Spawn RideShare car ~75-105m away on a GPS node toward a clear approach
+    // Spawn RideShare car ~38-75m away on a nearby GPS node so it arrives reliably fast
     const nodes = host.gpsNodes || [];
-    let spawnNode = nodes[0] || { x: pickupPt.x + 80, z: pickupPt.z };
+    let spawnNode = null;
     let bestScore = Infinity;
     for (let i = 0; i < nodes.length; i += 1) {
       const d = Math.hypot(nodes[i].x - pickupPt.x, nodes[i].z - pickupPt.z);
-      if (d >= 55 && d <= 135) {
-        const diff = Math.abs(d - 82);
+      if (d >= 34 && d <= 88) {
+        const diff = Math.abs(d - 52);
         if (diff < bestScore) {
           bestScore = diff;
           spawnNode = nodes[i];
         }
       }
     }
+    if (!spawnNode) {
+      spawnNode = { x: pickupPt.x, z: pickupPt.z - 42 };
+    }
 
     this.x = spawnNode.x;
     this.z = spawnNode.z;
     this.y = host.sampleElevationAt?.(this.x, this.z, 0) ?? 0;
-    this.route = host.solveGpsRoute?.(this.x, this.z, pickupPt.x, pickupPt.z) || [{ x: this.x, z: this.z }, pickupPt];
+    const rawRoute = host.solveGpsRoute?.(this.x, this.z, pickupPt.x, pickupPt.z) || [];
+    this.route = rawRoute.length >= 2 ? rawRoute : [{ x: this.x, z: this.z }, pickupPt];
     this.routeIdx = 1;
     if (this.route.length >= 2) {
       this.yaw = Math.atan2(-(this.route[1].x - this.x), -(this.route[1].z - this.z));
@@ -226,8 +230,9 @@ export class DriveRideShareController {
     this.dropoffTarget = dropoffPt;
     this.fare = fare;
     this.fareCharged = false;
-    this.speed = 12;
+    this.speed = 11;
     this.waitTimer = 0;
+    this.routeTimer = 0;
     this.state = 'enroute_pickup';
 
     this.group.position.set(this.x, this.y, this.z);
@@ -240,7 +245,7 @@ export class DriveRideShareController {
     if (this.state !== 'waiting_pickup' || !host) return false;
     const px = host.isOnFoot ? host.playerX : host.carX;
     const pz = host.isOnFoot ? host.playerZ : host.carZ;
-    if (Math.hypot(this.x - px, this.z - pz) > 8.5) return false;
+    if (Math.hypot(this.x - px, this.z - pz) > 10.5) return false;
 
     if (!this.fareCharged) {
       if ((host.cash || 0) + 0.001 < this.fare) {
@@ -351,18 +356,28 @@ export class DriveRideShareController {
     }
 
     // Follow GPS waypoint route (`enroute_pickup` or `enroute_dest`)
+    this.routeTimer = (this.routeTimer || 0) + dt;
+    if (this.state === 'enroute_pickup' && this.routeTimer > 20.0 && this.pickupTarget) {
+      this.x = this.pickupTarget.x;
+      this.z = this.pickupTarget.z;
+      this.routeIdx = this.route.length;
+    }
+
     const wp = this.route[this.routeIdx];
     if (!wp) {
       if (this.state === 'enroute_pickup') {
         this.speed = 0;
+        this.routeTimer = 0;
         this.state = 'waiting_pickup';
         this.waitTimer = 0;
         if (host?.statusBadgeEl) {
           host.statusBadgeEl.textContent = 'Your RideShare driver has arrived! Walk up & press [E] to board.';
         }
+        host?.showPickupToast?.('RideShare arrived outside! Press [E] to board.', 'info');
         host?.phoneSystem?.markDirty();
       } else if (this.state === 'enroute_dest') {
         this.speed = 0;
+        this.routeTimer = 0;
         this._dropOffPlayer(host, true);
       }
       return;
@@ -372,7 +387,7 @@ export class DriveRideShareController {
     const dz = wp.z - this.z;
     const distToWp = Math.hypot(dx, dz);
     const isFinalWp = this.routeIdx >= this.route.length - 1;
-    const arriveTol = isFinalWp ? 3.2 : 5.5;
+    const arriveTol = isFinalWp ? 4.8 : 5.6;
 
     if (distToWp <= arriveTol) {
       this.routeIdx += 1;
@@ -382,19 +397,19 @@ export class DriveRideShareController {
     const desiredYaw = Math.atan2(-dx, -dz);
     let yawDiff = desiredYaw - this.yaw;
     yawDiff = Math.atan2(Math.sin(yawDiff), Math.cos(yawDiff));
-    const maxTurn = 2.4 * dt;
+    const maxTurn = 3.8 * dt;
     this.yaw += Math.max(-maxTurn, Math.min(maxTurn, yawDiff));
 
-    const cruiseMax = this.state === 'enroute_dest' ? 21.5 : 19.0;
+    const cruiseMax = this.state === 'enroute_dest' ? 22.0 : 18.5;
     let targetSpeed = cruiseMax;
-    if (isFinalWp && distToWp < 22) {
-      targetSpeed = Math.max(4.5, (distToWp / 22) * cruiseMax);
+    if (isFinalWp && distToWp < 20) {
+      targetSpeed = Math.max(3.8, (distToWp / 20) * cruiseMax);
     }
-    if (Math.abs(yawDiff) > 0.55) {
-      targetSpeed = Math.min(targetSpeed, 11.5);
+    if (Math.abs(yawDiff) > 0.35) {
+      targetSpeed = Math.min(targetSpeed, Math.max(3.0, 12.0 * (1 - Math.min(0.8, Math.abs(yawDiff) / Math.PI))));
     }
 
-    this.speed += (targetSpeed - this.speed) * Math.min(1, 4.0 * dt);
+    this.speed += (targetSpeed - this.speed) * Math.min(1, 5.0 * dt);
     const fwdX = -Math.sin(this.yaw);
     const fwdZ = -Math.cos(this.yaw);
     this.x += fwdX * this.speed * dt;
