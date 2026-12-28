@@ -97,7 +97,7 @@ import {
   DEFAULT_STARTING_STORY_CASH,
   roundCurrency,
   normalizeWalletData
-} from '../services/AccountService.js?v=34';
+} from '../services/AccountService.js?v=35';
 import { DriveFirstPersonArms, DriveIrisPassenger } from './DriveFirstPersonArms.js?v=5';
 import { DriveWheelFFB } from './DriveWheelFFB.js?v=1';
 import {
@@ -122,7 +122,7 @@ import {
 } from './DrivePoliceSystem.js?v=2';
 import { DrivePedestrianSpawner } from './DrivePedestrians.js?v=2';
 import { DriveRideShareController } from './DriveRideShare.js?v=1';
-import { DriveWorldBuilder } from './DriveWorldBuilder.js?v=7';
+import { DriveWorldBuilder } from './DriveWorldBuilder.js?v=8';
 import {
   EAST_ISLAND_MIN_X,
   EAST_ISLAND_MAX_X,

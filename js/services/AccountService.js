@@ -59,14 +59,38 @@ export function normalizeWorldLayout(raw) {
     }
   }
 
+function sanitizeMatEdit(rawMat) {
+  if (!rawMat || typeof rawMat !== 'object' || Array.isArray(rawMat)) return null;
+  const preset = String(rawMat.preset || '').trim().slice(0, 24);
+  const colorRaw = String(rawMat.color || '').trim();
+  const color = /^#[0-9a-fA-F]{6}$/.test(colorRaw) ? colorRaw.toLowerCase() : '';
+  const pattern = String(rawMat.pattern || 'default').trim().slice(0, 32) || 'default';
+  const roughness = Math.round(clampFinite(rawMat.roughness, 0.02, 1.0, 0.55) * 100) / 100;
+  const metalness = Math.round(clampFinite(rawMat.metalness, 0, 1.0, 0.15) * 100) / 100;
+  const opacity = Math.round(clampFinite(rawMat.opacity, 0.08, 1.0, 1.0) * 100) / 100;
+  const emissive = Math.round(clampFinite(rawMat.emissive, 0, 3.0, 0) * 100) / 100;
+  const repeat = Math.round(clampFinite(rawMat.repeat, 0.5, 8.0, 1.0) * 10) / 10;
+  return {
+    ...(preset ? { preset } : {}),
+    ...(color ? { color } : {}),
+    roughness,
+    metalness,
+    opacity,
+    emissive,
+    pattern,
+    repeat
+  };
+}
+
 function sanitizePartEdits(rawMap) {
   if (!rawMap || typeof rawMap !== 'object' || Array.isArray(rawMap)) return null;
   const out = {};
   const entries = Object.entries(rawMap);
-  for (let i = 0; i < entries.length && Object.keys(out).length < 64; i += 1) {
+  for (let i = 0; i < entries.length && Object.keys(out).length < 96; i += 1) {
     const [rawIdx, pe] = entries[i];
     const idxStr = String(rawIdx || '').trim();
     if (!/^\d{1,3}$/.test(idxStr) || !pe || typeof pe !== 'object') continue;
+    const mat = sanitizeMatEdit(pe.mat);
     const entry = {
       x: clampFinite(pe.x, -2000, 2000, 0),
       y: clampFinite(pe.y, -500, 500, 0),
@@ -79,6 +103,7 @@ function sanitizePartEdits(rawMap) {
       sz: clampFinite(pe.sz, 0.05, 20, 1)
     };
     if (pe.hidden) entry.hidden = true;
+    if (mat) entry.mat = mat;
     out[idxStr] = entry;
   }
   return Object.keys(out).length > 0 ? out : null;
@@ -92,6 +117,7 @@ function sanitizePartEdits(rawMap) {
       const key = String(rawKey || '').trim().slice(0, 128);
       if (!key || !ov || typeof ov !== 'object') continue;
       const partEdits = sanitizePartEdits(ov.partEdits);
+      const mat = sanitizeMatEdit(ov.mat);
       overrides[key] = {
         x: clampFinite(ov.x, -2000, 2000, 0),
         y: clampFinite(ov.y, -100, 400, 0),
@@ -100,6 +126,7 @@ function sanitizePartEdits(rawMap) {
         sx: clampFinite(ov.sx, 0.1, 20, 1),
         sy: clampFinite(ov.sy, 0.1, 20, 1),
         sz: clampFinite(ov.sz, 0.1, 20, 1),
+        ...(mat ? { mat } : {}),
         ...(partEdits ? { partEdits } : {})
       };
     }
@@ -122,6 +149,7 @@ function sanitizePartEdits(rawMap) {
         ? rawGlbUrl
         : '';
       const partEdits = sanitizePartEdits(it.partEdits);
+      const mat = sanitizeMatEdit(it.mat);
       placedItems.push({
         id,
         kind: String(it.kind || 'building').slice(0, 24),
@@ -139,6 +167,7 @@ function sanitizePartEdits(rawMap) {
         l: clampFinite(it.l, 0.5, 200, 10),
         h: clampFinite(it.h, 0.5, 200, 8),
         ...(glbUrl ? { glbUrl } : {}),
+        ...(mat ? { mat } : {}),
         ...(partEdits ? { partEdits } : {})
       });
     }
