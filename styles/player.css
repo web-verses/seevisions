@@ -3693,6 +3693,11 @@ body[data-font-size='large'] .choice-btn {
   color: var(--accent-primary-hover);
 }
 
+.driving-pad-arrow-mobile,
+.driving-pad-pedal-mobile {
+  display: none;
+}
+
 .driving-pad-gas {
   background: rgba(14, 46, 34, 0.9);
   border-color: rgba(94, 255, 178, 0.44);
@@ -3703,6 +3708,88 @@ body[data-font-size='large'] .choice-btn {
   background: rgba(58, 18, 54, 0.9);
   border-color: rgba(255, 107, 224, 0.46);
   color: #ff9ee6;
+}
+
+.driving-btn-mechanic {
+  background: rgba(48, 30, 12, 0.92);
+  border-color: rgba(255, 178, 72, 0.48);
+  color: #ffd79a;
+}
+
+.driving-btn-mechanic:hover {
+  background: rgba(74, 44, 16, 0.96);
+  border-color: rgba(255, 198, 98, 0.84);
+  color: #ffffff;
+}
+
+.driving-btn-mechanic.is-disabled {
+  opacity: 0.56;
+}
+
+/* Directional Police Screen-Edge Vignette Pulse */
+.driving-cop-edge-pulse {
+  position: fixed;
+  inset: 0;
+  z-index: 19;
+  pointer-events: none;
+  overflow: hidden;
+  --cop-red-pulse: 0.5;
+  --cop-blue-pulse: 0.5;
+}
+
+.driving-cop-edge-pulse.is-hidden {
+  display: none;
+}
+
+.cop-edge {
+  position: absolute;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.12s linear;
+}
+
+.cop-edge-top {
+  top: 0;
+  left: 0;
+  right: 0;
+  height: clamp(24px, 4.4vh, 44px);
+  background:
+    linear-gradient(to bottom, rgba(255, 40, 74, calc(0.46 * var(--cop-red-pulse))) 0%, rgba(255, 40, 74, 0) 100%),
+    linear-gradient(to bottom, rgba(46, 140, 255, calc(0.46 * var(--cop-blue-pulse))) 0%, rgba(46, 140, 255, 0) 100%);
+}
+
+.cop-edge-bottom {
+  bottom: 0;
+  left: 0;
+  right: 0;
+  height: clamp(24px, 4.4vh, 44px);
+  background:
+    linear-gradient(to top, rgba(255, 40, 74, calc(0.46 * var(--cop-red-pulse))) 0%, rgba(255, 40, 74, 0) 100%),
+    linear-gradient(to top, rgba(46, 140, 255, calc(0.46 * var(--cop-blue-pulse))) 0%, rgba(46, 140, 255, 0) 100%);
+}
+
+.cop-edge-left {
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: clamp(24px, 3.8vw, 46px);
+  background:
+    linear-gradient(to right, rgba(255, 40, 74, calc(0.48 * var(--cop-red-pulse))) 0%, rgba(255, 40, 74, 0) 100%),
+    linear-gradient(to right, rgba(46, 140, 255, calc(0.48 * var(--cop-blue-pulse))) 0%, rgba(46, 140, 255, 0) 100%);
+}
+
+.cop-edge-right {
+  top: 0;
+  bottom: 0;
+  right: 0;
+  width: clamp(24px, 3.8vw, 46px);
+  background:
+    linear-gradient(to left, rgba(255, 40, 74, calc(0.48 * var(--cop-red-pulse))) 0%, rgba(255, 40, 74, 0) 100%),
+    linear-gradient(to left, rgba(46, 140, 255, calc(0.48 * var(--cop-blue-pulse))) 0%, rgba(46, 140, 255, 0) 100%);
+}
+
+.driving-cop-edge-pulse.is-evading .cop-edge {
+  filter: saturate(0.65) brightness(0.75);
 }
 
 .driving-collapsed-bar {
@@ -4688,6 +4775,26 @@ body[data-font-size='large'] .choice-btn {
   transform: translateY(-1px);
 }
 
+.driving-gps-map-wrap.is-cop-targeting {
+  animation: copMapPulse 0.62s infinite alternate ease-in-out;
+}
+
+.driving-gps-map-wrap.is-cop-evading {
+  border-color: rgba(82, 224, 255, 0.85);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.68), 0 0 14px rgba(46, 140, 255, 0.36);
+}
+
+@keyframes copMapPulse {
+  0% {
+    border-color: #ff2848;
+    box-shadow: 0 12px 28px rgba(0, 0, 0, 0.72), 0 0 18px rgba(255, 40, 72, 0.72);
+  }
+  100% {
+    border-color: #2e8cff;
+    box-shadow: 0 12px 28px rgba(0, 0, 0, 0.72), 0 0 18px rgba(46, 140, 255, 0.72);
+  }
+}
+
 .driving-minimap-canvas {
   display: block;
   width: 168px;
@@ -5150,23 +5257,33 @@ html.is-mobile-device .driving-mission-obj {
 
 html.is-mobile-device .driving-collapsed-bar {
   position: absolute;
-  top: calc(env(safe-area-inset-top, 0px) + 0.4rem);
+  top: calc(env(safe-area-inset-top, 0px) + 0.42rem);
   left: 50%;
   transform: translateX(-50%);
   z-index: 25;
   margin: 0;
-  gap: 0.28rem;
+  gap: 0.34rem;
   flex-wrap: wrap;
   justify-content: center;
   max-width: calc(100% - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px) - 13.5rem);
 }
 
+/* Keep collapsed mobile screen uncluttered: show My Stuff + Phone + contextual Enter/Refuel only */
+html.is-mobile-device #btn-drive-collapsed-race,
+html.is-mobile-device #btn-drive-collapsed-fullscreen {
+  display: none;
+}
+
 html.is-mobile-device .driving-hud-restore {
-  padding: 0.28rem 0.58rem;
-  font-size: 0.64rem;
-  background: rgba(8, 10, 18, 0.76);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
+  min-height: 30px;
+  padding: 0.26rem 0.68rem;
+  font-size: 0.66rem;
+  letter-spacing: 0.02em;
+  background: rgba(8, 12, 22, 0.56);
+  border-color: rgba(255, 255, 255, 0.22);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.42);
+  backdrop-filter: blur(7px);
+  -webkit-backdrop-filter: blur(7px);
 }
 
 /* Keep mobile driving buttons visible cleanly in bottom corners only when inside the car and the bar is hidden */
@@ -5287,48 +5404,178 @@ html.is-mobile-device .driving-foot-sprint-btn.is-active {
 
 html.is-mobile-device .driving-touch-group {
   pointer-events: auto;
-  gap: 0.3rem;
+}
+
+html.is-mobile-device .driving-pad-text-desktop {
+  display: none;
+}
+
+html.is-mobile-device .driving-pad-arrow-mobile {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+}
+
+html.is-mobile-device .driving-pad-arrow-mobile svg {
+  width: 38px;
+  height: 38px;
+  filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.55));
 }
 
 html.is-mobile-device .driving-touch-left {
   display: flex;
-  align-items: center;
+  align-items: flex-end;
+  gap: 1.45rem;
+  padding-left: 0.15rem;
+}
+
+html.is-mobile-device .driving-pad-steer-left,
+html.is-mobile-device .driving-pad-steer-right {
+  width: 72px;
+  height: 72px;
+  min-width: 72px;
+  min-height: 72px;
+  padding: 0;
+  border-radius: 18px;
+  background: rgba(8, 14, 28, 0.28);
+  border: 1.5px solid rgba(255, 255, 255, 0.26);
+  color: rgba(242, 248, 255, 0.92);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+}
+
+html.is-mobile-device .driving-pad-steer-left.is-pressed,
+html.is-mobile-device .driving-pad-steer-right.is-pressed,
+html.is-mobile-device .driving-pad-steer-left:active,
+html.is-mobile-device .driving-pad-steer-right:active {
+  background: rgba(28, 96, 132, 0.44);
+  border-color: rgba(96, 232, 255, 0.85);
+  color: #ffffff;
+  box-shadow: 0 0 18px rgba(82, 236, 255, 0.35);
 }
 
 html.is-mobile-device .driving-touch-right {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.28rem;
+  grid-template-columns: auto auto;
+  gap: 0.42rem 0.72rem;
+  align-items: end;
+  justify-items: center;
+  padding-right: 0.15rem;
 }
 
 html.is-mobile-device .driving-pad-btn {
   min-width: 50px;
-  min-height: 39px;
-  padding: 0.24rem 0.4rem;
-  font-size: 0.66rem;
-  border-radius: 9px;
-  background: rgba(10, 14, 24, 0.54);
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.32);
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
+  min-height: 36px;
+  padding: 0.22rem 0.46rem;
+  font-size: 0.62rem;
+  border-radius: 10px;
+  background: rgba(10, 14, 24, 0.34);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.26);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
 }
 
-html.is-mobile-device .driving-pad-gas {
-  background: rgba(12, 48, 34, 0.62);
-  border-color: rgba(94, 255, 178, 0.48);
+html.is-mobile-device .driving-pad-ebrake,
+html.is-mobile-device .driving-pad-boost {
+  min-width: 54px;
+  min-height: 31px;
+  padding: 0.18rem 0.5rem;
+  border-radius: 999px;
+  font-size: 0.58rem;
+  letter-spacing: 0.03em;
 }
 
 html.is-mobile-device .driving-pad-boost {
-  background: rgba(56, 16, 52, 0.62);
-  border-color: rgba(255, 107, 224, 0.48);
+  background: rgba(68, 18, 64, 0.36);
+  border-color: rgba(255, 107, 224, 0.45);
+}
+
+html.is-mobile-device .driving-pad-pedal-mobile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  height: 100%;
+  padding: 0.44rem 0.34rem 0.36rem;
+  pointer-events: none;
+}
+
+html.is-mobile-device .pedal-ribs {
+  width: 78%;
+  flex: 1 1 auto;
+  margin-bottom: 0.26rem;
+  border-radius: 4px;
+  background: repeating-linear-gradient(
+    to bottom,
+    rgba(255, 255, 255, 0.22) 0 3px,
+    rgba(255, 255, 255, 0) 3px 9px
+  );
+}
+
+html.is-mobile-device .pedal-label {
+  font-size: 0.56rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  opacity: 0.92;
+}
+
+html.is-mobile-device .driving-pad-brake {
+  width: 56px;
+  height: 76px;
+  min-width: 56px;
+  min-height: 76px;
+  padding: 0;
+  border-radius: 12px 12px 14px 14px;
+  background: rgba(68, 16, 28, 0.30);
+  border: 1.5px solid rgba(255, 96, 124, 0.46);
+  color: #ffc2ce;
+}
+
+html.is-mobile-device .driving-pad-brake.is-pressed,
+html.is-mobile-device .driving-pad-brake:active {
+  background: rgba(145, 28, 48, 0.48);
+  border-color: #ff6e88;
+  color: #ffffff;
+}
+
+html.is-mobile-device .driving-pad-gas {
+  width: 58px;
+  height: 102px;
+  min-width: 58px;
+  min-height: 102px;
+  padding: 0;
+  border-radius: 15px 15px 11px 11px;
+  background: rgba(12, 56, 36, 0.32);
+  border: 1.5px solid rgba(94, 255, 178, 0.48);
+  color: #bcffdf;
+}
+
+html.is-mobile-device .driving-pad-gas.is-pressed,
+html.is-mobile-device .driving-pad-gas:active {
+  background: rgba(18, 118, 72, 0.48);
+  border-color: #6effb8;
+  color: #ffffff;
 }
 
 html.is-mobile-device .driving-bottom-dock {
-  width: calc(100% - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px) - 0.7rem);
-  margin: 0 auto calc(env(safe-area-inset-bottom, 0px) + 5.75rem);
-  padding: 0.22rem 0.25rem;
-  gap: 0.32rem;
+  width: min(94vw, 520px);
+  max-width: calc(100% - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px) - 0.8rem);
+  max-height: min(62dvh, calc(var(--app-vh, 100dvh) - 6.5rem));
+  overflow-y: auto;
+  margin: 0 auto calc(env(safe-area-inset-bottom, 0px) + 0.55rem);
+  padding: 0.52rem 0.58rem;
+  gap: 0.42rem;
+  border-radius: 16px;
+  background: rgba(9, 13, 24, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.68);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
 }
 
 html.is-mobile-device .driving-dock-header {
@@ -5417,23 +5664,33 @@ html.is-mobile-device .driving-gamepad-badge {
 }
 
 html.is-mobile-device .driving-dock-actions {
-  flex-wrap: nowrap;
-  overflow-x: auto;
-  gap: 0.28rem;
-  padding-bottom: 0.04rem;
-  scrollbar-width: none;
-  -webkit-overflow-scrolling: touch;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.34rem;
+  overflow: visible;
+  padding-bottom: 0;
 }
 
 html.is-mobile-device .driving-btn {
-  flex: 0 0 auto;
+  flex: 1 1 auto;
+  justify-content: center;
+  text-align: center;
   white-space: nowrap;
-  padding: 0.3rem 0.52rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-height: 36px;
+  padding: 0.34rem 0.42rem;
   font-size: 0.66rem;
-  background: rgba(12, 16, 28, 0.78);
+  background: rgba(14, 19, 34, 0.84);
+}
+
+html.is-mobile-device .driving-btn-mechanic {
+  background: rgba(58, 36, 14, 0.86);
+  border-color: rgba(255, 184, 78, 0.48);
 }
 
 html.is-mobile-device .driving-btn-sm {
+  min-height: 30px;
   padding: 0.24rem 0.46rem;
   font-size: 0.64rem;
 }
@@ -5553,15 +5810,47 @@ html.is-mobile-device.is-mobile-landscape .driving-mission-card {
 }
 
 html.is-mobile-device.is-mobile-landscape .driving-bottom-dock {
-  max-width: calc(100% - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px) - 15rem);
+  width: min(84vw, 560px);
+  max-width: calc(100% - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px) - 8rem);
+  max-height: calc(var(--app-vh, 100dvh) - 4rem);
   margin-bottom: calc(env(safe-area-inset-bottom, 0px) + 0.35rem);
 }
 
-html.is-mobile-device.is-mobile-landscape .driving-pad-btn {
-  min-width: 46px;
-  min-height: 34px;
-  padding: 0.2rem 0.34rem;
-  font-size: 0.62rem;
+html.is-mobile-device.is-mobile-landscape .driving-dock-actions {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+html.is-mobile-device.is-mobile-landscape .driving-touch-left {
+  gap: 1.3rem;
+}
+
+html.is-mobile-device.is-mobile-landscape .driving-pad-steer-left,
+html.is-mobile-device.is-mobile-landscape .driving-pad-steer-right {
+  width: 64px;
+  height: 64px;
+  min-width: 64px;
+  min-height: 64px;
+}
+
+html.is-mobile-device.is-mobile-landscape .driving-pad-brake {
+  width: 52px;
+  height: 64px;
+  min-width: 52px;
+  min-height: 64px;
+}
+
+html.is-mobile-device.is-mobile-landscape .driving-pad-gas {
+  width: 54px;
+  height: 86px;
+  min-width: 54px;
+  min-height: 86px;
+}
+
+html.is-mobile-device.is-mobile-landscape .driving-pad-ebrake,
+html.is-mobile-device.is-mobile-landscape .driving-pad-boost {
+  min-width: 48px;
+  min-height: 28px;
+  font-size: 0.56rem;
 }
 
 html.is-mobile-device.is-mobile-landscape .driving-swap-drawer {
@@ -6599,15 +6888,20 @@ html.is-mobile-device .driving-race-hud {
 }
 
 html.is-mobile-device .driving-heat-hud {
-  top: calc(env(safe-area-inset-top, 0px) + 3.85rem);
-  right: calc(0.65rem + 128px);
-  padding: 0.28rem 0.48rem;
-  gap: 0.34rem;
+  top: calc(env(safe-area-inset-top, 0px) + 2.55rem);
+  right: calc(env(safe-area-inset-right, 0px) + 94px);
+  padding: 0.24rem 0.44rem;
+  gap: 0.3rem;
+}
+
+html.is-mobile-device.is-mobile-landscape .driving-heat-hud {
+  top: calc(env(safe-area-inset-top, 0px) + 2.45rem);
+  right: calc(env(safe-area-inset-right, 0px) + 78px);
 }
 
 html.is-mobile-device .driving-heat-star svg {
-  width: 14px;
-  height: 14px;
+  width: 13px;
+  height: 13px;
 }
 
 .boutique-recipient-bar {

@@ -24,7 +24,7 @@ import {
 } from './DriveTextureLibrary.js?v=38';
 import { DriveAudioSynth } from './DriveAudioSynth.js?v=32';
 import { DriveRadioSynth } from './DriveRadioSynth.js?v=2';
-import { DrivePhoneSystem } from './DrivePhoneSystem.js?v=5';
+import { DrivePhoneSystem } from './DrivePhoneSystem.js?v=6';
 import {
   createArchitectureAssetPack,
   buildNeighborhoodHouse,
@@ -119,7 +119,7 @@ import {
   HEAT_MAX_STARS,
   getPoliceTrafficSpawnSpecs,
   buildPoliceCruiserGroup
-} from './DrivePoliceSystem.js?v=1';
+} from './DrivePoliceSystem.js?v=2';
 import { DrivePedestrianSpawner } from './DrivePedestrians.js?v=2';
 import { DriveRideShareController } from './DriveRideShare.js?v=1';
 import { DriveWorldBuilder } from './DriveWorldBuilder.js?v=7';
@@ -763,6 +763,18 @@ export class Driving3DModule {
     this.heatStarEls = [];
     this.heatStateTagEl = null;
     this._lastHeatUiKey = '';
+    this.gpsMapWrapEl = null;
+    this.copEdgePulseEl = null;
+    this.copEdgeTopEl = null;
+    this.copEdgeRightEl = null;
+    this.copEdgeBottomEl = null;
+    this.copEdgeLeftEl = null;
+    this.mechanicBtnEl = null;
+    this.isContextLost = false;
+    this._onWebglContextLost = null;
+    this._onWebglContextRestored = null;
+    this._phoneTouchScrollActive = false;
+    this._phoneTouchLastY = 0;
     this.outfitState = loadSavedOutfitState();
     this.boutiqueTarget = 'taleel';
 
@@ -1563,7 +1575,8 @@ export class Driving3DModule {
     this.activeConfig = config;
     this.isActive = true;
     const mobileDevice = isMobileDevice();
-    this.hudCollapsed = false;
+    this.hudCollapsed = mobileDevice;
+    this.isContextLost = false;
     this.isFullscreen = mobileDevice || isFullscreenLocked();
     this.usingNativeFullscreen = false;
     this.swapDrawerOpen = false;
@@ -2371,8 +2384,15 @@ export class Driving3DModule {
       (p) => `<option value="${p.id}">${p.name}</option>`
     ).join('');
 
+    const mobileDevice = isMobileDevice();
     this.stageEl.innerHTML = `
       <div class="driving-canvas-wrap" id="driving-canvas-wrap"></div>
+      <div class="driving-cop-edge-pulse is-hidden" id="driving-cop-edge-pulse" aria-hidden="true">
+        <div class="cop-edge cop-edge-top" id="cop-edge-top"></div>
+        <div class="cop-edge cop-edge-right" id="cop-edge-right"></div>
+        <div class="cop-edge cop-edge-bottom" id="cop-edge-bottom"></div>
+        <div class="cop-edge cop-edge-left" id="cop-edge-left"></div>
+      </div>
       <div class="driving-fp-crosshair is-hidden" id="driving-fp-crosshair" aria-hidden="true"></div>
       <div class="driving-fade-curtain" id="driving-fade-curtain" aria-hidden="true">
         <div class="driving-fade-loader">
@@ -2392,12 +2412,12 @@ export class Driving3DModule {
       <input type="file" id="input-drive-sky" accept="image/*,.hdr" hidden>
       <input type="file" id="input-drive-preset" accept=".json,application/json" hidden>
 
-      <div class="driving-collapsed-bar is-hidden" id="driving-collapsed-bar">
+      <div class="driving-collapsed-bar ${this.hudCollapsed ? '' : 'is-hidden'}" id="driving-collapsed-bar">
         <button type="button" class="driving-hud-restore" id="btn-drive-show-hud">
-          Show Bar (H)
+          ${mobileDevice ? 'My Stuff' : 'Show Bar (H)'}
         </button>
         <button type="button" class="driving-hud-restore" id="btn-drive-collapsed-phone">
-          Phone (P)
+          Phone${mobileDevice ? '' : ' (P)'}
         </button>
         <button type="button" class="driving-hud-restore driving-btn-race" id="btn-drive-collapsed-race">
           Race
@@ -2473,7 +2493,7 @@ export class Driving3DModule {
         </div>
       </aside>
 
-      <div class="driving-bottom-dock" id="driving-bottom-dock">
+      <div class="driving-bottom-dock ${this.hudCollapsed ? 'is-bar-hidden' : ''}" id="driving-bottom-dock">
         <div class="driving-swap-drawer is-hidden" id="driving-swap-drawer">
           <div class="driving-slot-tabs" role="tablist" aria-label="3D Studio Customization Tabs">
             <button type="button" class="driving-slot-tab is-selected" data-tab="car" data-slot="car">
@@ -2751,6 +2771,9 @@ export class Driving3DModule {
             <button type="button" class="driving-btn" id="btn-drive-foot" title="Exit or Get Back in Vehicle (G)">
               Exit Car (G)
             </button>
+            <button type="button" class="driving-btn driving-btn-mechanic" id="btn-drive-mechanic" title="Call Marcus Mechanic to deliver your car curbside ($75)">
+              Mechanic ($75)
+            </button>
             <button type="button" class="driving-btn" id="btn-drive-paint" title="Cycle BMW Paint">
               Paint: ${PAINT_FINISHES[this.paintIndex].name}
             </button>
@@ -2758,7 +2781,7 @@ export class Driving3DModule {
               Fullscreen
             </button>
             <button type="button" class="driving-btn" id="btn-drive-hide-hud" title="Toggle Dock (H)">
-              Hide Bar
+              ${mobileDevice ? 'Close Stuff' : 'Hide Bar'}
             </button>
             <button type="button" class="driving-btn driving-btn-exit" id="btn-drive-exit" title="Park inside the Neon Moonlight Motel parking lot to go back inside">
               Park at Motel
@@ -2769,14 +2792,40 @@ export class Driving3DModule {
 
       <div class="driving-touch-row" id="driving-touch-row">
         <div class="driving-touch-group driving-touch-left">
-          <button type="button" class="driving-pad-btn" data-drive-hold="left" aria-label="Steer Left">&larr; Left</button>
-          <button type="button" class="driving-pad-btn" data-drive-hold="right" aria-label="Steer Right">Right &rarr;</button>
+          <button type="button" class="driving-pad-btn driving-pad-steer-left" data-drive-hold="left" aria-label="Steer Left">
+            <span class="driving-pad-text-desktop">&larr; Left</span>
+            <span class="driving-pad-arrow-mobile" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="15 5 8 12 15 19"></polyline>
+              </svg>
+            </span>
+          </button>
+          <button type="button" class="driving-pad-btn driving-pad-steer-right" data-drive-hold="right" aria-label="Steer Right">
+            <span class="driving-pad-text-desktop">Right &rarr;</span>
+            <span class="driving-pad-arrow-mobile" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="9 5 16 12 9 19"></polyline>
+              </svg>
+            </span>
+          </button>
         </div>
         <div class="driving-touch-group driving-touch-right">
-          <button type="button" class="driving-pad-btn" data-drive-hold="handbrake" aria-label="Handbrake">E-Brake</button>
+          <button type="button" class="driving-pad-btn driving-pad-ebrake" data-drive-hold="handbrake" aria-label="Handbrake">E-Brake</button>
           <button type="button" class="driving-pad-btn driving-pad-boost" data-drive-hold="boost" aria-label="Boost">Boost</button>
-          <button type="button" class="driving-pad-btn" data-drive-hold="brake" aria-label="Brake or Reverse">Brake/Rev</button>
-          <button type="button" class="driving-pad-btn driving-pad-gas" data-drive-hold="gas" aria-label="Gas">Gas</button>
+          <button type="button" class="driving-pad-btn driving-pad-brake" data-drive-hold="brake" aria-label="Brake or Reverse">
+            <span class="driving-pad-text-desktop">Brake/Rev</span>
+            <span class="driving-pad-pedal-mobile" aria-hidden="true">
+              <span class="pedal-ribs"></span>
+              <span class="pedal-label">BRK</span>
+            </span>
+          </button>
+          <button type="button" class="driving-pad-btn driving-pad-gas" data-drive-hold="gas" aria-label="Gas">
+            <span class="driving-pad-text-desktop">Gas</span>
+            <span class="driving-pad-pedal-mobile" aria-hidden="true">
+              <span class="pedal-ribs"></span>
+              <span class="pedal-label">GAS</span>
+            </span>
+          </button>
         </div>
       </div>
 
@@ -3214,13 +3263,23 @@ export class Driving3DModule {
     this.interiorMenuEl = document.getElementById('driving-interior-menu');
     this.interiorNoteEl = document.getElementById('driving-interior-note');
     this.minimapCanvas = document.getElementById('driving-minimap-canvas');
+    if (this.minimapCanvas && isMobileDevice()) {
+      this.minimapCanvas.width = 224;
+      this.minimapCanvas.height = 224;
+    }
     this.minimapCtx = this.minimapCanvas ? this.minimapCanvas.getContext('2d') : null;
     this.minimapModeTagEl = document.getElementById('driving-gps-mode-tag');
+    this.gpsMapWrapEl = document.getElementById('driving-gps-map-wrap');
+    this.copEdgePulseEl = document.getElementById('driving-cop-edge-pulse');
+    this.copEdgeTopEl = document.getElementById('cop-edge-top');
+    this.copEdgeRightEl = document.getElementById('cop-edge-right');
+    this.copEdgeBottomEl = document.getElementById('cop-edge-bottom');
+    this.copEdgeLeftEl = document.getElementById('cop-edge-left');
     this.missionCardEl = document.getElementById('driving-mission-card');
     this.missionTitleEl = document.getElementById('driving-mission-title');
     this.missionObjectiveEl = document.getElementById('driving-mission-objective');
     this.missionDistEl = document.getElementById('driving-mission-dist');
-    const minimapToggleBtn = document.getElementById('driving-gps-map-wrap');
+    const minimapToggleBtn = this.gpsMapWrapEl;
     if (minimapToggleBtn) {
       minimapToggleBtn.addEventListener('click', () => {
         this.minimapOverview = !this.minimapOverview;
@@ -3236,6 +3295,7 @@ export class Driving3DModule {
     this.footBtnEl = document.getElementById('btn-drive-foot');
     this.crosshairEl = document.getElementById('driving-fp-crosshair');
     this.paintBtnEl = document.getElementById('btn-drive-paint');
+    this.mechanicBtnEl = document.getElementById('btn-drive-mechanic');
     this.atmoBtnEl = document.getElementById('btn-drive-atmosphere');
     this.swapToggleBtnEl = document.getElementById('btn-drive-swap-toggle');
     this.builderBtnEl = document.getElementById('btn-drive-builder');
@@ -3502,6 +3562,15 @@ export class Driving3DModule {
       this.paintBtnEl.addEventListener('click', () => {
         this.cyclePaintFinish();
         this.paintBtnEl.blur();
+      });
+    }
+    if (this.mechanicBtnEl) {
+      this.mechanicBtnEl.addEventListener('click', () => {
+        this.requestMechanicDelivery();
+        if (isMobileDevice() && !this.hudCollapsed) {
+          this.toggleHudDock();
+        }
+        this.mechanicBtnEl.blur();
       });
     }
     if (slotUploadBtn && this.fileInputEl) {
@@ -3775,6 +3844,8 @@ export class Driving3DModule {
           return;
         }
         if (this.isPhoneOpen) {
+          this._phoneTouchScrollActive = true;
+          this._phoneTouchLastY = e.clientY;
           return;
         }
         if (this.isInCustomsGarage) {
@@ -3795,6 +3866,13 @@ export class Driving3DModule {
           return;
         }
         if (this.isPhoneOpen) {
+          if (e.pointerType === 'touch' && this._phoneTouchScrollActive) {
+            const dy = e.clientY - this._phoneTouchLastY;
+            this._phoneTouchLastY = e.clientY;
+            if (Math.abs(dy) > 0.5) {
+              this.phoneSystem?.handleScroll(-dy * 1.45);
+            }
+          }
           const hitBtn = this.handlePhonePointer(e, 'move');
           this.canvasWrapEl.style.cursor = hitBtn ? 'pointer' : 'default';
           return;
@@ -3825,6 +3903,7 @@ export class Driving3DModule {
         }
       });
       const stopCustomsDrag = (e) => {
+        this._phoneTouchScrollActive = false;
         this.customsOrbitDragging = false;
         if (!e || this.footLookPointerId === null || e.pointerId === this.footLookPointerId) {
           this.footDragging = false;
@@ -3840,7 +3919,7 @@ export class Driving3DModule {
           return;
         }
         if (this.isPhoneOpen) {
-          if (dx <= 10 && dy <= 10) {
+          if (dx <= 14 && dy <= 14) {
             this.handlePhonePointer(e, 'down');
           }
           return;
@@ -3928,9 +4007,13 @@ export class Driving3DModule {
 
     this.stageEl.querySelectorAll('[data-drive-hold]').forEach((btn) => {
       const action = btn.dataset.driveHold;
+      const activePointers = new Set();
       const press = (e) => {
         e.preventDefault();
+        e.stopPropagation();
         this.driveAudio?.unlock();
+        const pid = Number.isFinite(e.pointerId) ? e.pointerId : 'mouse';
+        activePointers.add(pid);
         if (typeof btn.setPointerCapture === 'function' && Number.isFinite(e.pointerId)) {
           try {
             btn.setPointerCapture(e.pointerId);
@@ -3941,9 +4024,14 @@ export class Driving3DModule {
         this.touch[action] = true;
         btn.classList.add('is-pressed');
       };
-      const release = () => {
-        this.touch[action] = false;
-        btn.classList.remove('is-pressed');
+      const release = (e) => {
+        const pid = e && Number.isFinite(e.pointerId) ? e.pointerId : 'mouse';
+        activePointers.delete(pid);
+        if (activePointers.size === 0 || !e) {
+          activePointers.clear();
+          this.touch[action] = false;
+          btn.classList.remove('is-pressed');
+        }
       };
       btn.addEventListener('touchstart', (e) => {
         e.preventDefault();
@@ -3954,10 +4042,11 @@ export class Driving3DModule {
       btn.addEventListener('pointercancel', release);
       btn.addEventListener('lostpointercapture', release);
       btn.addEventListener('pointerleave', (e) => {
+        if (e.pointerType === 'touch') return;
         if (typeof btn.hasPointerCapture === 'function' && Number.isFinite(e.pointerId) && btn.hasPointerCapture(e.pointerId)) {
           return;
         }
-        release();
+        release(e);
       });
     });
 
@@ -5104,7 +5193,7 @@ export class Driving3DModule {
     try {
       renderer = new THREE.WebGLRenderer({
         antialias: !this.isSoftwareGl && !mobileGpu,
-        powerPreference: 'high-performance',
+        powerPreference: mobileGpu ? 'default' : 'high-performance',
         alpha: false
       });
     } catch (_firstRendererErr) {
@@ -5115,18 +5204,30 @@ export class Driving3DModule {
         failIfMajorPerformanceCaveat: false
       });
     }
-    const maxDpr = this.isSoftwareGl ? 1 : (mobileGpu ? 1.15 : 1.35);
+    const maxDpr = this.isSoftwareGl ? 1 : (mobileGpu ? 1.0 : 1.35);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
     renderer.setSize(width, height);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 0.84;
+    renderer.toneMappingExposure = mobileGpu ? 0.90 : 0.84;
     renderer.shadowMap.enabled = !this.isSoftwareGl;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     if (renderer.shadowMap.enabled && mobileGpu) {
       renderer.shadowMap.autoUpdate = false;
       renderer.shadowMap.needsUpdate = true;
     }
+
+    this._onWebglContextLost = (e) => {
+      e.preventDefault();
+      this.isContextLost = true;
+    };
+    this._onWebglContextRestored = () => {
+      this.isContextLost = false;
+      this.handleResize();
+      this.renderFrame();
+    };
+    renderer.domElement.addEventListener('webglcontextlost', this._onWebglContextLost, false);
+    renderer.domElement.addEventListener('webglcontextrestored', this._onWebglContextRestored, false);
 
     this.canvasWrapEl.appendChild(renderer.domElement);
     this.renderer = renderer;
@@ -5154,7 +5255,7 @@ export class Driving3DModule {
       console.warn('PMREMGenerator unavailable:', envErr);
     }
 
-    const maxAnisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy() || 1);
+    const maxAnisotropy = Math.min(mobileGpu ? 2 : 8, renderer.capabilities.getMaxAnisotropy() || 1);
     this.maxAnisotropy = maxAnisotropy;
     this.roadTexture = this.createRoadAsphaltTexture(maxAnisotropy);
     this.intersectionRoadTex = this.createIntersectionAsphaltTexture(maxAnisotropy);
@@ -5231,6 +5332,8 @@ export class Driving3DModule {
       },
       onRequestRideShare: (poi) => this.requestRideShareTo(poi),
       onCancelRideShare: () => this.rideShare?.cancelRide(this),
+      getMechanicDeliveryInfo: () => this.getMechanicDeliveryInfo(),
+      onRequestMechanicDelivery: () => this.requestMechanicDelivery(),
       getMultiplayerState: () => this.getPhoneMultiplayerSnapshot(),
       onMultiplayerCommand: (cmd, arg) => {
         this.handleCrewCommand(cmd, arg);
@@ -5249,7 +5352,9 @@ export class Driving3DModule {
       this.firstPersonArms.setPhoneGroup(this.phoneSystem.phoneGroup);
     }
 
+    // Mobile GPUs use direct ACESFilmic WebGL rendering to avoid HalfFloat+DepthTexture framebuffer failures & context loss
     const supportsFloatTarget = Boolean(
+      !mobileGpu &&
       !this.isSoftwareGl &&
       renderer.capabilities?.isWebGL2 &&
       this.gl &&
@@ -14370,9 +14475,41 @@ export class Driving3DModule {
   }
 
   syncHeatHUD() {
-    if (!this.heatHudEl) return;
     const stars = this.policeSystem?.heatStars || 0;
     const evading = Boolean(this.policeSystem?.isEvading);
+    const targeting = Boolean(stars > 0 && !evading && this.policeSystem?.anyOfficerTargeting);
+
+    if (this.gpsMapWrapEl) {
+      this.gpsMapWrapEl.classList.toggle('is-cop-targeting', targeting || (stars > 0 && !evading));
+      this.gpsMapWrapEl.classList.toggle('is-cop-evading', stars > 0 && evading);
+    }
+
+    if (this.copEdgePulseEl && this.policeSystem) {
+      const hiddenByModal = Boolean(this.isInsideBuilding || this.isInCustomsGarage);
+      if (stars <= 0 || hiddenByModal) {
+        this.copEdgePulseEl.classList.add('is-hidden');
+        this.copEdgePulseEl.classList.remove('is-targeting', 'is-evading');
+      } else {
+        const viewX = this.isOnFoot ? this.playerX : this.carX;
+        const viewZ = this.isOnFoot ? this.playerZ : this.carZ;
+        const viewYaw = this.isOnFoot ? this.playerYaw : (this.camYaw ?? this.carYaw);
+        const tel = this.policeSystem.getVisualTelemetry(viewX, viewZ, viewYaw, this);
+        this.copEdgePulseEl.classList.remove('is-hidden');
+        this.copEdgePulseEl.classList.toggle('is-targeting', tel.isTargeting || !tel.isEvading);
+        this.copEdgePulseEl.classList.toggle('is-evading', tel.isEvading);
+        const flashPhase = (this.policeSystem.flashClock || 0) * 10.5;
+        const redAlpha = (0.35 + 0.65 * Math.max(0, Math.sin(flashPhase))).toFixed(3);
+        const blueAlpha = (0.35 + 0.65 * Math.max(0, -Math.sin(flashPhase))).toFixed(3);
+        this.copEdgePulseEl.style.setProperty('--cop-red-pulse', redAlpha);
+        this.copEdgePulseEl.style.setProperty('--cop-blue-pulse', blueAlpha);
+        if (this.copEdgeTopEl) this.copEdgeTopEl.style.opacity = tel.edgeTop.toFixed(3);
+        if (this.copEdgeRightEl) this.copEdgeRightEl.style.opacity = tel.edgeRight.toFixed(3);
+        if (this.copEdgeBottomEl) this.copEdgeBottomEl.style.opacity = tel.edgeBottom.toFixed(3);
+        if (this.copEdgeLeftEl) this.copEdgeLeftEl.style.opacity = tel.edgeLeft.toFixed(3);
+      }
+    }
+
+    if (!this.heatHudEl) return;
     const key = `${stars}|${evading ? 1 : 0}`;
     if (this._lastHeatUiKey === key) return;
     this._lastHeatUiKey = key;
@@ -14392,6 +14529,121 @@ export class Driving3DModule {
     this.heatStarEls.forEach((el, idx) => {
       el.classList.toggle('is-lit', idx < stars);
     });
+  }
+
+  getMechanicDeliveryInfo() {
+    const fee = 75;
+    const px = this.isOnFoot ? this.playerX : this.carX;
+    const pz = this.isOnFoot ? this.playerZ : this.carZ;
+    const distMeters = Math.hypot(this.carX - px, this.carZ - pz);
+    let blockedReason = '';
+    if (!this.isActive) blockedReason = 'Not driving';
+    else if (this.isInsideBuilding) blockedReason = 'Step outside first';
+    else if (this.isInCustomsGarage) blockedReason = 'Exit garage first';
+    else if (this.raceState && this.raceState !== 'idle' && this.raceState !== 'lobby') blockedReason = 'Finish race first';
+    else if (!this.isOnFoot && distMeters < 1.5 && (this.carY || 0) >= -0.85) blockedReason = 'Already driving your ride';
+    return {
+      fee,
+      cash: Number(this.cash) || 0,
+      canAfford: (Number(this.cash) || 0) >= fee,
+      distMeters,
+      isOnFoot: Boolean(this.isOnFoot),
+      blockedReason
+    };
+  }
+
+  requestMechanicDelivery() {
+    const info = this.getMechanicDeliveryInfo();
+    if (info.blockedReason) {
+      if (this.statusBadgeEl) this.statusBadgeEl.textContent = `Mechanic: ${info.blockedReason}.`;
+      return { ok: false, message: info.blockedReason };
+    }
+    if (!info.canAfford) {
+      const msg = `Need ${this.formatCurrency(info.fee)} for Mechanic Delivery.`;
+      if (this.statusBadgeEl) this.statusBadgeEl.textContent = msg;
+      return { ok: false, message: msg };
+    }
+
+    const px = this.isOnFoot ? this.playerX : this.carX;
+    const pz = this.isOnFoot ? this.playerZ : this.carZ;
+    const py = this.isOnFoot ? this.playerY : this.carY;
+    const pYaw = this.isOnFoot ? this.playerYaw : this.carYaw;
+
+    // Pick clearest curbside / road position within 6-14m of player
+    let destX = px + Math.cos(pYaw) * 4.5;
+    let destZ = pz - Math.sin(pYaw) * 4.5;
+    let destYaw = pYaw;
+
+    const proj = this.projectPointToGpsSegment?.(px, pz);
+    if (proj && proj.dist <= 26 && proj.seg) {
+      const segDx = proj.seg.bx - proj.seg.ax;
+      const segDz = proj.seg.bz - proj.seg.az;
+      const segYaw = Math.atan2(-segDx, -segDz);
+      const offX = -Math.sin(segYaw + Math.PI * 0.5) * 3.4;
+      const offZ = -Math.cos(segYaw + Math.PI * 0.5) * 3.4;
+      const candX = proj.x + offX;
+      const candZ = proj.z + offZ;
+      const nearObs = this.getNearbyCityColliders?.(candX, candZ, 2.2) || [];
+      const blocked = nearObs.some((b) => !b.disabled && py + 1.8 >= b.minY && py - 0.5 <= b.maxY &&
+        candX >= b.minX - 1.4 && candX <= b.maxX + 1.4 && candZ >= b.minZ - 1.4 && candZ <= b.maxZ + 1.4);
+      if (!blocked) {
+        destX = candX;
+        destZ = candZ;
+        destYaw = segYaw;
+      }
+    } else {
+      const radii = [5.5, 8.5, 11.5];
+      let found = false;
+      for (let ri = 0; ri < radii.length && !found; ri += 1) {
+        const rad = radii[ri];
+        for (let ai = 0; ai < 8; ai += 1) {
+          const ang = pYaw + (ai * Math.PI) / 4;
+          const cx = px + Math.cos(ang) * rad;
+          const cz = pz + Math.sin(ang) * rad;
+          const cy = this.sampleElevationAt?.(cx, cz, py || 0) ?? 0;
+          if (cy < -0.9) continue;
+          const nearObs = this.getNearbyCityColliders?.(cx, cz, 2.1) || [];
+          const blocked = nearObs.some((b) => !b.disabled && cy + 1.8 >= b.minY && cy - 0.5 <= b.maxY &&
+            cx >= b.minX - 1.4 && cx <= b.maxX + 1.4 && cz >= b.minZ - 1.4 && cz <= b.maxZ + 1.4);
+          if (!blocked) {
+            destX = cx;
+            destZ = cz;
+            destYaw = pYaw;
+            found = true;
+            break;
+          }
+        }
+      }
+    }
+
+    const destY = Math.max(-0.5, this.sampleElevationAt?.(destX, destZ, py || 0) ?? (py || 0));
+
+    this.saveWalletCash(this.cash - info.fee, true);
+    this.recordWalletTransaction('Mechanic Vehicle Delivery', -info.fee);
+
+    this.carX = destX;
+    this.carY = destY;
+    this.carZ = destZ;
+    this.carYaw = destYaw;
+    this.forwardSpeed = 0;
+    this.lateralSpeed = 0;
+    this.speed = 0;
+    this.gearMode = 'P';
+    this.isParked = true;
+    this.flashCooldown = 0.65;
+    if (this.playerCar) {
+      this.playerCar.position.set(this.carX, this.carY, this.carZ);
+      this.playerCar.rotation.set(0, this.carYaw, 0);
+    }
+
+    const audio = this.context?.engine?.moduleManager?.getModule?.('audio');
+    audio?.playSfx?.('choice');
+    this.updateFuelAndStatusUI();
+    this.syncDriveMultiplayer(performance.now(), true);
+
+    const okMsg = `Marcus delivered your ride curbside (-${this.formatCurrency(info.fee)}).`;
+    if (this.statusBadgeEl) this.statusBadgeEl.textContent = okMsg;
+    return { ok: true, fee: info.fee, message: `Ride delivered (-$${info.fee})!` };
   }
 
   requestRideShareTo(poi) {
@@ -15474,7 +15726,7 @@ export class Driving3DModule {
   }
 
   renderFrame() {
-    if (!this.renderer || !this.scene || !this.camera) return;
+    if (!this.renderer || !this.scene || !this.camera || this.isContextLost) return;
     if (this.renderer.shadowMap.enabled && !this.renderer.shadowMap.autoUpdate) {
       if ((this._worldFrame & 1) === 0 || this.isInCustomsGarage) {
         this.renderer.shadowMap.needsUpdate = true;
@@ -15842,6 +16094,19 @@ export class Driving3DModule {
       cache.parkedMotel = parkedInMotel;
       this.exitBtnEl.textContent = parkedInMotel ? 'Enter Motel' : 'Park at Motel';
       this.exitBtnEl.classList.toggle('is-ready', parkedInMotel);
+    }
+
+    if (this.mechanicBtnEl) {
+      const mechBlocked = Boolean(
+        this.raceState !== 'idle' ||
+        this.isInCustomsGarage ||
+        this.isInsideBuilding ||
+        this.cash < 75
+      );
+      if (cache.mechBlocked !== mechBlocked) {
+        cache.mechBlocked = mechBlocked;
+        this.mechanicBtnEl.classList.toggle('is-disabled', mechBlocked);
+      }
     }
 
     const distToCar = this.isOnFoot ? Math.round(Math.hypot(this.playerX - this.carX, this.playerZ - this.carZ)) : 0;
@@ -18309,6 +18574,16 @@ export class Driving3DModule {
     }
 
     if (this.renderer) {
+      if (this.renderer.domElement) {
+        if (this._onWebglContextLost) {
+          this.renderer.domElement.removeEventListener('webglcontextlost', this._onWebglContextLost, false);
+        }
+        if (this._onWebglContextRestored) {
+          this.renderer.domElement.removeEventListener('webglcontextrestored', this._onWebglContextRestored, false);
+        }
+      }
+      this._onWebglContextLost = null;
+      this._onWebglContextRestored = null;
       this.renderer.dispose();
       if (this.renderer.domElement && this.renderer.domElement.parentNode) {
         this.renderer.domElement.parentNode.removeChild(this.renderer.domElement);
@@ -18339,6 +18614,13 @@ export class Driving3DModule {
     this.minimapCtx = null;
     this.minimapStaticCanvas = null;
     this.minimapModeTagEl = null;
+    this.gpsMapWrapEl = null;
+    this.copEdgePulseEl = null;
+    this.copEdgeTopEl = null;
+    this.copEdgeRightEl = null;
+    this.copEdgeBottomEl = null;
+    this.copEdgeLeftEl = null;
+    this.mechanicBtnEl = null;
     this.footBtnEl = null;
     this.crosshairEl = null;
     this.missionCardEl = null;
@@ -23571,7 +23853,7 @@ export class Driving3DModule {
       ctx.restore();
     } else {
       // GTA Heading-Up Radar GPS
-      const zoom = 1.65;
+      const zoom = isMobileDevice() ? 1.12 : 1.65;
       const anchorX = W * 0.5;
       const anchorY = H * 0.66;
 
@@ -23757,5 +24039,15 @@ export class Driving3DModule {
       ctx.fillText('N', nx, ny + 0.5);
     }
     ctx.restore();
+
+    // Subtle red/blue minimap edge flash while cops actively target player
+    if (this.policeSystem?.heatStars > 0 && !this.policeSystem?.isEvading) {
+      const alt = Math.floor(performance.now() / 210) % 2 === 0;
+      ctx.save();
+      ctx.strokeStyle = alt ? 'rgba(255, 42, 74, 0.85)' : 'rgba(46, 144, 255, 0.85)';
+      ctx.lineWidth = Math.max(4, Math.round(W * 0.025));
+      ctx.strokeRect(2, 2, W - 4, H - 4);
+      ctx.restore();
+    }
   }
 }

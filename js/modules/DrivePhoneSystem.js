@@ -202,6 +202,8 @@ export class DrivePhoneSystem {
     this.getRideShareState = callbacks.getRideShareState || (() => ({ state: 'idle' }));
     this.onRequestRideShare = callbacks.onRequestRideShare || (() => ({ ok: false, message: 'Unavailable' }));
     this.onCancelRideShare = callbacks.onCancelRideShare || (() => {});
+    this.getMechanicDeliveryInfo = callbacks.getMechanicDeliveryInfo || (() => ({ fee: 75, canAfford: true, distMeters: 0, blockedReason: '' }));
+    this.onRequestMechanicDelivery = callbacks.onRequestMechanicDelivery || (() => ({ ok: false, message: 'Mechanic unavailable' }));
     this.onClosePhone = callbacks.onClosePhone || (() => {});
     this.onFeedback = callbacks.onFeedback || (() => {});
     this.getAudioContext = callbacks.getAudioContext || (() => null);
@@ -211,6 +213,9 @@ export class DrivePhoneSystem {
     this.rideNotice = '';
     this.rideNoticeOk = true;
     this.rideNoticeUntil = 0;
+    this.mechanicNotice = '';
+    this.mechanicNoticeOk = true;
+    this.mechanicNoticeUntil = 0;
     this.activeThreadId = 'iris';
     this.activeContactId = 'iris';
     this.scrollY = 0;
@@ -1872,6 +1877,42 @@ export class DrivePhoneSystem {
       this.navigateTo('thread', { threadId: c.id });
     });
 
+    if (c.id === 'marcus') {
+      const mInfo = this.getMechanicDeliveryInfo?.() || { fee: 75, canAfford: true };
+      const fee = Number(mInfo.fee) || 75;
+      const distLabel = mInfo.distMeters > 10 ? ` · ${Math.round(mInfo.distMeters)}m away` : '';
+      this._roundRect(ctx, 36, 746, CANVAS_W - 72, 86, 22);
+      ctx.fillStyle = mInfo.canAfford && !mInfo.blockedReason ? '#c96f14' : 'rgba(92, 62, 34, 0.72)';
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '700 24px Inter, system-ui, sans-serif';
+      ctx.fillText(`Deliver My Ride ($${fee})`, CANVAS_W * 0.5, 780);
+      ctx.fillStyle = 'rgba(255, 240, 215, 0.86)';
+      ctx.font = '600 15px Inter, system-ui, sans-serif';
+      ctx.fillText(`Curbside Mechanic Tow${distLabel}`, CANVAS_W * 0.5, 811);
+      this._drawFocusOutline(ctx, 'btn_mechanic_deliver', 36, 746, CANVAS_W - 72, 86, 22, '#ffba52');
+      this._registerHitbox('btn_mechanic_deliver', 36, 746, CANVAS_W - 72, 86, () => {
+        const res = this.onRequestMechanicDelivery?.();
+        if (res?.ok) {
+          this.mechanicNotice = res.message || `Ride delivered (-$${fee})!`;
+          this.mechanicNoticeOk = true;
+          this._playUiTone('notify');
+        } else {
+          this.mechanicNotice = res?.message || 'Cannot deliver ride right now.';
+          this.mechanicNoticeOk = false;
+          this._playUiTone('back');
+        }
+        this.mechanicNoticeUntil = performance.now() + 3600;
+        this.dirty = true;
+      });
+
+      if (this.mechanicNotice && performance.now() < this.mechanicNoticeUntil) {
+        ctx.fillStyle = this.mechanicNoticeOk ? '#5effb2' : '#ff8a9c';
+        ctx.font = '700 17px Inter, system-ui, sans-serif';
+        ctx.fillText(this.mechanicNotice.slice(0, 42), CANVAS_W * 0.5, 858);
+      }
+    }
+
     ctx.restore();
   }
 
@@ -1886,28 +1927,63 @@ export class DrivePhoneSystem {
     ctx.textBaseline = 'middle';
 
     ctx.beginPath();
-    ctx.arc(CANVAS_W * 0.5, 340, 92 + pulse * 14, 0, Math.PI * 2);
+    ctx.arc(CANVAS_W * 0.5, 320, 92 + pulse * 14, 0, Math.PI * 2);
     ctx.fillStyle = `${c.color}33`;
     ctx.fill();
 
     ctx.beginPath();
-    ctx.arc(CANVAS_W * 0.5, 340, 74, 0, Math.PI * 2);
+    ctx.arc(CANVAS_W * 0.5, 320, 74, 0, Math.PI * 2);
     ctx.fillStyle = c.color;
     ctx.fill();
     ctx.fillStyle = '#080b14';
     ctx.font = '800 46px Inter, system-ui, sans-serif';
-    ctx.fillText(c.initials, CANVAS_W * 0.5, 342);
+    ctx.fillText(c.initials, CANVAS_W * 0.5, 322);
 
     ctx.fillStyle = '#ffffff';
     ctx.font = '800 38px Inter, system-ui, sans-serif';
-    ctx.fillText(c.name, CANVAS_W * 0.5, 470);
+    ctx.fillText(c.name, CANVAS_W * 0.5, 444);
 
     ctx.fillStyle = wp.accent;
     ctx.font = '600 24px Inter, system-ui, sans-serif';
     const secs = Math.max(0, elapsedSec - 3);
     const mm = String(Math.floor(secs / 60)).padStart(2, '0');
     const ss = String(secs % 60).padStart(2, '0');
-    ctx.fillText(ringing ? 'Calling via Car Bluetooth...' : `Connected · ${mm}:${ss}`, CANVAS_W * 0.5, 518);
+    ctx.fillText(ringing ? 'Calling via Car Bluetooth...' : `Connected · ${mm}:${ss}`, CANVAS_W * 0.5, 492);
+
+    if (c.id === 'marcus') {
+      const mInfo = this.getMechanicDeliveryInfo?.() || { fee: 75, canAfford: true };
+      const fee = Number(mInfo.fee) || 75;
+      this._roundRect(ctx, 56, 560, CANVAS_W - 112, 100, 26);
+      ctx.fillStyle = mInfo.canAfford && !mInfo.blockedReason ? '#c96f14' : 'rgba(92, 62, 34, 0.72)';
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '800 25px Inter, system-ui, sans-serif';
+      ctx.fillText(`Deliver My Ride ($${fee})`, CANVAS_W * 0.5, 598);
+      ctx.fillStyle = 'rgba(255, 240, 215, 0.88)';
+      ctx.font = '600 16px Inter, system-ui, sans-serif';
+      ctx.fillText('Dispatch Mechanic to Your Location', CANVAS_W * 0.5, 634);
+      this._drawFocusOutline(ctx, 'btn_call_mechanic', 56, 560, CANVAS_W - 112, 100, 26, '#ffba52');
+      this._registerHitbox('btn_call_mechanic', 56, 560, CANVAS_W - 112, 100, () => {
+        const res = this.onRequestMechanicDelivery?.();
+        if (res?.ok) {
+          this.mechanicNotice = res.message || `Ride delivered (-$${fee})!`;
+          this.mechanicNoticeOk = true;
+          this._playUiTone('notify');
+        } else {
+          this.mechanicNotice = res?.message || 'Cannot deliver ride right now.';
+          this.mechanicNoticeOk = false;
+          this._playUiTone('back');
+        }
+        this.mechanicNoticeUntil = performance.now() + 3600;
+        this.dirty = true;
+      });
+
+      if (this.mechanicNotice && performance.now() < this.mechanicNoticeUntil) {
+        ctx.fillStyle = this.mechanicNoticeOk ? '#5effb2' : '#ff8a9c';
+        ctx.font = '700 17px Inter, system-ui, sans-serif';
+        ctx.fillText(this.mechanicNotice.slice(0, 42), CANVAS_W * 0.5, 694);
+      }
+    }
 
     // Hang up button
     this._roundRect(ctx, 110, 760, CANVAS_W - 220, 88, 44);
@@ -2792,6 +2868,55 @@ export class DrivePhoneSystem {
       ctx.font = '700 16px Inter, system-ui, sans-serif';
       ctx.fillText(this.rideNotice.slice(0, 44), 32, cy + 14);
       cy += 34;
+    }
+
+    // Mechanic Personal Vehicle Delivery card
+    {
+      const mInfo = this.getMechanicDeliveryInfo?.() || { fee: 75, canAfford: true };
+      const fee = Number(mInfo.fee) || 75;
+      const mH = 92;
+      this._roundRect(ctx, 28, cy, CANVAS_W - 56, mH, 20);
+      ctx.fillStyle = 'rgba(42, 26, 12, 0.92)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255, 184, 77, 0.55)';
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#ffcb73';
+      ctx.font = '800 19px Inter, system-ui, sans-serif';
+      ctx.fillText('Mechanic Ride Delivery', 46, cy + 32);
+
+      ctx.fillStyle = 'rgba(245, 224, 195, 0.78)';
+      ctx.font = '600 15px Inter, system-ui, sans-serif';
+      const distStr = mInfo.distMeters > 10 ? `Your car is ${Math.round(mInfo.distMeters)}m away` : 'Tow / bring personal ride curbside';
+      ctx.fillText(distStr, 46, cy + 62);
+
+      this._roundRect(ctx, CANVAS_W - 178, cy + 20, 132, 52, 15);
+      ctx.fillStyle = mInfo.canAfford && !mInfo.blockedReason ? '#c96f14' : 'rgba(105, 85, 65, 0.65)';
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '800 18px Inter, system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(`Tow $${fee}`, CANVAS_W - 112, cy + 47);
+
+      this._drawFocusOutline(ctx, 'ride_mechanic_deliver', 28, cy, CANVAS_W - 56, mH, 20, '#ffba52');
+      this._registerHitbox('ride_mechanic_deliver', 28, cy, CANVAS_W - 56, mH, () => {
+        const res = this.onRequestMechanicDelivery?.();
+        if (res?.ok) {
+          this.rideNotice = res.message || `Mechanic delivered your car (-$${fee})!`;
+          this.rideNoticeOk = true;
+          this._playUiTone('notify');
+        } else {
+          this.rideNotice = res?.message || 'Cannot deliver car right now.';
+          this.rideNoticeOk = false;
+          this._playUiTone('back');
+        }
+        this.rideNoticeUntil = performance.now() + 3400;
+        this.dirty = true;
+      });
+
+      cy += mH + 16;
     }
 
     ctx.textAlign = 'left';

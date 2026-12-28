@@ -175,9 +175,10 @@ export class DrivePoliceSystem {
     this.heatPoints = 0; // 0..600 (100 pts per star)
     this.lastCrimeAtMs = 0;
     this.evadeElapsed = 0;
-    this.evadeDuration = 16;
+    this.evadeDuration = 12;
     this.bustedTimer = 0;
     this.isEvading = false;
+    this.anyOfficerTargeting = false;
     this.flashClock = 0;
     this.sirenClock = 0;
     this.lastHudKey = '';
@@ -190,6 +191,7 @@ export class DrivePoliceSystem {
     this.evadeElapsed = 0;
     this.bustedTimer = 0;
     this.isEvading = false;
+    this.anyOfficerTargeting = false;
     this.lastHudKey = '';
   }
 
@@ -199,9 +201,10 @@ export class DrivePoliceSystem {
     this.heatPoints = clamped * 100;
     this.evadeElapsed = 0;
     this.bustedTimer = 0;
+    this.isEvading = false;
     if (clamped > 0) {
       this.lastCrimeAtMs = performance.now();
-      this.evadeDuration = 14 + clamped * 3.5;
+      this.evadeDuration = 8.5 + clamped * 2.1;
     }
     return { heatStars: this.heatStars, reason };
   }
@@ -214,7 +217,8 @@ export class DrivePoliceSystem {
     this.heatStars = Math.max(this.heatStars, nextStars);
     this.lastCrimeAtMs = performance.now();
     this.evadeElapsed = 0;
-    this.evadeDuration = 14 + this.heatStars * 3.5;
+    this.isEvading = false;
+    this.evadeDuration = 8.5 + this.heatStars * 2.1;
     void reason;
     return this.heatStars;
   }
@@ -223,8 +227,57 @@ export class DrivePoliceSystem {
     this.reset();
   }
 
+  _isInWoodsArea(x, z) {
+    // Western countryside valley / forest lies west of x = -215
+    return x < -215;
+  }
+
+  _hasLineOfSight(tc, px, pz, py, host) {
+    const dx = px - tc.x;
+    const dz = pz - tc.z;
+    const dist = Math.hypot(dx, dz);
+
+    const playerInWoods = this._isInWoodsArea(px, pz);
+    const copInWoods = this._isInWoodsArea(tc.x, tc.z);
+    let maxSight = 94;
+    if (playerInWoods) {
+      maxSight = host.isOnFoot ? 28 : 42;
+    } else if (copInWoods) {
+      maxSight = 52;
+    } else if (host.isOnFoot) {
+      maxSight = 68;
+    }
+
+    if (dist > maxSight) return false;
+    if (dist < 14 && !playerInWoods) return true;
+
+    // Sample segment between cruiser and player against tall city colliders
+    if (typeof host.getNearbyCityColliders === 'function' && dist > 6) {
+      const steps = Math.min(10, Math.max(3, Math.floor(dist / 10)));
+      const eyeY = (py || 0) + 1.25;
+      for (let s = 1; s < steps; s += 1) {
+        const t = s / steps;
+        const sx = tc.x + dx * t;
+        const sz = tc.z + dz * t;
+        const boxes = host.getNearbyCityColliders(sx, sz, 0.4) || [];
+        for (let bi = 0; bi < boxes.length; bi += 1) {
+          const b = boxes[bi];
+          if (!b || b.disabled) continue;
+          // Ignore low curbs or bridges far below/above
+          if (b.maxY < eyeY + 0.8 || b.minY > eyeY + 2.5) continue;
+          if (sx >= b.minX && sx <= b.maxX && sz >= b.minZ && sz <= b.maxZ) {
+            return false;
+          }
+        }
+      }
+    }
+    return true;
+  }
+
   _snapCruiserBackToTraffic(tc, host) {
     tc.copState = 'patrol';
+    tc.hasLOS = false;
+    tc.searchTimer = 0;
     tc.chaseSpeed = 0;
     tc.chaseSteerYaw = 0;
     tc.hitTimer = 0;
@@ -232,7 +285,6 @@ export class DrivePoliceSystem {
     if (tc.policeBlueMat) tc.policeBlueMat.emissiveIntensity = 0.12;
 
     if (tc.routeType === 'curve' && tc.curveRef) {
-      // Find nearest s on curve
       const len = tc.curveLength || 1;
       let bestS = tc.s || 0;
       let bestD2 = Infinity;
@@ -260,26 +312,47 @@ export class DrivePoliceSystem {
   }
 
   _stepChasingCruiser(tc, dt, host, allCops) {
-    const targetX = host.isOnFoot ? host.playerX : host.carX;
-    const targetZ = host.isOnFoot ? host.playerZ : host.carZ;
-    const targetY = host.isOnFoot ? host.playerY : host.carY;
+    const px = host.isOnFoot ? host.playerX : host.carX;
+    const pz = host.isOnFoot ? host.playerZ : host.carZ;
+    const py = host.isOnFoot ? host.playerY : host.carY;
     const tgtFwdX = host.isOnFoot ? -Math.sin(host.playerYaw) : -Math.sin(host.carYaw);
     const tgtFwdZ = host.isOnFoot ? -Math.cos(host.playerYaw) : -Math.cos(host.carYaw);
     const tgtSpeed = host.isOnFoot ? host.footSpeed : Math.abs(host.forwardSpeed);
 
+    const hasLOS = this._hasLineOfSight(tc, px, pz, py, host);
+    tc.hasLOS = hasLOS;
+    if (hasLOS) {
+      tc.copState = 'chasing';
+      tc.lastSeenX = px;
+      tc.lastSeenZ = pz;
+      tc.searchTimer = 0;
+    } else {
+      tc.copState = 'searching';
+      tc.searchTimer = (tc.searchTimer || 0) + dt;
+    }
+
+    // Only pursue real-time position while officer has actual LOS; otherwise head to last-seen spot
+    const targetX = hasLOS ? px : (Number.isFinite(tc.lastSeenX) ? tc.lastSeenX : px);
+    const targetZ = hasLOS ? pz : (Number.isFinite(tc.lastSeenZ) ? tc.lastSeenZ : pz);
+
     const dxRaw = targetX - tc.x;
     const dzRaw = targetZ - tc.z;
-    const dist = Math.hypot(dxRaw, dzRaw) || 0.001;
+    const distToGoal = Math.hypot(dxRaw, dzRaw) || 0.001;
 
-    // Lead intercept slightly ahead of player if player is moving fast
-    const leadDist = dist > 18 ? Math.min(14, tgtSpeed * 0.45) : 0;
+    // If officer searched around last-seen area for several seconds with no sighting, slow/orbit
+    const searchingIdle = !hasLOS && distToGoal < 16;
+    const leadDist = hasLOS && distToGoal > 18 ? Math.min(12, tgtSpeed * 0.4) : 0;
     const aimX = targetX + tgtFwdX * leadDist;
     const aimZ = targetZ + tgtFwdZ * leadDist;
 
     let steerX = (aimX - tc.x) / (Math.hypot(aimX - tc.x, aimZ - tc.z) || 1);
     let steerZ = (aimZ - tc.z) / (Math.hypot(aimX - tc.x, aimZ - tc.z) || 1);
+    if (searchingIdle) {
+      const orbitAng = this.flashClock * 0.55 + (tc._strobeSeed || 0);
+      steerX = Math.cos(orbitAng);
+      steerZ = Math.sin(orbitAng);
+    }
 
-    // Avoid bunching up onto fellow chasing cops
     for (let k = 0; k < allCops.length; k += 1) {
       const other = allCops[k];
       if (!other || other === tc) continue;
@@ -294,7 +367,6 @@ export class DrivePoliceSystem {
       }
     }
 
-    // Repel gently from nearby city building colliders so cruisers flow down roads cleanly
     const boxes = host.getNearbyCityColliders?.(tc.x, tc.z, 3.6) || [];
     for (let bi = 0; bi < boxes.length; bi += 1) {
       const b = boxes[bi];
@@ -315,25 +387,30 @@ export class DrivePoliceSystem {
     const desiredYaw = Math.atan2(-steerX, -steerZ);
     let yawDiff = desiredYaw - tc.yaw;
     yawDiff = Math.atan2(Math.sin(yawDiff), Math.cos(yawDiff));
-    const maxTurnRate = (2.15 + Math.min(1.1, this.heatStars * 0.16)) * dt;
+    const maxTurnRate = (2.1 + Math.min(1.0, this.heatStars * 0.15)) * dt;
     tc.yaw += Math.max(-maxTurnRate, Math.min(maxTurnRate, yawDiff));
 
     tc.fwdX = -Math.sin(tc.yaw);
     tc.fwdZ = -Math.cos(tc.yaw);
 
-    // Speed scales smoothly with heat stars (1 star ~26 m/s up to 6 stars ~43 m/s)
-    const maxChaseSpeed = 24.5 + this.heatStars * 3.1;
-    let goalSpeed = dist < 6.2 ? Math.max(3.5, tgtSpeed * 0.85) : maxChaseSpeed;
+    // Woods/offroad traction drag keeps heavy patrol sedans from tearing blindly into deep forest
+    const inDeepWoods = this._isInWoodsArea(tc.x, tc.z);
+    const maxChaseSpeed = hasLOS
+      ? (inDeepWoods ? 17.5 : (24.0 + this.heatStars * 2.9))
+      : (searchingIdle ? 8.5 : (inDeepWoods ? 14.0 : 19.5));
+
+    let goalSpeed = hasLOS && distToGoal < 6.2
+      ? Math.max(3.5, tgtSpeed * 0.85)
+      : maxChaseSpeed;
     if (Math.abs(yawDiff) > 0.72) goalSpeed *= 0.62;
     if ((tc.hitTimer || 0) > 0.3) goalSpeed = 2.0;
 
-    tc.currentSpeed = (tc.currentSpeed || 0) + (goalSpeed - (tc.currentSpeed || 0)) * Math.min(1, 3.8 * dt);
+    tc.currentSpeed = (tc.currentSpeed || 0) + (goalSpeed - (tc.currentSpeed || 0)) * Math.min(1, 3.6 * dt);
     tc.speed = tc.currentSpeed;
 
     let nx = tc.x + tc.fwdX * tc.currentSpeed * dt;
     let nz = tc.z + tc.fwdZ * tc.currentSpeed * dt;
 
-    // Solid pushout against city walls
     const hitBoxes = host.getNearbyCityColliders?.(nx, nz, 1.5) || [];
     for (let bi = 0; bi < hitBoxes.length; bi += 1) {
       const b = hitBoxes[bi];
@@ -355,7 +432,7 @@ export class DrivePoliceSystem {
 
     tc.x = nx;
     tc.z = nz;
-    tc.y = host.sampleElevationAt?.(nx, nz, targetY || 0) ?? 0;
+    tc.y = host.sampleElevationAt?.(nx, nz, py || 0) ?? 0;
     tc.mesh?.position.set(tc.x, tc.y, tc.z);
     if (tc.mesh) {
       tc.mesh.rotation.order = 'YXZ';
@@ -363,7 +440,6 @@ export class DrivePoliceSystem {
       tc.mesh.rotation.x = 0;
     }
 
-    // Lightbar red/blue flash strobe
     const strobe = Math.sin(this.flashClock * 16 + (tc._strobeSeed || 0));
     if (tc.policeRedMat) tc.policeRedMat.emissiveIntensity = strobe > 0 ? 3.4 : 0.15;
     if (tc.policeBlueMat) tc.policeBlueMat.emissiveIntensity = strobe <= 0 ? 3.4 : 0.15;
@@ -402,6 +478,64 @@ export class DrivePoliceSystem {
     } catch (_err) {}
   }
 
+  getVisualTelemetry(viewX = 0, viewZ = 0, viewYaw = 0, host = null) {
+    if (this.heatStars <= 0) {
+      return {
+        active: false,
+        heatStars: 0,
+        isTargeting: false,
+        isEvading: false,
+        edgeLeft: 0,
+        edgeRight: 0,
+        edgeTop: 0,
+        edgeBottom: 0
+      };
+    }
+
+    const fwdX = -Math.sin(viewYaw);
+    const fwdZ = -Math.cos(viewYaw);
+    const rightX = Math.cos(viewYaw);
+    const rightZ = -Math.sin(viewYaw);
+
+    let edgeLeft = 0;
+    let edgeRight = 0;
+    let edgeTop = 0;
+    let edgeBottom = 0;
+
+    const cars = Array.isArray(host?.trafficCars) ? host.trafficCars : [];
+    for (let i = 0; i < cars.length; i += 1) {
+      const tc = cars[i];
+      if (!tc || !tc.isPolice || (tc.copState !== 'chasing' && tc.copState !== 'searching')) continue;
+      const dx = tc.x - viewX;
+      const dz = tc.z - viewZ;
+      const dist = Math.hypot(dx, dz);
+      if (dist > 220 || dist < 0.001) continue;
+      const proximity = Math.max(0.14, Math.min(1.0, 1.0 - dist / 190));
+      const weight = tc.hasLOS ? proximity : proximity * 0.45;
+      const nx = dx / dist;
+      const nz = dz / dist;
+      const relRight = nx * rightX + nz * rightZ;
+      const relFwd = nx * fwdX + nz * fwdZ;
+
+      if (relRight < -0.22) edgeLeft = Math.max(edgeLeft, Math.min(1, (-relRight) * weight * 1.15));
+      if (relRight > 0.22) edgeRight = Math.max(edgeRight, Math.min(1, relRight * weight * 1.15));
+      if (relFwd > 0.22) edgeTop = Math.max(edgeTop, Math.min(1, relFwd * weight * 1.1));
+      if (relFwd < -0.22) edgeBottom = Math.max(edgeBottom, Math.min(1, (-relFwd) * weight * 1.15));
+    }
+
+    const isEvading = Boolean(this.isEvading);
+    return {
+      active: true,
+      heatStars: this.heatStars,
+      isTargeting: !isEvading && Boolean(this.anyOfficerTargeting),
+      isEvading,
+      edgeLeft,
+      edgeRight,
+      edgeTop,
+      edgeBottom
+    };
+  }
+
   update(dt, host) {
     if (!host || !Array.isArray(host.trafficCars)) return;
     const cops = host.trafficCars.filter((tc) => tc && tc.isPolice);
@@ -409,7 +543,6 @@ export class DrivePoliceSystem {
 
     this.flashClock += dt;
 
-    // During active racing / inside buildings / customs, keep police calm
     const chasePaused = Boolean(
       host.isInsideBuilding ||
       host.isInCustomsGarage ||
@@ -418,10 +551,11 @@ export class DrivePoliceSystem {
 
     if (this.heatStars <= 0 || chasePaused) {
       this.isEvading = false;
+      this.anyOfficerTargeting = false;
       this.bustedTimer = 0;
       for (let i = 0; i < cops.length; i += 1) {
         const c = cops[i];
-        if (c.copState === 'chasing') {
+        if (c.copState === 'chasing' || c.copState === 'searching') {
           this._snapCruiserBackToTraffic(c, host);
         } else {
           if (c.policeRedMat) c.policeRedMat.emissiveIntensity = 0.12;
@@ -433,39 +567,73 @@ export class DrivePoliceSystem {
 
     const px = host.isOnFoot ? host.playerX : host.carX;
     const pz = host.isOnFoot ? host.playerZ : host.carZ;
+    const py = host.isOnFoot ? host.playerY : host.carY;
+    const playerInWoods = this._isInWoodsArea(px, pz);
 
-    // Sort police cruisers by proximity so nearest units peel out of traffic to chase
     const ranked = cops
       .map((c) => ({ c, d: Math.hypot(c.x - px, c.z - pz) }))
       .sort((a, b) => a.d - b.d);
 
     const maxDispatch = Math.min(cops.length, Math.max(1, this.heatStars));
     let nearestChaserDist = Infinity;
+    let nearestSightDist = Infinity;
+    let anyLOS = false;
 
     for (let i = 0; i < ranked.length; i += 1) {
       const { c, d } = ranked[i];
       if (!c._strobeSeed) c._strobeSeed = (i + 1) * 1.37;
-      if (i < maxDispatch) {
-        if (c.copState !== 'chasing') {
+      const alreadyActive = c.copState === 'chasing' || c.copState === 'searching';
+      const canRecruit = alreadyActive || (!this.isEvading && !playerInWoods && i < maxDispatch);
+
+      if (i < maxDispatch && canRecruit) {
+        if (!alreadyActive) {
           c.copState = 'chasing';
-          // If cruiser is super far away (> 240m), relocate cleanly onto a nearby boulevard edge behind line-of-sight
-          if (d > 240) {
+          c.lastSeenX = px;
+          c.lastSeenZ = pz;
+          c.searchTimer = 0;
+          // Only warp distant patrol cruisers when first triggered in city & not evading
+          if (d > 240 && !playerInWoods && !this.isEvading) {
             const ang = Math.random() * Math.PI * 2;
-            const spawnR = 105 + Math.random() * 25;
-            c.x = Math.max(-210, Math.min(210, px + Math.cos(ang) * spawnR));
-            c.z = Math.max(-205, Math.min(205, pz + Math.sin(ang) * spawnR));
+            const spawnR = 110 + Math.random() * 25;
+            c.x = Math.max(-205, Math.min(205, px + Math.cos(ang) * spawnR));
+            c.z = Math.max(-200, Math.min(200, pz + Math.sin(ang) * spawnR));
             c.yaw = Math.atan2(-(px - c.x), -(pz - c.z));
+            c.lastSeenX = px;
+            c.lastSeenZ = pz;
           }
         }
         this._stepChasingCruiser(c, dt, host, cops);
         const nowD = Math.hypot(c.x - px, c.z - pz);
         if (nowD < nearestChaserDist) nearestChaserDist = nowD;
-      } else if (c.copState === 'chasing') {
+        if (c.hasLOS) {
+          anyLOS = true;
+          if (nowD < nearestSightDist) nearestSightDist = nowD;
+        }
+      } else if (alreadyActive) {
         this._snapCruiserBackToTraffic(c, host);
       }
     }
 
-    // Siren cadence when any chasing cop is nearby
+    // Check if an unrecruited patrol car happens to directly spot the player while evading
+    if (this.isEvading && !anyLOS) {
+      for (let i = 0; i < ranked.length; i += 1) {
+        const { c, d } = ranked[i];
+        if (c.copState === 'patrol' && d < 65 && this._hasLineOfSight(c, px, pz, py, host)) {
+          c.copState = 'chasing';
+          c.hasLOS = true;
+          c.lastSeenX = px;
+          c.lastSeenZ = pz;
+          c.searchTimer = 0;
+          anyLOS = true;
+          if (d < nearestChaserDist) nearestChaserDist = d;
+          if (d < nearestSightDist) nearestSightDist = d;
+          break;
+        }
+      }
+    }
+
+    this.anyOfficerTargeting = anyLOS;
+
     if (nearestChaserDist < 130) {
       if (!this._sirenTimer) this._sirenTimer = 0;
       this._sirenTimer -= dt;
@@ -475,13 +643,19 @@ export class DrivePoliceSystem {
       }
     }
 
-    // Evade / Cooldown when player shakes police line of sight (> 118m)
-    if (nearestChaserDist > 118) {
+    const closeBreakThreshold = playerInWoods ? (host.isOnFoot ? 26 : 38) : 68;
+    const lostSight = !anyLOS && (nearestChaserDist > closeBreakThreshold || !Number.isFinite(nearestChaserDist));
+
+    if (lostSight) {
       this.isEvading = true;
-      this.evadeElapsed += dt;
+      const evadeSpeedMult = playerInWoods ? 1.45 : (nearestChaserDist > 140 ? 1.3 : 1.0);
+      this.evadeElapsed += dt * evadeSpeedMult;
       this.bustedTimer = Math.max(0, this.bustedTimer - dt * 2.0);
       if (this.evadeElapsed >= this.evadeDuration) {
         this.clearHeat();
+        for (let i = 0; i < cops.length; i += 1) {
+          if (cops[i].copState !== 'patrol') this._snapCruiserBackToTraffic(cops[i], host);
+        }
         if (host.statusBadgeEl && !host.swapDrawerOpen) {
           host.statusBadgeEl.textContent = 'Police pursuit evaded — heat cleared.';
         }
@@ -489,11 +663,10 @@ export class DrivePoliceSystem {
       }
     } else {
       this.isEvading = false;
-      this.evadeElapsed = Math.max(0, this.evadeElapsed - dt * 0.6);
+      this.evadeElapsed = Math.max(0, this.evadeElapsed - dt * 0.45);
 
-      // Busted check if pinned close and stationary next to a chasing cruiser
       const spd = host.isOnFoot ? host.footSpeed : Math.abs(host.forwardSpeed);
-      if (nearestChaserDist < 7.2 && spd < 1.9 && !host.inRideShare) {
+      if (anyLOS && nearestSightDist < 7.2 && spd < 1.9 && !host.inRideShare) {
         this.bustedTimer += dt;
         if (this.bustedTimer >= 3.8) {
           this.handlePlayerBusted(host);
@@ -513,7 +686,6 @@ export class DrivePoliceSystem {
     }
     host.forwardSpeed = 0;
     host.lateralSpeed = 0;
-    // Place neatly outside Metro Police Precinct 04 curb
     if (host.isOnFoot) {
       host.playerX = 12;
       host.playerZ = 132;
