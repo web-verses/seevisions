@@ -1,6 +1,3 @@
-import * as THREE from 'three';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-
 export const WEAPON_STORAGE_KEY = 'corelite_weapons_v1';
 
 export const WEAPON_CATALOG = {
@@ -81,7 +78,7 @@ function createDefaultState() {
   };
 }
 
-function normalizePistolGeometryRoot(rawRoot) {
+function normalizePistolGeometryRoot(THREE, rawRoot) {
   rawRoot.updateMatrixWorld(true);
   const box = new THREE.Box3().setFromObject(rawRoot);
   const size = new THREE.Vector3();
@@ -151,7 +148,7 @@ function normalizePistolGeometryRoot(rawRoot) {
   return { container, slideMeshes };
 }
 
-function buildAttachmentsGroup(spec) {
+function buildAttachmentsGroup(THREE, spec) {
   const modsRoot = new THREE.Group();
   modsRoot.name = 'weapon-mods-root';
 
@@ -262,7 +259,9 @@ function buildAttachmentsGroup(spec) {
 export class DriveWeaponsSystem {
   constructor(moduleRef) {
     this.moduleRef = moduleRef;
-    this.gltfLoader = new GLTFLoader();
+    this.THREE = moduleRef.THREE;
+    const THREE = this.THREE;
+    this.gltfLoader = moduleRef.gltfLoader || null;
     this.state = this._loadState();
 
     this._templates = {}; // id -> { container, slideMeshes }
@@ -338,17 +337,34 @@ export class DriveWeaponsSystem {
     }
   }
 
+  async _getGltfLoader() {
+    if (this.gltfLoader) return this.gltfLoader;
+    if (this.moduleRef?.ensureConfiguredGltfLoader) {
+      this.gltfLoader = await this.moduleRef.ensureConfiguredGltfLoader();
+      return this.gltfLoader;
+    }
+    if (this.moduleRef?.importAddon) {
+      const mod = await this.moduleRef.importAddon('loaders/GLTFLoader.js');
+      this.gltfLoader = new mod.GLTFLoader();
+      return this.gltfLoader;
+    }
+    return null;
+  }
+
   async ensureLoaded() {
     if (this._loadingPromise) return this._loadingPromise;
+    const THREE = this.THREE;
     this._loadingPromise = (async () => {
+      const gltfLoader = await this._getGltfLoader().catch(() => null);
       const entries = Object.values(WEAPON_CATALOG);
       await Promise.all(
         entries.map(async (spec) => {
           try {
+            if (!gltfLoader) throw new Error('GLTFLoader unavailable');
             const gltf = await new Promise((resolve, reject) => {
-              this.gltfLoader.load(spec.url, resolve, undefined, reject);
+              gltfLoader.load(spec.url, resolve, undefined, reject);
             });
-            this._templates[spec.id] = normalizePistolGeometryRoot(gltf.scene);
+            this._templates[spec.id] = normalizePistolGeometryRoot(THREE, gltf.scene);
           } catch (err) {
             console.warn('[DriveWeaponsSystem] Failed loading weapon GLB:', spec.url, err);
             // Procedural fallback if asset missing
@@ -371,6 +387,7 @@ export class DriveWeaponsSystem {
   }
 
   _createWeaponInstance(specId, { isWallDisplay = false } = {}) {
+    const THREE = this.THREE;
     const spec = WEAPON_CATALOG[specId];
     const tpl = this._templates[specId];
     if (!spec || !tpl) return null;
@@ -391,7 +408,7 @@ export class DriveWeaponsSystem {
       }
     });
 
-    const mods = buildAttachmentsGroup(spec);
+    const mods = buildAttachmentsGroup(THREE, spec);
     if (isWallDisplay && mods.laserBeam) {
       mods.laserBeam.visible = false;
     }
@@ -629,6 +646,7 @@ export class DriveWeaponsSystem {
   _ensurePools() {
     if (this._poolsInitialized || !this.moduleRef?.scene) return;
     this._poolsInitialized = true;
+    const THREE = this.THREE;
     const scene = this.moduleRef.scene;
 
     for (let i = 0; i < 16; i += 1) {

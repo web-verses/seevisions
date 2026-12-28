@@ -1,9 +1,6 @@
-import * as THREE from 'three';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
-import { WEAPON_CATALOG } from './DriveWeaponsSystem.js';
+import { WEAPON_CATALOG } from './DriveWeaponsSystem.js?v=2';
 
-function createSignCanvasTexture(title, subtitle, primary = '#ff4ad8', secondary = '#52ecff', bg = '#120d22') {
+function createSignCanvasTexture(THREE, title, subtitle, primary = '#ff4ad8', secondary = '#52ecff', bg = '#120d22') {
   const c = document.createElement('canvas');
   c.width = 512;
   c.height = 160;
@@ -27,7 +24,7 @@ function createSignCanvasTexture(title, subtitle, primary = '#ff4ad8', secondary
   return tex;
 }
 
-function createCheckeredFloorTexture(colA = '#181426', colB = '#241d38', accent = '#40315c') {
+function createCheckeredFloorTexture(THREE, colA = '#181426', colB = '#241d38', accent = '#40315c') {
   const c = document.createElement('canvas');
   c.width = 256;
   c.height = 256;
@@ -50,7 +47,7 @@ function createCheckeredFloorTexture(colA = '#181426', colB = '#241d38', accent 
   return tex;
 }
 
-function createCorrugatedDoorTexture(unitNum) {
+function createCorrugatedDoorTexture(THREE, unitNum) {
   const c = document.createElement('canvas');
   c.width = 256;
   c.height = 256;
@@ -79,8 +76,10 @@ function createCorrugatedDoorTexture(unitNum) {
 export class DriveInteriorsController {
   constructor(moduleRef) {
     this.moduleRef = moduleRef;
-    this.gltfLoader = new GLTFLoader();
-    this.fbxLoader = new FBXLoader();
+    this.THREE = moduleRef.THREE;
+    const THREE = this.THREE;
+    this.gltfLoader = moduleRef.gltfLoader || null;
+    this.fbxLoader = moduleRef.fbxLoader || null;
 
     this.floorRects = []; // { minX, maxX, minZ, maxZ, minYFilter, y }
     this.storageUnits = []; // { id, label, floor, doorMesh, closedY, openY, openAmount, targetOpen, stashTaken, x, y, z, doorCollider }
@@ -173,7 +172,36 @@ export class DriveInteriorsController {
     return best;
   }
 
+  async _getGltfLoader() {
+    if (this.gltfLoader) return this.gltfLoader;
+    if (this.moduleRef?.ensureConfiguredGltfLoader) {
+      this.gltfLoader = await this.moduleRef.ensureConfiguredGltfLoader();
+      return this.gltfLoader;
+    }
+    if (this.moduleRef?.importAddon) {
+      const mod = await this.moduleRef.importAddon('loaders/GLTFLoader.js');
+      this.gltfLoader = new mod.GLTFLoader();
+      return this.gltfLoader;
+    }
+    return null;
+  }
+
+  async _getFbxLoader() {
+    if (this.fbxLoader) return this.fbxLoader;
+    if (this.moduleRef?.ensureFbxLoader) {
+      this.fbxLoader = await this.moduleRef.ensureFbxLoader();
+      return this.fbxLoader;
+    }
+    if (this.moduleRef?.importAddon) {
+      const mod = await this.moduleRef.importAddon('loaders/FBXLoader.js');
+      this.fbxLoader = new mod.FBXLoader();
+      return this.fbxLoader;
+    }
+    return null;
+  }
+
   _addWallBox(grp, x1, x2, z1, z2, yBottom, yTop, mat, addCollider = true) {
+    const THREE = this.THREE;
     const cx = (x1 + x2) * 0.5;
     const cz = (z1 + z2) * 0.5;
     const w = Math.max(0.08, x2 - x1);
@@ -191,6 +219,7 @@ export class DriveInteriorsController {
   }
 
   _buildOpenableBoxBuilding(grp, opts) {
+    const THREE = this.THREE;
     const {
       minX,
       maxX,
@@ -275,6 +304,7 @@ export class DriveInteriorsController {
   // 1. WALK-IN 3D CLOTHING STORE (Neon Threads Boutique, Block 1:2, cx=-30, cz=26)
   // ---------------------------------------------------------------------------
   buildClothingBoutiqueInterior(root, mats) {
+    const THREE = this.THREE;
     const grp = new THREE.Group();
     grp.name = 'interior-clothing-boutique';
     const cx = -30.0;
@@ -289,7 +319,7 @@ export class DriveInteriorsController {
 
     const wallMat = new THREE.MeshStandardMaterial({ color: 0x221738, roughness: 0.45, metalness: 0.22 });
     const interiorMat = new THREE.MeshStandardMaterial({ color: 0x2d1f48, roughness: 0.55 });
-    const floorTex = createCheckeredFloorTexture('#181326', '#251c3d', '#49306e');
+    const floorTex = createCheckeredFloorTexture(THREE, '#181326', '#251c3d', '#49306e');
     const floorMat = new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.32, metalness: 0.18 });
     const pinkNeon = new THREE.MeshBasicMaterial({ color: 0xff4ad8 });
     const cyanNeon = new THREE.MeshBasicMaterial({ color: 0x52ecff });
@@ -313,7 +343,7 @@ export class DriveInteriorsController {
     });
 
     // Exterior Sign + Awning + Neon framing open doorway
-    const signTex = createSignCanvasTexture('NEON THREADS', 'WALK-IN BOUTIQUE · OUTFITS', '#ff4ad8', '#52ecff');
+    const signTex = createSignCanvasTexture(THREE, 'NEON THREADS', 'WALK-IN BOUTIQUE · OUTFITS', '#ff4ad8', '#52ecff');
     const signMesh = new THREE.Mesh(new THREE.BoxGeometry(0.28, 1.25, 8.2), new THREE.MeshBasicMaterial({ map: signTex }));
     signMesh.position.set(-20.82, 4.95, cz);
     grp.add(signMesh);
@@ -410,6 +440,7 @@ export class DriveInteriorsController {
   // 2. GTA-STYLE 3D GUN STORE (CoreLite Armory, Block 1:2, cx=-30, cz=57)
   // ---------------------------------------------------------------------------
   buildGunStoreInterior(root, mats) {
+    const THREE = this.THREE;
     const grp = new THREE.Group();
     grp.name = 'interior-gun-store';
     const cx = -30.0;
@@ -424,7 +455,7 @@ export class DriveInteriorsController {
 
     const wallMat = new THREE.MeshStandardMaterial({ color: 0x1e232c, roughness: 0.55, metalness: 0.28 });
     const interiorMat = new THREE.MeshStandardMaterial({ color: 0x242a34, roughness: 0.6 });
-    const floorMat = new THREE.MeshStandardMaterial({ map: createCheckeredFloorTexture('#181c22', '#202630', '#384152'), roughness: 0.45 });
+    const floorMat = new THREE.MeshStandardMaterial({ map: createCheckeredFloorTexture(THREE, '#181c22', '#202630', '#384152'), roughness: 0.45 });
     const steelMat = new THREE.MeshStandardMaterial({ color: 0x2f3644, metalness: 0.78, roughness: 0.32 });
     const amberNeon = new THREE.MeshBasicMaterial({ color: 0xffaa38 });
     const crateMat = new THREE.MeshStandardMaterial({ color: 0x354730, roughness: 0.75 });
@@ -445,7 +476,7 @@ export class DriveInteriorsController {
       floorMat
     });
 
-    const signTex = createSignCanvasTexture('CORELITE ARMORY', 'PISTOLS · MODS · SWITCHES · AMMO', '#ffaa38', '#ff5449', '#14171e');
+    const signTex = createSignCanvasTexture(THREE, 'CORELITE ARMORY', 'PISTOLS · MODS · SWITCHES · AMMO', '#ffaa38', '#ff5449', '#14171e');
     const signMesh = new THREE.Mesh(new THREE.BoxGeometry(0.28, 1.25, 8.8), new THREE.MeshBasicMaterial({ map: signTex }));
     signMesh.position.set(-20.82, 4.85, cz);
     grp.add(signMesh);
@@ -486,6 +517,7 @@ export class DriveInteriorsController {
       const plaque = new THREE.Mesh(new THREE.BoxGeometry(0.12, 1.35, 2.5), steelMat);
       plaque.position.set(-38.32, slot.pos.y, slot.pos.z);
       const labelTex = createSignCanvasTexture(
+        THREE,
         WEAPON_CATALOG[weaponId].name.toUpperCase(),
         `$${WEAPON_CATALOG[weaponId].price} · SELECT`,
         '#f2b950',
@@ -545,6 +577,7 @@ export class DriveInteriorsController {
   // 3. 2-STORY STORAGE UNIT LOCK-UP + WORKING 3D ELEVATOR (Block 1:2, cx=-30, cz=81)
   // ---------------------------------------------------------------------------
   buildStorageLockupBuilding(root, mats) {
+    const THREE = this.THREE;
     const grp = new THREE.Group();
     grp.name = 'interior-storage-lockup';
     const cx = -30.0;
@@ -589,7 +622,7 @@ export class DriveInteriorsController {
       roofMat: new THREE.MeshStandardMaterial({ color: 0x1e2530, roughness: 0.5 })
     });
 
-    const signTex = createSignCanvasTexture('CORELITE STORAGE', '2-STORY LOCK-UP · ELEVATOR & UNITS', '#f2b950', '#9ee8ff', '#161c26');
+    const signTex = createSignCanvasTexture(THREE, 'CORELITE STORAGE', '2-STORY LOCK-UP · ELEVATOR & UNITS', '#f2b950', '#9ee8ff', '#161c26');
     const signMesh = new THREE.Mesh(new THREE.BoxGeometry(0.28, 1.35, 10.2), new THREE.MeshBasicMaterial({ map: signTex }));
     signMesh.position.set(maxX + 0.18, 7.2, cz);
     grp.add(signMesh);
@@ -693,7 +726,7 @@ export class DriveInteriorsController {
       // Animated Roll-up Door + dynamic collider
       const doorW = 3.85;
       const doorH = 2.75;
-      const doorTex = createCorrugatedDoorTexture(u.id);
+      const doorTex = createCorrugatedDoorTexture(THREE, u.id);
       const doorMesh = new THREE.Mesh(
         new THREE.BoxGeometry(0.12, doorH, doorW),
         new THREE.MeshStandardMaterial({ map: doorTex, roughness: 0.45, metalness: 0.55 })
@@ -772,6 +805,7 @@ export class DriveInteriorsController {
   // 4. WALK-IN COFFEE SHOP FOR ZACK'S MISSION (Block 2:1, cx=30, cz=-62, door -X)
   // ---------------------------------------------------------------------------
   buildCoffeeShopInterior(root, mats) {
+    const THREE = this.THREE;
     const grp = new THREE.Group();
     grp.name = 'interior-coffee-shop';
     const cx = 30.0;
@@ -787,7 +821,7 @@ export class DriveInteriorsController {
     const wallMat = new THREE.MeshStandardMaterial({ color: 0x2c1d18, roughness: 0.65 });
     const interiorMat = new THREE.MeshStandardMaterial({ color: 0x3a2820, roughness: 0.68 });
     const woodMat = new THREE.MeshStandardMaterial({ color: 0x6b4226, roughness: 0.52 });
-    const floorMat = new THREE.MeshStandardMaterial({ map: createCheckeredFloorTexture('#281c16', '#38271e', '#523a2d'), roughness: 0.45 });
+    const floorMat = new THREE.MeshStandardMaterial({ map: createCheckeredFloorTexture(THREE, '#281c16', '#38271e', '#523a2d'), roughness: 0.45 });
     const steelMat = new THREE.MeshStandardMaterial({ color: 0xc5ccd6, metalness: 0.82, roughness: 0.22 });
     const warmNeon = new THREE.MeshBasicMaterial({ color: 0xffb347 });
 
@@ -807,7 +841,7 @@ export class DriveInteriorsController {
       floorMat
     });
 
-    const signTex = createSignCanvasTexture('MIDNIGHT ROAST', 'ESPRESSO · PASTRIES · 24/7', '#ffb347', '#fff0d4', '#1d120c');
+    const signTex = createSignCanvasTexture(THREE, 'MIDNIGHT ROAST', 'ESPRESSO · PASTRIES · 24/7', '#ffb347', '#fff0d4', '#1d120c');
     const signMesh = new THREE.Mesh(new THREE.BoxGeometry(0.28, 1.25, 8.4), new THREE.MeshBasicMaterial({ map: signTex }));
     signMesh.position.set(20.82, 4.85, cz);
     grp.add(signMesh);
@@ -871,6 +905,7 @@ export class DriveInteriorsController {
   // 5. WALK-IN COTTON CLUB NIGHT CLUB FOR MICKEY (Block 0:1, cx=-126, cz=-46, door +X)
   // ---------------------------------------------------------------------------
   buildNightClubInterior(root, mats) {
+    const THREE = this.THREE;
     const grp = new THREE.Group();
     grp.name = 'interior-night-club';
     const cx = -126.0;
@@ -885,7 +920,7 @@ export class DriveInteriorsController {
 
     const wallMat = new THREE.MeshStandardMaterial({ color: 0x161124, roughness: 0.5, metalness: 0.3 });
     const intMat = new THREE.MeshStandardMaterial({ color: 0x1c142e, roughness: 0.55 });
-    const floorMat = new THREE.MeshStandardMaterial({ map: createCheckeredFloorTexture('#120c20', '#1d1233', '#61257c'), roughness: 0.25, metalness: 0.22 });
+    const floorMat = new THREE.MeshStandardMaterial({ map: createCheckeredFloorTexture(THREE, '#120c20', '#1d1233', '#61257c'), roughness: 0.25, metalness: 0.22 });
     const velvetMat = new THREE.MeshStandardMaterial({ color: 0xa6163a, roughness: 0.8 });
     const goldMat = new THREE.MeshStandardMaterial({ color: 0xf2b950, metalness: 0.82, roughness: 0.25 });
 
@@ -911,26 +946,31 @@ export class DriveInteriorsController {
     grp.add(carpet);
 
     // Sign + Velvet posts
-    const signTex = createSignCanvasTexture('COTTON CLUB', 'NIGHT CLUB · VIP LOUNGE · MICKEY', '#ff3ea5', '#f2b950', '#11081c');
+    const signTex = createSignCanvasTexture(THREE, 'COTTON CLUB', 'NIGHT CLUB · VIP LOUNGE · MICKEY', '#ff3ea5', '#f2b950', '#11081c');
     const signMesh = new THREE.Mesh(new THREE.BoxGeometry(0.32, 1.4, 10.6), new THREE.MeshBasicMaterial({ map: signTex }));
     signMesh.position.set(-112.8, 5.2, cz);
     grp.add(signMesh);
 
     // Load uploaded cotton_club.glb as iconic architectural rooftop marquee crown!
-    this.gltfLoader.load(
-      './assets/cotton_club.glb',
-      (gltf) => {
-        if (!gltf?.scene) return;
-        const model = gltf.scene;
-        model.scale.setScalar(0.0052);
-        // Position visibly as an authentic Cotton Club architectural rooftop sign/facade centerpiece!
-        model.position.set(-113.6, 5.75, cz - 2.6);
-        model.rotation.y = Math.PI * 0.5;
-        grp.add(model);
-      },
-      undefined,
-      () => {}
-    );
+    this._getGltfLoader()
+      .then((gltfLoader) => {
+        if (!gltfLoader) return;
+        gltfLoader.load(
+          './assets/cotton_club.glb',
+          (gltf) => {
+            if (!gltf?.scene || this.moduleRef.disposed) return;
+            const model = gltf.scene;
+            model.scale.setScalar(0.0052);
+            // Position visibly as an authentic Cotton Club architectural rooftop sign/facade centerpiece!
+            model.position.set(-113.6, 5.75, cz - 2.6);
+            model.rotation.y = Math.PI * 0.5;
+            grp.add(model);
+          },
+          undefined,
+          () => {}
+        );
+      })
+      .catch(() => {});
 
     // Neon Dance Floor Grid (pulsing tiles)
     const danceColors = [0xff3ea5, 0x52ecff, 0x9b5cff, 0xf2b950];
@@ -1000,12 +1040,15 @@ export class DriveInteriorsController {
   async _loadSharedIdleFbxAndAttachNpcs() {
     let fbxClip = null;
     try {
-      const fbxObj = await new Promise((resolve, reject) => {
-        this.fbxLoader.load(encodeURI('./assets/Breathing Idle.fbx'), resolve, undefined, reject);
-      });
-      if (fbxObj?.animations?.length) {
-        this._idleFbxClipRaw = { fbxObj, anim: fbxObj.animations[0] };
-        fbxClip = this._idleFbxClipRaw;
+      const fbxLoader = await this._getFbxLoader().catch(() => null);
+      if (fbxLoader) {
+        const fbxObj = await new Promise((resolve, reject) => {
+          fbxLoader.load(encodeURI('./assets/Breathing Idle.fbx'), resolve, undefined, reject);
+        });
+        if (fbxObj?.animations?.length) {
+          this._idleFbxClipRaw = { fbxObj, anim: fbxObj.animations[0] };
+          fbxClip = this._idleFbxClipRaw;
+        }
       }
     } catch {
       // Fallback breathing motion will be used
@@ -1033,9 +1076,12 @@ export class DriveInteriorsController {
   }
 
   async _spawnNpc({ id, name, url, pos, yaw, fbxData, tintJacket = null }) {
+    const THREE = this.THREE;
     try {
+      const gltfLoader = await this._getGltfLoader();
+      if (!gltfLoader) return;
       const gltf = await new Promise((resolve, reject) => {
-        this.gltfLoader.load(url, resolve, undefined, reject);
+        gltfLoader.load(url, resolve, undefined, reject);
       });
       if (!gltf?.scene || this.moduleRef.disposed) return;
 
@@ -1093,6 +1139,7 @@ export class DriveInteriorsController {
   }
 
   _retargetIdleClip(fbxObj, rawClip, targetBones, targetRestLocalQuats, model) {
+    const THREE = this.THREE;
     // Minimal Mixamo rest-to-rest rotation retargeting (same pattern as DriveFirstPersonArms)
     model.updateMatrixWorld(true);
     fbxObj.updateMatrixWorld(true);

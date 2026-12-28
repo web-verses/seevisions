@@ -129,8 +129,8 @@ import {
   WEAPON_MOD_CATALOG,
   AMMO_PACK_PRICE,
   AMMO_PACK_ROUNDS
-} from './DriveWeaponsSystem.js?v=1';
-import { DriveInteriorsController } from './DriveInteriorsBuilder.js?v=1';
+} from './DriveWeaponsSystem.js?v=2';
+import { DriveInteriorsController } from './DriveInteriorsBuilder.js?v=2';
 import {
   EAST_ISLAND_MIN_X,
   EAST_ISLAND_MAX_X,
