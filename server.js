@@ -144,9 +144,135 @@ async function scanDirectoryForGlbAssets(baseDir, urlPrefix, skipFolders = new S
   return out;
 }
 
-app.get('/api/drive/building-assets', async (_req, res) => {
+const GITHUB_ASSET_REPO = (process.env.GITHUB_ASSET_REPO || 'web-verses/seevisions').trim();
+const GITHUB_ASSET_BRANCH = (process.env.GITHUB_ASSET_BRANCH || 'main').trim();
+const GITHUB_AUTO_SYNC_INTERVAL_MS = 5 * 60 * 1000;
+const GITHUB_MAX_ASSET_BYTES = 100 * 1024 * 1024;
+const GITHUB_MAX_DOWNLOADS_PER_SYNC = 20;
+
+let githubSyncInFlight = null;
+let lastGitHubSyncAt = 0;
+
+function isSafeRepoModelPath(relPath) {
+  if (typeof relPath !== 'string' || !relPath) return false;
+  if (relPath.includes('..') || relPath.includes('\\') || relPath.includes('\0')) return false;
+  if (!/\.(glb|gltf)$/i.test(relPath)) return false;
+  if (relPath.startsWith('assets/')) {
+    const sub = relPath.slice('assets/'.length);
+    if (!sub) return false;
+    if (!sub.includes('/') && NON_WORLD_ROOT_MODELS.has(sub)) return false;
+    return true;
+  }
+  if (relPath.startsWith('public/assets/') && !relPath.startsWith('public/assets/aistudio/')) {
+    return relPath.length > 'public/assets/'.length;
+  }
+  return false;
+}
+
+async function syncGitHubModelAssets({ force = false } = {}) {
+  const now = Date.now();
+  if (!force && lastGitHubSyncAt > 0 && now - lastGitHubSyncAt < GITHUB_AUTO_SYNC_INTERVAL_MS) {
+    return { attempted: false, skippedByCooldown: true, downloaded: [], error: null };
+  }
+  if (githubSyncInFlight) {
+    return githubSyncInFlight;
+  }
+
+  githubSyncInFlight = (async () => {
+    const downloaded = [];
+    const skipped = [];
+    const rootAssetsDir = path.resolve(__dirname, 'assets') + path.sep;
+    const publicAssetsDir = path.resolve(__dirname, 'public', 'assets') + path.sep;
+
+    try {
+      const treeUrl = `https://api.github.com/repos/${GITHUB_ASSET_REPO}/git/trees/${encodeURIComponent(GITHUB_ASSET_BRANCH)}?recursive=1`;
+      const treeRes = await fetch(treeUrl, {
+        headers: {
+          'User-Agent': 'CoreLite-Server',
+          Accept: 'application/vnd.github+json'
+        },
+        signal: AbortSignal.timeout(10000)
+      });
+
+      if (!treeRes.ok) {
+        const msg = `GitHub sync HTTP ${treeRes.status}`;
+        console.warn(msg);
+        return { attempted: true, downloaded, skipped, error: msg };
+      }
+
+      const treeData = await treeRes.json();
+      const entries = Array.isArray(treeData?.tree) ? treeData.tree : [];
+      const modelEntries = entries.filter(
+        (entry) =>
+          entry &&
+          entry.type === 'blob' &&
+          Number(entry.size || 0) <= GITHUB_MAX_ASSET_BYTES &&
+          isSafeRepoModelPath(entry.path)
+      );
+
+      for (const entry of modelEntries) {
+        const resolvedDest = path.resolve(__dirname, entry.path);
+        const insideAssets = resolvedDest.startsWith(rootAssetsDir);
+        const insidePublicAssets = resolvedDest.startsWith(publicAssetsDir);
+        if (!insideAssets && !insidePublicAssets) continue;
+
+        let needsDownload = false;
+        try {
+          const stat = await fs.stat(resolvedDest);
+          if (Number(entry.size) > 0 && stat.size !== Number(entry.size)) {
+            needsDownload = true;
+          }
+        } catch (_err) {
+          needsDownload = true;
+        }
+
+        if (!needsDownload) {
+          skipped.push(entry.path);
+          continue;
+        }
+
+        if (downloaded.length >= GITHUB_MAX_DOWNLOADS_PER_SYNC) {
+          break;
+        }
+
+        const encodedPath = entry.path.split('/').map((seg) => encodeURIComponent(seg)).join('/');
+        const rawUrl = `https://raw.githubusercontent.com/${GITHUB_ASSET_REPO}/${encodeURIComponent(GITHUB_ASSET_BRANCH)}/${encodedPath}`;
+        const fileRes = await fetch(rawUrl, {
+          headers: { 'User-Agent': 'CoreLite-Server' },
+          signal: AbortSignal.timeout(30000)
+        });
+        if (!fileRes.ok) {
+          console.warn(`Failed downloading ${entry.path} from GitHub (${fileRes.status})`);
+          continue;
+        }
+
+        const buf = Buffer.from(await fileRes.arrayBuffer());
+        await fs.mkdir(path.dirname(resolvedDest), { recursive: true });
+        const tmpDest = `${resolvedDest}.tmp_${Date.now()}`;
+        await fs.writeFile(tmpDest, buf);
+        await fs.rename(tmpDest, resolvedDest);
+        downloaded.push(entry.path);
+      }
+
+      lastGitHubSyncAt = Date.now();
+      return { attempted: true, downloaded, skipped, error: null };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.warn('GitHub asset sync skipped:', msg);
+      return { attempted: true, downloaded, skipped, error: msg };
+    } finally {
+      githubSyncInFlight = null;
+    }
+  })();
+
+  return githubSyncInFlight;
+}
+
+app.get('/api/drive/building-assets', async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   try {
+    const forceSync = req.query.sync === 'github' || req.query.sync === '1';
+    await syncGitHubModelAssets({ force: forceSync });
     const assetsDir = path.join(__dirname, 'assets');
     const scanned = await scanDirectoryForGlbAssets(assetsDir, 'assets');
     const buildings = scanned.filter((item) => {
@@ -164,9 +290,11 @@ app.get('/api/drive/building-assets', async (_req, res) => {
   }
 });
 
-app.get('/api/world-builder/assets', async (_req, res) => {
+app.get('/api/world-builder/assets', async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   try {
+    const forceSync = req.query.sync === 'github' || req.query.sync === '1';
+    const sync = await syncGitHubModelAssets({ force: forceSync });
     const rootAssets = await scanDirectoryForGlbAssets(path.join(__dirname, 'assets'), 'assets');
     const publicAssets = await scanDirectoryForGlbAssets(
       path.join(__dirname, 'public', 'assets'),
@@ -184,7 +312,7 @@ app.get('/api/world-builder/assets', async (_req, res) => {
       if (a.order !== b.order) return a.order - b.order;
       return a.relPath.localeCompare(b.relPath, undefined, { numeric: true, sensitivity: 'base' });
     });
-    res.json({ ok: true, assets });
+    res.json({ ok: true, assets, sync });
   } catch (err) {
     console.error('Failed scanning world builder assets:', err);
     res.status(500).json({ ok: false, assets: [] });

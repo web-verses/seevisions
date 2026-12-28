@@ -433,9 +433,10 @@ export class DriveWorldBuilder {
     return [...BUILDER_PALETTE, ...this.discoveredAssets];
   }
 
-  async refreshDiscoveredAssets({ silent = false } = {}) {
+  async refreshDiscoveredAssets({ silent = false, syncGitHub = false } = {}) {
     try {
-      const res = await fetch(`/api/world-builder/assets?t=${Date.now()}`, { cache: 'no-store' });
+      const qs = syncGitHub ? `sync=github&t=${Date.now()}` : `t=${Date.now()}`;
+      const res = await fetch(`/api/world-builder/assets?${qs}`, { cache: 'no-store' });
       if (!res.ok) return this.discoveredAssets;
       const payload = await res.json();
       const rawAssets = Array.isArray(payload?.assets) ? payload.assets : [];
@@ -464,11 +465,25 @@ export class DriveWorldBuilder {
         this.refreshPalette();
       }
       if (!silent) {
-        this.setStatus(
-          customDiscovered.length > 0
-            ? `Detected ${customDiscovered.length} extra GitHub .glb/.gltf asset${customDiscovered.length === 1 ? '' : 's'} in Toolbox!`
-            : 'Scanned repo assets/ — add .glb files to assets/buildings/ or assets/props/ on GitHub to auto-detect.'
-        );
+        const downloaded = Array.isArray(payload?.sync?.downloaded) ? payload.sync.downloaded : [];
+        const syncErr = payload?.sync?.error;
+        if (downloaded.length > 0) {
+          const names = downloaded.map((p) => p.split('/').pop()).slice(0, 3).join(', ');
+          const extra = downloaded.length > 3 ? ` +${downloaded.length - 3} more` : '';
+          this.setStatus(
+            `Pulled ${downloaded.length} new GitHub model${downloaded.length === 1 ? '' : 's'} (${names}${extra}) into assets/ — ${customDiscovered.length} extra asset${customDiscovered.length === 1 ? '' : 's'} ready!`
+          );
+        } else if (syncErr) {
+          this.setStatus(
+            `GitHub sync note (${syncErr}) — showing ${customDiscovered.length} local extra asset${customDiscovered.length === 1 ? '' : 's'}.`
+          );
+        } else {
+          this.setStatus(
+            customDiscovered.length > 0
+              ? `Up to date with GitHub — ${customDiscovered.length} extra .glb/.gltf asset${customDiscovered.length === 1 ? '' : 's'} in Toolbox!`
+              : 'Synced with GitHub — add .glb files to assets/ on GitHub and click Rescan to pull them.'
+          );
+        }
       }
       return customDiscovered;
     } catch (_err) {
@@ -822,7 +837,7 @@ export class DriveWorldBuilder {
           <span class="builder-panel-title">Toolbox</span>
           <div class="builder-panel-head-right">
             <span class="builder-panel-sub" id="builder-stamp-status">Drop · Click · Brush</span>
-            <button type="button" class="builder-pal-rescan" id="btn-builder-rescan" title="Auto-detect newly pushed GitHub .glb/.gltf files in assets/">Rescan</button>
+            <button type="button" class="builder-pal-rescan" id="btn-builder-rescan" title="Pull newly pushed GitHub .glb/.gltf files into assets/ and refresh Toolbox">Rescan</button>
           </div>
         </div>
         <div class="builder-cat-tabs" id="builder-cat-tabs">
@@ -994,9 +1009,9 @@ export class DriveWorldBuilder {
     wrap.querySelector('#btn-builder-rescan')?.addEventListener('click', async (e) => {
       const btn = e.currentTarget;
       btn.disabled = true;
-      btn.textContent = 'Scanning...';
+      btn.textContent = 'Syncing...';
       try {
-        await this.refreshDiscoveredAssets({ silent: false });
+        await this.refreshDiscoveredAssets({ silent: false, syncGitHub: true });
       } finally {
         btn.disabled = false;
         btn.textContent = 'Rescan';
