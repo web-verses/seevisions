@@ -1093,13 +1093,15 @@ export class DriveInteriorsController {
       const model = gltf.scene;
       const bones = {};
       const restLocalQuats = new Map();
+      const restLocalPositions = new Map();
       model.traverse((obj) => {
         if (obj.isLight || obj.isCamera) return;
         if (obj.isBone) {
-          const clean = String(obj.name || '').replace(/^mixamorig:/i, 'mixamorig');
+          const clean = String(obj.name || '').replace(/^mixamorig\d*:?/i, 'mixamorig');
           obj.name = clean;
           bones[clean] = obj;
           restLocalQuats.set(clean, obj.quaternion.clone());
+          restLocalPositions.set(clean, obj.position.clone());
         }
         if (obj.isMesh) {
           obj.frustumCulled = false;
@@ -1112,12 +1114,16 @@ export class DriveInteriorsController {
         }
       });
 
-      root.add(model);
-      this.moduleRef.scene.add(root);
-
       let mixer = null;
       if (fbxData?.fbxObj && fbxData?.anim && bones.mixamorigHips) {
-        const baked = this._retargetIdleClip(fbxData.fbxObj, fbxData.anim, bones, restLocalQuats, model);
+        const baked = this._retargetIdleClip(
+          fbxData.fbxObj,
+          fbxData.anim,
+          bones,
+          restLocalQuats,
+          restLocalPositions,
+          model
+        );
         if (baked) {
           mixer = new THREE.AnimationMixer(model);
           const action = mixer.clipAction(baked);
@@ -1125,6 +1131,11 @@ export class DriveInteriorsController {
           action.play();
         }
       }
+
+      model.position.set(0, 0, 0);
+      model.rotation.set(0, 0, 0);
+      root.add(model);
+      this.moduleRef.scene.add(root);
 
       if (typeof this.moduleRef.createWorldTagSprite === 'function') {
         const tag = this.moduleRef.createWorldTagSprite(name, id === 'zack' ? 'Mission Contact' : 'Club Contact', '#52ecff', 0.52);
@@ -1138,90 +1149,142 @@ export class DriveInteriorsController {
     }
   }
 
-  _retargetIdleClip(fbxObj, rawClip, targetBones, targetRestLocalQuats, model) {
+  _retargetIdleClip(fbxObj, rawClip, targetBones, targetRestLocalQuats, targetRestLocalPositions, model) {
     const THREE = this.THREE;
-    // Minimal Mixamo rest-to-rest rotation retargeting (same pattern as DriveFirstPersonArms)
-    model.updateMatrixWorld(true);
-    fbxObj.updateMatrixWorld(true);
+    if (!model || !fbxObj || !rawClip) return null;
 
-    const targetWorldRest = new Map();
+    const resetModelToRest = () => {
+      model.position.set(0, 0, 0);
+      model.rotation.set(0, Math.PI, 0);
+      model.scale.setScalar(1.0);
+      Object.entries(targetBones).forEach(([k, b]) => {
+        const q = targetRestLocalQuats.get(k);
+        if (q) b.quaternion.copy(q);
+        const p = targetRestLocalPositions.get(k);
+        if (p) b.position.copy(p);
+      });
+      model.updateMatrixWorld(true);
+    };
+
+    resetModelToRest();
+
+    const hipsRestLocalY = targetBones.mixamorigHips ? targetBones.mixamorigHips.position.y : 0;
+    const targetRestWorld = new Map();
     Object.entries(targetBones).forEach(([k, b]) => {
       const q = new THREE.Quaternion();
       b.getWorldQuaternion(q);
-      targetWorldRest.set(k, q);
+      targetRestWorld.set(k, q);
     });
 
-    const srcBones = {};
-    const srcWorldRest = new Map();
+    fbxObj.position.set(0, 0, 0);
+    fbxObj.rotation.set(0, Math.PI, 0);
+    fbxObj.scale.setScalar(1.0);
+    fbxObj.updateMatrixWorld(true);
+
+    const fbxBones = new Map();
+    const fbxRestWorld = new Map();
     fbxObj.traverse((o) => {
-      const clean = String(o.name || '').replace(/^mixamorig:/i, 'mixamorig');
-      if (clean.startsWith('mixamorig')) {
-        srcBones[clean] = o;
+      if (!o.isBone) return;
+      const clean = String(o.name || '').replace(/^mixamorig\d*:?/i, 'mixamorig');
+      if (targetBones[clean]) {
+        fbxBones.set(clean, o);
         const q = new THREE.Quaternion();
         o.getWorldQuaternion(q);
-        srcWorldRest.set(clean, q);
+        fbxRestWorld.set(clean, q);
       }
     });
 
-    const tracks = [];
-    const srcQ = new THREE.Quaternion();
-    const outQ = new THREE.Quaternion();
-    const srcParentRestW = new THREE.Quaternion();
-    const srcBoneRestW = new THREE.Quaternion();
-    const tgtParentRestW = new THREE.Quaternion();
-    const tgtBoneRestW = new THREE.Quaternion();
+    const matchedKeys = [];
+    model.traverse((obj) => {
+      if (obj.isBone && fbxBones.has(obj.name)) {
+        matchedKeys.push(obj.name);
+      }
+    });
+    if (matchedKeys.length === 0) return null;
+
+    const sampleFps = 30;
+    const duration = Math.max(0.25, rawClip.duration || 1.2);
+    const frameCount = Math.max(8, Math.ceil(duration * sampleFps) + 1);
+    const times = new Float32Array(frameCount);
+    const quatBuffers = new Map();
+    matchedKeys.forEach((k) => {
+      quatBuffers.set(k, new Float32Array(frameCount * 4));
+    });
+
+    const fbxHipBone = fbxBones.get('mixamorigHips') || null;
+    const glbHipBone = targetBones.mixamorigHips || null;
+    const restHipPos = targetRestLocalPositions.get('mixamorigHips') || null;
+    const fbxHipRestPos = new THREE.Vector3();
+    if (fbxHipBone) {
+      fbxHipBone.getWorldPosition(fbxHipRestPos);
+    }
+    const useHipPosTrack = Boolean(fbxHipBone && glbHipBone && restHipPos && fbxHipRestPos.y > 1e-3 && hipsRestLocalY > 1e-3);
+    const hipPosBuffer = useHipPosTrack ? new Float32Array(frameCount * 3) : null;
+    const hipScaleY = useHipPosTrack ? (hipsRestLocalY / fbxHipRestPos.y) : 1.0;
+
+    const fbxMixer = new THREE.AnimationMixer(fbxObj);
+    const fbxAction = fbxMixer.clipAction(rawClip);
+    fbxAction.play();
+
+    const qFbx = new THREE.Quaternion();
+    const pFbxHip = new THREE.Vector3();
     const deltaW = new THREE.Quaternion();
+    const targetW = new THREE.Quaternion();
+    const parentWorldInv = new THREE.Quaternion();
+    const outLocal = new THREE.Quaternion();
 
-    for (const track of rawClip.tracks) {
-      if (!track.name.endsWith('.quaternion')) continue;
-      const rawBone = track.name.split('.')[0];
-      const bKey = String(rawBone || '').replace(/^mixamorig:/i, 'mixamorig');
-      const tgtBone = targetBones[bKey];
-      const srcBone = srcBones[bKey];
-      if (!tgtBone || !srcBone) continue;
+    for (let f = 0; f < frameCount; f += 1) {
+      const t = (f / (frameCount - 1)) * duration;
+      times[f] = t;
+      fbxMixer.setTime(t);
+      fbxObj.updateMatrixWorld(true);
 
-      const srcPKey = srcBone.parent ? String(srcBone.parent.name || '').replace(/^mixamorig:/i, 'mixamorig') : null;
-      const tgtPKey = tgtBone.parent ? String(tgtBone.parent.name || '').replace(/^mixamorig:/i, 'mixamorig') : null;
-
-      srcBoneRestW.copy(srcWorldRest.get(bKey));
-      if (srcPKey && srcWorldRest.has(srcPKey)) srcParentRestW.copy(srcWorldRest.get(srcPKey));
-      else srcParentRestW.identity();
-
-      tgtBoneRestW.copy(targetWorldRest.get(bKey));
-      if (tgtPKey && targetWorldRest.has(tgtPKey)) tgtParentRestW.copy(targetWorldRest.get(tgtPKey));
-      else tgtParentRestW.identity();
-
-      const tgtLocalRest = targetRestLocalQuats.get(bKey) || new THREE.Quaternion();
-      const times = track.times;
-      const vals = new Float32Array(track.values.length);
-
-      for (let i = 0; i < times.length; i += 1) {
-        srcQ.set(track.values[i * 4], track.values[i * 4 + 1], track.values[i * 4 + 2], track.values[i * 4 + 3]);
-        // World delta of source bone from rest
-        deltaW
-          .copy(srcParentRestW)
-          .multiply(srcQ)
-          .multiply(srcBoneRestW.clone().invert());
-        // Apply world delta onto target rest pose, convert to target parent local space
-        outQ
-          .copy(tgtParentRestW)
-          .invert()
-          .multiply(deltaW)
-          .multiply(tgtBoneRestW);
-        // Normalize safely
-        outQ.normalize();
-        if (Number.isNaN(outQ.x)) outQ.copy(tgtLocalRest);
-        vals[i * 4] = outQ.x;
-        vals[i * 4 + 1] = outQ.y;
-        vals[i * 4 + 2] = outQ.z;
-        vals[i * 4 + 3] = outQ.w;
+      if (hipPosBuffer && fbxHipBone) {
+        fbxHipBone.getWorldPosition(pFbxHip);
+        const hOff = f * 3;
+        hipPosBuffer[hOff] = restHipPos.x;
+        hipPosBuffer[hOff + 1] = pFbxHip.y * hipScaleY;
+        hipPosBuffer[hOff + 2] = restHipPos.z;
       }
 
-      tracks.push(new THREE.QuaternionKeyframeTrack(`${bKey}.quaternion`, times, vals));
+      for (let i = 0; i < matchedKeys.length; i += 1) {
+        const k = matchedKeys[i];
+        const fb = fbxBones.get(k);
+        const gb = targetBones[k];
+        const buf = quatBuffers.get(k);
+
+        fb.getWorldQuaternion(qFbx);
+        deltaW.copy(fbxRestWorld.get(k)).invert().premultiply(qFbx);
+        targetW.multiplyQuaternions(deltaW, targetRestWorld.get(k));
+
+        if (gb.parent) {
+          gb.parent.updateMatrixWorld(true);
+          gb.parent.getWorldQuaternion(parentWorldInv).invert();
+          outLocal.multiplyQuaternions(parentWorldInv, targetW);
+        } else {
+          outLocal.copy(targetW);
+        }
+        gb.quaternion.copy(outLocal);
+        gb.updateMatrixWorld(true);
+
+        const off = f * 4;
+        buf[off] = outLocal.x;
+        buf[off + 1] = outLocal.y;
+        buf[off + 2] = outLocal.z;
+        buf[off + 3] = outLocal.w;
+      }
     }
 
-    if (!tracks.length) return null;
-    return new THREE.AnimationClip(`npc_idle_${Math.random()}`, rawClip.duration, tracks);
+    try { fbxMixer.stopAllAction(); } catch (_err) {}
+    resetModelToRest();
+
+    const tracks = matchedKeys.map(
+      (k) => new THREE.QuaternionKeyframeTrack(`${k}.quaternion`, times, quatBuffers.get(k))
+    );
+    if (hipPosBuffer) {
+      tracks.push(new THREE.VectorKeyframeTrack('mixamorigHips.position', times, hipPosBuffer));
+    }
+    return new THREE.AnimationClip(`npc_idle_${Math.random()}`, duration, tracks);
   }
 
   // ---------------------------------------------------------------------------

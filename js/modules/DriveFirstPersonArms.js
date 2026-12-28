@@ -10,13 +10,13 @@
      4. car_exterior — Exterior car cams (full seated Taleel body in driver seat steering)
    ========================================================================== */
 
-import { applyOutfitToCharacterRig, getOutfitSpec } from './DriveOutfits.js?v=1';
+import { applyOutfitToCharacterRig, getAvatarModelSpec, getOutfitSpec, resolveAvatarModelUrl } from './DriveOutfits.js?v=2';
 
-const DEFAULT_CHARACTER_URL = 'assets/taleelhawaian.glb';
+const DEFAULT_CHARACTER_URL = 'assets/character___rigged.glb';
 const DEFAULT_IDLE_FBX_URL = 'assets/Breathing Idle.fbx';
 const DEFAULT_WALK_FBX_URL = 'assets/Walking.fbx';
 const DEFAULT_RUN_FBX_URL = 'assets/Fast Run.fbx';
-const DEFAULT_IRIS_URL = 'assets/irishawaian.glb';
+const DEFAULT_IRIS_URL = 'assets/fashioncharacter___rigged.glb';
 
 function dampAlpha(rate, dt) {
   return 1 - Math.exp(-Math.max(0.001, rate) * Math.min(0.1, Math.max(0.001, dt)));
@@ -28,9 +28,11 @@ export class DriveFirstPersonArms {
     this.ready = false;
     this.loading = false;
     this.disposed = false;
+    this.isIris = false;
     this.activeModelUrl = '';
     this.defaultModelUrl = DEFAULT_CHARACTER_URL;
     this.altModelUrl = DEFAULT_IRIS_URL;
+    this.activeAvatarModelSpec = getAvatarModelSpec('default_avatar');
     this.activeOutfitSpec = getOutfitSpec('original_fit');
     this._sceneRef = null;
     this._gltfLoaderRef = null;
@@ -638,12 +640,19 @@ export class DriveFirstPersonArms {
     }
   }
 
-  async applyOutfit(outfitSpec) {
-    if (!outfitSpec || this.disposed) return false;
-    this.activeOutfitSpec = outfitSpec;
-    const targetUrl = outfitSpec.modelPreset === 'alt_rig'
-      ? (this.altModelUrl || DEFAULT_IRIS_URL)
-      : (this.defaultModelUrl || DEFAULT_CHARACTER_URL);
+  async applyOutfit(outfitSpec, avatarModelSpec = null) {
+    if (this.disposed) return false;
+    if (outfitSpec) {
+      this.activeOutfitSpec = outfitSpec;
+    }
+    if (avatarModelSpec) {
+      this.activeAvatarModelSpec = avatarModelSpec;
+    }
+    const specToApply = this.activeOutfitSpec || getOutfitSpec('original_fit');
+    let targetUrl = resolveAvatarModelUrl(this.activeAvatarModelSpec, Boolean(this.isIris));
+    if (!avatarModelSpec && specToApply?.modelPreset === 'alt_rig') {
+      targetUrl = this.altModelUrl || (this.isIris ? DEFAULT_CHARACTER_URL : DEFAULT_IRIS_URL);
+    }
 
     if (this._gltfLoaderRef && this._sceneRef && targetUrl && this.activeModelUrl !== targetUrl && !this.loading) {
       const sceneRef = this._sceneRef;
@@ -653,6 +662,7 @@ export class DriveFirstPersonArms {
       const savedVisible = Boolean(this.rigRoot?.visible);
 
       this.ready = false;
+      this.hasInitializedTargets = false;
       if (this.idleMixer) {
         try { this.idleMixer.stopAllAction(); } catch (_err) {}
         this.idleMixer = null;
@@ -663,6 +673,10 @@ export class DriveFirstPersonArms {
       this.idleClipLoaded = false;
       this.walkClipLoaded = false;
       this.runClipLoaded = false;
+      if (this._outfitTorsoGroup?.parent) this._outfitTorsoGroup.parent.remove(this._outfitTorsoGroup);
+      if (this._outfitHeadGroup?.parent) this._outfitHeadGroup.parent.remove(this._outfitHeadGroup);
+      this._outfitTorsoGroup = null;
+      this._outfitHeadGroup = null;
       if (this.modelRoot?.parent) this.modelRoot.parent.remove(this.modelRoot);
       this.modelRoot = null;
       this.skinnedMeshes = [];
@@ -671,17 +685,13 @@ export class DriveFirstPersonArms {
       this.restLocalPositions.clear();
       this.restWorldQuats.clear();
       this.sides = { left: null, right: null };
-      if (this._outfitTorsoGroup?.parent) this._outfitTorsoGroup.parent.remove(this._outfitTorsoGroup);
-      if (this._outfitHeadGroup?.parent) this._outfitHeadGroup.parent.remove(this._outfitHeadGroup);
-      this._outfitTorsoGroup = null;
-      this._outfitHeadGroup = null;
 
       await this.load(gltfLoader, sceneRef, targetUrl, fbxLoader, fbxUrls.idle, fbxUrls.walk, fbxUrls.run);
       if (this.rigRoot) this.rigRoot.visible = savedVisible;
     }
 
-    if (this.ready) {
-      applyOutfitToCharacterRig(this, outfitSpec);
+    if (this.ready && specToApply) {
+      applyOutfitToCharacterRig(this, specToApply);
       return true;
     }
     return false;
@@ -1279,8 +1289,9 @@ export class DriveFirstPersonArms {
       const rightZ = -Math.sin(playerYaw);
 
       const kickBack = this.weaponRecoilKick * 0.06;
-      const shoulderH = 1.43 - (1 - this.aimBlend) * 0.22;
-      const fwdLen = (0.34 + this.aimBlend * 0.20) - kickBack;
+      const relDrop = this.reloadPoseBlend * 0.14;
+      const shoulderH = 1.43 - (1 - this.aimBlend) * 0.22 - relDrop;
+      const fwdLen = (0.34 + this.aimBlend * 0.20) - kickBack - this.reloadPoseBlend * 0.08;
       const sideX = 0.17 - this.aimBlend * 0.04;
 
       this._gunWristGoal
@@ -1293,7 +1304,12 @@ export class DriveFirstPersonArms {
         .addScaledVector(this._v6, 0.26)
         .add(this._v4.set(0, -0.34, 0));
 
-      this._anchorEuler.set(pitchClamp * aimW + this.weaponRecoilKick * 0.25, playerYaw, 0, 'YXZ');
+      this._anchorEuler.set(
+        pitchClamp * aimW + this.weaponRecoilKick * 0.25 - this.reloadPoseBlend * 0.55,
+        playerYaw,
+        this.reloadPoseBlend * 0.42,
+        'YXZ'
+      );
       this._anchorQuat.setFromEuler(this._anchorEuler);
       this._buildGunHandQuatLocal(1, this._gunQuatGoal);
       this._qRightGoal.multiplyQuaternions(this._anchorQuat, this._gunQuatGoal);
@@ -2076,6 +2092,7 @@ export class DriveFirstPersonArms {
 export class DriveIrisPassenger extends DriveFirstPersonArms {
   constructor(THREE) {
     super(THREE);
+    this.isIris = true;
     this.rigRoot.name = 'IrisCompanionRig';
     this.defaultModelUrl = DEFAULT_IRIS_URL;
     this.altModelUrl = DEFAULT_CHARACTER_URL;
@@ -2173,7 +2190,7 @@ export class DriveIrisPassenger extends DriveFirstPersonArms {
         this._resetAllBonesToRest();
       }
       this.rigRoot.updateMatrixWorld(true);
-      this.hideWeaponAndExtras?.();
+      this._hideAllHeldWeapons?.();
       return;
     }
 

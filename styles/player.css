@@ -3726,15 +3726,19 @@ body[data-font-size='large'] .choice-btn {
   opacity: 0.56;
 }
 
-/* Directional Police Screen-Edge Vignette Pulse */
+/* GTA 6 Style Directional Police Screen-Edge Vignette Pulse */
 .driving-cop-edge-pulse {
   position: fixed;
   inset: 0;
   z-index: 19;
   pointer-events: none;
   overflow: hidden;
-  --cop-red-pulse: 0.5;
-  --cop-blue-pulse: 0.5;
+  --cop-red-pulse: 0;
+  --cop-blue-pulse: 0;
+  --edge-top: 0;
+  --edge-right: 0;
+  --edge-bottom: 0;
+  --edge-left: 0;
 }
 
 .driving-cop-edge-pulse.is-hidden {
@@ -3745,51 +3749,60 @@ body[data-font-size='large'] .choice-btn {
   position: absolute;
   pointer-events: none;
   opacity: 0;
-  transition: opacity 0.12s linear;
+  transition: opacity 0.08s linear;
+  mix-blend-mode: screen;
 }
 
 .cop-edge-top {
   top: 0;
   left: 0;
   right: 0;
-  height: clamp(24px, 4.4vh, 44px);
+  height: clamp(56px, 11vh, 116px);
+  opacity: var(--edge-top);
   background:
-    linear-gradient(to bottom, rgba(255, 40, 74, calc(0.46 * var(--cop-red-pulse))) 0%, rgba(255, 40, 74, 0) 100%),
-    linear-gradient(to bottom, rgba(46, 140, 255, calc(0.46 * var(--cop-blue-pulse))) 0%, rgba(46, 140, 255, 0) 100%);
+    radial-gradient(85% 100% at 32% 0%, rgba(255, 34, 72, calc(0.66 * var(--cop-red-pulse))) 0%, rgba(255, 34, 72, 0) 72%),
+    radial-gradient(85% 100% at 68% 0%, rgba(36, 132, 255, calc(0.66 * var(--cop-blue-pulse))) 0%, rgba(36, 132, 255, 0) 72%),
+    linear-gradient(to bottom, rgba(255, 36, 74, calc(0.42 * var(--cop-red-pulse))) 0%, rgba(44, 136, 255, calc(0.32 * var(--cop-blue-pulse))) 35%, rgba(0, 0, 0, 0) 100%);
 }
 
 .cop-edge-bottom {
   bottom: 0;
   left: 0;
   right: 0;
-  height: clamp(24px, 4.4vh, 44px);
+  height: clamp(56px, 11vh, 116px);
+  opacity: var(--edge-bottom);
   background:
-    linear-gradient(to top, rgba(255, 40, 74, calc(0.46 * var(--cop-red-pulse))) 0%, rgba(255, 40, 74, 0) 100%),
-    linear-gradient(to top, rgba(46, 140, 255, calc(0.46 * var(--cop-blue-pulse))) 0%, rgba(46, 140, 255, 0) 100%);
+    radial-gradient(85% 100% at 68% 100%, rgba(255, 34, 72, calc(0.66 * var(--cop-red-pulse))) 0%, rgba(255, 34, 72, 0) 72%),
+    radial-gradient(85% 100% at 32% 100%, rgba(36, 132, 255, calc(0.66 * var(--cop-blue-pulse))) 0%, rgba(36, 132, 255, 0) 72%),
+    linear-gradient(to top, rgba(255, 36, 74, calc(0.42 * var(--cop-red-pulse))) 0%, rgba(44, 136, 255, calc(0.32 * var(--cop-blue-pulse))) 35%, rgba(0, 0, 0, 0) 100%);
 }
 
 .cop-edge-left {
   top: 0;
   bottom: 0;
   left: 0;
-  width: clamp(24px, 3.8vw, 46px);
+  width: clamp(54px, 8.5vw, 118px);
+  opacity: var(--edge-left);
   background:
-    linear-gradient(to right, rgba(255, 40, 74, calc(0.48 * var(--cop-red-pulse))) 0%, rgba(255, 40, 74, 0) 100%),
-    linear-gradient(to right, rgba(46, 140, 255, calc(0.48 * var(--cop-blue-pulse))) 0%, rgba(46, 140, 255, 0) 100%);
+    radial-gradient(100% 85% at 0% 34%, rgba(255, 34, 72, calc(0.68 * var(--cop-red-pulse))) 0%, rgba(255, 34, 72, 0) 72%),
+    radial-gradient(100% 85% at 0% 66%, rgba(36, 132, 255, calc(0.68 * var(--cop-blue-pulse))) 0%, rgba(36, 132, 255, 0) 72%),
+    linear-gradient(to right, rgba(255, 36, 74, calc(0.44 * var(--cop-red-pulse))) 0%, rgba(44, 136, 255, calc(0.34 * var(--cop-blue-pulse))) 38%, rgba(0, 0, 0, 0) 100%);
 }
 
 .cop-edge-right {
   top: 0;
   bottom: 0;
   right: 0;
-  width: clamp(24px, 3.8vw, 46px);
+  width: clamp(54px, 8.5vw, 118px);
+  opacity: var(--edge-right);
   background:
-    linear-gradient(to left, rgba(255, 40, 74, calc(0.48 * var(--cop-red-pulse))) 0%, rgba(255, 40, 74, 0) 100%),
-    linear-gradient(to left, rgba(46, 140, 255, calc(0.48 * var(--cop-blue-pulse))) 0%, rgba(46, 140, 255, 0) 100%);
+    radial-gradient(100% 85% at 100% 66%, rgba(255, 34, 72, calc(0.68 * var(--cop-red-pulse))) 0%, rgba(255, 34, 72, 0) 72%),
+    radial-gradient(100% 85% at 100% 34%, rgba(36, 132, 255, calc(0.68 * var(--cop-blue-pulse))) 0%, rgba(36, 132, 255, 0) 72%),
+    linear-gradient(to left, rgba(255, 36, 74, calc(0.44 * var(--cop-red-pulse))) 0%, rgba(44, 136, 255, calc(0.34 * var(--cop-blue-pulse))) 38%, rgba(0, 0, 0, 0) 100%);
 }
 
 .driving-cop-edge-pulse.is-evading .cop-edge {
-  filter: saturate(0.65) brightness(0.75);
+  filter: saturate(0.7) brightness(0.65);
 }
 
 .driving-collapsed-bar {
@@ -4773,26 +4786,6 @@ body[data-font-size='large'] .choice-btn {
 .driving-gps-map-wrap:hover {
   border-color: rgba(82, 236, 255, 0.9);
   transform: translateY(-1px);
-}
-
-.driving-gps-map-wrap.is-cop-targeting {
-  animation: copMapPulse 0.62s infinite alternate ease-in-out;
-}
-
-.driving-gps-map-wrap.is-cop-evading {
-  border-color: rgba(82, 224, 255, 0.85);
-  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.68), inset 0 0 14px rgba(46, 140, 255, 0.58);
-}
-
-@keyframes copMapPulse {
-  0% {
-    border-color: #ff2848;
-    box-shadow: 0 12px 28px rgba(0, 0, 0, 0.72), inset 0 0 18px 2px rgba(255, 40, 72, 0.86);
-  }
-  100% {
-    border-color: #2e8cff;
-    box-shadow: 0 12px 28px rgba(0, 0, 0, 0.72), inset 0 0 18px 2px rgba(46, 140, 255, 0.86);
-  }
 }
 
 .driving-minimap-canvas {
@@ -5917,6 +5910,20 @@ html.is-mobile-device.is-mobile-landscape .driving-customs-panel {
 .driving-fp-crosshair.is-aiming .crosshair-right { right: -8px; }
 .driving-fp-crosshair.is-aiming {
   background: #ff4a68;
+}
+.driving-fp-crosshair.has-red-dot {
+  width: 7px;
+  height: 7px;
+  margin: -3.5px 0 0 -3.5px;
+  background: #ff223c;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.35), 0 0 10px rgba(255, 34, 60, 0.95);
+}
+.driving-fp-crosshair.has-red-dot::before {
+  content: '';
+  position: absolute;
+  inset: -11px;
+  border-radius: 50%;
+  border: 1px solid rgba(82, 236, 255, 0.38);
 }
 
 .driving-hitmarker {
@@ -8386,4 +8393,173 @@ html.is-mobile-device .driving-heat-star svg {
     width: auto;
     max-height: 46dvh;
   }
+}
+
+/* Gamepad Focus & Boutique Section Headers */
+.is-gp-focus {
+  outline: 2px solid #52ecff !important;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 4px rgba(82, 236, 255, 0.22), 0 8px 22px rgba(0, 0, 0, 0.48) !important;
+}
+
+.boutique-section-kicker {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: #52ecff;
+  margin: 0.28rem 0 0.1rem;
+  padding-bottom: 0.22rem;
+  border-bottom: 1px solid rgba(82, 236, 255, 0.2);
+}
+
+.boutique-type-badge {
+  display: inline-block;
+  padding: 0.08rem 0.36rem;
+  border-radius: 4px;
+  font-size: 0.58rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  background: rgba(82, 236, 255, 0.16);
+  color: #79efff;
+  border: 1px solid rgba(82, 236, 255, 0.35);
+}
+
+.boutique-type-badge.is-model {
+  background: rgba(255, 74, 216, 0.18);
+  color: #ff9ce8;
+  border-color: rgba(255, 74, 216, 0.42);
+}
+
+/* GTA 6 Style L1 Weapon Wheel */
+.driving-weapon-wheel {
+  position: fixed;
+  inset: 0;
+  z-index: 38;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(circle at center, rgba(6, 10, 20, 0.52) 0%, rgba(4, 6, 14, 0.72) 100%);
+  backdrop-filter: blur(4px);
+  pointer-events: auto;
+}
+
+.driving-weapon-wheel.is-hidden {
+  display: none;
+}
+
+.weapon-wheel-ring {
+  position: relative;
+  width: min(360px, 86vw);
+  height: min(360px, 86vw);
+  border-radius: 50%;
+  border: 2px solid rgba(82, 236, 255, 0.35);
+  background: radial-gradient(circle at center, rgba(10, 14, 26, 0.35) 38%, rgba(10, 15, 28, 0.9) 70%);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.75), inset 0 0 36px rgba(82, 236, 255, 0.12);
+}
+
+.weapon-wheel-center {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 44%;
+  height: 44%;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background: rgba(8, 12, 24, 0.95);
+  border: 1.5px solid rgba(242, 185, 80, 0.55);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 0.5rem;
+  gap: 0.2rem;
+  box-shadow: 0 0 24px rgba(0, 0, 0, 0.7);
+}
+
+.weapon-wheel-center-kicker {
+  font-size: 0.56rem;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: #52ecff;
+}
+
+.weapon-wheel-center-name {
+  font-size: 0.84rem;
+  font-weight: 800;
+  color: #ffffff;
+  line-height: 1.15;
+}
+
+.weapon-wheel-center-meta {
+  font-size: 0.65rem;
+  color: #f2b950;
+  font-weight: 600;
+}
+
+.weapon-wheel-center-hint {
+  font-size: 0.58rem;
+  color: rgba(206, 220, 245, 0.78);
+}
+
+.weapon-wheel-slot {
+  position: absolute;
+  width: 41%;
+  min-height: 78px;
+  padding: 0.52rem 0.62rem;
+  border-radius: 14px;
+  border: 1.5px solid rgba(255, 255, 255, 0.2);
+  background: rgba(12, 17, 31, 0.94);
+  color: #eef4ff;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 0.18rem;
+  cursor: pointer;
+  transform: translate(-50%, -50%);
+  transition: transform 0.12s ease, border-color 0.12s ease, background 0.12s ease, box-shadow 0.12s ease;
+}
+
+.weapon-wheel-slot.slot-left { left: 21%; top: 27%; }
+.weapon-wheel-slot.slot-right { left: 79%; top: 27%; }
+.weapon-wheel-slot.slot-bottom { left: 50%; top: 84%; width: 46%; min-height: 66px; }
+
+.weapon-wheel-slot.is-highlighted {
+  border-color: #52ecff;
+  background: rgba(24, 56, 86, 0.95);
+  box-shadow: 0 0 22px rgba(82, 236, 255, 0.42);
+  transform: translate(-50%, -50%) scale(1.06);
+}
+
+.weapon-wheel-slot.is-equipped {
+  border-color: #f2b950;
+}
+
+.weapon-wheel-slot.is-locked {
+  opacity: 0.48;
+}
+
+.weapon-wheel-slot-name {
+  font-size: 0.76rem;
+  font-weight: 800;
+  color: #ffffff;
+}
+
+.weapon-wheel-slot-sub {
+  font-size: 0.62rem;
+  color: #9ed4ff;
+  font-weight: 600;
+}
+
+.weapon-wheel-slot-mods {
+  font-size: 0.56rem;
+  color: #f2b950;
 }

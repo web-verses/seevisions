@@ -145,12 +145,34 @@ function normalizePistolGeometryRoot(THREE, rawRoot) {
     }
   });
 
-  return { container, slideMeshes };
+  // Measure actual post-normalization bounding box so every attachment fits snugly on both GLBs
+  container.updateMatrixWorld(true);
+  const normBox = new THREE.Box3().setFromObject(container);
+  const nSize = new THREE.Vector3();
+  const nCenter = new THREE.Vector3();
+  normBox.getSize(nSize);
+  normBox.getCenter(nCenter);
+
+  const normAnchors = {
+    muzzle: [nCenter.x, normBox.max.y - nSize.y * 0.145, normBox.min.z],
+    sight: [nCenter.x, normBox.max.y - 0.002, nCenter.z + nSize.z * 0.12],
+    rail: [nCenter.x, normBox.max.y - nSize.y * 0.36, normBox.min.z + nSize.z * 0.23],
+    mag: [nCenter.x, normBox.min.y + 0.014, normBox.max.z - nSize.z * 0.24],
+    switchPos: [nCenter.x, normBox.max.y - nSize.y * 0.14, normBox.max.z - 0.002]
+  };
+
+  return { container, slideMeshes, normAnchors };
 }
 
-function buildAttachmentsGroup(THREE, spec) {
+function buildAttachmentsGroup(THREE, spec, normAnchors = null) {
   const modsRoot = new THREE.Group();
   modsRoot.name = 'weapon-mods-root';
+
+  const muzzlePt = normAnchors?.muzzle || spec.muzzleLocal;
+  const sightPt = normAnchors?.sight || spec.sightAnchor;
+  const railPt = normAnchors?.rail || spec.railAnchor;
+  const magPt = normAnchors?.mag || spec.magAnchor;
+  const switchPt = normAnchors?.switchPos || spec.switchAnchor;
 
   const darkSteelMat = new THREE.MeshStandardMaterial({ color: 0x1e2128, metalness: 0.85, roughness: 0.28 });
   const anodizedRedMat = new THREE.MeshStandardMaterial({
@@ -171,65 +193,66 @@ function buildAttachmentsGroup(THREE, spec) {
   const laserBeamMat = new THREE.MeshBasicMaterial({
     color: 0xff2e44,
     transparent: true,
-    opacity: 0.42
+    opacity: 0.48,
+    depthWrite: false
   });
 
-  // 1. Suppressor
+  // 1. Suppressor (flush at muzzle tip extending forward -Z)
   const suppressor = new THREE.Group();
   suppressor.name = 'mod_suppressor';
   const supBody = new THREE.Mesh(new THREE.BoxGeometry(0.025, 0.030, 0.125), darkSteelMat);
-  supBody.rotation.z = Math.PI * 0.25 * 0; // clean hexagonal/rectangular Osprey profile
-  supBody.position.set(spec.muzzleLocal[0], spec.muzzleLocal[1] - 0.002, spec.muzzleLocal[2] - 0.064);
+  supBody.position.set(muzzlePt[0], muzzlePt[1] - 0.002, muzzlePt[2] - 0.064);
   const supRing = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.011, 0.024, 12), darkSteelMat);
   supRing.rotation.x = Math.PI * 0.5;
-  supRing.position.set(spec.muzzleLocal[0], spec.muzzleLocal[1], spec.muzzleLocal[2] - 0.008);
+  supRing.position.set(muzzlePt[0], muzzlePt[1], muzzlePt[2] - 0.008);
   suppressor.add(supBody, supRing);
   suppressor.visible = false;
   modsRoot.add(suppressor);
 
-  // 2. Extended Magazine
+  // 2. Extended Magazine (cleanly seated under grip heel)
   const extMag = new THREE.Group();
   extMag.name = 'mod_ext_mag';
   const magStick = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.088, 0.034), darkSteelMat);
   magStick.rotation.x = 0.28;
-  magStick.position.set(spec.magAnchor[0], spec.magAnchor[1] - 0.032, spec.magAnchor[2] + 0.012);
+  magStick.position.set(magPt[0], magPt[1] - 0.032, magPt[2] + 0.012);
   const magBaseplate = new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.014, 0.038), anodizedRedMat);
   magBaseplate.rotation.x = 0.28;
-  magBaseplate.position.set(spec.magAnchor[0], spec.magAnchor[1] - 0.072, spec.magAnchor[2] + 0.024);
+  magBaseplate.position.set(magPt[0], magPt[1] - 0.072, magPt[2] + 0.024);
   extMag.add(magStick, magBaseplate);
   extMag.visible = false;
   modsRoot.add(extMag);
 
-  // 3. Red Dot Optic
+  // 3. Red Dot Optic (flush on top rear slide)
   const redDot = new THREE.Group();
   redDot.name = 'mod_red_dot';
   const rBase = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.007, 0.044), darkSteelMat);
-  rBase.position.set(spec.sightAnchor[0], spec.sightAnchor[1] + 0.002, spec.sightAnchor[2]);
+  rBase.position.set(sightPt[0], sightPt[1] + 0.002, sightPt[2]);
   const rFrameL = new THREE.Mesh(new THREE.BoxGeometry(0.003, 0.018, 0.028), darkSteelMat);
-  rFrameL.position.set(spec.sightAnchor[0] - 0.0125, spec.sightAnchor[1] + 0.014, spec.sightAnchor[2] - 0.004);
+  rFrameL.position.set(sightPt[0] - 0.0125, sightPt[1] + 0.014, sightPt[2] - 0.004);
   const rFrameR = rFrameL.clone();
-  rFrameR.position.x = spec.sightAnchor[0] + 0.0125;
+  rFrameR.position.x = sightPt[0] + 0.0125;
   const rTop = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.003, 0.028), darkSteelMat);
-  rTop.position.set(spec.sightAnchor[0], spec.sightAnchor[1] + 0.023, spec.sightAnchor[2] - 0.004);
+  rTop.position.set(sightPt[0], sightPt[1] + 0.023, sightPt[2] - 0.004);
   const rLens = new THREE.Mesh(new THREE.PlaneGeometry(0.022, 0.016), opticGlassMat);
-  rLens.position.set(spec.sightAnchor[0], spec.sightAnchor[1] + 0.014, spec.sightAnchor[2] - 0.004);
-  const rDot = new THREE.Mesh(new THREE.SphereGeometry(0.0017, 8, 8), redDotMat);
-  rDot.position.set(spec.sightAnchor[0], spec.sightAnchor[1] + 0.014, spec.sightAnchor[2] - 0.004);
+  rLens.position.set(sightPt[0], sightPt[1] + 0.014, sightPt[2] - 0.004);
+  const rDot = new THREE.Mesh(new THREE.SphereGeometry(0.0019, 8, 8), redDotMat);
+  rDot.position.set(sightPt[0], sightPt[1] + 0.014, sightPt[2] - 0.004);
   redDot.add(rBase, rFrameL, rFrameR, rTop, rLens, rDot);
   redDot.visible = false;
   modsRoot.add(redDot);
 
-  // 4. Tactical Laser + subtle beam when held
+  // 4. Tactical Laser + dynamic beam scaled in update()
   const laser = new THREE.Group();
   laser.name = 'mod_laser';
   const lBox = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.020, 0.056), darkSteelMat);
-  lBox.position.set(spec.railAnchor[0], spec.railAnchor[1], spec.railAnchor[2]);
+  lBox.position.set(railPt[0], railPt[1], railPt[2]);
   const lDiode = new THREE.Mesh(new THREE.CylinderGeometry(0.004, 0.004, 0.012, 8), laserEmitMat);
   lDiode.rotation.x = Math.PI * 0.5;
-  lDiode.position.set(spec.railAnchor[0], spec.railAnchor[1], spec.railAnchor[2] - 0.032);
-  const lBeam = new THREE.Mesh(new THREE.CylinderGeometry(0.0011, 0.0011, 6.5, 6), laserBeamMat);
+  lDiode.position.set(railPt[0], railPt[1], railPt[2] - 0.032);
+  const lBeam = new THREE.Mesh(new THREE.CylinderGeometry(0.0012, 0.0012, 1.0, 6), laserBeamMat);
   lBeam.rotation.x = Math.PI * 0.5;
-  lBeam.position.set(spec.railAnchor[0], spec.railAnchor[1], spec.railAnchor[2] - 3.28);
+  lBeam.position.set(railPt[0], railPt[1], railPt[2] - 0.53);
+  lBeam.scale.set(1, 8.0, 1);
   lBeam.name = 'laser_beam_mesh';
   laser.add(lBox, lDiode, lBeam);
   laser.visible = false;
@@ -239,12 +262,12 @@ function buildAttachmentsGroup(THREE, spec) {
   const autoSwitch = new THREE.Group();
   autoSwitch.name = 'mod_auto_switch';
   const swPlate = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.022, 0.011), anodizedRedMat);
-  swPlate.position.set(spec.switchAnchor[0], spec.switchAnchor[1], spec.switchAnchor[2]);
+  swPlate.position.set(switchPt[0], switchPt[1], switchPt[2]);
   const swLever = new THREE.Mesh(new THREE.CylinderGeometry(0.005, 0.005, 0.018, 10), darkSteelMat);
   swLever.rotation.z = Math.PI * 0.5;
-  swLever.position.set(spec.switchAnchor[0] + 0.013, spec.switchAnchor[1] + 0.003, spec.switchAnchor[2] + 0.002);
-  const swPip = new THREE.Mesh(new THREE.SphereGeometry(0.0032, 8, 8), redDotMat);
-  swPip.position.set(spec.switchAnchor[0], spec.switchAnchor[1] + 0.004, spec.switchAnchor[2] + 0.007);
+  swLever.position.set(switchPt[0] + 0.013, switchPt[1] + 0.003, switchPt[2] + 0.002);
+  const swPip = new THREE.Mesh(new THREE.SphereGeometry(0.0034, 8, 8), redDotMat);
+  swPip.position.set(switchPt[0], switchPt[1] + 0.004, switchPt[2] + 0.007);
   autoSwitch.add(swPlate, swLever, swPip);
   autoSwitch.visible = false;
   modsRoot.add(autoSwitch);
@@ -252,7 +275,12 @@ function buildAttachmentsGroup(THREE, spec) {
   return {
     modsRoot,
     parts: { suppressor, ext_mag: extMag, red_dot: redDot, laser, auto_switch: autoSwitch },
-    laserBeam: lBeam
+    laserBeam: lBeam,
+    laserDiode: lDiode,
+    railPt,
+    muzzlePt,
+    switchLever: swLever,
+    switchPip: swPip
   };
 }
 
@@ -408,12 +436,13 @@ export class DriveWeaponsSystem {
       }
     });
 
-    const mods = buildAttachmentsGroup(THREE, spec);
+    const mods = buildAttachmentsGroup(THREE, spec, tpl.normAnchors);
     if (isWallDisplay && mods.laserBeam) {
       mods.laserBeam.visible = false;
     }
     root.add(mods.modsRoot);
 
+    const muzzlePt = tpl.normAnchors?.muzzle || spec.muzzleLocal;
     let muzzleFlash = null;
     let muzzleLight = null;
     if (!isWallDisplay) {
@@ -429,19 +458,19 @@ export class DriveWeaponsSystem {
       f1.position.z = -0.038;
       const f2 = new THREE.Mesh(new THREE.OctahedronGeometry(0.022, 0), flashMat);
       flashGroup.add(f1, f2);
-      flashGroup.position.set(spec.muzzleLocal[0], spec.muzzleLocal[1], spec.muzzleLocal[2]);
+      flashGroup.position.set(muzzlePt[0], muzzlePt[1], muzzlePt[2]);
       flashGroup.visible = false;
       root.add(flashGroup);
       muzzleFlash = flashGroup;
 
       if (!this.moduleRef?.isSoftwareGl) {
         muzzleLight = new THREE.PointLight(0xffb44c, 0, 7.5, 1.8);
-        muzzleLight.position.set(spec.muzzleLocal[0], spec.muzzleLocal[1] + 0.02, spec.muzzleLocal[2] - 0.05);
+        muzzleLight.position.set(muzzlePt[0], muzzlePt[1] + 0.02, muzzlePt[2] - 0.05);
         root.add(muzzleLight);
       }
     }
 
-    return { root, modelClone, slideMeshes, mods, muzzleFlash, muzzleLight };
+    return { root, modelClone, slideMeshes, mods, muzzleFlash, muzzleLight, muzzlePt };
   }
 
   getOrCreateHeldInstance(weaponId) {
@@ -469,11 +498,16 @@ export class DriveWeaponsSystem {
     for (const [modId, grp] of Object.entries(inst.mods.parts)) {
       grp.visible = Boolean(eq[modId]);
     }
+    if (inst.mods.switchPip) {
+      const isAuto = Boolean(eq.auto_switch && this.state.fireMode === 'auto' && this.state.equippedWeaponId === weaponId);
+      inst.mods.switchPip.scale.setScalar(isAuto ? 1.45 : 0.85);
+    }
     if (inst.muzzleFlash) {
       const spec = WEAPON_CATALOG[weaponId];
+      const baseZ = inst.muzzlePt?.[2] ?? spec.muzzleLocal[2];
       const supOn = Boolean(eq.suppressor);
-      inst.muzzleFlash.position.z = spec.muzzleLocal[2] - (supOn ? 0.125 : 0.0);
-      inst.muzzleFlash.scale.setScalar(supOn ? 0.45 : 1.0);
+      inst.muzzleFlash.position.z = baseZ - (supOn ? 0.125 : 0.0);
+      inst.muzzleFlash.scale.setScalar(supOn ? 0.42 : 1.0);
     }
   }
 
@@ -620,12 +654,26 @@ export class DriveWeaponsSystem {
     return { ok: true };
   }
 
-  startReload() {
+  startReload(showFeedback = false) {
     const spec = this.getEquippedSpec();
     if (!spec) return false;
     const st = this.state.weapons[spec.id];
     const maxMag = this.getMaxMag(spec.id);
-    if (this.reloadTimer > 0 || st.mag >= maxMag || this.state.ammoReserve <= 0) return false;
+    if (this.reloadTimer > 0) return false;
+    if (st.mag >= maxMag) {
+      if (showFeedback) {
+        this.moduleRef?.showPickupToast?.(`${spec.name} magazine already full (${st.mag}/${maxMag})`, 'info');
+      }
+      return false;
+    }
+    if (this.state.ammoReserve <= 0) {
+      if (showFeedback) {
+        this._playEmptyClick();
+        this.moduleRef?.showPickupToast?.('No 9mm reserve ammo left — buy ammo at CoreLite Armory!', 'warning');
+      }
+      return false;
+    }
+    this.reloadDuration = st.equippedMods?.ext_mag ? 1.15 : 0.95;
     this.reloadTimer = this.reloadDuration;
     this._playReloadSound();
     return true;
@@ -756,8 +804,9 @@ export class DriveWeaponsSystem {
 
     const isAiming = Boolean(mod.isAiming);
     const hasLaser = Boolean(weaponState.equippedMods?.laser);
-    let spread = isAiming ? spec.adsSpread : spec.spreadBase;
-    if (hasLaser) spread *= 0.62;
+    const hasRedDot = Boolean(weaponState.equippedMods?.red_dot);
+    let spread = isAiming ? spec.adsSpread * (hasRedDot ? 0.48 : 1.0) : spec.spreadBase;
+    if (hasLaser) spread *= isAiming ? 0.72 : 0.52;
     this._vDir.x += (Math.random() - 0.5) * spread;
     this._vDir.y += (Math.random() - 0.5) * spread;
     this._vDir.z += (Math.random() - 0.5) * spread;
@@ -799,58 +848,37 @@ export class DriveWeaponsSystem {
       }
     }
 
-    // 2. Check Pedestrians (capsule/cylinder around x,z, y..y+1.75)
+    // 2. Check Pedestrians (holder mesh + world position)
     const peds = mod.pedestrianSpawner?.peds || [];
     for (let i = 0; i < peds.length; i += 1) {
       const ped = peds[i];
-      if (!ped || !ped.root || ped.knockdownTimer > 0) continue;
-      const px = ped.root.position.x;
-      const py = ped.root.position.y + 0.95;
-      const pz = ped.root.position.z;
-      const t = this._intersectRaySphere(this._vOrigin, this._vDir, px, py, pz, 0.72);
-      if (t !== null && t > 0.4 && t < bestT) {
+      const pedObj = ped?.holder || ped?.root;
+      if (!ped || !pedObj || ped.knockdownTimer > 0) continue;
+      const px = Number.isFinite(ped.x) ? ped.x : pedObj.position.x;
+      const py = (Number.isFinite(ped.y) ? ped.y : pedObj.position.y) + 0.95;
+      const pz = Number.isFinite(ped.z) ? ped.z : pedObj.position.z;
+      const t = this._intersectRaySphere(this._vOrigin, this._vDir, px, py, pz, 0.78);
+      if (t !== null && t > 0.35 && t < bestT) {
         bestT = t;
         hitType = 'ped';
         hitRef = ped;
       }
     }
 
-    // 3. Check Traffic Cars & Parked Cars & Police Cruisers
+    // 3. Check Traffic Cars & Police Cruisers (stored in mod.trafficCars with .mesh and .isPolice)
     const traffic = mod.trafficCars || [];
     for (let i = 0; i < traffic.length; i += 1) {
       const car = traffic[i];
-      if (!car?.group) continue;
-      const t = this._intersectRaySphere(
-        this._vOrigin,
-        this._vDir,
-        car.group.position.x,
-        car.group.position.y + 0.85,
-        car.group.position.z,
-        1.75
-      );
-      if (t !== null && t > 0.6 && t < bestT) {
+      const carObj = car?.mesh || car?.group;
+      if (!carObj || carObj.visible === false) continue;
+      const cx = Number.isFinite(car.x) ? car.x : carObj.position.x;
+      const cy = (Number.isFinite(car.y) ? car.y : carObj.position.y) + 0.85;
+      const cz = Number.isFinite(car.z) ? car.z : carObj.position.z;
+      const t = this._intersectRaySphere(this._vOrigin, this._vDir, cx, cy, cz, car.isPolice ? 1.95 : 1.85);
+      if (t !== null && t > 0.55 && t < bestT) {
         bestT = t;
-        hitType = 'traffic';
+        hitType = car.isPolice ? 'cop_unit' : 'traffic';
         hitRef = car;
-      }
-    }
-
-    const cruisers = mod.policeSystem?.units || [];
-    for (let i = 0; i < cruisers.length; i += 1) {
-      const copUnit = cruisers[i];
-      if (!copUnit?.group) continue;
-      const t = this._intersectRaySphere(
-        this._vOrigin,
-        this._vDir,
-        copUnit.group.position.x,
-        copUnit.group.position.y + 0.9,
-        copUnit.group.position.z,
-        1.8
-      );
-      if (t !== null && t > 0.6 && t < bestT) {
-        bestT = t;
-        hitType = 'cop_unit';
-        hitRef = copUnit;
       }
     }
 
@@ -870,39 +898,49 @@ export class DriveWeaponsSystem {
     const suppressed = Boolean(weaponState.equippedMods?.suppressor);
 
     if (hitType === 'ped' && hitRef) {
-      this.hitmarkerTimer = 0.18;
+      this.hitmarkerTimer = 0.2;
       this._spawnImpactSpark(this._vEnd, true);
       hitRef.knockdownTimer = 3.8;
       hitRef.panicTimer = 10.0;
-      hitRef.hitVelX = this._vDir.x * 5.2;
-      hitRef.hitVelZ = this._vDir.z * 5.2;
-      mod.policeSystem?.addHeatPoints?.(suppressed ? 18 : 38, 'Shots Fired');
+      hitRef.hitVelX = this._vDir.x * 5.8;
+      hitRef.hitVelZ = this._vDir.z * 5.8;
+      mod.policeSystem?.addHeatPoints?.(suppressed ? 14 : 38, 'Shots Fired');
+      mod.syncHeatHUD?.();
       mod.adjustCash?.(Math.floor(12 + Math.random() * 24), 'Dropped Cash');
-      // Alert nearby peds to sprint away
+      const hx = Number.isFinite(hitRef.x) ? hitRef.x : (hitRef.holder || hitRef.root).position.x;
+      const hz = Number.isFinite(hitRef.z) ? hitRef.z : (hitRef.holder || hitRef.root).position.z;
+      const alertRadSq = suppressed ? 42 : 260;
       for (let i = 0; i < peds.length; i += 1) {
         const other = peds[i];
-        if (!other || other === hitRef || !other.root) continue;
-        const dx = other.root.position.x - hitRef.root.position.x;
-        const dz = other.root.position.z - hitRef.root.position.z;
-        if (dx * dx + dz * dz < (suppressed ? 64 : 260)) {
+        const oObj = other?.holder || other?.root;
+        if (!other || other === hitRef || !oObj) continue;
+        const ox = Number.isFinite(other.x) ? other.x : oObj.position.x;
+        const oz = Number.isFinite(other.z) ? other.z : oObj.position.z;
+        const dx = ox - hx;
+        const dz = oz - hz;
+        if (dx * dx + dz * dz < alertRadSq) {
           other.panicTimer = 8.0;
         }
       }
     } else if (hitType === 'cop_unit' && hitRef) {
-      this.hitmarkerTimer = 0.2;
+      this.hitmarkerTimer = 0.22;
       this._spawnImpactSpark(this._vEnd, true);
-      mod.policeSystem?.addHeatPoints?.(suppressed ? 45 : 70, 'Assault on Officer');
+      mod.policeSystem?.addHeatPoints?.(suppressed ? 35 : 75, 'Assault on Officer');
+      mod.syncHeatHUD?.();
     } else if (hitType === 'traffic' && hitRef) {
-      this.hitmarkerTimer = 0.14;
+      this.hitmarkerTimer = 0.16;
       this._spawnImpactSpark(this._vEnd, false);
-      hitRef.speed = Math.min((hitRef.maxSpeed || 18) * 1.4, (hitRef.speed || 8) + 6);
-      mod.policeSystem?.addHeatPoints?.(suppressed ? 10 : 24, 'Weapon Discharge');
+      hitRef.cruiseSpeed = Math.min(26, (hitRef.cruiseSpeed || 12) + 7);
+      hitRef.currentSpeed = Math.max(hitRef.currentSpeed || 8, hitRef.cruiseSpeed);
+      mod.policeSystem?.addHeatPoints?.(suppressed ? 8 : 24, 'Weapon Discharge');
+      mod.syncHeatHUD?.();
     } else {
       if (bestT < maxRange) {
         this._spawnImpactSpark(this._vEnd, false);
       }
       if (!suppressed) {
         mod.policeSystem?.addHeatPoints?.(10, 'Gunfire Reported');
+        mod.syncHeatHUD?.();
       }
     }
   }
@@ -994,6 +1032,20 @@ export class DriveWeaponsSystem {
       }
       if (heldInst.muzzleLight) {
         heldInst.muzzleLight.intensity = this.muzzleFlashTimer > 0 ? 5.5 : 0;
+      }
+      if (heldInst.mods?.laserBeam) {
+        const laserActive = Boolean(
+          heldInst.root.visible &&
+          this.state.weapons[activeId]?.equippedMods?.laser &&
+          this.reloadTimer <= 0 &&
+          !this.moduleRef?.activeShopMode
+        );
+        heldInst.mods.laserBeam.visible = laserActive;
+        if (laserActive && heldInst.mods.railPt) {
+          const beamLen = this.moduleRef?.isAiming ? 26 : 12;
+          heldInst.mods.laserBeam.scale.set(1, beamLen, 1);
+          heldInst.mods.laserBeam.position.z = (heldInst.mods.railPt[2] - 0.032) - beamLen * 0.5;
+        }
       }
     }
 

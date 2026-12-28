@@ -6,16 +6,46 @@
    + optional full model swap) and persisting choices in localStorage.
    ========================================================================== */
 
-export const OUTFIT_STORAGE_KEY = 'corelite_outfits_v1';
+export const OUTFIT_STORAGE_KEY = 'corelite_outfits_v2';
+export const LEGACY_OUTFIT_STORAGE_KEY = 'corelite_outfits_v1';
+
+export const CHARACTER_MODELS = [
+  {
+    id: 'default_avatar',
+    name: 'Original Default Avatar',
+    price: 0,
+    tagline: 'Signature classic model (Taleel / Iris)',
+    swatch: ['#2d354d', '#52ecff'],
+    taleelUrl: 'assets/character___rigged.glb',
+    irisUrl: 'assets/fashioncharacter___rigged.glb'
+  },
+  {
+    id: 'hawaiian_resort_model',
+    name: 'Island Resort & Street Set',
+    price: 140,
+    tagline: 'Swaps avatar to Island Resort Iris / Streetwear Taleel 3D model',
+    swatch: ['#ff5ea8', '#34f5a8'],
+    taleelUrl: 'assets/zack.glb',
+    irisUrl: 'assets/irishawaian.glb'
+  },
+  {
+    id: 'runway_crossover_model',
+    name: 'Runway Studio Alternate',
+    price: 185,
+    tagline: 'Swaps to alternate studio character rig model',
+    swatch: ['#34f5a8', '#8a4fff'],
+    taleelUrl: 'assets/fashioncharacter___rigged.glb',
+    irisUrl: 'assets/character___rigged.glb'
+  }
+];
 
 export const CHARACTER_OUTFITS = [
   {
     id: 'original_fit',
     name: 'Original Night Fit',
     price: 0,
-    tagline: 'Signature CoreLite look',
+    tagline: 'Clean default outfit on active avatar',
     swatch: ['#2d354d', '#52ecff'],
-    modelPreset: 'default',
     tintHex: '#ffffff',
     accentHex: '#52ecff',
     tintStrength: 0.0,
@@ -28,7 +58,6 @@ export const CHARACTER_OUTFITS = [
     price: 45,
     tagline: 'Matte obsidian jacket · neon cyan collar & chain',
     swatch: ['#151a28', '#4be8ff'],
-    modelPreset: 'default',
     tintHex: '#8da2c6',
     accentHex: '#4be8ff',
     tintStrength: 0.45,
@@ -41,7 +70,6 @@ export const CHARACTER_OUTFITS = [
     price: 60,
     tagline: 'Coral & turquoise Miami couture · gold shades',
     swatch: ['#ff5ea8', '#3cf2e2'],
-    modelPreset: 'default',
     tintHex: '#f5b8d8',
     accentHex: '#3cf2e2',
     tintStrength: 0.48,
@@ -54,7 +82,6 @@ export const CHARACTER_OUTFITS = [
     price: 85,
     tagline: 'Crimson motorsport racing vest & visor shades',
     swatch: ['#d91c3c', '#ffd466'],
-    modelPreset: 'default',
     tintHex: '#eb7a8c',
     accentHex: '#ffd466',
     tintStrength: 0.52,
@@ -67,27 +94,22 @@ export const CHARACTER_OUTFITS = [
     price: 110,
     tagline: 'Champagne cream tailored fit · 24K chain & cap',
     swatch: ['#f0d28b', '#1b2030'],
-    modelPreset: 'default',
     tintHex: '#f6e4b8',
     accentHex: '#ffd466',
     tintStrength: 0.42,
     emissiveHex: '#1a1408',
     accessories: ['jacket_trim', 'chain', 'cap']
-  },
-  {
-    id: 'runway_model_swap',
-    name: 'Runway Model Couture',
-    price: 140,
-    tagline: 'Swaps 3D character style model + emerald silk trim',
-    swatch: ['#34f5a8', '#8a4fff'],
-    modelPreset: 'alt_rig',
-    tintHex: '#92f0d4',
-    accentHex: '#8a4fff',
-    tintStrength: 0.36,
-    emissiveHex: '#071b18',
-    accessories: ['jacket_trim', 'shades']
   }
 ];
+
+export function getAvatarModelSpec(modelId) {
+  return CHARACTER_MODELS.find((m) => m.id === modelId) || CHARACTER_MODELS[0];
+}
+
+export function resolveAvatarModelUrl(modelSpec, isIris = false) {
+  const spec = typeof modelSpec === 'string' ? getAvatarModelSpec(modelSpec) : (modelSpec || CHARACTER_MODELS[0]);
+  return isIris ? (spec.irisUrl || CHARACTER_MODELS[0].irisUrl) : (spec.taleelUrl || CHARACTER_MODELS[0].taleelUrl);
+}
 
 export function getOutfitSpec(outfitId) {
   return CHARACTER_OUTFITS.find((o) => o.id === outfitId) || CHARACTER_OUTFITS[0];
@@ -95,18 +117,44 @@ export function getOutfitSpec(outfitId) {
 
 export function loadSavedOutfitState() {
   const fallback = {
-    taleel: { owned: ['original_fit'], equipped: 'original_fit' },
-    iris: { owned: ['original_fit'], equipped: 'original_fit' }
+    taleel: {
+      owned: ['original_fit'],
+      equipped: 'original_fit',
+      ownedModels: ['default_avatar'],
+      equippedModel: 'default_avatar'
+    },
+    iris: {
+      owned: ['original_fit'],
+      equipped: 'original_fit',
+      ownedModels: ['default_avatar'],
+      equippedModel: 'default_avatar'
+    }
   };
   try {
-    const raw = localStorage.getItem(OUTFIT_STORAGE_KEY);
+    const raw = localStorage.getItem(OUTFIT_STORAGE_KEY) || localStorage.getItem(LEGACY_OUTFIT_STORAGE_KEY);
     if (!raw) return fallback;
     const parsed = JSON.parse(raw);
+    const validFitIds = new Set(CHARACTER_OUTFITS.map((o) => o.id));
+    const validModelIds = new Set(CHARACTER_MODELS.map((m) => m.id));
     const normalizeTarget = (entry) => {
-      const ownedSet = new Set(Array.isArray(entry?.owned) ? entry.owned : []);
+      const ownedSet = new Set(
+        (Array.isArray(entry?.owned) ? entry.owned : []).filter((id) => validFitIds.has(id))
+      );
       ownedSet.add('original_fit');
       const eq = ownedSet.has(entry?.equipped) ? entry.equipped : 'original_fit';
-      return { owned: Array.from(ownedSet), equipped: eq };
+
+      const ownedModelSet = new Set(
+        (Array.isArray(entry?.ownedModels) ? entry.ownedModels : []).filter((id) => validModelIds.has(id))
+      );
+      ownedModelSet.add('default_avatar');
+      const eqModel = ownedModelSet.has(entry?.equippedModel) ? entry.equippedModel : 'default_avatar';
+
+      return {
+        owned: Array.from(ownedSet),
+        equipped: eq,
+        ownedModels: Array.from(ownedModelSet),
+        equippedModel: eqModel
+      };
     };
     return {
       taleel: normalizeTarget(parsed?.taleel),

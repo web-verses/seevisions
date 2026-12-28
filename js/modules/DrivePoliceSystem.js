@@ -488,7 +488,8 @@ export class DrivePoliceSystem {
         edgeLeft: 0,
         edgeRight: 0,
         edgeTop: 0,
-        edgeBottom: 0
+        edgeBottom: 0,
+        radarBlips: []
       };
     }
 
@@ -501,38 +502,72 @@ export class DrivePoliceSystem {
     let edgeRight = 0;
     let edgeTop = 0;
     let edgeBottom = 0;
+    let closestDist = Infinity;
+    let closestRelRight = 0;
+    let closestRelFwd = 1;
+    const radarBlips = [];
 
     const cars = Array.isArray(host?.trafficCars) ? host.trafficCars : [];
     for (let i = 0; i < cars.length; i += 1) {
       const tc = cars[i];
-      if (!tc || !tc.isPolice || (tc.copState !== 'chasing' && tc.copState !== 'searching')) continue;
+      if (!tc || !tc.isPolice) continue;
+      const chasingOrSearching = tc.copState === 'chasing' || tc.copState === 'searching';
+      if (!chasingOrSearching) continue;
       const dx = tc.x - viewX;
       const dz = tc.z - viewZ;
       const dist = Math.hypot(dx, dz);
-      if (dist > 220 || dist < 0.001) continue;
-      const proximity = Math.max(0.14, Math.min(1.0, 1.0 - dist / 190));
-      const weight = tc.hasLOS ? proximity : proximity * 0.45;
+      if (dist > 340 || dist < 0.001) continue;
+
       const nx = dx / dist;
       const nz = dz / dist;
       const relRight = nx * rightX + nz * rightZ;
       const relFwd = nx * fwdX + nz * fwdZ;
 
-      if (relRight < -0.22) edgeLeft = Math.max(edgeLeft, Math.min(1, (-relRight) * weight * 1.15));
-      if (relRight > 0.22) edgeRight = Math.max(edgeRight, Math.min(1, relRight * weight * 1.15));
-      if (relFwd > 0.22) edgeTop = Math.max(edgeTop, Math.min(1, relFwd * weight * 1.1));
-      if (relFwd < -0.22) edgeBottom = Math.max(edgeBottom, Math.min(1, (-relFwd) * weight * 1.15));
+      if (dist < closestDist) {
+        closestDist = dist;
+        closestRelRight = relRight;
+        closestRelFwd = relFwd;
+      }
+
+      const proximity = Math.max(0.22, Math.min(1.0, 1.0 - dist / 260));
+      const weight = tc.hasLOS ? proximity : proximity * 0.58;
+      if (relRight < -0.15) edgeLeft = Math.max(edgeLeft, Math.min(1, (-relRight) * weight * 1.2));
+      if (relRight > 0.15) edgeRight = Math.max(edgeRight, Math.min(1, relRight * weight * 1.2));
+      if (relFwd > 0.15) edgeTop = Math.max(edgeTop, Math.min(1, relFwd * weight * 1.15));
+      if (relFwd < -0.15) edgeBottom = Math.max(edgeBottom, Math.min(1, (-relFwd) * weight * 1.2));
+
+      radarBlips.push({
+        x: tc.x,
+        z: tc.z,
+        relRight,
+        relFwd,
+        hasLOS: Boolean(tc.hasLOS),
+        intensity: weight
+      });
     }
 
     const isEvading = Boolean(this.isEvading);
+    const isTargeting = !isEvading && Boolean(this.anyOfficerTargeting || closestDist < 220);
+
+    // Guarantee visible directional indication toward closest chasing cruiser whenever targeting
+    if (isTargeting && closestDist < Infinity && edgeLeft + edgeRight + edgeTop + edgeBottom < 0.25) {
+      const w = 0.55;
+      if (closestRelRight < 0) edgeLeft = Math.max(edgeLeft, Math.min(1, -closestRelRight * w + 0.2));
+      else edgeRight = Math.max(edgeRight, Math.min(1, closestRelRight * w + 0.2));
+      if (closestRelFwd > 0) edgeTop = Math.max(edgeTop, Math.min(1, closestRelFwd * w + 0.2));
+      else edgeBottom = Math.max(edgeBottom, Math.min(1, -closestRelFwd * w + 0.2));
+    }
+
     return {
       active: true,
       heatStars: this.heatStars,
-      isTargeting: !isEvading && Boolean(this.anyOfficerTargeting),
+      isTargeting,
       isEvading,
       edgeLeft,
       edgeRight,
       edgeTop,
-      edgeBottom
+      edgeBottom,
+      radarBlips
     };
   }
 

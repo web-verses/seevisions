@@ -475,6 +475,9 @@ export class DrivePedestrianSpawner {
           segmentDistLeft: 12 + ((i * 23) % 42),
           pauseTimer: startPaused ? (1.2 + (i % 3) * 1.1) : 0,
           panicTimer: 0,
+          knockdownTimer: 0,
+          hitVelX: 0,
+          hitVelZ: 0,
           walkBlend: startPaused || isJogger ? 0 : 1,
           runBlend: isJogger ? 1 : 0,
           animAcc: (i % 3) * 0.014,
@@ -520,6 +523,31 @@ export class DrivePedestrianSpawner {
         continue;
       }
       if (!p.holder.visible) p.holder.visible = true;
+
+      if (p.knockdownTimer > 0) {
+        p.knockdownTimer = Math.max(0, p.knockdownTimer - dt);
+        const damp = Math.exp(-5.5 * dt);
+        p.x += (p.hitVelX || 0) * dt;
+        p.z += (p.hitVelZ || 0) * dt;
+        p.hitVelX = (p.hitVelX || 0) * damp;
+        p.hitVelZ = (p.hitVelZ || 0) * damp;
+        p.y = host?.sampleElevationAt?.(p.x, p.z, 0.12) ?? 0.12;
+        p.holder.position.set(p.x, p.y + 0.14, p.z);
+        p.holder.rotation.y = p.yaw;
+        p.holder.rotation.x = p.knockdownTimer > 0 ? Math.PI * 0.45 : 0;
+        if (p.walkAction) p.walkAction.setEffectiveWeight(0);
+        if (p.runAction) p.runAction.setEffectiveWeight(0);
+        if (p.idleAction) p.idleAction.setEffectiveWeight(1);
+        if (p.knockdownTimer === 0) {
+          p.holder.rotation.x = 0;
+          p.panicTimer = 9.0;
+          p.pauseTimer = 0;
+        }
+        continue;
+      }
+      if (p.holder.rotation.x !== 0) {
+        p.holder.rotation.x = 0;
+      }
 
       if (p.panicTimer > 0) {
         p.panicTimer = Math.max(0, p.panicTimer - dt);
