@@ -97,7 +97,7 @@ import {
   DEFAULT_STARTING_STORY_CASH,
   roundCurrency,
   normalizeWalletData
-} from '../services/AccountService.js?v=33';
+} from '../services/AccountService.js?v=34';
 import { DriveFirstPersonArms, DriveIrisPassenger } from './DriveFirstPersonArms.js?v=4';
 import { DriveWheelFFB } from './DriveWheelFFB.js?v=1';
 import {
@@ -122,7 +122,7 @@ import {
 } from './DrivePoliceSystem.js?v=1';
 import { DrivePedestrianSpawner } from './DrivePedestrians.js?v=1';
 import { DriveRideShareController } from './DriveRideShare.js?v=1';
-import { DriveWorldBuilder } from './DriveWorldBuilder.js?v=4';
+import { DriveWorldBuilder } from './DriveWorldBuilder.js?v=5';
 import {
   EAST_ISLAND_MIN_X,
   EAST_ISLAND_MAX_X,
@@ -233,6 +233,12 @@ const BUILTIN_CITY_BUILDINGS = [
     fileName: 'abadoned_building__lowpoly.glb',
     label: 'Abadoned Building Lowpoly',
     url: 'assets/abadoned_building__lowpoly.glb'
+  },
+  {
+    id: 'gh_assets_building',
+    fileName: 'building.glb',
+    label: 'Building',
+    url: 'assets/building.glb'
   },
   {
     id: 'gh_assets_cotton_club',
@@ -12346,24 +12352,77 @@ export class Driving3DModule {
   }
 
   async fetchDiscoveredCityBuildingSpecs({ syncGitHub = false } = {}) {
+    const mergeWithBuiltins = (list) => {
+      const seenUrls = new Set(list.map((b) => b.url));
+      const seenIds = new Set(list.map((b) => b.id));
+      const merged = list.slice();
+      BUILTIN_CITY_BUILDINGS.forEach((b) => {
+        if (!seenUrls.has(b.url) && !seenIds.has(b.id)) merged.push(b);
+      });
+      return merged;
+    };
+
     try {
       const qs = syncGitHub ? `?sync=github&t=${Date.now()}` : `?t=${Date.now()}`;
       let resp = await fetch(`api/drive/building-assets${qs}`, { cache: 'no-store' }).catch(() => null);
       if (!resp || !resp.ok) {
-        resp = await fetch(`/api/drive/building-assets${qs}`, { cache: 'no-store' });
+        resp = await fetch(`/api/drive/building-assets${qs}`, { cache: 'no-store' }).catch(() => null);
       }
-      if (resp.ok) {
+      if (resp && resp.ok) {
         const data = await resp.json();
         if (Array.isArray(data?.buildings) && data.buildings.length > 0) {
-          const seenUrls = new Set(data.buildings.map((b) => b.url));
-          const merged = data.buildings.slice();
-          BUILTIN_CITY_BUILDINGS.forEach((b) => {
-            if (!seenUrls.has(b.url)) merged.push(b);
-          });
-          return merged;
+          return mergeWithBuiltins(data.buildings);
         }
       }
     } catch (_err) {}
+
+    // Direct GitHub fallback when /api/drive/building-assets is unreachable
+    try {
+      const repo = 'web-verses/seevisions';
+      const branch = 'main';
+      const ghRes = await fetch(`https://api.github.com/repos/${repo}/git/trees/${branch}?recursive=1`, { cache: 'no-store' });
+      if (ghRes.ok) {
+        const treeData = await ghRes.json();
+        const entries = Array.isArray(treeData?.tree) ? treeData.tree : [];
+        const localByFile = new Map(BUILTIN_CITY_BUILDINGS.map((b) => [b.fileName, b.url]));
+        const skipFiles = new Set([
+          'ac_-_bmw_1m_free.glb',
+          'nissan_silvia_s14.glb',
+          'character___rigged.glb',
+          'fashioncharacter___rigged.glb',
+          'rigged_arms.glb'
+        ]);
+        const discovered = [];
+        for (const entry of entries) {
+          if (!entry || entry.type !== 'blob' || typeof entry.path !== 'string') continue;
+          const p = entry.path;
+          if (!/\.(glb|gltf)$/i.test(p)) continue;
+          const isAssets = p.startsWith('assets/');
+          const isRoot = !p.includes('/');
+          if (!isAssets && !isRoot) continue;
+          const fileName = p.split('/').pop() || p;
+          if ((isRoot || !p.slice('assets/'.length).includes('/')) && skipFiles.has(fileName)) continue;
+          const relPath = isRoot ? `assets/${p}` : p;
+          const lower = relPath.toLowerCase();
+          const isProp = lower.includes('/props/') || /(?:^|[_\-\s.])(?:lamp|pole|light|palm|tree|bench|sign|hydrant|barrier|fence|bush|rock|crate|trash|bollard|pump|prop|cone|mailbox|planter|chair|table|barrel|bin)(?:$|[_\-\s.\d])/i.test(fileName);
+          const isRoad = lower.includes('/roads/') || /(?:^|[_\-\s.])(?:road|street|highway|bridge|sidewalk|intersection|curb|asphalt|ramp)(?:$|[_\-\s.\d])/i.test(fileName);
+          if (isProp || isRoad) continue;
+          const slug = relPath.replace(/\.(glb|gltf)$/i, '').replace(/[^a-zA-Z0-9_-]/g, '_').toLowerCase();
+          const label = fileName.replace(/\.(glb|gltf)$/i, '').replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim().replace(/\b\w/g, (c) => c.toUpperCase());
+          const encodedGhPath = p.split('/').map((s) => encodeURIComponent(s)).join('/');
+          discovered.push({
+            id: `gh_${slug}`,
+            fileName,
+            label,
+            url: localByFile.get(fileName) || `https://raw.githubusercontent.com/${repo}/${branch}/${encodedGhPath}`
+          });
+        }
+        if (discovered.length > 0) {
+          return mergeWithBuiltins(discovered);
+        }
+      }
+    } catch (_err) {}
+
     return BUILTIN_CITY_BUILDINGS.slice();
   }
 

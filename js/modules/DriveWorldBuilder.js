@@ -11,7 +11,7 @@ import {
   WORLD_BUILDER_ADMIN_EMAIL,
   createEmptyWorldLayout,
   normalizeWorldLayout
-} from '../services/AccountService.js?v=33';
+} from '../services/AccountService.js?v=34';
 import {
   createArchitectureAssetPack,
   buildNeighborhoodHouse,
@@ -263,6 +263,19 @@ const KNOWN_REPO_WORLD_ASSETS = [
     color: '#7ef3ff'
   },
   {
+    id: 'gh_assets_building',
+    kind: 'building',
+    category: 'buildings',
+    label: 'Building (.glb)',
+    desc: 'GitHub: assets/building.glb',
+    glbUrl: 'assets/building.glb',
+    isAutoAsset: true,
+    w: 18,
+    l: 18,
+    h: 22,
+    color: '#7ef3ff'
+  },
+  {
     id: 'gh_assets_cotton_club',
     kind: 'building',
     category: 'buildings',
@@ -504,19 +517,124 @@ export class DriveWorldBuilder {
     return [...topGlbs, ...this.discoveredAssets, ...restBuiltin];
   }
 
+  async fetchAssetsDirectFromGitHub() {
+    const repo = 'web-verses/seevisions';
+    const branch = 'main';
+    const nonWorldRoot = new Set([
+      'ac_-_bmw_1m_free.glb',
+      'nissan_silvia_s14.glb',
+      'character___rigged.glb',
+      'fashioncharacter___rigged.glb',
+      'rigged_arms.glb',
+      'miami_style_condominium.glb',
+      'the_vizcayne_miami.glb'
+    ]);
+    const treeUrl = `https://api.github.com/repos/${repo}/git/trees/${branch}?recursive=1`;
+    const res = await fetch(treeUrl, { cache: 'no-store' });
+    if (!res.ok) {
+      throw new Error(`GitHub HTTP ${res.status}`);
+    }
+    const treeData = await res.json();
+    const entries = Array.isArray(treeData?.tree) ? treeData.tree : [];
+    const localUrlByRel = new Map(
+      KNOWN_REPO_WORLD_ASSETS.map((a) => [a.glbUrl, a.glbUrl])
+    );
+
+    const out = [];
+    const seen = new Set();
+    for (const entry of entries) {
+      if (!entry || entry.type !== 'blob' || typeof entry.path !== 'string') continue;
+      const p = entry.path;
+      if (!/\.(glb|gltf)$/i.test(p)) continue;
+      if (p.startsWith('public/assets/aistudio/')) continue;
+
+      const isAssets = p.startsWith('assets/');
+      const isPublicAssets = p.startsWith('public/assets/');
+      const isRoot = !p.includes('/');
+      if (!isAssets && !isPublicAssets && !isRoot) continue;
+
+      const fileName = p.split('/').pop() || p;
+      if ((isRoot || (isAssets && !p.slice('assets/'.length).includes('/'))) && nonWorldRoot.has(fileName)) {
+        continue;
+      }
+
+      const relPath = isRoot ? `assets/${p}` : p;
+      const encodedRel = relPath.split('/').map((s) => encodeURIComponent(s)).join('/');
+      const encodedGhPath = p.split('/').map((s) => encodeURIComponent(s)).join('/');
+      const glbUrl = localUrlByRel.get(encodedRel)
+        || `https://raw.githubusercontent.com/${repo}/${branch}/${encodedGhPath}`;
+      if (seen.has(relPath)) continue;
+      seen.add(relPath);
+
+      const lower = relPath.toLowerCase();
+      const isProp = lower.includes('/props/') ||
+        /(?:^|[_\-\s.])(?:lamp|pole|light|palm|tree|bench|sign|hydrant|barrier|fence|bush|rock|crate|trash|bollard|pump|prop|cone|mailbox|planter|chair|table|barrel|bin)(?:$|[_\-\s.\d])/i.test(fileName);
+      const isRoad = !isProp && (
+        lower.includes('/roads/') ||
+        /(?:^|[_\-\s.])(?:road|street|highway|bridge|sidewalk|intersection|curb|asphalt|ramp)(?:$|[_\-\s.\d])/i.test(fileName)
+      );
+      const category = isProp ? 'props' : isRoad ? 'roads' : 'buildings';
+      const stem = fileName.replace(/\.(glb|gltf)$/i, '').replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim();
+      const label = (stem || 'Custom Build').replace(/\b\w/g, (ch) => ch.toUpperCase());
+      const slug = relPath.replace(/\.(glb|gltf)$/i, '').replace(/[^a-zA-Z0-9_-]/g, '_').toLowerCase();
+
+      out.push({
+        id: `gh_${slug}`,
+        kind: isProp ? 'prop' : 'building',
+        category,
+        label: `${label} (.glb)`,
+        desc: `GitHub: ${relPath}`,
+        glbUrl,
+        isAutoAsset: true,
+        w: isProp ? 4 : 18,
+        l: isProp ? 4 : 18,
+        h: isProp ? 4.5 : 22,
+        color: '#7ef3ff'
+      });
+    }
+    return out;
+  }
+
   async refreshDiscoveredAssets({ silent = false, syncGitHub = false } = {}) {
     try {
       const qs = syncGitHub ? `sync=github&t=${Date.now()}` : `t=${Date.now()}`;
       let res = await fetch(`api/world-builder/assets?${qs}`, { cache: 'no-store' }).catch(() => null);
       if (!res || !res.ok) {
-        res = await fetch(`/api/world-builder/assets?${qs}`, { cache: 'no-store' });
+        res = await fetch(`/api/world-builder/assets?${qs}`, { cache: 'no-store' }).catch(() => null);
       }
-      if (!res.ok) {
-        if (!silent) {
-          this.setStatus(`Rescan could not reach asset server (HTTP ${res.status}) — showing ${this.discoveredAssets.length} cached models.`);
+
+      if (!res || !res.ok) {
+        // Direct GitHub fallback when local /api asset server is unreachable or blocked
+        try {
+          const directAssets = await this.fetchAssetsDirectFromGitHub();
+          const seenUrls = new Set(directAssets.map((a) => a.glbUrl));
+          KNOWN_REPO_WORLD_ASSETS.forEach((seed) => {
+            if (!seenUrls.has(seed.glbUrl)) {
+              seenUrls.add(seed.glbUrl);
+              directAssets.push({ ...seed });
+            }
+          });
+          this.discoveredAssets = directAssets;
+          if (this.overlayEl && !this.overlayEl.classList.contains('is-hidden')) {
+            this.refreshPalette();
+          }
+          if (!silent) {
+            this.setStatus(
+              `Synced directly from GitHub — ${directAssets.length} extra .glb/.gltf model${directAssets.length === 1 ? '' : 's'} ready in Toolbox!`
+            );
+          }
+          return directAssets;
+        } catch (ghErr) {
+          if (!silent) {
+            const serverErr = res ? `HTTP ${res.status}` : 'offline';
+            this.setStatus(
+              `Rescan offline (${serverErr} / ${ghErr?.message || 'GitHub unreachable'}) — showing ${this.discoveredAssets.length} cached models.`
+            );
+          }
+          return this.discoveredAssets;
         }
-        return this.discoveredAssets;
       }
+
       const payload = await res.json();
       const rawAssets = Array.isArray(payload?.assets) ? payload.assets : [];
 

@@ -114,8 +114,11 @@ function sanitizePartEdits(rawMap) {
       const id = String(it.id || `item_${i + 1}`).trim().slice(0, 64);
       if (!id || seenPlacedIds.has(id)) continue;
       seenPlacedIds.add(id);
-      const rawGlbUrl = String(it.glbUrl || '').trim().slice(0, 240);
-      const glbUrl = /^(?:assets|public\/assets)\/[a-zA-Z0-9_./%+\-(), ]+\.(?:glb|gltf)$/i.test(rawGlbUrl)
+      const rawGlbUrl = String(it.glbUrl || '').trim().slice(0, 260);
+      const glbUrl = (
+        /^(?:assets|public\/assets)\/[a-zA-Z0-9_./%+\-(), ]+\.(?:glb|gltf)$/i.test(rawGlbUrl) ||
+        /^https:\/\/raw\.githubusercontent\.com\/web-verses\/seevisions\/[a-zA-Z0-9_./%+\-(),]+\.(?:glb|gltf)$/i.test(rawGlbUrl)
+      )
         ? rawGlbUrl
         : '';
       const partEdits = sanitizePartEdits(it.partEdits);

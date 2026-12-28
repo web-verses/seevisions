@@ -16,8 +16,8 @@ import { RelationshipModule } from '../modules/RelationshipModule.js';
 import { ExplorationModule } from '../modules/ExplorationModule.js';
 import { EconomyModule } from '../modules/EconomyModule.js';
 import { AudioModule } from '../modules/AudioModule.js';
-import { Driving3DModule } from '../modules/Driving3DModule.js?v=49';
-import { AccountService } from '../services/AccountService.js?v=33';
+import { Driving3DModule } from '../modules/Driving3DModule.js?v=50';
+import { AccountService } from '../services/AccountService.js?v=34';
 import {
   initMobileViewportLock,
   toggleFullscreenLocked,

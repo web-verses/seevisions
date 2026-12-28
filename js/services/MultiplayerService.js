@@ -9,7 +9,7 @@
       or environments before Firebase rules are deployed.
    ========================================================================== */
 
-import { AccountService, OperationType } from './AccountService.js?v=33';
+import { AccountService, OperationType } from './AccountService.js?v=34';
 
 const ICE_SERVERS = [
   { urls: 'stun:stun.l.google.com:19302' },
