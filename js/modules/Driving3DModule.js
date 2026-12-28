@@ -122,7 +122,7 @@ import {
 } from './DrivePoliceSystem.js?v=1';
 import { DrivePedestrianSpawner } from './DrivePedestrians.js?v=1';
 import { DriveRideShareController } from './DriveRideShare.js?v=1';
-import { DriveWorldBuilder } from './DriveWorldBuilder.js?v=1';
+import { DriveWorldBuilder } from './DriveWorldBuilder.js?v=2';
 import {
   EAST_ISLAND_MIN_X,
   EAST_ISLAND_MAX_X,
@@ -2484,7 +2484,7 @@ export class Driving3DModule {
             <div class="driving-traffic-fleet is-hidden" id="driving-city-buildings">
               <div class="driving-fleet-head">
                 <span class="driving-fleet-title" id="driving-building-title">Surrounding &amp; City Buildings (0)</span>
-                <span>Select any building to scale, rotate, or customize surface look</span>
+                <button type="button" class="driving-btn driving-btn-sm" id="btn-rescan-city-buildings" title="Pull new .glb/.gltf buildings from GitHub">Rescan GitHub</button>
               </div>
               <div class="driving-fleet-list" id="driving-building-list"></div>
             </div>
@@ -3250,6 +3250,7 @@ export class Driving3DModule {
     const presetInputEl = document.getElementById('input-drive-preset');
 
     const slotUploadBtn = document.getElementById('btn-slot-upload');
+    const rescanCityBuildingsBtn = document.getElementById('btn-rescan-city-buildings');
     const slotRotateBtn = document.getElementById('btn-slot-rotate');
     const slotScaleDownBtn = document.getElementById('btn-slot-scale-down');
     const slotScaleUpBtn = document.getElementById('btn-slot-scale-up');
@@ -3341,6 +3342,19 @@ export class Driving3DModule {
       this.builderBtnEl.addEventListener('click', () => {
         this.worldBuilder?.toggle();
         this.builderBtnEl.blur();
+      });
+    }
+    if (rescanCityBuildingsBtn) {
+      rescanCityBuildingsBtn.addEventListener('click', async () => {
+        rescanCityBuildingsBtn.disabled = true;
+        rescanCityBuildingsBtn.textContent = 'Syncing...';
+        try {
+          await this.rescanCityBuildingsFromGitHub();
+        } finally {
+          rescanCityBuildingsBtn.disabled = false;
+          rescanCityBuildingsBtn.textContent = 'Rescan GitHub';
+          rescanCityBuildingsBtn.blur();
+        }
       });
     }
     [this.phoneBtnEl, this.collapsedPhoneBtnEl].forEach((btn) => {
@@ -12301,9 +12315,10 @@ export class Driving3DModule {
     } catch (_err) {}
   }
 
-  async fetchDiscoveredCityBuildingSpecs() {
+  async fetchDiscoveredCityBuildingSpecs({ syncGitHub = false } = {}) {
     try {
-      const resp = await fetch('/api/drive/building-assets', { cache: 'no-store' });
+      const qs = syncGitHub ? `?sync=github&t=${Date.now()}` : `?t=${Date.now()}`;
+      const resp = await fetch(`/api/drive/building-assets${qs}`, { cache: 'no-store' });
       if (resp.ok) {
         const data = await resp.json();
         if (Array.isArray(data?.buildings) && data.buildings.length > 0) {
@@ -12312,6 +12327,31 @@ export class Driving3DModule {
       }
     } catch (_err) {}
     return BUILTIN_CITY_BUILDINGS.slice();
+  }
+
+  async rescanCityBuildingsFromGitHub() {
+    const specs = await this.fetchDiscoveredCityBuildingSpecs({ syncGitHub: true });
+    if (!this.isActive) return;
+    const xformMap = this.loadCityBuildingXformMap();
+    const existingIds = new Set(this.cityBuildingCatalog.map((b) => b.id));
+    let added = 0;
+    for (const spec of specs) {
+      if (!spec?.id || existingIds.has(spec.id)) continue;
+      const item = await this.loadCityBuildingFromUrl(spec, xformMap);
+      if (item) added += 1;
+    }
+    if (added > 0) {
+      this.discoverCityBuildingTargets();
+      this.rebuildCityBuildings();
+      this.worldBuilder?.refreshDiscoveredAssets({ silent: true });
+    }
+    this.refreshCityBuildingsUI();
+    this.refreshSwapUI();
+    if (this.statusBadgeEl) {
+      this.statusBadgeEl.textContent = added > 0
+        ? `Pulled ${added} new building${added === 1 ? '' : 's'} from GitHub (${this.cityBuildingCatalog.length} total).`
+        : `City buildings up to date (${this.cityBuildingCatalog.length} models).`;
+    }
   }
 
   async loadCityBuildingFromUrl(spec, xformMap = {}) {

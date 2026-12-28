@@ -146,27 +146,31 @@ async function scanDirectoryForGlbAssets(baseDir, urlPrefix, skipFolders = new S
 
 const GITHUB_ASSET_REPO = (process.env.GITHUB_ASSET_REPO || 'web-verses/seevisions').trim();
 const GITHUB_ASSET_BRANCH = (process.env.GITHUB_ASSET_BRANCH || 'main').trim();
-const GITHUB_AUTO_SYNC_INTERVAL_MS = 5 * 60 * 1000;
+const GITHUB_AUTO_SYNC_INTERVAL_MS = 30 * 1000;
 const GITHUB_MAX_ASSET_BYTES = 100 * 1024 * 1024;
 const GITHUB_MAX_DOWNLOADS_PER_SYNC = 20;
 
 let githubSyncInFlight = null;
 let lastGitHubSyncAt = 0;
 
-function isSafeRepoModelPath(relPath) {
-  if (typeof relPath !== 'string' || !relPath) return false;
-  if (relPath.includes('..') || relPath.includes('\\') || relPath.includes('\0')) return false;
-  if (!/\.(glb|gltf)$/i.test(relPath)) return false;
+function resolveRepoModelDest(relPath) {
+  if (typeof relPath !== 'string' || !relPath) return null;
+  if (relPath.includes('..') || relPath.includes('\\') || relPath.includes('\0')) return null;
+  if (!/\.(glb|gltf)$/i.test(relPath)) return null;
   if (relPath.startsWith('assets/')) {
     const sub = relPath.slice('assets/'.length);
-    if (!sub) return false;
-    if (!sub.includes('/') && NON_WORLD_ROOT_MODELS.has(sub)) return false;
-    return true;
+    if (!sub) return null;
+    if (!sub.includes('/') && NON_WORLD_ROOT_MODELS.has(sub)) return null;
+    return relPath;
   }
   if (relPath.startsWith('public/assets/') && !relPath.startsWith('public/assets/aistudio/')) {
-    return relPath.length > 'public/assets/'.length;
+    return relPath.length > 'public/assets/'.length ? relPath : null;
   }
-  return false;
+  // Also allow .glb/.gltf dropped at GitHub repo root, mapping them into assets/<file>
+  if (!relPath.includes('/') && !NON_WORLD_ROOT_MODELS.has(relPath)) {
+    return `assets/${relPath}`;
+  }
+  return null;
 }
 
 async function syncGitHubModelAssets({ force = false } = {}) {
@@ -202,16 +206,18 @@ async function syncGitHubModelAssets({ force = false } = {}) {
 
       const treeData = await treeRes.json();
       const entries = Array.isArray(treeData?.tree) ? treeData.tree : [];
-      const modelEntries = entries.filter(
-        (entry) =>
-          entry &&
-          entry.type === 'blob' &&
-          Number(entry.size || 0) <= GITHUB_MAX_ASSET_BYTES &&
-          isSafeRepoModelPath(entry.path)
-      );
+      const modelEntries = entries
+        .map((entry) => ({
+          entry,
+          destRel: entry && entry.type === 'blob' ? resolveRepoModelDest(entry.path) : null
+        }))
+        .filter(
+          ({ entry, destRel }) =>
+            destRel && Number(entry.size || 0) <= GITHUB_MAX_ASSET_BYTES
+        );
 
-      for (const entry of modelEntries) {
-        const resolvedDest = path.resolve(__dirname, entry.path);
+      for (const { entry, destRel } of modelEntries) {
+        const resolvedDest = path.resolve(__dirname, destRel);
         const insideAssets = resolvedDest.startsWith(rootAssetsDir);
         const insidePublicAssets = resolvedDest.startsWith(publicAssetsDir);
         if (!insideAssets && !insidePublicAssets) continue;
@@ -227,7 +233,7 @@ async function syncGitHubModelAssets({ force = false } = {}) {
         }
 
         if (!needsDownload) {
-          skipped.push(entry.path);
+          skipped.push(destRel);
           continue;
         }
 
@@ -251,7 +257,7 @@ async function syncGitHubModelAssets({ force = false } = {}) {
         const tmpDest = `${resolvedDest}.tmp_${Date.now()}`;
         await fs.writeFile(tmpDest, buf);
         await fs.rename(tmpDest, resolvedDest);
-        downloaded.push(entry.path);
+        downloaded.push(destRel);
       }
 
       lastGitHubSyncAt = Date.now();
@@ -272,18 +278,18 @@ app.get('/api/drive/building-assets', async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   try {
     const forceSync = req.query.sync === 'github' || req.query.sync === '1';
-    await syncGitHubModelAssets({ force: forceSync });
+    const sync = await syncGitHubModelAssets({ force: forceSync });
     const assetsDir = path.join(__dirname, 'assets');
     const scanned = await scanDirectoryForGlbAssets(assetsDir, 'assets');
     const buildings = scanned.filter((item) => {
       if (BUILTIN_BUILDING_CATALOG[item.fileName]) return true;
-      return /build/i.test(item.relPath);
+      return item.category === 'buildings';
     });
     buildings.sort((a, b) => {
       if (a.order !== b.order) return a.order - b.order;
       return a.fileName.localeCompare(b.fileName, undefined, { numeric: true, sensitivity: 'base' });
     });
-    res.json({ ok: true, buildings });
+    res.json({ ok: true, buildings, sync });
   } catch (err) {
     console.error('Failed scanning assets directory for buildings:', err);
     res.status(500).json({ ok: false, buildings: [] });

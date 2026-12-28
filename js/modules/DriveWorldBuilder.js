@@ -430,7 +430,9 @@ export class DriveWorldBuilder {
 
   getPalette() {
     if (!this.discoveredAssets.length) return BUILDER_PALETTE;
-    return [...BUILDER_PALETTE, ...this.discoveredAssets];
+    const topGlbs = BUILDER_PALETTE.slice(0, 2);
+    const restBuiltin = BUILDER_PALETTE.slice(2);
+    return [...topGlbs, ...this.discoveredAssets, ...restBuiltin];
   }
 
   async refreshDiscoveredAssets({ silent = false, syncGitHub = false } = {}) {
