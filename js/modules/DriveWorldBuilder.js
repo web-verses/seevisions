@@ -248,6 +248,74 @@ export const BUILDER_PALETTE = [
   }
 ];
 
+const KNOWN_REPO_WORLD_ASSETS = [
+  {
+    id: 'gh_assets_abadoned_building__lowpoly',
+    kind: 'building',
+    category: 'buildings',
+    label: 'Abadoned Building Lowpoly (.glb)',
+    desc: 'GitHub: assets/abadoned_building__lowpoly.glb',
+    glbUrl: 'assets/abadoned_building__lowpoly.glb',
+    isAutoAsset: true,
+    w: 18,
+    l: 18,
+    h: 22,
+    color: '#7ef3ff'
+  },
+  {
+    id: 'gh_assets_cotton_club',
+    kind: 'building',
+    category: 'buildings',
+    label: 'Cotton Club (.glb)',
+    desc: 'GitHub: assets/cotton_club.glb',
+    glbUrl: 'assets/cotton_club.glb',
+    isAutoAsset: true,
+    w: 18,
+    l: 18,
+    h: 22,
+    color: '#7ef3ff'
+  },
+  {
+    id: 'gh_assets_graffiti_building',
+    kind: 'building',
+    category: 'buildings',
+    label: 'Graffiti Building (.glb)',
+    desc: 'GitHub: assets/graffiti_building.glb',
+    glbUrl: 'assets/graffiti_building.glb',
+    isAutoAsset: true,
+    w: 18,
+    l: 18,
+    h: 22,
+    color: '#7ef3ff'
+  },
+  {
+    id: 'gh_assets_low_poly_night_city_building_skyline',
+    kind: 'building',
+    category: 'buildings',
+    label: 'Low Poly Night City Building Skyline (.glb)',
+    desc: 'GitHub: assets/low_poly_night_city_building_skyline.glb',
+    glbUrl: 'assets/low_poly_night_city_building_skyline.glb',
+    isAutoAsset: true,
+    w: 18,
+    l: 18,
+    h: 22,
+    color: '#7ef3ff'
+  },
+  {
+    id: 'gh_assets_roadside_motel',
+    kind: 'building',
+    category: 'buildings',
+    label: 'Roadside Motel (.glb)',
+    desc: 'GitHub: assets/roadside_motel.glb',
+    glbUrl: 'assets/roadside_motel.glb',
+    isAutoAsset: true,
+    w: 18,
+    l: 18,
+    h: 22,
+    color: '#7ef3ff'
+  }
+];
+
 function cloneLayout(layout) {
   return normalizeWorldLayout(JSON.parse(JSON.stringify(layout || createEmptyWorldLayout())));
 }
@@ -302,7 +370,7 @@ export class DriveWorldBuilder {
     this._brushStrokeStarted = false;
 
     // Auto-discovered GitHub .glb/.gltf assets + template cache
-    this.discoveredAssets = [];
+    this.discoveredAssets = KNOWN_REPO_WORLD_ASSETS.map((a) => ({ ...a }));
     this.glbTemplatePromises = new Map();
     this.glbResolvedTemplates = new Map();
 
@@ -439,15 +507,25 @@ export class DriveWorldBuilder {
   async refreshDiscoveredAssets({ silent = false, syncGitHub = false } = {}) {
     try {
       const qs = syncGitHub ? `sync=github&t=${Date.now()}` : `t=${Date.now()}`;
-      const res = await fetch(`/api/world-builder/assets?${qs}`, { cache: 'no-store' });
-      if (!res.ok) return this.discoveredAssets;
+      let res = await fetch(`api/world-builder/assets?${qs}`, { cache: 'no-store' }).catch(() => null);
+      if (!res || !res.ok) {
+        res = await fetch(`/api/world-builder/assets?${qs}`, { cache: 'no-store' });
+      }
+      if (!res.ok) {
+        if (!silent) {
+          this.setStatus(`Rescan could not reach asset server (HTTP ${res.status}) — showing ${this.discoveredAssets.length} cached models.`);
+        }
+        return this.discoveredAssets;
+      }
       const payload = await res.json();
       const rawAssets = Array.isArray(payload?.assets) ? payload.assets : [];
 
       const customDiscovered = [];
+      const seenUrls = new Set();
       rawAssets.forEach((asset) => {
         if (!asset?.url || asset.builtinKey) return;
         const isProp = asset.kind === 'prop' || asset.category === 'props';
+        seenUrls.add(asset.url);
         customDiscovered.push({
           id: asset.id,
           kind: isProp ? 'prop' : 'building',
@@ -461,6 +539,14 @@ export class DriveWorldBuilder {
           h: isProp ? 4.5 : 22,
           color: '#7ef3ff'
         });
+      });
+
+      // Preserve any known repo assets if server returned empty/partial list
+      KNOWN_REPO_WORLD_ASSETS.forEach((seed) => {
+        if (!seenUrls.has(seed.glbUrl)) {
+          seenUrls.add(seed.glbUrl);
+          customDiscovered.push({ ...seed });
+        }
       });
 
       this.discoveredAssets = customDiscovered;
@@ -478,7 +564,7 @@ export class DriveWorldBuilder {
           );
         } else if (syncErr) {
           this.setStatus(
-            `GitHub sync note (${syncErr}) — showing ${customDiscovered.length} local extra asset${customDiscovered.length === 1 ? '' : 's'}.`
+            `GitHub sync note (${syncErr}) — showing ${customDiscovered.length} extra asset${customDiscovered.length === 1 ? '' : 's'}.`
           );
         } else {
           this.setStatus(
@@ -489,7 +575,10 @@ export class DriveWorldBuilder {
         }
       }
       return customDiscovered;
-    } catch (_err) {
+    } catch (err) {
+      if (!silent) {
+        this.setStatus(`Rescan error (${err?.message || 'network'}) — showing ${this.discoveredAssets.length} extra models.`);
+      }
       return this.discoveredAssets;
     }
   }

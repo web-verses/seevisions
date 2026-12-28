@@ -278,7 +278,15 @@ app.get('/api/drive/building-assets', async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   try {
     const forceSync = req.query.sync === 'github' || req.query.sync === '1';
-    const sync = await syncGitHubModelAssets({ force: forceSync });
+    const syncPromise = syncGitHubModelAssets({ force: forceSync });
+    const sync = forceSync
+      ? await syncPromise
+      : await Promise.race([
+          syncPromise,
+          new Promise((resolve) =>
+            setTimeout(() => resolve({ attempted: true, pending: true, downloaded: [], error: null }), 1800)
+          )
+        ]);
     const assetsDir = path.join(__dirname, 'assets');
     const scanned = await scanDirectoryForGlbAssets(assetsDir, 'assets');
     const buildings = scanned.filter((item) => {
@@ -300,7 +308,15 @@ app.get('/api/world-builder/assets', async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   try {
     const forceSync = req.query.sync === 'github' || req.query.sync === '1';
-    const sync = await syncGitHubModelAssets({ force: forceSync });
+    const syncPromise = syncGitHubModelAssets({ force: forceSync });
+    const sync = forceSync
+      ? await syncPromise
+      : await Promise.race([
+          syncPromise,
+          new Promise((resolve) =>
+            setTimeout(() => resolve({ attempted: true, pending: true, downloaded: [], error: null }), 1800)
+          )
+        ]);
     const rootAssets = await scanDirectoryForGlbAssets(path.join(__dirname, 'assets'), 'assets');
     const publicAssets = await scanDirectoryForGlbAssets(
       path.join(__dirname, 'public', 'assets'),

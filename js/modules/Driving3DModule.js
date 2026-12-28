@@ -122,7 +122,7 @@ import {
 } from './DrivePoliceSystem.js?v=1';
 import { DrivePedestrianSpawner } from './DrivePedestrians.js?v=1';
 import { DriveRideShareController } from './DriveRideShare.js?v=1';
-import { DriveWorldBuilder } from './DriveWorldBuilder.js?v=3';
+import { DriveWorldBuilder } from './DriveWorldBuilder.js?v=4';
 import {
   EAST_ISLAND_MIN_X,
   EAST_ISLAND_MAX_X,
@@ -227,6 +227,36 @@ const BUILTIN_CITY_BUILDINGS = [
     fileName: 'the_vizcayne_miami.glb',
     label: 'Build 2 — Vizcayne Miami',
     url: 'assets/the_vizcayne_miami.glb'
+  },
+  {
+    id: 'gh_assets_abadoned_building__lowpoly',
+    fileName: 'abadoned_building__lowpoly.glb',
+    label: 'Abadoned Building Lowpoly',
+    url: 'assets/abadoned_building__lowpoly.glb'
+  },
+  {
+    id: 'gh_assets_cotton_club',
+    fileName: 'cotton_club.glb',
+    label: 'Cotton Club',
+    url: 'assets/cotton_club.glb'
+  },
+  {
+    id: 'gh_assets_graffiti_building',
+    fileName: 'graffiti_building.glb',
+    label: 'Graffiti Building',
+    url: 'assets/graffiti_building.glb'
+  },
+  {
+    id: 'gh_assets_low_poly_night_city_building_skyline',
+    fileName: 'low_poly_night_city_building_skyline.glb',
+    label: 'Low Poly Night City Building Skyline',
+    url: 'assets/low_poly_night_city_building_skyline.glb'
+  },
+  {
+    id: 'gh_assets_roadside_motel',
+    fileName: 'roadside_motel.glb',
+    label: 'Roadside Motel',
+    url: 'assets/roadside_motel.glb'
   }
 ];
 // Curated primary placements in empty block spaces & office districts
@@ -12318,11 +12348,19 @@ export class Driving3DModule {
   async fetchDiscoveredCityBuildingSpecs({ syncGitHub = false } = {}) {
     try {
       const qs = syncGitHub ? `?sync=github&t=${Date.now()}` : `?t=${Date.now()}`;
-      const resp = await fetch(`/api/drive/building-assets${qs}`, { cache: 'no-store' });
+      let resp = await fetch(`api/drive/building-assets${qs}`, { cache: 'no-store' }).catch(() => null);
+      if (!resp || !resp.ok) {
+        resp = await fetch(`/api/drive/building-assets${qs}`, { cache: 'no-store' });
+      }
       if (resp.ok) {
         const data = await resp.json();
         if (Array.isArray(data?.buildings) && data.buildings.length > 0) {
-          return data.buildings;
+          const seenUrls = new Set(data.buildings.map((b) => b.url));
+          const merged = data.buildings.slice();
+          BUILTIN_CITY_BUILDINGS.forEach((b) => {
+            if (!seenUrls.has(b.url)) merged.push(b);
+          });
+          return merged;
         }
       }
     } catch (_err) {}
@@ -12334,18 +12372,17 @@ export class Driving3DModule {
     if (!this.isActive) return;
     const xformMap = this.loadCityBuildingXformMap();
     const existingIds = new Set(this.cityBuildingCatalog.map((b) => b.id));
-    let added = 0;
-    for (const spec of specs) {
-      if (!spec?.id || existingIds.has(spec.id)) continue;
-      const item = await this.loadCityBuildingFromUrl(spec, xformMap);
-      if (item) added += 1;
-    }
+    const missingSpecs = specs.filter((spec) => spec?.id && !existingIds.has(spec.id));
+    const loadedItems = await Promise.all(
+      missingSpecs.map((spec) => this.loadCityBuildingFromUrl(spec, xformMap))
+    );
+    const added = loadedItems.filter(Boolean).length;
     if (added > 0) {
       this.discoverCityBuildingTargets();
       this.rebuildCityBuildings();
-      this.worldBuilder?.refreshDiscoveredAssets({ silent: true });
     }
-    this.refreshCityBuildingsUI();
+    this.worldBuilder?.refreshDiscoveredAssets({ silent: true });
+    this.syncCityBuildingsUI();
     this.refreshSwapUI();
     if (this.statusBadgeEl) {
       this.statusBadgeEl.textContent = added > 0
@@ -12484,11 +12521,13 @@ export class Driving3DModule {
     }
 
     const xformMap = this.loadCityBuildingXformMap();
-    for (const spec of specs) {
-      if (!this.isActive || this.launchToken !== token) break;
-      const item = await this.loadCityBuildingFromUrl(spec, xformMap);
-      if (item) bundled += 1;
+    const loadedRepoItems = await Promise.all(
+      specs.map((spec) => this.loadCityBuildingFromUrl(spec, xformMap))
+    );
+    if (!this.isActive || this.launchToken !== token) {
+      return { restored: 0, bundled: 0 };
     }
+    bundled = loadedRepoItems.filter(Boolean).length;
 
     if (Array.isArray(savedPool) && savedPool.length > 0) {
       for (const rec of savedPool) {
@@ -12522,6 +12561,7 @@ export class Driving3DModule {
     if (this.cityBuildingCatalog.length > 0) {
       this.discoverCityBuildingTargets();
       this.rebuildCityBuildings();
+      this.syncCityBuildingsUI();
     }
     return { restored, bundled };
   }
