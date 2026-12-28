@@ -84,13 +84,13 @@ function inferWorldAssetClassification(relPath, fileName) {
   const normalized = relPath.toLowerCase();
   if (
     normalized.includes('/props/') ||
-    /(?:lamp|pole|light|palm|tree|bench|sign|hydrant|barrier|fence|bush|rock|crate|trash|bollard|pump|prop|cone|mailbox|planter|chair|table|barrel|bin)/i.test(fileName)
+    /(?:^|[_\-\s.])(?:lamp|pole|light|palm|tree|bench|sign|hydrant|barrier|fence|bush|rock|crate|trash|bollard|pump|prop|cone|mailbox|planter|chair|table|barrel|bin)(?:$|[_\-\s.\d])/i.test(fileName)
   ) {
     return { category: 'props', kind: 'prop' };
   }
   if (
     normalized.includes('/roads/') ||
-    /(?:road|street|highway|bridge|sidewalk|intersection|curb|asphalt|ramp)/i.test(fileName)
+    /(?:^|[_\-\s.])(?:road|street|highway|bridge|sidewalk|intersection|curb|asphalt|ramp)(?:$|[_\-\s.\d])/i.test(fileName)
   ) {
     return { category: 'roads', kind: 'building' };
   }

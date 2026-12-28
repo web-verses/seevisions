@@ -11,7 +11,7 @@ import {
   WORLD_BUILDER_ADMIN_EMAIL,
   createEmptyWorldLayout,
   normalizeWorldLayout
-} from '../services/AccountService.js';
+} from '../services/AccountService.js?v=33';
 import {
   createArchitectureAssetPack,
   buildNeighborhoodHouse,
@@ -279,7 +279,8 @@ export class DriveWorldBuilder {
     this.customRoadCorridorSamples = [];
 
     // Selection + Gizmo state
-    this.selectedRef = null; // { kind: 'builtin'|'item'|'road', id, group }
+    this.selectedRef = null; // { kind: 'builtin'|'item'|'road', id, group, partIndex: number|null, targetObj: Object3D }
+    this.partSelectMode = false;
     this.gizmo = null;
     this.gizmoHelper = null;
     this.gizmoMode = 'translate'; // 'translate' | 'rotate' | 'scale' | 'select'
@@ -590,15 +591,130 @@ export class DriveWorldBuilder {
     return this.selectionOutline;
   }
 
+  collectSelectableParts(group) {
+    if (!group) return [];
+    const parts = [];
+    const seen = new Set();
+    const cleanPartLabel = (raw) => {
+      let s = String(raw || '').trim();
+      if (!s) return '';
+      s = s.replace(/^polySurface\d+_?/i, '');
+      s = s.replace(/_(MAT|mat|0|1)$/i, '');
+      s = s.replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim();
+      return s;
+    };
+    group.traverse((obj) => {
+      if (!obj || !obj.isMesh || seen.has(obj)) return;
+      if (obj.userData?.isBuilderGizmo || obj.userData?.isGlbPlaceholder) return;
+      seen.add(obj);
+      const idx = parts.length;
+      obj.userData = { ...(obj.userData || {}), builderPartIndex: idx };
+      const rawName = obj.name || '';
+      const isGeneric = /^(?:object|mesh|node|cube|plane|sphere|cylinder)[_\s.-]*\d*$/i.test(rawName);
+      const parentName = !isGeneric || !obj.parent?.name ? '' : obj.parent.name;
+      const matName = Array.isArray(obj.material) ? obj.material[0]?.name : obj.material?.name;
+      const label = cleanPartLabel(!isGeneric && rawName ? rawName : (matName || parentName || rawName)) || `Part ${idx + 1}`;
+      parts.push({ idx, mesh: obj, label });
+    });
+    return parts;
+  }
+
+  applyPartEditsToGroup(group, partEdits = null) {
+    if (!group) return;
+    const parts = this.collectSelectableParts(group);
+    for (let i = 0; i < parts.length; i += 1) {
+      const { idx, mesh } = parts[i];
+      if (!mesh.userData._basePartTf) {
+        mesh.userData._basePartTf = {
+          x: mesh.position.x,
+          y: mesh.position.y,
+          z: mesh.position.z,
+          rx: mesh.rotation.x,
+          ry: mesh.rotation.y,
+          rz: mesh.rotation.z,
+          sx: mesh.scale.x,
+          sy: mesh.scale.y,
+          sz: mesh.scale.z
+        };
+      }
+      const base = mesh.userData._basePartTf;
+      const pe = partEdits && partEdits[String(idx)];
+      if (pe) {
+        mesh.position.set(pe.x, pe.y, pe.z);
+        mesh.rotation.set(pe.rx, pe.ry, pe.rz);
+        mesh.scale.set(pe.sx, pe.sy, pe.sz);
+        mesh.visible = !pe.hidden;
+      } else {
+        mesh.position.set(base.x, base.y, base.z);
+        mesh.rotation.set(base.rx, base.ry, base.rz);
+        mesh.scale.set(base.sx, base.sy, base.sz);
+        mesh.visible = true;
+      }
+    }
+  }
+
+  getPartEditsMap(kind, id, { create = false } = {}) {
+    if (kind === 'item') {
+      const rec = (this.layout.placedItems || []).find((it) => it.id === id);
+      if (!rec) return null;
+      if (create && !rec.partEdits) rec.partEdits = {};
+      return rec.partEdits || null;
+    }
+    if (kind === 'builtin') {
+      let ov = this.layout.overrides?.[id];
+      if (!ov && create) {
+        const tgt = this.builtInTargets.get(id);
+        if (!tgt) return null;
+        ov = {
+          x: Math.round(tgt.group.position.x * 100) / 100,
+          y: Math.round(tgt.group.position.y * 100) / 100,
+          z: Math.round(tgt.group.position.z * 100) / 100,
+          rotY: Math.round(tgt.group.rotation.y * 1000) / 1000,
+          sx: Math.round(tgt.group.scale.x * 1000) / 1000,
+          sy: Math.round(tgt.group.scale.y * 1000) / 1000,
+          sz: Math.round(tgt.group.scale.z * 1000) / 1000
+        };
+        this.layout.overrides[id] = ov;
+      }
+      if (!ov) return null;
+      if (create && !ov.partEdits) ov.partEdits = {};
+      return ov.partEdits || null;
+    }
+    return null;
+  }
+
+  computeVisibleBox3(rootObj) {
+    const THREE = this.getTHREE();
+    const out = new THREE.Box3();
+    if (!THREE || !rootObj) return out;
+    rootObj.updateMatrixWorld(true);
+    const tmp = new THREE.Box3();
+    rootObj.traverse((obj) => {
+      if (!obj.isMesh || !obj.visible || obj.userData?.isBuilderGizmo) return;
+      if (obj.geometry) {
+        if (!obj.geometry.boundingBox) obj.geometry.computeBoundingBox();
+        if (obj.geometry.boundingBox) {
+          tmp.copy(obj.geometry.boundingBox).applyMatrix4(obj.matrixWorld);
+          out.union(tmp);
+        }
+      }
+    });
+    return out;
+  }
+
   updateSelectionOutline() {
     const THREE = this.getTHREE();
     if (!THREE || !this.selectionOutline) return;
-    if (!this.isActive || !this.selectedRef?.group || !this.selectedRef.group.visible) {
+    const activeObj = this.selectedRef?.targetObj || this.selectedRef?.group;
+    if (!this.isActive || !activeObj || !this.selectedRef?.group?.visible) {
       this.selectionOutline.visible = false;
       return;
     }
-    this.selectedRef.group.updateMatrixWorld(true);
-    const box = new THREE.Box3().setFromObject(this.selectedRef.group);
+    const isPart = Number.isInteger(this.selectedRef.partIndex) && activeObj !== this.selectedRef.group;
+    if (this.selectionOutline.material?.color) {
+      this.selectionOutline.material.color.setHex(isPart ? 0xffd36e : 0x52ecff);
+    }
+    const box = this.computeVisibleBox3(activeObj);
     if (box.isEmpty()) {
       this.selectionOutline.visible = false;
       return;
@@ -789,6 +905,7 @@ export class DriveWorldBuilder {
             <button type="button" class="builder-tool-btn" data-btool="rotate" title="Rotate Gizmo (2)">Rotate</button>
             <button type="button" class="builder-tool-btn" data-btool="scale" title="Scale Gizmo (3)">Scale</button>
             <button type="button" class="builder-tool-btn" data-btool="brush" title="Paint Brush — Hold Left Click & Drag to Auto-Place (B)">Brush</button>
+            <button type="button" class="builder-tool-btn" id="btn-builder-partmode" title="Pick Individual Parts Inside Multi-Part Assets (G, or Alt+Click anytime)">Parts</button>
             <button type="button" class="builder-tool-btn" id="btn-builder-space" title="Toggle World / Local Space (T)">World</button>
           </div>
           <div class="builder-snap-group">
@@ -915,6 +1032,11 @@ export class DriveWorldBuilder {
         this.setGizmoMode(btn.dataset.btool);
         btn.blur();
       });
+    });
+
+    wrap.querySelector('#btn-builder-partmode')?.addEventListener('click', (e) => {
+      this.setPartSelectMode(!this.partSelectMode);
+      e.currentTarget.blur();
     });
 
     wrap.querySelector('#btn-builder-space')?.addEventListener('click', (e) => {
@@ -1070,8 +1192,9 @@ export class DriveWorldBuilder {
         }
       } else {
         this.gizmo.setMode(this.gizmoMode);
-        if (this.selectedRef?.group && this.gizmoHelper) {
-          this.gizmo.attach(this.selectedRef.group);
+        const attachObj = this.selectedRef?.targetObj || this.selectedRef?.group;
+        if (attachObj && this.gizmoHelper) {
+          this.gizmo.attach(attachObj);
           this.gizmoHelper.visible = true;
         }
       }
@@ -1079,6 +1202,22 @@ export class DriveWorldBuilder {
     this.syncBrushUI();
     this.updateStampBanner();
     this.refreshPalette();
+  }
+
+  setPartSelectMode(enabled) {
+    this.partSelectMode = Boolean(enabled);
+    const btn = this.overlayEl?.querySelector('#btn-builder-partmode');
+    if (btn) btn.classList.toggle('is-partmode', this.partSelectMode);
+    if (!this.partSelectMode && this.selectedRef && Number.isInteger(this.selectedRef.partIndex)) {
+      this.selectByRef(this.selectedRef.kind, this.selectedRef.id, null);
+    } else {
+      this.syncInspectorValues();
+    }
+    this.setStatus(
+      this.partSelectMode
+        ? 'Part Select ON — Click any sub-part of a multi-part building/model to edit it (or press G to exit).'
+        : 'Part Select OFF — Selecting whole objects (Alt+Click still picks individual parts).'
+    );
   }
 
   syncBrushUI() {
@@ -1337,30 +1476,44 @@ export class DriveWorldBuilder {
       return;
     }
 
-    const { kind, id, group } = this.selectedRef;
-    const label = group.userData?.builderLabel || id;
-    const degY = Math.round(((group.rotation.y * 180) / Math.PI) * 10) / 10;
+    const { kind, id, group, partIndex, targetObj } = this.selectedRef;
+    const parts = kind !== 'road' ? this.collectSelectableParts(group) : [];
+    const isPartSelected = Number.isInteger(partIndex) && targetObj && targetObj !== group;
+    const activeTarget = isPartSelected ? targetObj : group;
+    const activePartMeta = isPartSelected ? parts.find((p) => p.idx === partIndex) : null;
+
+    const label = isPartSelected
+      ? `${group.userData?.builderLabel || id} › ${activePartMeta?.label || `Part ${partIndex + 1}`}`
+      : (group.userData?.builderLabel || id);
+    const degY = Math.round(((activeTarget.rotation.y * 180) / Math.PI) * 10) / 10;
     const itemRec = kind === 'item'
       ? (this.layout.placedItems || []).find((it) => it.id === id)
       : null;
     const roadRec = kind === 'road'
       ? (this.layout.customRoads || []).find((rd) => rd.id === id)
       : null;
+    const partEdits = this.getPartEditsMap(kind, id);
+    const hiddenCount = partEdits
+      ? Object.values(partEdits).filter((pe) => pe && pe.hidden).length
+      : 0;
 
-    const scaleAvg = Math.round(((group.scale.x + group.scale.y + group.scale.z) / 3) * 100) / 100;
+    const scaleAvg = Math.round(((activeTarget.scale.x + activeTarget.scale.y + activeTarget.scale.z) / 3) * 100) / 100;
+    const typeLabel = isPartSelected
+      ? `Part ${partIndex + 1}/${parts.length}`
+      : (kind === 'builtin' ? 'Stock City' : kind === 'road' ? 'Custom Road' : 'Placed Object');
 
     this.inspectorBodyEl.innerHTML = `
       <div class="builder-sel-header">
-        <span class="builder-sel-name" title="${id}">${label}</span>
-        <span class="builder-sel-type">${kind === 'builtin' ? 'Stock City' : kind === 'road' ? 'Custom Road' : 'Placed Object'}</span>
+        <span class="builder-sel-name" title="${label}">${label}</span>
+        <span class="builder-sel-type">${typeLabel}</span>
       </div>
 
       <div class="builder-prop-grid">
-        <label class="builder-prop-cell"><span>X</span><input type="number" step="0.5" data-bprop="x" value="${group.position.x.toFixed(2)}"></label>
-        <label class="builder-prop-cell"><span>Y</span><input type="number" step="0.25" data-bprop="y" value="${group.position.y.toFixed(2)}"></label>
-        <label class="builder-prop-cell"><span>Z</span><input type="number" step="0.5" data-bprop="z" value="${group.position.z.toFixed(2)}"></label>
+        <label class="builder-prop-cell"><span>X</span><input type="number" step="0.5" data-bprop="x" value="${activeTarget.position.x.toFixed(2)}"></label>
+        <label class="builder-prop-cell"><span>Y</span><input type="number" step="0.25" data-bprop="y" value="${activeTarget.position.y.toFixed(2)}"></label>
+        <label class="builder-prop-cell"><span>Z</span><input type="number" step="0.5" data-bprop="z" value="${activeTarget.position.z.toFixed(2)}"></label>
         <label class="builder-prop-cell"><span>Rot Y&deg;</span><input type="number" step="5" data-bprop="rotDeg" value="${degY}"></label>
-        <label class="builder-prop-cell"><span>Scale</span><input type="number" step="0.1" min="0.1" max="10" data-bprop="scale" value="${scaleAvg}"></label>
+        <label class="builder-prop-cell"><span>Scale</span><input type="number" step="0.05" min="0.05" max="10" data-bprop="scale" value="${scaleAvg}"></label>
       </div>
 
       ${roadRec ? `
@@ -1372,13 +1525,37 @@ export class DriveWorldBuilder {
       ` : ''}
 
       <div class="builder-inspector-actions">
-        <button type="button" class="builder-act-btn" id="btn-binsp-ground">Drop to Ground</button>
+        ${isPartSelected
+          ? `<button type="button" class="builder-act-btn" id="btn-bpart-whole">Whole Asset</button>
+             <button type="button" class="builder-act-btn" id="btn-bpart-reset">Reset Part</button>`
+          : `<button type="button" class="builder-act-btn" id="btn-binsp-ground">Drop to Ground</button>`}
         <button type="button" class="builder-act-btn" id="btn-binsp-focus">Focus (F)</button>
-        ${kind === 'builtin'
+        ${!isPartSelected && kind === 'builtin'
           ? `<button type="button" class="builder-act-btn" id="btn-binsp-reset-xf">Reset Pos</button>`
-          : `<label class="builder-color-pill" title="Accent / Paint Color"><input type="color" id="input-bprop-color" value="${(itemRec?.color || roadRec?.color || '#52ecff').startsWith('#') ? (itemRec?.color || roadRec?.color || '#52ecff') : '#52ecff'}"></label>`}
-        <button type="button" class="builder-act-btn builder-act-danger" id="btn-binsp-remove">${kind === 'builtin' ? 'Remove From City' : 'Delete'}</button>
+          : !isPartSelected
+            ? `<label class="builder-color-pill" title="Accent / Paint Color"><input type="color" id="input-bprop-color" value="${(itemRec?.color || roadRec?.color || '#52ecff').startsWith('#') ? (itemRec?.color || roadRec?.color || '#52ecff') : '#52ecff'}"></label>`
+            : ''}
+        <button type="button" class="builder-act-btn builder-act-danger" id="btn-binsp-remove">${isPartSelected ? 'Delete Part' : kind === 'builtin' ? 'Remove From City' : 'Delete'}</button>
       </div>
+
+      ${parts.length >= 2 ? `
+        <div class="builder-parts-box">
+          <div class="builder-parts-head">
+            <span class="builder-parts-title">Asset Parts (${parts.length})</span>
+            <div class="builder-parts-btns">
+              ${hiddenCount > 0 ? `<button type="button" class="builder-act-btn" id="btn-bpart-restore-all">Restore (${hiddenCount})</button>` : ''}
+              <button type="button" class="builder-act-btn${this.partSelectMode ? ' is-active' : ''}" id="btn-bpart-pickmode" title="Click individual parts directly in 3D (G)">${this.partSelectMode ? '3D Pick ON' : 'Pick in 3D'}</button>
+            </div>
+          </div>
+          <div class="builder-parts-list">
+            ${parts.map((p) => {
+              const isSel = isPartSelected && p.idx === partIndex;
+              const isHidden = Boolean(partEdits?.[String(p.idx)]?.hidden || !p.mesh.visible);
+              return `<button type="button" class="builder-part-chip${isSel ? ' is-active' : ''}${isHidden ? ' is-hidden-part' : ''}" data-part-idx="${p.idx}" title="${p.label}">${p.idx + 1}. ${p.label}</button>`;
+            }).join('')}
+          </div>
+        </div>
+      ` : ''}
     `;
 
     this.inspectorBodyEl.querySelectorAll('[data-bprop]').forEach((inp) => {
@@ -1387,13 +1564,13 @@ export class DriveWorldBuilder {
         if (!Number.isFinite(val)) return;
         const prop = inp.dataset.bprop;
         const before = cloneLayout(this.layout);
-        if (prop === 'x') group.position.x = val;
-        else if (prop === 'y') group.position.y = val;
-        else if (prop === 'z') group.position.z = val;
-        else if (prop === 'rotDeg') group.rotation.y = (val * Math.PI) / 180;
+        if (prop === 'x') activeTarget.position.x = val;
+        else if (prop === 'y') activeTarget.position.y = val;
+        else if (prop === 'z') activeTarget.position.z = val;
+        else if (prop === 'rotDeg') activeTarget.rotation.y = (val * Math.PI) / 180;
         else if (prop === 'scale') {
-          const s = Math.max(0.1, Math.min(10, val));
-          group.scale.set(s, s, s);
+          const s = Math.max(0.05, Math.min(10, val));
+          activeTarget.scale.set(s, s, s);
         }
         this.commitSelectedTransformFromObject({ pushUndoFrom: before });
       });
@@ -1445,13 +1622,50 @@ export class DriveWorldBuilder {
       this.deleteSelected();
       e.currentTarget.blur();
     });
+    this.inspectorBodyEl.querySelector('#btn-bpart-whole')?.addEventListener('click', (e) => {
+      this.selectByRef(kind, id, null);
+      e.currentTarget.blur();
+    });
+    this.inspectorBodyEl.querySelector('#btn-bpart-reset')?.addEventListener('click', (e) => {
+      this.resetSelectedPartTransform();
+      e.currentTarget.blur();
+    });
+    this.inspectorBodyEl.querySelector('#btn-bpart-pickmode')?.addEventListener('click', (e) => {
+      this.setPartSelectMode(!this.partSelectMode);
+      e.currentTarget.blur();
+    });
+    this.inspectorBodyEl.querySelector('#btn-bpart-restore-all')?.addEventListener('click', (e) => {
+      this.restoreHiddenParts(kind, id);
+      e.currentTarget.blur();
+    });
+    this.inspectorBodyEl.querySelectorAll('[data-part-idx]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        const idx = parseInt(btn.dataset.partIdx, 10);
+        if (!Number.isInteger(idx)) return;
+        const pEdits = this.getPartEditsMap(kind, id);
+        if (pEdits?.[String(idx)]?.hidden) {
+          this.pushUndoSnapshot();
+          delete pEdits[String(idx)].hidden;
+          const partEntry = parts.find((p) => p.idx === idx);
+          if (partEntry?.mesh) partEntry.mesh.visible = true;
+          this.markDirtyAndSaveDraft();
+          if (kind === 'item') this.rebuildCustomColliders();
+        }
+        if (isPartSelected && partIndex === idx) {
+          this.selectByRef(kind, id, null);
+        } else {
+          this.selectByRef(kind, id, idx);
+        }
+        e.currentTarget.blur();
+      });
+    });
   }
 
   // --------------------------------------------------------------------------
   // SELECTION & GIZMO LIFECYCLE
   // --------------------------------------------------------------------------
 
-  selectByRef(kind, id) {
+  selectByRef(kind, id, partIndex = null) {
     let group = null;
     if (kind === 'builtin') {
       const tgt = this.builtInTargets.get(id);
@@ -1467,9 +1681,20 @@ export class DriveWorldBuilder {
       return;
     }
 
-    this.selectedRef = { kind, id, group };
+    let resolvedPartIdx = null;
+    let targetObj = group;
+    if (Number.isInteger(partIndex) && kind !== 'road') {
+      const parts = this.collectSelectableParts(group);
+      const foundPart = parts.find((p) => p.idx === partIndex);
+      if (foundPart?.mesh) {
+        resolvedPartIdx = partIndex;
+        targetObj = foundPart.mesh;
+      }
+    }
+
+    this.selectedRef = { kind, id, group, partIndex: resolvedPartIdx, targetObj };
     if (this.gizmo) {
-      this.gizmo.attach(group);
+      this.gizmo.attach(targetObj);
       this.applySnapSettings();
       if (this.gizmoHelper) {
         this.gizmoHelper.visible = this.gizmoMode !== 'select' && this.gizmoMode !== 'brush';
@@ -1478,7 +1703,13 @@ export class DriveWorldBuilder {
     this.updateSelectionOutline();
     this.syncInspectorValues();
     this.refreshExplorer();
-    this.setStatus(`Selected: ${group.userData?.builderLabel || id}`);
+    if (resolvedPartIdx !== null) {
+      const parts = this.collectSelectableParts(group);
+      const partLabel = parts.find((p) => p.idx === resolvedPartIdx)?.label || `Part ${resolvedPartIdx + 1}`;
+      this.setStatus(`Selected Part: ${partLabel} (inside ${group.userData?.builderLabel || id})`);
+    } else {
+      this.setStatus(`Selected: ${group.userData?.builderLabel || id}`);
+    }
   }
 
   deselect() {
@@ -1496,23 +1727,23 @@ export class DriveWorldBuilder {
 
   focusCameraOnSelected() {
     const THREE = this.getTHREE();
-    if (!THREE || !this.selectedRef?.group) return;
-    this.selectedRef.group.updateMatrixWorld(true);
-    const box = new THREE.Box3().setFromObject(this.selectedRef.group);
+    const targetObj = this.selectedRef?.targetObj || this.selectedRef?.group;
+    if (!THREE || !targetObj) return;
+    const box = this.computeVisibleBox3(targetObj);
     const center = new THREE.Vector3();
     const size = new THREE.Vector3();
     if (box.isEmpty()) {
-      center.copy(this.selectedRef.group.position);
+      targetObj.getWorldPosition(center);
       size.set(10, 8, 10);
     } else {
       box.getCenter(center);
       box.getSize(size);
     }
-    const radius = Math.max(12, Math.min(75, Math.hypot(size.x, size.y, size.z) * 0.95));
+    const radius = Math.max(8, Math.min(75, Math.hypot(size.x, size.y, size.z) * 1.05));
     const dirX = Math.sin(this.camYaw);
     const dirZ = Math.cos(this.camYaw);
     this.camPos.x = center.x + dirX * radius;
-    this.camPos.y = Math.max(5, center.y + radius * 0.55);
+    this.camPos.y = Math.max(3, center.y + radius * 0.55);
     this.camPos.z = center.z + dirZ * radius;
     this.camPitch = -0.38;
   }
@@ -1526,6 +1757,67 @@ export class DriveWorldBuilder {
     this.commitSelectedTransformFromObject({ pushUndoFrom: before });
   }
 
+  resetSelectedPartTransform() {
+    if (!this.selectedRef || !Number.isInteger(this.selectedRef.partIndex)) return;
+    const { kind, id, group, partIndex, targetObj } = this.selectedRef;
+    const partEdits = this.getPartEditsMap(kind, id);
+    if (partEdits) {
+      this.pushUndoSnapshot();
+      delete partEdits[String(partIndex)];
+      if (Object.keys(partEdits).length === 0) {
+        if (kind === 'item') {
+          const rec = this.layout.placedItems.find((it) => it.id === id);
+          if (rec) delete rec.partEdits;
+        } else if (kind === 'builtin' && this.layout.overrides[id]) {
+          delete this.layout.overrides[id].partEdits;
+        }
+      }
+      this.applyPartEditsToGroup(group, partEdits);
+      if (kind === 'item') this.rebuildCustomColliders();
+      this.markDirtyAndSaveDraft();
+      this.updateSelectionOutline();
+      this.syncInspectorValues();
+      this.setStatus(`Reset part #${partIndex + 1} transform.`);
+    } else if (targetObj?.userData?._basePartTf) {
+      const b = targetObj.userData._basePartTf;
+      targetObj.position.set(b.x, b.y, b.z);
+      targetObj.rotation.set(b.rx, b.ry, b.rz);
+      targetObj.scale.set(b.sx, b.sy, b.sz);
+      targetObj.visible = true;
+      this.updateSelectionOutline();
+      this.syncInspectorValues();
+    }
+  }
+
+  restoreHiddenParts(kind, id) {
+    const partEdits = this.getPartEditsMap(kind, id);
+    if (!partEdits) return;
+    this.pushUndoSnapshot();
+    let restored = 0;
+    Object.entries(partEdits).forEach(([k, pe]) => {
+      if (pe && pe.hidden) {
+        delete pe.hidden;
+        restored += 1;
+        if (
+          Math.abs(pe.x) < 0.001 && Math.abs(pe.y) < 0.001 && Math.abs(pe.z) < 0.001 &&
+          Math.abs(pe.rx) < 0.001 && Math.abs(pe.ry) < 0.001 && Math.abs(pe.rz) < 0.001 &&
+          Math.abs(pe.sx - 1) < 0.001 && Math.abs(pe.sy - 1) < 0.001 && Math.abs(pe.sz - 1) < 0.001
+        ) {
+          delete partEdits[k];
+        }
+      }
+    });
+    const group = kind === 'item'
+      ? this.customItemGroups.get(id)
+      : this.builtInTargets.get(id)?.group;
+    if (group) this.applyPartEditsToGroup(group, partEdits);
+    if (kind === 'item') this.rebuildCustomColliders();
+    this.markDirtyAndSaveDraft();
+    this.updateSelectionOutline();
+    this.syncInspectorValues();
+    this.setStatus(`Restored ${restored} hidden part${restored === 1 ? '' : 's'}.`);
+  }
+
   resetSelectedBuiltInTransform() {
     if (!this.selectedRef || this.selectedRef.kind !== 'builtin') return;
     const tgt = this.builtInTargets.get(this.selectedRef.id);
@@ -1535,6 +1827,7 @@ export class DriveWorldBuilder {
     tgt.group.position.set(tgt.defaultPos.x, tgt.defaultPos.y, tgt.defaultPos.z);
     tgt.group.rotation.y = tgt.defaultRotY;
     tgt.group.scale.set(tgt.defaultScale.x, tgt.defaultScale.y, tgt.defaultScale.z);
+    this.applyPartEditsToGroup(tgt.group, null);
     this.markDirtyAndSaveDraft();
     this.applyLayout({ rebuildMinimap: true });
     this.selectByRef('builtin', this.selectedRef.id);
@@ -1543,12 +1836,38 @@ export class DriveWorldBuilder {
 
   commitSelectedTransformFromObject({ pushUndoFrom = null } = {}) {
     if (!this.selectedRef?.group) return;
-    const { kind, id, group } = this.selectedRef;
+    const { kind, id, group, partIndex, targetObj } = this.selectedRef;
 
     if (pushUndoFrom) {
       this.undoStack.push(pushUndoFrom);
       if (this.undoStack.length > 40) this.undoStack.shift();
       this.redoStack = [];
+    }
+
+    if (Number.isInteger(partIndex) && targetObj && targetObj !== group) {
+      const partEdits = this.getPartEditsMap(kind, id, { create: true });
+      if (partEdits) {
+        partEdits[String(partIndex)] = {
+          x: Math.round(targetObj.position.x * 1000) / 1000,
+          y: Math.round(targetObj.position.y * 1000) / 1000,
+          z: Math.round(targetObj.position.z * 1000) / 1000,
+          rx: Math.round(targetObj.rotation.x * 1000) / 1000,
+          ry: Math.round(targetObj.rotation.y * 1000) / 1000,
+          rz: Math.round(targetObj.rotation.z * 1000) / 1000,
+          sx: Math.round(targetObj.scale.x * 1000) / 1000,
+          sy: Math.round(targetObj.scale.y * 1000) / 1000,
+          sz: Math.round(targetObj.scale.z * 1000) / 1000,
+          ...(targetObj.visible ? {} : { hidden: true })
+        };
+        if (kind === 'item') this.rebuildCustomColliders();
+        else if (kind === 'builtin') this.syncBuiltInColliderOverride(id);
+      }
+      this.markDirtyAndSaveDraft();
+      this.updateSelectionOutline();
+      this.syncInspectorValues();
+      this.refreshExplorer();
+      this.host?.buildMinimapStaticLayer?.();
+      return;
     }
 
     const snapPos = (v) => (this.gridSnap > 0 ? Math.round(v / this.gridSnap) * this.gridSnap : Math.round(v * 100) / 100);
@@ -1558,6 +1877,7 @@ export class DriveWorldBuilder {
     group.position.set(rx, ry, rz);
 
     if (kind === 'builtin') {
+      const existingPartEdits = this.layout.overrides[id]?.partEdits;
       this.layout.overrides[id] = {
         x: rx,
         y: ry,
@@ -1565,7 +1885,8 @@ export class DriveWorldBuilder {
         rotY: Math.round(group.rotation.y * 1000) / 1000,
         sx: Math.round(group.scale.x * 1000) / 1000,
         sy: Math.round(group.scale.y * 1000) / 1000,
-        sz: Math.round(group.scale.z * 1000) / 1000
+        sz: Math.round(group.scale.z * 1000) / 1000,
+        ...(existingPartEdits ? { partEdits: existingPartEdits } : {})
       };
       this.syncBuiltInColliderOverride(id);
     } else if (kind === 'item') {
@@ -1724,7 +2045,8 @@ export class DriveWorldBuilder {
         ...orig,
         id: makeShortId('obj'),
         x: orig.x + 6,
-        z: orig.z + 6
+        z: orig.z + 6,
+        ...(orig.partEdits ? { partEdits: JSON.parse(JSON.stringify(orig.partEdits)) } : {})
       };
       this.layout.placedItems.push(copy);
       this.markDirtyAndSaveDraft();
@@ -1755,8 +2077,33 @@ export class DriveWorldBuilder {
 
   deleteSelected() {
     if (!this.selectedRef) return;
-    const { kind, id } = this.selectedRef;
+    const { kind, id, group, partIndex, targetObj } = this.selectedRef;
     this.pushUndoSnapshot();
+
+    if (Number.isInteger(partIndex) && targetObj && targetObj !== group) {
+      const partEdits = this.getPartEditsMap(kind, id, { create: true });
+      if (partEdits) {
+        partEdits[String(partIndex)] = {
+          x: Math.round(targetObj.position.x * 1000) / 1000,
+          y: Math.round(targetObj.position.y * 1000) / 1000,
+          z: Math.round(targetObj.position.z * 1000) / 1000,
+          rx: Math.round(targetObj.rotation.x * 1000) / 1000,
+          ry: Math.round(targetObj.rotation.y * 1000) / 1000,
+          rz: Math.round(targetObj.rotation.z * 1000) / 1000,
+          sx: Math.round(targetObj.scale.x * 1000) / 1000,
+          sy: Math.round(targetObj.scale.y * 1000) / 1000,
+          sz: Math.round(targetObj.scale.z * 1000) / 1000,
+          hidden: true
+        };
+        targetObj.visible = false;
+        if (kind === 'item') this.rebuildCustomColliders();
+        else if (kind === 'builtin') this.syncBuiltInColliderOverride(id);
+        this.markDirtyAndSaveDraft();
+        this.selectByRef(kind, id, null);
+        this.setStatus(`Hid part #${partIndex + 1} (restore anytime in Inspector > Asset Parts).`);
+        return;
+      }
+    }
 
     if (kind === 'builtin') {
       if (!this.layout.removedIds.includes(id)) {
@@ -1943,10 +2290,12 @@ export class DriveWorldBuilder {
           tgt.group.position.set(ov.x, ov.y, ov.z);
           tgt.group.rotation.y = ov.rotY;
           tgt.group.scale.set(ov.sx, ov.sy, ov.sz);
+          this.applyPartEditsToGroup(tgt.group, ov.partEdits || null);
         } else {
           tgt.group.position.set(tgt.defaultPos.x, tgt.defaultPos.y, tgt.defaultPos.z);
           tgt.group.rotation.y = tgt.defaultRotY;
           tgt.group.scale.set(tgt.defaultScale.x, tgt.defaultScale.y, tgt.defaultScale.z);
+          this.applyPartEditsToGroup(tgt.group, null);
         }
         this.syncBuiltInColliderOverride(id);
       }
@@ -2118,6 +2467,11 @@ export class DriveWorldBuilder {
     };
     this.customGroupRoot.add(grp);
     this.customItemGroups.set(it.id, grp);
+    if (it.partEdits) {
+      this.applyPartEditsToGroup(grp, it.partEdits);
+    } else {
+      this.collectSelectableParts(grp);
+    }
     return grp;
   }
 
@@ -2152,8 +2506,7 @@ export class DriveWorldBuilder {
     this.customItemGroups.forEach((grp, id) => {
       const it = this.layout.placedItems.find((p) => p.id === id);
       if (!it || it.presetId === 'neon_arch') return; // Archway lets cars drive cleanly underneath!
-      grp.updateMatrixWorld(true);
-      const box = new THREE.Box3().setFromObject(grp);
+      const box = this.computeVisibleBox3(grp);
       if (box.isEmpty()) return;
       const pad = it.kind === 'prop' ? 0.05 : 0.2;
       host.addCityCollider(
@@ -2533,6 +2886,11 @@ export class DriveWorldBuilder {
     });
 
     targetGroup.add(res.template.clone(true));
+    if (itemRec?.partEdits) {
+      this.applyPartEditsToGroup(targetGroup, itemRec.partEdits);
+    } else {
+      this.collectSelectableParts(targetGroup);
+    }
     if (res.size && itemRec) {
       itemRec.w = Math.round(Math.max(1, res.size.x) * 10) / 10;
       itemRec.h = Math.round(Math.max(1, res.size.y) * 10) / 10;
@@ -2960,6 +3318,11 @@ export class DriveWorldBuilder {
       if (spBtn) spBtn.textContent = this.gizmoSpace === 'world' ? 'World' : 'Local';
       return true;
     }
+    if (e.code === 'KeyG') {
+      e.preventDefault();
+      if (!e.repeat) this.setPartSelectMode(!this.partSelectMode);
+      return true;
+    }
     if (e.code === 'KeyF') {
       e.preventDefault();
       if (!e.repeat) this.focusCameraOnSelected();
@@ -3225,7 +3588,21 @@ export class DriveWorldBuilder {
       if (found) {
         const src = found.userData.builderSource;
         const kind = src === 'custom_road' ? 'road' : src === 'custom_item' ? 'item' : 'builtin';
-        this.selectByRef(kind, found.userData.builderId);
+        let partIdx = null;
+        if ((this.partSelectMode || e.altKey) && kind !== 'road') {
+          const parts = this.collectSelectableParts(found);
+          if (parts.length >= 2) {
+            let pNode = hits[i].object;
+            while (pNode && pNode !== found) {
+              if (Number.isInteger(pNode.userData?.builderPartIndex)) {
+                partIdx = pNode.userData.builderPartIndex;
+                break;
+              }
+              pNode = pNode.parent;
+            }
+          }
+        }
+        this.selectByRef(kind, found.userData.builderId, partIdx);
         return;
       }
     }

@@ -59,6 +59,31 @@ export function normalizeWorldLayout(raw) {
     }
   }
 
+function sanitizePartEdits(rawMap) {
+  if (!rawMap || typeof rawMap !== 'object' || Array.isArray(rawMap)) return null;
+  const out = {};
+  const entries = Object.entries(rawMap);
+  for (let i = 0; i < entries.length && Object.keys(out).length < 64; i += 1) {
+    const [rawIdx, pe] = entries[i];
+    const idxStr = String(rawIdx || '').trim();
+    if (!/^\d{1,3}$/.test(idxStr) || !pe || typeof pe !== 'object') continue;
+    const entry = {
+      x: clampFinite(pe.x, -2000, 2000, 0),
+      y: clampFinite(pe.y, -500, 500, 0),
+      z: clampFinite(pe.z, -2000, 2000, 0),
+      rx: clampFinite(pe.rx, -100, 100, 0),
+      ry: clampFinite(pe.ry, -100, 100, 0),
+      rz: clampFinite(pe.rz, -100, 100, 0),
+      sx: clampFinite(pe.sx, 0.05, 20, 1),
+      sy: clampFinite(pe.sy, 0.05, 20, 1),
+      sz: clampFinite(pe.sz, 0.05, 20, 1)
+    };
+    if (pe.hidden) entry.hidden = true;
+    out[idxStr] = entry;
+  }
+  return Object.keys(out).length > 0 ? out : null;
+}
+
   const overrides = {};
   if (raw.overrides && typeof raw.overrides === 'object' && !Array.isArray(raw.overrides)) {
     const entries = Object.entries(raw.overrides);
@@ -66,6 +91,7 @@ export function normalizeWorldLayout(raw) {
       const [rawKey, ov] = entries[i];
       const key = String(rawKey || '').trim().slice(0, 128);
       if (!key || !ov || typeof ov !== 'object') continue;
+      const partEdits = sanitizePartEdits(ov.partEdits);
       overrides[key] = {
         x: clampFinite(ov.x, -2000, 2000, 0),
         y: clampFinite(ov.y, -100, 400, 0),
@@ -73,7 +99,8 @@ export function normalizeWorldLayout(raw) {
         rotY: clampFinite(ov.rotY, -100, 100, 0),
         sx: clampFinite(ov.sx, 0.1, 20, 1),
         sy: clampFinite(ov.sy, 0.1, 20, 1),
-        sz: clampFinite(ov.sz, 0.1, 20, 1)
+        sz: clampFinite(ov.sz, 0.1, 20, 1),
+        ...(partEdits ? { partEdits } : {})
       };
     }
   }
@@ -91,6 +118,7 @@ export function normalizeWorldLayout(raw) {
       const glbUrl = /^(?:assets|public\/assets)\/[a-zA-Z0-9_./%+\-(), ]+\.(?:glb|gltf)$/i.test(rawGlbUrl)
         ? rawGlbUrl
         : '';
+      const partEdits = sanitizePartEdits(it.partEdits);
       placedItems.push({
         id,
         kind: String(it.kind || 'building').slice(0, 24),
@@ -107,7 +135,8 @@ export function normalizeWorldLayout(raw) {
         w: clampFinite(it.w, 0.5, 200, 10),
         l: clampFinite(it.l, 0.5, 200, 10),
         h: clampFinite(it.h, 0.5, 200, 8),
-        ...(glbUrl ? { glbUrl } : {})
+        ...(glbUrl ? { glbUrl } : {}),
+        ...(partEdits ? { partEdits } : {})
       });
     }
   }

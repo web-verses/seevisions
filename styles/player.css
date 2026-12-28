@@ -7264,6 +7264,82 @@ html.is-mobile-device .driving-heat-star svg {
   cursor: pointer;
 }
 
+.builder-tool-btn.is-partmode {
+  color: #06141d;
+  background: #ffd36e;
+  border-color: #ffe8a3;
+}
+
+.builder-parts-box {
+  display: flex;
+  flex-direction: column;
+  gap: 0.32rem;
+  padding: 0.42rem 0.48rem;
+  background: rgba(10, 16, 28, 0.85);
+  border: 1px solid rgba(82, 236, 255, 0.22);
+  border-radius: 6px;
+}
+
+.builder-parts-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.35rem;
+}
+
+.builder-parts-title {
+  font-size: 0.63rem;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: #8eeeff;
+}
+
+.builder-parts-btns {
+  display: inline-flex;
+  gap: 0.24rem;
+}
+
+.builder-parts-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.24rem;
+  max-height: 92px;
+  overflow-y: auto;
+}
+
+.builder-part-chip {
+  padding: 0.16rem 0.38rem;
+  font-family: inherit;
+  font-size: 0.62rem;
+  font-weight: 600;
+  color: #d6e6ff;
+  background: rgba(24, 34, 56, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 4px;
+  cursor: pointer;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.builder-part-chip:hover {
+  border-color: rgba(82, 236, 255, 0.65);
+  color: #ffffff;
+}
+
+.builder-part-chip.is-active {
+  color: #06141d;
+  background: #ffd36e;
+  border-color: #ffe8a3;
+}
+
+.builder-part-chip.is-hidden-part {
+  opacity: 0.48;
+  text-decoration: line-through;
+}
+
 .builder-explorer-list {
   flex: 1 1 auto;
   min-height: 0;
