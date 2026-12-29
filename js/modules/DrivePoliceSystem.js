@@ -170,7 +170,8 @@ export function buildPoliceCruiserGroup(THREE, assets) {
 }
 
 export class DrivePoliceSystem {
-  constructor() {
+  constructor(options = {}) {
+    this.isSoundEnabled = typeof options.isSoundEnabled === 'function' ? options.isSoundEnabled : (() => true);
     this.heatStars = 0; // 0..6
     this.heatPoints = 0; // 0..600 (100 pts per star)
     this.lastCrimeAtMs = 0;
@@ -182,6 +183,89 @@ export class DrivePoliceSystem {
     this.flashClock = 0;
     this.sirenClock = 0;
     this.lastHudKey = '';
+    this._lastAlertPlayMs = 0;
+    this._alertAudio = null;
+    this._sirenAudio = null;
+  }
+
+  _createAudioEl(localPath, { loop = false, volume = 0.6 } = {}) {
+    if (typeof Audio === 'undefined') return null;
+    const encoded = encodeURI(localPath).replace(/#/g, '%23');
+    const el = new Audio(encoded);
+    el.loop = loop;
+    el.preload = 'auto';
+    el.volume = Math.max(0, Math.min(1, volume));
+    let triedRaw = false;
+    el.addEventListener('error', () => {
+      if (triedRaw) return;
+      triedRaw = true;
+      el.src = `https://raw.githubusercontent.com/web-verses/seevisions/main/${encoded.replace(/^\.?\//, '')}`;
+      el.load();
+      if (loop && this.heatStars > 0 && this.isSoundEnabled()) {
+        el.play().catch(() => {});
+      }
+    });
+    return el;
+  }
+
+  _playPoliceAlert(soundEnabled = this.isSoundEnabled()) {
+    if (!soundEnabled || typeof Audio === 'undefined') return;
+    const now = performance.now();
+    if (now - this._lastAlertPlayMs < 1800) return;
+    this._lastAlertPlayMs = now;
+    try {
+      if (!this._alertAudio) {
+        this._alertAudio = this._createAudioEl('assets/police.mp3', { loop: false, volume: 0.72 });
+      }
+      if (!this._alertAudio) return;
+      this._alertAudio.currentTime = 0;
+      this._alertAudio.volume = 0.72;
+      this._alertAudio.play().catch(() => {});
+    } catch (_err) {}
+  }
+
+  _ensureSirenLoopPlaying(volume = 0.35) {
+    if (typeof Audio === 'undefined') return;
+    try {
+      if (!this._sirenAudio) {
+        this._sirenAudio = this._createAudioEl('assets/siren.mp3', { loop: true, volume });
+      }
+      if (!this._sirenAudio) return;
+      this._sirenAudio.loop = true;
+      this._sirenAudio.volume = Math.max(0, Math.min(1, volume));
+      if (this._sirenAudio.paused) {
+        this._sirenAudio.play().catch(() => {});
+      }
+    } catch (_err) {}
+  }
+
+  _pauseSirenLoop(resetTime = false) {
+    if (!this._sirenAudio) return;
+    try {
+      if (!this._sirenAudio.paused) {
+        this._sirenAudio.pause();
+      }
+      if (resetTime) {
+        this._sirenAudio.currentTime = 0;
+      }
+    } catch (_err) {}
+  }
+
+  dispose() {
+    this._pauseSirenLoop(true);
+    if (this._sirenAudio) {
+      try {
+        this._sirenAudio.src = '';
+      } catch (_err) {}
+      this._sirenAudio = null;
+    }
+    if (this._alertAudio) {
+      try {
+        this._alertAudio.pause();
+        this._alertAudio.src = '';
+      } catch (_err) {}
+      this._alertAudio = null;
+    }
   }
 
   reset() {
@@ -193,9 +277,11 @@ export class DrivePoliceSystem {
     this.isEvading = false;
     this.anyOfficerTargeting = false;
     this.lastHudKey = '';
+    this._pauseSirenLoop(true);
   }
 
   setHeatStars(stars, reason = '') {
+    const prevStars = this.heatStars;
     const clamped = Math.max(0, Math.min(HEAT_MAX_STARS, Math.round(Number(stars) || 0)));
     this.heatStars = clamped;
     this.heatPoints = clamped * 100;
@@ -205,6 +291,11 @@ export class DrivePoliceSystem {
     if (clamped > 0) {
       this.lastCrimeAtMs = performance.now();
       this.evadeDuration = 8.5 + clamped * 2.1;
+      if (prevStars === 0) {
+        this._playPoliceAlert();
+      }
+    } else {
+      this._pauseSirenLoop(true);
     }
     return { heatStars: this.heatStars, reason };
   }
@@ -212,6 +303,7 @@ export class DrivePoliceSystem {
   addHeatPoints(points = 100, reason = '') {
     const add = Math.max(0, Number(points) || 0);
     if (add <= 0) return this.heatStars;
+    const prevStars = this.heatStars;
     this.heatPoints = Math.min(600, this.heatPoints + add);
     const nextStars = Math.max(1, Math.min(HEAT_MAX_STARS, Math.ceil(this.heatPoints / 100)));
     this.heatStars = Math.max(this.heatStars, nextStars);
@@ -219,6 +311,9 @@ export class DrivePoliceSystem {
     this.evadeElapsed = 0;
     this.isEvading = false;
     this.evadeDuration = 8.5 + this.heatStars * 2.1;
+    if (prevStars === 0 && this.heatStars > 0) {
+      this._playPoliceAlert();
+    }
     void reason;
     return this.heatStars;
   }
@@ -453,29 +548,16 @@ export class DrivePoliceSystem {
     }
   }
 
-  _playSirenPulse(nearestDist, host) {
-    if (!host?.isSoundEnabled?.()) return;
-    const ctx = host.driveAudio?.ctx;
-    if (!ctx) return;
-    try {
-      if (ctx.state === 'suspended') return;
-      const now = ctx.currentTime;
-      const gainScale = Math.max(0.015, Math.min(0.095, 0.11 * (1 - nearestDist / 135)));
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'triangle';
-      const hi = this.sirenClock % 2 === 0;
-      osc.frequency.setValueAtTime(hi ? 740 : 960, now);
-      osc.frequency.linearRampToValueAtTime(hi ? 980 : 690, now + 0.34);
-      gain.gain.setValueAtTime(0.0001, now);
-      gain.gain.linearRampToValueAtTime(gainScale, now + 0.04);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.36);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(now);
-      osc.stop(now + 0.38);
-      this.sirenClock += 1;
-    } catch (_err) {}
+  _updateSirenLoop(nearestDist, anyLOS, host) {
+    const soundOn = host?.isSoundEnabled ? Boolean(host.isSoundEnabled()) : Boolean(this.isSoundEnabled());
+    if (!soundOn || this.heatStars <= 0 || !Number.isFinite(nearestDist) || nearestDist >= 195) {
+      this._pauseSirenLoop(false);
+      return;
+    }
+    const distFactor = Math.max(0, Math.min(1, 1 - nearestDist / 195));
+    const maxVol = anyLOS ? 0.54 : 0.36;
+    const vol = Math.max(0.03, Math.min(0.62, maxVol * (0.16 + 0.84 * distFactor * distFactor)));
+    this._ensureSirenLoopPlaying(vol);
   }
 
   getVisualTelemetry(viewX = 0, viewZ = 0, viewYaw = 0, host = null) {
@@ -588,6 +670,7 @@ export class DrivePoliceSystem {
       this.isEvading = false;
       this.anyOfficerTargeting = false;
       this.bustedTimer = 0;
+      this._pauseSirenLoop(this.heatStars <= 0);
       for (let i = 0; i < cops.length; i += 1) {
         const c = cops[i];
         if (c.copState === 'chasing' || c.copState === 'searching') {
@@ -668,15 +751,7 @@ export class DrivePoliceSystem {
     }
 
     this.anyOfficerTargeting = anyLOS;
-
-    if (nearestChaserDist < 130) {
-      if (!this._sirenTimer) this._sirenTimer = 0;
-      this._sirenTimer -= dt;
-      if (this._sirenTimer <= 0) {
-        this._sirenTimer = 0.42;
-        this._playSirenPulse(nearestChaserDist, host);
-      }
-    }
+    this._updateSirenLoop(nearestChaserDist, anyLOS, host);
 
     const closeBreakThreshold = playerInWoods ? (host.isOnFoot ? 26 : 38) : 68;
     const lostSight = !anyLOS && (nearestChaserDist > closeBreakThreshold || !Number.isFinite(nearestChaserDist));

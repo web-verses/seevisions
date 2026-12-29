@@ -15,7 +15,7 @@
 
   <!-- Player Styles -->
   <link rel="stylesheet" href="styles/variables.css?v=27">
-  <link rel="stylesheet" href="styles/player.css?v=49">
+  <link rel="stylesheet" href="styles/player.css?v=50">
   <script type="importmap">
     {
       "imports": {
@@ -65,6 +65,72 @@
 
     <!-- Real-Time 3D Driving Stage (Mounted by Driving3DModule when active) -->
     <div id="driving-stage" class="driving-stage is-hidden" aria-hidden="true"></div>
+
+    <!-- Split Mode Selection Screen (Story vs Online) -->
+    <section
+      id="mode-select-screen"
+      class="mode-select-screen is-hidden"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Choose Mode"
+      aria-hidden="true"
+    >
+      <div class="mode-select-split" id="mode-select-split">
+        <button
+          type="button"
+          id="btn-mode-story"
+          class="mode-select-tab is-story is-selected"
+          data-mode-index="0"
+          data-mode-key="story"
+          aria-pressed="true"
+        >
+          <div class="mode-tab-pulse-bg" aria-hidden="true"></div>
+          <div class="mode-tab-media">
+            <img
+              id="mode-story-img"
+              src="public/assets/aistudio/Neon_Vice_City_Sunset_Duo_e7a55a31.png"
+              alt="Taleel &amp; Iris's Story"
+              class="mode-tab-img"
+            >
+            <div class="mode-tab-scrim" aria-hidden="true"></div>
+          </div>
+          <div class="mode-tab-content">
+            <span class="mode-tab-kicker" id="mode-story-subtitle">Story Mode</span>
+            <h2 class="mode-tab-title" id="mode-story-title">Taleel &amp; Iris's Story</h2>
+            <span class="mode-tab-action">Press ✕ / Click to Enter</span>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          id="btn-mode-online"
+          class="mode-select-tab is-online"
+          data-mode-index="1"
+          data-mode-key="online"
+          aria-pressed="false"
+        >
+          <div class="mode-tab-pulse-bg" aria-hidden="true"></div>
+          <div class="mode-tab-media">
+            <img
+              id="mode-online-img"
+              src="public/assets/aistudio/Neon_Mystery_Duo_in_Vice_City_eb2ae9d1.png"
+              alt="Online"
+              class="mode-tab-img"
+            >
+            <div class="mode-tab-scrim" aria-hidden="true"></div>
+          </div>
+          <div class="mode-tab-content">
+            <span class="mode-tab-kicker" id="mode-online-subtitle">Free Night Drive</span>
+            <h2 class="mode-tab-title" id="mode-online-title">Online</h2>
+            <span class="mode-tab-action">Press ✕ / Click to Enter</span>
+          </div>
+        </button>
+      </div>
+      <div class="mode-select-footer-hint" aria-hidden="true">
+        <span>Left Stick / Mouse · Choose</span>
+        <span>✕ Cross / Click · Confirm</span>
+      </div>
+    </section>
 
     <!-- Minimal Top HUD -->
     <header class="player-hud">
@@ -368,6 +434,6 @@
   </main>
 
   <!-- Core Story Engine Entry -->
-  <script type="module" src="js/engine/Engine.js?v=48"></script>
+  <script type="module" src="js/engine/Engine.js?v=49"></script>
 </body>
 </html>

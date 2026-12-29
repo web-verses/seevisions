@@ -16,7 +16,7 @@ import { RelationshipModule } from '../modules/RelationshipModule.js';
 import { ExplorationModule } from '../modules/ExplorationModule.js';
 import { EconomyModule } from '../modules/EconomyModule.js';
 import { AudioModule } from '../modules/AudioModule.js';
-import { Driving3DModule } from '../modules/Driving3DModule.js?v=55';
+import { Driving3DModule } from '../modules/Driving3DModule.js?v=56';
 import { AccountService } from '../services/AccountService.js?v=34';
 import {
   initMobileViewportLock,
@@ -38,6 +38,11 @@ export class StoryEngine {
     this.isAwaitingChoice = false;
     this.discoveredEndings = new Set();
     this.pendingSavedProgress = null;
+    this.modeSelectIndex = 0;
+    this.modeSelectGpRaf = null;
+    this.modeSelectPrevCross = false;
+    this.modeSelectGpHighlight = false;
+    this.modeSelectStickDir = 0;
 
     this.moduleManager.register('inventory', new InventoryModule());
     this.moduleManager.register('crafting', new CraftingModule());
@@ -159,7 +164,7 @@ export class StoryEngine {
 
       this.renderer.setStoryHeader(this.story.title);
 
-      const saved = this.stateManager.loadSavedProgress();
+      const saved = this.story.modeSelect ? null : this.stateManager.loadSavedProgress();
       if (this.hasMeaningfulProgress(saved)) {
         this.pendingSavedProgress = saved;
         const savedScene = this.story.scenes[saved.currentSceneId];
@@ -310,11 +315,111 @@ export class StoryEngine {
       this.persistProgressIfStarted({ immediate: true });
     }
 
+    if (scene.modeSelect && this.story?.modeSelect) {
+      this.openModeSelectScreen(this.story.modeSelect);
+    } else {
+      this.closeModeSelectScreen();
+    }
+
     this.renderer.setSceneTitle(scene.title || '');
     this.renderer.setPovBadge(scene.pov || '');
     this.renderer.renderSceneMedia(scene);
     this.renderer.renderCharacters(scene.characters || [], '');
     this.showCurrentLine();
+  }
+
+  openModeSelectScreen(modeConfig = {}) {
+    if (!this.renderer) return;
+    const gps = typeof navigator !== 'undefined' && navigator.getGamepads ? Array.from(navigator.getGamepads() || []) : [];
+    const hasGamepad = gps.some(Boolean);
+    this.modeSelectGpHighlight = hasGamepad;
+    this.modeSelectPrevCross = false;
+    this.modeSelectStickDir = 0;
+    this.renderer.showModeSelect(modeConfig, this.modeSelectIndex);
+    if (hasGamepad) {
+      this.renderer.setModeSelectIndex(this.modeSelectIndex, true);
+    }
+
+    const audioModule = this.moduleManager.getModule('audio');
+    if (audioModule && typeof audioModule.setMusic === 'function') {
+      audioModule.setMusic(modeConfig.music || 'assets/menu.mp3');
+    }
+
+    this.startModeSelectGamepadLoop();
+  }
+
+  closeModeSelectScreen() {
+    if (this.modeSelectGpRaf !== null) {
+      cancelAnimationFrame(this.modeSelectGpRaf);
+      this.modeSelectGpRaf = null;
+    }
+    this.modeSelectPrevCross = false;
+    this.modeSelectStickDir = 0;
+    this.renderer?.hideModeSelect?.();
+  }
+
+  confirmModeSelect(index = this.modeSelectIndex) {
+    if (!this.story?.modeSelect) return;
+    const pickedIdx = index === 1 ? 1 : 0;
+    this.modeSelectIndex = pickedIdx;
+    const targetScene = pickedIdx === 1
+      ? (this.story.modeSelect.onlineScene || 'free_night_drive')
+      : (this.story.modeSelect.storyScene || 'restaurant_drive_mission');
+
+    const audioModule = this.moduleManager.getModule('audio');
+    if (audioModule) {
+      audioModule.unlockAudio?.();
+      audioModule.playSfx?.('choice');
+      audioModule.setMusic?.('none');
+    }
+    this.closeModeSelectScreen();
+    this.enterScene(targetScene, 0);
+  }
+
+  startModeSelectGamepadLoop() {
+    if (this.modeSelectGpRaf !== null) {
+      cancelAnimationFrame(this.modeSelectGpRaf);
+      this.modeSelectGpRaf = null;
+    }
+    const step = () => {
+      if (!this.renderer?.isModeSelectOpen?.()) {
+        this.modeSelectGpRaf = null;
+        return;
+      }
+      const gps = typeof navigator !== 'undefined' && navigator.getGamepads ? Array.from(navigator.getGamepads() || []) : [];
+      const gp = gps.find((g) => g && g.connected);
+      if (gp) {
+        const axX = Number(gp.axes?.[0] || 0);
+        const dLeft = Boolean(gp.buttons?.[14]?.pressed);
+        const dRight = Boolean(gp.buttons?.[15]?.pressed);
+        const crossPressed = Boolean(gp.buttons?.[0]?.pressed);
+        const anyButton = Array.isArray(gp.buttons) && gp.buttons.some((b) => b && (b.pressed || b.value > 0.4));
+
+        if (anyButton || Math.abs(axX) > 0.35) {
+          this.moduleManager.getModule('audio')?.unlockAudio?.();
+        }
+
+        const dir = (axX < -0.38 || dLeft) ? -1 : ((axX > 0.38 || dRight) ? 1 : 0);
+        if (dir !== 0 && dir !== this.modeSelectStickDir) {
+          this.modeSelectIndex = dir < 0 ? 0 : 1;
+          this.modeSelectGpHighlight = true;
+          this.renderer.setModeSelectIndex(this.modeSelectIndex, true);
+        }
+        this.modeSelectStickDir = dir;
+
+        if (crossPressed && !this.modeSelectPrevCross) {
+          this.modeSelectPrevCross = true;
+          this.confirmModeSelect(this.modeSelectIndex);
+          return;
+        }
+        this.modeSelectPrevCross = crossPressed;
+      } else {
+        this.modeSelectPrevCross = false;
+        this.modeSelectStickDir = 0;
+      }
+      this.modeSelectGpRaf = requestAnimationFrame(step);
+    };
+    this.modeSelectGpRaf = requestAnimationFrame(step);
   }
 
   showCurrentLine() {
@@ -323,6 +428,9 @@ export class StoryEngine {
     const lines = this.getVisibleLines(scene, currentSceneId);
 
     if (!lines.length) {
+      if (scene.modeSelect) {
+        return;
+      }
       if (scene.drive3d && scene.drive3d.enabled !== false) {
         return;
       }
@@ -477,7 +585,8 @@ export class StoryEngine {
       this.renderer.isLogOpen() ||
       this.renderer.isSettingsOpen() ||
       this.renderer.isEndingOpen() ||
-      this.renderer.isResumeOpen()
+      this.renderer.isResumeOpen() ||
+      this.renderer.isModeSelectOpen()
     ) {
       return;
     }
@@ -593,6 +702,21 @@ export class StoryEngine {
     const endingLogBtn = document.getElementById('btn-ending-log');
     const resumeSaveBtn = document.getElementById('btn-resume-save');
     const startFreshBtn = document.getElementById('btn-start-fresh');
+    const modeStoryBtn = document.getElementById('btn-mode-story');
+    const modeOnlineBtn = document.getElementById('btn-mode-online');
+
+    [modeStoryBtn, modeOnlineBtn].forEach((tabBtn, idx) => {
+      if (!tabBtn) return;
+      tabBtn.addEventListener('pointerenter', () => {
+        this.modeSelectIndex = idx;
+        this.modeSelectGpHighlight = false;
+        this.renderer.setModeSelectIndex(idx, false);
+        this.moduleManager.getModule('audio')?.unlockAudio?.();
+      });
+      tabBtn.addEventListener('click', () => {
+        this.confirmModeSelect(idx);
+      });
+    });
 
     if (dialogueBox) {
       dialogueBox.addEventListener('click', (event) => {
@@ -798,6 +922,24 @@ export class StoryEngine {
       }
 
       if (this.renderer.isEndingOpen() || this.renderer.isResumeOpen()) {
+        return;
+      }
+
+      if (this.renderer.isModeSelectOpen()) {
+        if (event.code === 'ArrowLeft' || event.code === 'KeyA') {
+          event.preventDefault();
+          this.modeSelectIndex = 0;
+          this.modeSelectGpHighlight = true;
+          this.renderer.setModeSelectIndex(0, true);
+        } else if (event.code === 'ArrowRight' || event.code === 'KeyD') {
+          event.preventDefault();
+          this.modeSelectIndex = 1;
+          this.modeSelectGpHighlight = true;
+          this.renderer.setModeSelectIndex(1, true);
+        } else if (event.code === 'Enter' || event.code === 'Space') {
+          event.preventDefault();
+          this.confirmModeSelect(this.modeSelectIndex);
+        }
         return;
       }
 

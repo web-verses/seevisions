@@ -267,10 +267,22 @@ export class AudioModule {
 
     if (resolved.mode === 'file' && typeof Audio !== 'undefined') {
       try {
-        const el = new Audio(resolved.src);
+        const cleanPath = encodeURI(resolved.src).replace(/#/g, '%23');
+        const el = new Audio(cleanPath);
         el.loop = true;
-        const baseVol = channel === 'music' ? 0.35 : 0.28;
+        const baseVol = channel === 'music' ? 0.38 : 0.28;
         el.volume = Math.max(0, Math.min(1, baseVol * (resolved.volume ?? 1)));
+        let triedRawFallback = false;
+        el.addEventListener('error', () => {
+          if (triedRawFallback) return;
+          triedRawFallback = true;
+          if (!/^https?:/i.test(resolved.src)) {
+            const rawUrl = `https://raw.githubusercontent.com/web-verses/seevisions/main/${cleanPath.replace(/^\.?\//, '')}`;
+            el.src = rawUrl;
+            el.load();
+            el.play().catch(() => {});
+          }
+        });
         if (channel === 'music') {
           this.activeMusicEl = el;
         } else {
@@ -418,10 +430,14 @@ export class AudioModule {
     const finalizeUnlock = () => {
       this.isUnlocked = true;
       if (this.isSoundEnabled()) {
-        if (this.activeMusicKey && !this.activeMusicNodes && !this.activeMusicEl) {
+        if (this.activeMusicEl && this.activeMusicEl.paused) {
+          this.activeMusicEl.play().catch(() => {});
+        } else if (this.activeMusicKey && !this.activeMusicNodes && !this.activeMusicEl) {
           this.applyChannel('music', this.activeMusicKey);
         }
-        if (this.activeAmbientKey && !this.activeAmbientNodes && !this.activeAmbientEl) {
+        if (this.activeAmbientEl && this.activeAmbientEl.paused) {
+          this.activeAmbientEl.play().catch(() => {});
+        } else if (this.activeAmbientKey && !this.activeAmbientNodes && !this.activeAmbientEl) {
           this.applyChannel('ambient', this.activeAmbientKey);
         }
       }

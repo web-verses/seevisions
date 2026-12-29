@@ -46,6 +46,15 @@ export class Renderer {
     this.settingSoundInput = document.getElementById('setting-sound');
     this.closeLogBtn = document.getElementById('btn-close-log');
     this.closeSettingsBtn = document.getElementById('btn-close-settings');
+    this.modeSelectScreen = document.getElementById('mode-select-screen');
+    this.modeStoryBtn = document.getElementById('btn-mode-story');
+    this.modeOnlineBtn = document.getElementById('btn-mode-online');
+    this.modeStoryImg = document.getElementById('mode-story-img');
+    this.modeOnlineImg = document.getElementById('mode-online-img');
+    this.modeStoryTitle = document.getElementById('mode-story-title');
+    this.modeStorySubtitle = document.getElementById('mode-story-subtitle');
+    this.modeOnlineTitle = document.getElementById('mode-online-title');
+    this.modeOnlineSubtitle = document.getElementById('mode-online-subtitle');
 
     this.currentBgSrc = '';
     this.currentMediaType = 'image';
@@ -200,7 +209,18 @@ export class Renderer {
     this.setLetterbox(Boolean(scene.letterbox));
     this.setCamera(scene.camera || 'wide', { kenburns: Boolean(scene.kenburns) });
 
-    if (!scene.background) return;
+    if (!scene.background) {
+      this.currentBgSrc = '';
+      if (this.bgVideo) {
+        this.bgVideo.pause();
+        this.bgVideo.classList.add('is-hidden', 'is-fading');
+      }
+      if (this.bgImg) {
+        this.bgImg.classList.add('is-fading');
+        this.bgImg.removeAttribute('src');
+      }
+      return;
+    }
 
     const useVideo = this.isVideoSource(scene) && Boolean(this.bgVideo);
     if (this.currentBgSrc === scene.background && this.currentMediaType === (useVideo ? 'video' : 'image')) {
@@ -986,6 +1006,63 @@ export class Renderer {
     if (!this.resumeModal) return;
     this.resumeModal.classList.add('is-hidden');
     this.resumeModal.setAttribute('aria-hidden', 'true');
+  }
+
+  isModeSelectOpen() {
+    return Boolean(this.modeSelectScreen && !this.modeSelectScreen.classList.contains('is-hidden'));
+  }
+
+  showModeSelect(modeConfig = {}, selectedIndex = 0) {
+    if (!this.modeSelectScreen) return;
+    if (this.modeStoryImg && modeConfig.storyCardImage) {
+      this.modeStoryImg.src = modeConfig.storyCardImage;
+    }
+    if (this.modeOnlineImg && modeConfig.onlineCardImage) {
+      this.modeOnlineImg.src = modeConfig.onlineCardImage;
+    }
+    if (this.modeStoryTitle && modeConfig.storyTitle) {
+      this.modeStoryTitle.textContent = modeConfig.storyTitle;
+    }
+    if (this.modeStorySubtitle && modeConfig.storySubtitle) {
+      this.modeStorySubtitle.textContent = modeConfig.storySubtitle;
+    }
+    if (this.modeOnlineTitle && modeConfig.onlineTitle) {
+      this.modeOnlineTitle.textContent = modeConfig.onlineTitle;
+    }
+    if (this.modeOnlineSubtitle && modeConfig.onlineSubtitle) {
+      this.modeOnlineSubtitle.textContent = modeConfig.onlineSubtitle;
+    }
+
+    if (this.playerStage) {
+      this.playerStage.classList.add('has-mode-select');
+    }
+    this.modeSelectScreen.classList.remove('is-hidden');
+    this.modeSelectScreen.setAttribute('aria-hidden', 'false');
+    this.setModeSelectIndex(selectedIndex, false);
+  }
+
+  setModeSelectIndex(index = 0, useGamepadHighlight = false) {
+    const idx = index === 1 ? 1 : 0;
+    const tabs = [this.modeStoryBtn, this.modeOnlineBtn];
+    tabs.forEach((btn, i) => {
+      if (!btn) return;
+      const active = i === idx;
+      btn.classList.toggle('is-selected', active);
+      btn.classList.toggle('is-gp-selected', Boolean(useGamepadHighlight && active));
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    });
+  }
+
+  hideModeSelect() {
+    if (!this.modeSelectScreen) return;
+    this.modeSelectScreen.classList.add('is-hidden');
+    this.modeSelectScreen.setAttribute('aria-hidden', 'true');
+    if (this.playerStage) {
+      this.playerStage.classList.remove('has-mode-select');
+    }
+    [this.modeStoryBtn, this.modeOnlineBtn].forEach((btn) => {
+      btn?.classList.remove('is-gp-selected');
+    });
   }
 
   showError(title, message) {

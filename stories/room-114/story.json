@@ -2,181 +2,49 @@
   "id": "room-114",
   "title": "Room 114",
   "genre": "Crime Drama",
-  "startScene": "motel_parking_lot",
+  "startScene": "mode_select",
   "modules": ["audio", "driving3d"],
   "audioConfig": {
-    "defaultMusic": "tension",
-    "defaultAmbient": "rain"
+    "defaultMusic": "none",
+    "defaultAmbient": "none"
+  },
+  "modeSelect": {
+    "music": "assets/menu.mp3",
+    "storyScene": "restaurant_drive_mission",
+    "onlineScene": "free_night_drive",
+    "storyTitle": "Taleel & Iris's Story",
+    "storySubtitle": "Story Mode",
+    "storyCardImage": "public/assets/aistudio/Neon_Vice_City_Sunset_Duo_e7a55a31.png",
+    "onlineTitle": "Online",
+    "onlineSubtitle": "Free Night Drive",
+    "onlineCardImage": "public/assets/aistudio/Neon_Mystery_Duo_in_Vice_City_eb2ae9d1.png"
   },
   "initialState": {
     "flags": {
       "honest_with_iris": false
     }
   },
-  "endings": [
-    {
-      "id": "pilot_silence",
-      "number": 1,
-      "title": "Midnight at Kitsune",
-      "subtitle": "Room 114 — Chapter 1 Complete",
-      "epilogue": "We grabbed a late table at Kitsune Noodles, finally put everything out in the open, and stepped back into the Miami rain together."
-    }
-  ],
+  "endings": [],
   "scenes": {
-    "motel_parking_lot": {
-      "id": "motel_parking_lot",
-      "title": "Neon Moonlight Motel",
-      "background": "stories/room-114/images/bg-motel-night.png",
-      "fx": "rain",
-      "tint": "neon-motel",
-      "letterbox": true,
-      "camera": "wide",
-      "kenburns": true,
-      "pov": "First Person",
-      "ambient": "rain",
-      "music": "tension",
-      "characters": [
-        {
-          "id": "taleel",
-          "name": "Taleel",
-          "slot": "left",
-          "framing": "waistUp",
-          "frames": {
-            "idle": "public/assets/aistudio/Faceless_Braided_Character_in_Streetwear__1__ad4a0280.png"
-          }
-        }
-      ],
-      "lines": [
-        {
-          "type": "narration",
-          "camera": "wide",
-          "text": "Past midnight, the neon vacancy sign buzzes over wet asphalt outside Room 114. I lean against my car door while rain taps along the roof."
-        },
-        {
-          "type": "narration",
-          "camera": "pushIn",
-          "characters": [
-            {
-              "id": "taleel",
-              "name": "Taleel",
-              "slot": "left",
-              "framing": "waistUp",
-              "frames": {
-                "idle": "public/assets/aistudio/Faceless_Braided_Character_in_Streetwear__1__ad4a0280.png"
-              }
-            },
-            {
-              "id": "iris",
-              "name": "Iris",
-              "slot": "right",
-              "framing": "waistUp",
-              "frames": {
-                "idle": "stories/room-114/images/iris-idle.png"
-              }
-            }
-          ],
-          "text": "The stairwell latch clicks above me. Iris walks down to the parking bay, pulls her sleeves over her wrists against the cold breeze, and stops in front of me."
-        },
-        {
-          "type": "dialogue",
-          "speaker": "Iris",
-          "camera": "closeupRight",
-          "characters": [
-            {
-              "id": "taleel",
-              "name": "Taleel",
-              "slot": "left",
-              "framing": "waistUp",
-              "frames": {
-                "idle": "public/assets/aistudio/Faceless_Braided_Character_in_Streetwear__1__ad4a0280.png"
-              }
-            },
-            {
-              "id": "iris",
-              "name": "Iris",
-              "slot": "right",
-              "framing": "waistUp",
-              "frames": {
-                "idle": "stories/room-114/images/iris-idle.png"
-              }
-            }
-          ],
-          "text": "\"There you are. Look, we actually need to talk about a few things—about Friday's room money and what our next move is.\""
-        },
-        {
-          "type": "dialogue",
-          "speaker": "Taleel",
-          "camera": "closeupLeft",
-          "characters": [
-            {
-              "id": "taleel",
-              "name": "Taleel",
-              "slot": "left",
-              "framing": "waistUp",
-              "frames": {
-                "idle": "public/assets/aistudio/Faceless_Braided_Character_in_Streetwear__1__ad4a0280.png"
-              }
-            },
-            {
-              "id": "iris",
-              "name": "Iris",
-              "slot": "right",
-              "framing": "waistUp",
-              "frames": {
-                "idle": "stories/room-114/images/iris-idle.png"
-              }
-            }
-          ],
-          "text": "\"Yeah, I know we do. Before we get into all of it out here in the rain, let's go grab some real food first.\""
-        },
-        {
-          "type": "dialogue",
-          "speaker": "Iris",
-          "camera": "pushIn",
-          "characters": [
-            {
-              "id": "taleel",
-              "name": "Taleel",
-              "slot": "left",
-              "framing": "waistUp",
-              "frames": {
-                "idle": "public/assets/aistudio/Faceless_Braided_Character_in_Streetwear__1__ad4a0280.png"
-              }
-            },
-            {
-              "id": "iris",
-              "name": "Iris",
-              "slot": "right",
-              "framing": "waistUp",
-              "frames": {
-                "idle": "stories/room-114/images/iris-idle.png"
-              }
-            }
-          ],
-          "text": "\"Deal. Kitsune Noodles over by Neon Plaza is still open. Let's get a booth there, eat something hot, and talk it out together.\""
-        }
-      ],
-      "choicePrompt": "Mission: Drive to Kitsune Noodles",
-      "choices": [
-        {
-          "label": "Get in the car and drive with Iris to the restaurant",
-          "nextScene": "restaurant_drive_mission"
-        },
-        {
-          "label": "Jump straight to Free Night Drive (Online Multiplayer)",
-          "nextScene": "free_night_drive"
-        }
-      ]
+    "mode_select": {
+      "id": "mode_select",
+      "title": "Select Mode",
+      "background": "",
+      "ambient": "none",
+      "music": "assets/menu.mp3",
+      "modeSelect": true,
+      "lines": []
     },
     "restaurant_drive_mission": {
       "id": "restaurant_drive_mission",
       "title": "Drive to Kitsune Noodles",
-      "background": "stories/room-114/images/bg-motel-night.png",
-      "ambient": "rain",
-      "music": "tense",
+      "background": "",
+      "ambient": "none",
+      "music": "none",
       "drive3d": {
         "enabled": true,
-        "title": "Drive to Kitsune Noodles",
+        "walletMode": "story",
+        "title": "Taleel & Iris's Story",
         "carModelUrl": "assets/ac_-_bmw_1m_free.glb",
         "carModelName": "BMW 1M Coupe",
         "carModelRotDeg": 180,
@@ -189,348 +57,31 @@
           "objective": "Follow the GPS to Kitsune Noodles & park at the waypoint",
           "targetKind": "food_shop",
           "targetShopName": "KITSUNE NOODLES",
-          "arriveScene": "restaurant_table",
-          "abandonScene": "motel_parking_lot"
+          "abandonScene": "mode_select"
         },
-        "nextScene": "restaurant_table"
+        "nextScene": "mode_select"
       },
       "lines": []
     },
-    "restaurant_table": {
-      "id": "restaurant_table",
-      "title": "Kitsune Noodles — Late Table",
-      "background": "public/assets/aistudio/Late-Night_Neon_Noodle_Bar_10d5f48d.png",
-      "fx": "none",
-      "tint": "none",
-      "letterbox": true,
-      "camera": "wide",
-      "kenburns": false,
-      "pov": "First Person",
-      "ambient": "rain",
-      "music": "tension",
-      "characters": [
-        {
-          "id": "taleel",
-          "name": "Taleel",
-          "slot": "left",
-          "framing": "seated",
-          "frames": {
-            "idle": "public/assets/aistudio/Faceless_Braided_Anime_Character_Portrait__1__b135667d.png"
-          }
-        },
-        {
-          "id": "iris",
-          "name": "Iris",
-          "slot": "right",
-          "framing": "seated",
-          "frames": {
-            "idle": "stories/room-114/images/iris-sitting.png"
-          }
-        }
-      ],
-      "lines": [
-        {
-          "type": "narration",
-          "camera": "wide",
-          "text": "Red paper lanterns hang low over a quiet corner booth inside Kitsune Noodles. Two iced drinks and steaming bowls sit on the dark wood between us while rain streaks the front glass."
-        },
-        {
-          "type": "dialogue",
-          "speaker": "Iris",
-          "camera": "closeupRight",
-          "text": "\"Okay, this actually hits. We haven't sat down and eaten a real meal all day.\""
-        },
-        {
-          "type": "dialogue",
-          "speaker": "Taleel",
-          "camera": "closeupLeft",
-          "text": "\"Same. Eat as much as you want—I saved cash from my last shift before I left.\""
-        },
-        {
-          "type": "narration",
-          "camera": "pushIn",
-          "text": "Iris sets her cup down by the edge of the table and leans forward on her hands, looking straight across at me."
-        },
-        {
-          "type": "dialogue",
-          "speaker": "Iris",
-          "camera": "closeupRight",
-          "text": "\"Alright, we've got food and a quiet table like you asked. Now tell me what's actually going on with work and the rent due Friday.\""
-        }
-      ],
-      "choicePrompt": "How do I answer Iris?",
-      "choices": [
-        {
-          "label": "\"I got let go today, Iris. I didn't want to ruin tonight before we sat down.\"",
-          "nextScene": "restaurant_talk_honest",
-          "effects": {
-            "setFlags": {
-              "honest_with_iris": true
-            }
-          }
-        },
-        {
-          "label": "\"Work cut my hours bad, so I took on a late side run tomorrow to cover Friday.\"",
-          "nextScene": "restaurant_talk_sidejob"
-        }
-      ]
-    },
-    "restaurant_talk_honest": {
-      "id": "restaurant_talk_honest",
-      "title": "Kitsune Noodles — Late Table",
-      "background": "public/assets/aistudio/Late-Night_Neon_Noodle_Bar_10d5f48d.png",
-      "fx": "none",
-      "tint": "none",
-      "letterbox": true,
-      "camera": "pushIn",
-      "kenburns": false,
-      "pov": "First Person",
-      "ambient": "rain",
-      "music": "tension",
-      "characters": [
-        {
-          "id": "taleel",
-          "name": "Taleel",
-          "slot": "left",
-          "framing": "seated",
-          "frames": {
-            "idle": "public/assets/aistudio/Faceless_Braided_Anime_Character_Portrait__1__b135667d.png"
-          }
-        },
-        {
-          "id": "iris",
-          "name": "Iris",
-          "slot": "right",
-          "framing": "seated",
-          "frames": {
-            "idle": "stories/room-114/images/iris-sitting.png"
-          }
-        }
-      ],
-      "lines": [
-        {
-          "type": "narration",
-          "camera": "wide",
-          "text": "Iris stays quiet for a beat, fingers tapping once against the table before she nods."
-        },
-        {
-          "type": "dialogue",
-          "speaker": "Iris",
-          "camera": "closeupRight",
-          "text": "\"Thank you for actually saying it out loud. My night-shift manager at the diner is looking for someone by Wednesday—and I still have half my last paycheck.\""
-        },
-        {
-          "type": "dialogue",
-          "speaker": "Taleel",
-          "camera": "closeupLeft",
-          "text": "\"I'm not putting all of Friday on your paycheck. Let's finish eating, then drive down Ocean Drive tomorrow morning and hit every shop hiring.\""
-        },
-        {
-          "type": "dialogue",
-          "speaker": "Iris",
-          "camera": "pushIn",
-          "text": "\"Together. That's all I was asking for. Now eat your noodles before they get cold.\""
-        }
-      ],
-      "choicePrompt": "What do we do after eating?",
-      "choices": [
-        {
-          "label": "Head back out to the car (Free Night Drive)",
-          "nextScene": "free_night_drive"
-        },
-        {
-          "label": "Finish Chapter 1",
-          "nextScene": "pilot_outro"
-        }
-      ]
-    },
-    "restaurant_talk_sidejob": {
-      "id": "restaurant_talk_sidejob",
-      "title": "Kitsune Noodles — Late Table",
-      "background": "public/assets/aistudio/Late-Night_Neon_Noodle_Bar_10d5f48d.png",
-      "fx": "none",
-      "tint": "none",
-      "letterbox": true,
-      "camera": "pushIn",
-      "kenburns": false,
-      "pov": "First Person",
-      "ambient": "rain",
-      "music": "tension",
-      "characters": [
-        {
-          "id": "taleel",
-          "name": "Taleel",
-          "slot": "left",
-          "framing": "seated",
-          "frames": {
-            "idle": "public/assets/aistudio/Faceless_Braided_Anime_Character_Portrait__1__b135667d.png"
-          }
-        },
-        {
-          "id": "iris",
-          "name": "Iris",
-          "slot": "right",
-          "framing": "seated",
-          "frames": {
-            "idle": "stories/room-114/images/iris-sitting.png"
-          }
-        }
-      ],
-      "lines": [
-        {
-          "type": "dialogue",
-          "speaker": "Iris",
-          "camera": "closeupRight",
-          "text": "\"A late side run? Taleel, if it pays fast past midnight around here, it comes with strings. You don't take a job like that without texting me where you are.\""
-        },
-        {
-          "type": "dialogue",
-          "speaker": "Taleel",
-          "camera": "closeupLeft",
-          "text": "\"Fair enough. I'll send you the address before I go—or better yet, we check the early morning listings first.\""
-        },
-        {
-          "type": "dialogue",
-          "speaker": "Iris",
-          "camera": "pushIn",
-          "text": "\"Deal. Finish your bowl and let's head back to the car before the rain gets heavier.\""
-        }
-      ],
-      "choicePrompt": "What do we do after eating?",
-      "choices": [
-        {
-          "label": "Head back out to the car (Free Night Drive)",
-          "nextScene": "free_night_drive"
-        },
-        {
-          "label": "Finish Chapter 1",
-          "nextScene": "pilot_outro"
-        }
-      ]
-    },
     "free_night_drive": {
       "id": "free_night_drive",
-      "title": "Midnight Boulevard — Free Drive",
-      "background": "stories/room-114/images/bg-motel-night.png",
-      "ambient": "rain",
-      "music": "tense",
+      "title": "Midnight Boulevard — Online",
+      "background": "",
+      "ambient": "none",
+      "music": "none",
       "drive3d": {
         "enabled": true,
-        "title": "Neon Moonlight Boulevard — Free Night Drive",
+        "walletMode": "online",
+        "title": "Neon Moonlight Boulevard — Online",
         "carModelUrl": "assets/ac_-_bmw_1m_free.glb",
         "carModelName": "BMW 1M Coupe",
         "carModelRotDeg": 180,
         "trafficModelUrl": "assets/nissan_silvia_s14.glb",
         "trafficModelName": "Nissan Silvia S14",
         "trafficModelRotDeg": 180,
-        "nextScene": "motel_return_inside"
+        "nextScene": "mode_select"
       },
       "lines": []
-    },
-    "motel_return_inside": {
-      "id": "motel_return_inside",
-      "title": "Room 114 — Back at the Motel",
-      "background": "stories/room-114/images/bg-motel-night.png",
-      "fx": "rain",
-      "tint": "neon-motel",
-      "letterbox": true,
-      "camera": "wide",
-      "pov": "First Person",
-      "ambient": "rain",
-      "music": "tension",
-      "characters": [
-        {
-          "id": "taleel",
-          "name": "Taleel",
-          "slot": "left",
-          "framing": "waistUp",
-          "frames": {
-            "idle": "public/assets/aistudio/Faceless_Braided_Character_in_Streetwear__1__ad4a0280.png"
-          }
-        },
-        {
-          "id": "iris",
-          "name": "Iris",
-          "slot": "right",
-          "framing": "waistUp",
-          "frames": {
-            "idle": "stories/room-114/images/iris-idle.png"
-          }
-        }
-      ],
-      "lines": [
-        {
-          "type": "narration",
-          "camera": "wide",
-          "text": "I pull back into the Neon Moonlight parking bay and shut off the engine. Rainwater rolls down the windshield under the pink neon glow."
-        },
-        {
-          "type": "dialogue",
-          "speaker": "Iris",
-          "camera": "closeupRight",
-          "text": "\"We made it back before two. Ready to head up to the room or take another lap?\""
-        }
-      ],
-      "choicePrompt": "Where do I go next?",
-      "choices": [
-        {
-          "label": "Head back out onto the streets (Free Night Drive)",
-          "nextScene": "free_night_drive"
-        },
-        {
-          "label": "Go back inside Kitsune Noodles table scene",
-          "nextScene": "restaurant_table"
-        },
-        {
-          "label": "Head inside Room 114 (Finish Chapter 1)",
-          "nextScene": "pilot_outro"
-        }
-      ]
-    },
-    "pilot_outro": {
-      "id": "pilot_outro",
-      "title": "Room 114",
-      "background": "stories/room-114/images/bg-motel-night.png",
-      "fx": "rain",
-      "tint": "neon-motel",
-      "letterbox": true,
-      "camera": "wide",
-      "pov": "First Person",
-      "characters": [
-        {
-          "id": "taleel",
-          "name": "Taleel",
-          "slot": "left",
-          "framing": "waistUp",
-          "frames": {
-            "idle": "public/assets/aistudio/Faceless_Braided_Character_in_Streetwear__1__ad4a0280.png"
-          }
-        },
-        {
-          "id": "iris",
-          "name": "Iris",
-          "slot": "right",
-          "framing": "waistUp",
-          "frames": {
-            "idle": "stories/room-114/images/iris-idle.png"
-          }
-        }
-      ],
-      "lines": [
-        {
-          "type": "narration",
-          "camera": "wide",
-          "text": "We walk back under the awning together while the engine ticks cool in the bay behind us. Whatever tomorrow brings, at least we aren't running blind anymore."
-        }
-      ],
-      "ending": {
-        "id": "pilot_silence",
-        "number": 1,
-        "total": 1,
-        "title": "Midnight at Kitsune",
-        "subtitle": "Room 114 — Chapter 1 Complete",
-        "epilogue": "We grabbed a late table at Kitsune Noodles, finally put everything out in the open, and stepped back into the Miami rain together."
-      }
     }
   }
 }

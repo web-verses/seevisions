@@ -46,7 +46,6 @@ import {
 import {
   DISTRICT_INTERIOR_CONFIGS,
   isEnterableInteriorKind,
-  getDistrictInteriorArt,
   buildMansionGatedCommunity,
   buildCityMallDistrict,
   buildHospitalDistrict,
@@ -304,8 +303,6 @@ const CITY_SURROUNDING_LOTS = [
   { id: 'sur_outer_n2', x: 66.0, z: -306.0, lotW: 32, lotD: 26, rotY: 0, label: 'Outer North East' },
   { id: 'sur_outer_s2', x: 66.0, z: 306.0, lotW: 32, lotD: 26, rotY: Math.PI, label: 'Outer South East' }
 ];
-const STORE_INTERIOR_IMG_PATH = 'public/assets/aistudio/Neon_24_7_Convenience_Store_at_Night_1be86015.png';
-const FOOD_SHOP_INTERIOR_IMG_PATH = 'public/assets/aistudio/Late-Night_Neon_Noodle_Bar_10d5f48d.png';
 
 const GAS_STATION_SECTIONS = [
   {
@@ -929,7 +926,8 @@ export class Driving3DModule {
     this.enterPlaceBtnEl = null;
     this.exitBtnEl = null;
     this.interiorOverlayEl = null;
-    this.interiorImgEl = null;
+    this.subtitleHudEl = null;
+    this._giftVoiceState = null;
     this.interiorKickerEl = null;
     this.interiorTitleEl = null;
     this.interiorStatsEl = null;
@@ -1878,7 +1876,9 @@ export class Driving3DModule {
       isSoundEnabled: () => this.context?.engine?.settingsManager?.getAll?.()?.soundEnabled !== false,
       getAudioContext: () => this.driveAudio?.ctx || null
     });
-    this.policeSystem = new DrivePoliceSystem();
+    this.policeSystem = new DrivePoliceSystem({
+      isSoundEnabled: () => this.isSoundEnabled()
+    });
     this.pedestrianSpawner = null;
     this.rideShare = null;
     this.inRideShare = false;
@@ -2541,6 +2541,8 @@ export class Driving3DModule {
     this.isTriggerHeld = false;
     clearTimeout(this._toastTimer);
     this._toastTimer = null;
+    this.stopIrisGiftExchange();
+    this.policeSystem?.dispose?.();
     this.insideZone = null;
     this.mission = null;
     this.waypoint = null;
@@ -2730,6 +2732,7 @@ export class Driving3DModule {
         </div>
       </div>
       <div class="driving-heart-popups" id="driving-heart-popups" aria-hidden="true"></div>
+      <div class="driving-subtitle-hud is-hidden" id="driving-subtitle-hud" aria-live="polite"></div>
       <div class="driving-partner-heart-hud is-hidden" id="driving-partner-heart-hud" role="region" aria-label="Partner Heart Action">
         <button type="button" class="driving-partner-heart-btn" id="btn-drive-partner-heart">
           <span class="driving-partner-heart-emblem" aria-hidden="true">
@@ -3145,7 +3148,6 @@ export class Driving3DModule {
 
       <section class="driving-interior-overlay is-hidden" id="driving-interior-overlay" role="dialog" aria-modal="true" aria-labelledby="driving-interior-title">
         <div class="driving-interior-frame">
-          <img src="${STORE_INTERIOR_IMG_PATH}" alt="24/7 Gas Station Convenience Store Interior" class="driving-interior-img" id="driving-interior-img">
           <div class="driving-interior-scrim" aria-hidden="true"></div>
           <header class="driving-interior-header">
             <div>
@@ -3561,6 +3563,7 @@ export class Driving3DModule {
     this.eatFoodBtnEl = document.getElementById('btn-drive-eat-food');
     this.giveIrisBtnEl = document.getElementById('btn-drive-give-iris');
     this.heartPopupsEl = document.getElementById('driving-heart-popups');
+    this.subtitleHudEl = document.getElementById('driving-subtitle-hud');
     this.partnerHeartHudEl = document.getElementById('driving-partner-heart-hud');
     this.partnerHeartBtnEl = document.getElementById('btn-drive-partner-heart');
     this.partnerHeartTitleEl = document.getElementById('driving-partner-heart-title');
@@ -3597,7 +3600,6 @@ export class Driving3DModule {
     this.enterPlaceBtnEl = document.getElementById('btn-drive-enter-place');
     this.exitBtnEl = document.getElementById('btn-drive-exit');
     this.interiorOverlayEl = document.getElementById('driving-interior-overlay');
-    this.interiorImgEl = document.getElementById('driving-interior-img');
     this.interiorKickerEl = document.getElementById('driving-interior-kicker');
     this.interiorTitleEl = document.getElementById('driving-interior-title');
     this.interiorStatsEl = document.getElementById('driving-interior-stats');
@@ -14758,18 +14760,6 @@ export class Driving3DModule {
     const kind = this.insideZone?.kind || 'gas_store';
     const districtCfg = DISTRICT_INTERIOR_CONFIGS[kind];
     const isFoodShop = kind === 'food_shop';
-
-    if (this.interiorImgEl) {
-      if (districtCfg) {
-        this.interiorImgEl.src = getDistrictInteriorArt(kind);
-        this.interiorImgEl.alt = `${districtCfg.defaultTitle} Interior`;
-      } else {
-        this.interiorImgEl.src = isFoodShop ? FOOD_SHOP_INTERIOR_IMG_PATH : STORE_INTERIOR_IMG_PATH;
-        this.interiorImgEl.alt = isFoodShop
-          ? 'Neon Takeout Restaurant Interior'
-          : '24/7 Gas Station Convenience Store Interior';
-      }
-    }
     if (this.interiorKickerEl) {
       this.interiorKickerEl.textContent = districtCfg
         ? districtCfg.kicker
@@ -14943,6 +14933,9 @@ export class Driving3DModule {
     } else {
       await this.irisPassenger?.applyOutfit?.(activeFit, modelSpec);
       this.showHeartPopup('Iris ♥');
+      if (price > 0) {
+        this.playIrisGiftExchange();
+      }
     }
 
     this.context?.engine?.moduleManager?.getModule?.('audio')?.playSfx?.('choice');
@@ -15002,6 +14995,9 @@ export class Driving3DModule {
     } else {
       await this.irisPassenger?.applyOutfit?.(outfit, activeModelSpec);
       this.showHeartPopup('Iris ♥');
+      if (price > 0) {
+        this.playIrisGiftExchange();
+      }
     }
 
     this.context?.engine?.moduleManager?.getModule?.('audio')?.playSfx?.('choice');
@@ -15419,6 +15415,9 @@ export class Driving3DModule {
       this.irisPassenger?.triggerExpression?.('smile', 2.8);
       this.irisPassenger?.triggerTalk?.(1.7, 0.85);
       this.showHeartPopup('Iris ♥');
+      if (price > 0) {
+        this.playIrisGiftExchange();
+      }
     }
     this.context?.engine?.moduleManager?.getModule?.('audio')?.playSfx?.('choice');
     const roleTitle = target === 'iris' ? modelSpec.irisLabel : modelSpec.taleelLabel;
@@ -15481,6 +15480,9 @@ export class Driving3DModule {
     } else {
       await this.irisPassenger?.applyOutfit?.(outfit, activeModelSpec);
       this.showHeartPopup('Iris ♥');
+      if (price > 0) {
+        this.playIrisGiftExchange();
+      }
     }
     this.context?.engine?.moduleManager?.getModule?.('audio')?.playSfx?.('choice');
     this.showPickupToast(
@@ -16259,6 +16261,7 @@ export class Driving3DModule {
     this.irisPassenger?.triggerExpression?.('smile', 2.4);
     this.firstPersonArms?.triggerTalk?.(1.4, 0.75);
     this.showHeartPopup('Iris ♥');
+    this.playIrisGiftExchange();
 
     const audio = this.context?.engine?.moduleManager?.getModule?.('audio');
     if (audio && typeof audio.playSfx === 'function') {
@@ -16270,6 +16273,100 @@ export class Driving3DModule {
     }
     this.syncHeldFoodUI();
     return true;
+  }
+
+  stopIrisGiftExchange() {
+    const st = this._giftVoiceState;
+    if (st) {
+      if (st.timerId) clearTimeout(st.timerId);
+      if (st.audioEl) {
+        try {
+          st.audioEl.pause();
+          st.audioEl.src = '';
+        } catch (_err) {}
+      }
+      this._giftVoiceState = null;
+    }
+    if (this.subtitleHudEl) {
+      this.subtitleHudEl.textContent = '';
+      this.subtitleHudEl.classList.add('is-hidden');
+    }
+  }
+
+  playIrisGiftExchange() {
+    this.stopIrisGiftExchange();
+    const state = { cancelled: false, timerId: null, audioEl: null };
+    this._giftVoiceState = state;
+
+    const showSub = (text) => {
+      if (!this.subtitleHudEl || state.cancelled) return;
+      this.subtitleHudEl.textContent = text;
+      this.subtitleHudEl.classList.remove('is-hidden');
+    };
+
+    const playClip = (localPath, fallbackDurationMs, onDone) => {
+      if (state.cancelled) return;
+      if (!this.isSoundEnabled() || typeof Audio === 'undefined') {
+        state.timerId = setTimeout(() => {
+          if (!state.cancelled) onDone();
+        }, fallbackDurationMs);
+        return;
+      }
+
+      const encoded = encodeURI(localPath).replace(/#/g, '%23');
+      const el = new Audio(encoded);
+      el.volume = 0.92;
+      state.audioEl = el;
+      let finished = false;
+      let triedRaw = false;
+
+      const complete = () => {
+        if (finished || state.cancelled) return;
+        finished = true;
+        if (state.timerId) {
+          clearTimeout(state.timerId);
+          state.timerId = null;
+        }
+        if (state.audioEl === el) {
+          state.audioEl = null;
+        }
+        onDone();
+      };
+
+      el.addEventListener('ended', complete);
+      el.addEventListener('error', () => {
+        if (!triedRaw) {
+          triedRaw = true;
+          el.src = `https://raw.githubusercontent.com/web-verses/seevisions/main/${encoded.replace(/^\.?\//, '')}`;
+          el.load();
+          el.play().catch(() => {});
+          return;
+        }
+        state.timerId = setTimeout(complete, Math.min(1600, fallbackDurationMs));
+      });
+
+      state.timerId = setTimeout(complete, fallbackDurationMs + 1400);
+      el.play().catch(() => {
+        if (state.timerId) clearTimeout(state.timerId);
+        state.timerId = setTimeout(complete, fallbackDurationMs);
+      });
+    };
+
+    showSub('Iris: awwee... thanks babe');
+    this.irisPassenger?.triggerExpression?.('smile', 2.8);
+    this.irisPassenger?.triggerTalk?.(2.1, 0.9);
+
+    playClip('assets/iris thanks.mp3', 2200, () => {
+      if (state.cancelled || !this.isActive) return;
+      showSub('Taleel: no problem');
+      this.firstPersonArms?.triggerExpression?.('smile', 2.1);
+      this.firstPersonArms?.triggerTalk?.(1.5, 0.85);
+      playClip('assets/taleel no prob.mp3', 1650, () => {
+        if (!state.cancelled && this._giftVoiceState === state) {
+          this.stopIrisGiftExchange();
+        }
+      });
+    });
   }
 
   syncHeldFoodUI() {
@@ -17106,15 +17203,16 @@ export class Driving3DModule {
       }
     }
     const canEnterSpeed = this.isOnFoot || this.speed <= 2.6;
-    if (this.nearbyZone && this.isMissionTargetZone(this.nearbyZone) && canEnterSpeed && this.mission?.arriveScene) {
-      if (document.pointerLockElement && typeof document.exitPointerLock === 'function') {
-        try { document.exitPointerLock(); } catch (_err) {}
-      }
-      this.stopDrive({ nextSceneOverride: this.mission.arriveScene });
+    if (this.nearbyZone && this.isMissionTargetZone(this.nearbyZone) && canEnterSpeed && this.mission) {
+      this.mission = null;
+      this.clearActiveMissionMarker?.();
+      this.updateMissionAndGpsUI?.(true);
+      this.showPickupToast('Arrived at Kitsune Noodles! Grab food inside to share with Iris ♥', 'mission');
+      this.openStoreInterior(this.nearbyZone);
       return;
     }
     if (this.nearbyZone?.kind === 'motel_lot' && (this.isOnFoot || this.speed <= 2.2)) {
-      const motelTarget = this.mission?.abandonScene || null;
+      const motelTarget = this.mission?.abandonScene || this.activeConfig?.nextScene || 'mode_select';
       if (document.pointerLockElement && typeof document.exitPointerLock === 'function') {
         try { document.exitPointerLock(); } catch (_err) {}
       }
@@ -17133,7 +17231,7 @@ export class Driving3DModule {
   handleMotelReturnClick() {
     if (!this.isActive) return;
     if (this.nearbyZone?.kind === 'motel_lot' && (this.isOnFoot || this.speed <= 2.2)) {
-      const motelTarget = this.mission?.abandonScene || null;
+      const motelTarget = this.mission?.abandonScene || this.activeConfig?.nextScene || 'mode_select';
       this.stopDrive({ navigateNext: !motelTarget, nextSceneOverride: motelTarget });
       return;
     }
@@ -21338,6 +21436,8 @@ export class Driving3DModule {
       this.weaponsSystem.dispose();
       this.weaponsSystem = null;
     }
+    this.stopIrisGiftExchange();
+    this.policeSystem?.dispose?.();
     this.interiorsController = null;
     if (this.phoneSystem) {
       this.phoneSystem.dispose();
