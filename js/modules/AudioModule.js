@@ -276,14 +276,18 @@ export class AudioModule {
         const baseVol = channel === 'music' ? 0.38 : 0.28;
         el.volume = Math.max(0, Math.min(1, baseVol * (resolved.volume ?? 1)));
         let triedRawFallback = false;
+        el._disposed = false;
         el.addEventListener('error', () => {
-          if (triedRawFallback) return;
+          const isCurrent = channel === 'music' ? this.activeMusicEl === el : this.activeAmbientEl === el;
+          if (el._disposed || !isCurrent || triedRawFallback) return;
           triedRawFallback = true;
           if (!/^https?:/i.test(resolved.src)) {
             const rawUrl = `https://raw.githubusercontent.com/web-verses/seevisions/main/${cleanPath.replace(/^\.?\//, '')}`;
             el.src = rawUrl;
             el.load();
-            el.play().catch(() => {});
+            if (!el._disposed && (channel === 'music' ? this.activeMusicEl === el : this.activeAmbientEl === el)) {
+              el.play().catch(() => {});
+            }
           }
         });
         if (channel === 'music') {
@@ -308,14 +312,21 @@ export class AudioModule {
     }
   }
 
+  _disposeAudioElement(el) {
+    if (!el) return;
+    el._disposed = true;
+    try {
+      el.pause();
+      el.removeAttribute('src');
+      el.load();
+    } catch (_err) {}
+  }
+
   stopChannel(channel, clearKey = true) {
     if (channel === 'music') {
       if (clearKey) this.activeMusicKey = null;
       if (this.activeMusicEl) {
-        try {
-          this.activeMusicEl.pause();
-          this.activeMusicEl.src = '';
-        } catch (_err) {}
+        this._disposeAudioElement(this.activeMusicEl);
         this.activeMusicEl = null;
       }
       if (this.activeMusicNodes) {
@@ -327,10 +338,7 @@ export class AudioModule {
 
     if (clearKey) this.activeAmbientKey = null;
     if (this.activeAmbientEl) {
-      try {
-        this.activeAmbientEl.pause();
-        this.activeAmbientEl.src = '';
-      } catch (_err) {}
+      this._disposeAudioElement(this.activeAmbientEl);
       this.activeAmbientEl = null;
     }
     if (this.activeAmbientNodes) {
@@ -341,10 +349,7 @@ export class AudioModule {
 
   stopVoice() {
     if (this.activeVoiceEl) {
-      try {
-        this.activeVoiceEl.pause();
-        this.activeVoiceEl.src = '';
-      } catch (_err) {}
+      this._disposeAudioElement(this.activeVoiceEl);
       this.activeVoiceEl = null;
     }
   }
@@ -352,13 +357,27 @@ export class AudioModule {
   playVoice(spec) {
     this.stopVoice();
     if (!spec || !this.isSoundEnabled() || typeof Audio === 'undefined') return;
-    const src = typeof spec === 'string' ? spec.trim() : spec?.src;
-    if (!src) return;
+    const rawSrc = typeof spec === 'string' ? spec.trim() : spec?.src;
+    if (!rawSrc) return;
 
     try {
-      const voiceEl = new Audio(src);
+      const cleanPath = encodeURI(rawSrc).replace(/#/g, '%23');
+      const voiceEl = new Audio(cleanPath);
+      voiceEl._disposed = false;
       const vol = typeof spec === 'object' && Number.isFinite(spec.volume) ? spec.volume : 0.9;
       voiceEl.volume = Math.max(0, Math.min(1, vol));
+      let triedRaw = false;
+      voiceEl.addEventListener('error', () => {
+        if (voiceEl._disposed || this.activeVoiceEl !== voiceEl || triedRaw) return;
+        triedRaw = true;
+        if (!/^https?:/i.test(rawSrc)) {
+          voiceEl.src = `https://raw.githubusercontent.com/web-verses/seevisions/main/${cleanPath.replace(/^\.?\//, '')}`;
+          voiceEl.load();
+          if (!voiceEl._disposed && this.activeVoiceEl === voiceEl) {
+            voiceEl.play().catch(() => {});
+          }
+        }
+      });
       this.activeVoiceEl = voiceEl;
       voiceEl.play().catch(() => {});
     } catch (_err) {}
@@ -423,6 +442,8 @@ export class AudioModule {
     if (this.gestureBound || typeof document === 'undefined') return;
     this.gestureBound = true;
     document.addEventListener('pointerdown', this.boundUnlockHandler, { passive: true });
+    document.addEventListener('touchstart', this.boundUnlockHandler, { passive: true });
+    document.addEventListener('click', this.boundUnlockHandler, { passive: true });
     document.addEventListener('keydown', this.boundUnlockHandler, { passive: true });
   }
 
@@ -433,12 +454,12 @@ export class AudioModule {
     const finalizeUnlock = () => {
       this.isUnlocked = true;
       if (this.isSoundEnabled()) {
-        if (this.activeMusicEl && this.activeMusicEl.paused) {
+        if (this.activeMusicKey && this.activeMusicEl && !this.activeMusicEl._disposed && this.activeMusicEl.paused) {
           this.activeMusicEl.play().catch(() => {});
         } else if (this.activeMusicKey && !this.activeMusicNodes && !this.activeMusicEl) {
           this.applyChannel('music', this.activeMusicKey);
         }
-        if (this.activeAmbientEl && this.activeAmbientEl.paused) {
+        if (this.activeAmbientKey && this.activeAmbientEl && !this.activeAmbientEl._disposed && this.activeAmbientEl.paused) {
           this.activeAmbientEl.play().catch(() => {});
         } else if (this.activeAmbientKey && !this.activeAmbientNodes && !this.activeAmbientEl) {
           this.applyChannel('ambient', this.activeAmbientKey);
@@ -735,7 +756,8 @@ export class AudioModule {
     }
 
     if (preset === 'choice' || preset === 'page' || preset === 'click') {
-      playTone(480, 0, 0.08, 'triangle', 0.12);
+      playTone(540, 0, 0.09, 'triangle', 0.24);
+      playTone(810, 0.015, 0.08, 'sine', 0.16);
       return;
     }
 

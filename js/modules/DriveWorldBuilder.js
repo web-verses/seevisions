@@ -592,6 +592,7 @@ export class DriveWorldBuilder {
     this._publishedUnsub = null;
     this._gizmoSnapshotBeforeDrag = null;
     this._matUndoSnapshot = null;
+    this._pendingAttachPromises = new Set();
   }
 
   getTHREE() {
@@ -3977,39 +3978,58 @@ export class DriveWorldBuilder {
     return promise;
   }
 
-  async attachAsyncGlbToGroup(glbUrl, itemRec, targetGroup) {
-    const res = await this.ensureGlbTemplateLoaded(glbUrl, itemRec?.kind || 'building');
-    if (!res?.template || !targetGroup || !targetGroup.parent) return;
+  async waitForPendingAssets({ timeoutMs = 14000 } = {}) {
+    if (!this._pendingAttachPromises || this._pendingAttachPromises.size === 0) return;
+    const pending = [...this._pendingAttachPromises];
+    await Promise.race([
+      Promise.allSettled(pending),
+      new Promise((resolve) => setTimeout(resolve, Math.max(500, timeoutMs)))
+    ]);
+  }
 
-    const toRemove = targetGroup.children.filter((c) => c.userData?.isGlbPlaceholder);
-    toRemove.forEach((c) => {
-      targetGroup.remove(c);
-      c.geometry?.dispose?.();
-      c.material?.dispose?.();
+  attachAsyncGlbToGroup(glbUrl, itemRec, targetGroup) {
+    const p = (async () => {
+      const res = await this.ensureGlbTemplateLoaded(glbUrl, itemRec?.kind || 'building');
+      if (!res?.template || !targetGroup || !targetGroup.parent) return;
+
+      const toRemove = targetGroup.children.filter((c) => c.userData?.isGlbPlaceholder);
+      toRemove.forEach((c) => {
+        targetGroup.remove(c);
+        c.geometry?.dispose?.();
+        c.material?.dispose?.();
+      });
+
+      targetGroup.add(res.template.clone(true));
+      if (itemRec?.partEdits || itemRec?.mat) {
+        this.applyPartEditsToGroup(targetGroup, itemRec.partEdits || null, itemRec.mat || null);
+      } else {
+        this.collectSelectableParts(targetGroup);
+      }
+      if (res.size && itemRec) {
+        itemRec.w = Math.round(Math.max(1, res.size.x) * 10) / 10;
+        itemRec.h = Math.round(Math.max(1, res.size.y) * 10) / 10;
+        itemRec.l = Math.round(Math.max(1, res.size.z) * 10) / 10;
+      }
+      // Upgrade Toolbox picture from SVG placeholder to real 3D studio render now that GLB is loaded
+      const glbSpec = this.getPalette().find((p) => p.glbUrl === glbUrl);
+      if (glbSpec) {
+        this.thumbService.cache.delete(glbSpec.id);
+        this.requestAssetThumbnail(glbSpec);
+      }
+      this.rebuildCustomColliders();
+      this.host?.registerDayNightSubtree?.(targetGroup);
+      this.host?.refreshDayNightAppearance?.();
+      if (this.selectedRef?.group === targetGroup) {
+        this.updateSelectionOutline();
+        this.syncInspectorValues();
+      }
+    })();
+
+    this._pendingAttachPromises.add(p);
+    p.finally(() => {
+      this._pendingAttachPromises.delete(p);
     });
-
-    targetGroup.add(res.template.clone(true));
-    if (itemRec?.partEdits || itemRec?.mat) {
-      this.applyPartEditsToGroup(targetGroup, itemRec.partEdits || null, itemRec.mat || null);
-    } else {
-      this.collectSelectableParts(targetGroup);
-    }
-    if (res.size && itemRec) {
-      itemRec.w = Math.round(Math.max(1, res.size.x) * 10) / 10;
-      itemRec.h = Math.round(Math.max(1, res.size.y) * 10) / 10;
-      itemRec.l = Math.round(Math.max(1, res.size.z) * 10) / 10;
-    }
-    // Upgrade Toolbox picture from SVG placeholder to real 3D studio render now that GLB is loaded
-    const glbSpec = this.getPalette().find((p) => p.glbUrl === glbUrl);
-    if (glbSpec) {
-      this.thumbService.cache.delete(glbSpec.id);
-      this.requestAssetThumbnail(glbSpec);
-    }
-    this.rebuildCustomColliders();
-    if (this.selectedRef?.group === targetGroup) {
-      this.updateSelectionOutline();
-      this.syncInspectorValues();
-    }
+    return p;
   }
 
   // --------------------------------------------------------------------------

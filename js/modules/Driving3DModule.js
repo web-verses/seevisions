@@ -933,6 +933,7 @@ export class Driving3DModule {
     this._taleelGiftTalking = false;
     this._voiceAudioCtx = null;
     this._voiceBuffers = new Map();
+    this._voiceRawBytes = new Map();
     this._voiceBufferPromises = new Map();
     this.interiorKickerEl = null;
     this.interiorTitleEl = null;
@@ -1008,6 +1009,19 @@ export class Driving3DModule {
     this.cityStreetPoolMat = null;
     this.cityStreetPoolMeshes = [];
     this.cityStreetPointLights = [];
+    this.heroHeadlightBeamMat = null;
+    this._dayNightMaterials = new Set();
+    this._dayNightPoolMeshes = new Set();
+    this._dofSmooth = {
+      focus: 8.5,
+      farStart: 88.0,
+      farEnd: 290.0,
+      nearScale: 0.0,
+      maxBlur: 6.2,
+      maxBlend: 0.68,
+      rayDist: 120.0,
+      rayTimer: 0.0
+    };
     this.baseHemiIntensity = 1.15;
     this.trafficFleet = [];
     this.activeTrafficFleetIndex = 0;
@@ -1518,7 +1532,7 @@ export class Driving3DModule {
     this.wallet = res.wallet;
     if (res.ok) {
       this.syncWalletToStateManager(true);
-      this.context?.engine?.moduleManager?.getModule?.('audio')?.playSfx?.('choice');
+      this.playInteractionAudio('purchase');
       this.showHeartPopup(`+${this.formatCurrency(res.deposited || amount)} Vault`);
     }
     this.updateFuelAndStatusUI();
@@ -1943,7 +1957,11 @@ export class Driving3DModule {
       this.statusBadgeEl.textContent = 'Starting 3D night boulevard...';
     }
 
+    const qp = this._qualityProfile || getQualityProfile();
     try {
+      if (this.fadeLabelEl) {
+        this.fadeLabelEl.textContent = 'Initializing 3D world & textures...';
+      }
       driveDiagnostics.markStep('loading_three_core');
       await this.ensureThreeCore();
       if (!this.isActive || this.launchToken !== myToken) return;
@@ -1956,7 +1974,7 @@ export class Driving3DModule {
       }
 
       if (this.fadeLabelEl) {
-        this.fadeLabelEl.textContent = 'Loading 3D vehicles & world...';
+        this.fadeLabelEl.textContent = 'Loading 3D vehicles & buildings...';
       }
       driveDiagnostics.markStep('loading_models_and_world');
       await this.restoreSavedAndConfiguredModels(config, myToken);
@@ -1966,12 +1984,34 @@ export class Driving3DModule {
       }
 
       if (this.worldBuilder) {
+        if (this.fadeLabelEl) {
+          this.fadeLabelEl.textContent = 'Loading placed world models & props...';
+        }
         driveDiagnostics.markStep('loading_world_layout');
         await this.worldBuilder.loadInitialLayout();
         if (!this.isActive || this.launchToken !== myToken) {
           this.disposeThreeScene();
           return;
         }
+        await this.worldBuilder.waitForPendingAssets({ timeoutMs: qp.mobile ? 9000 : 16000 });
+        if (!this.isActive || this.launchToken !== myToken) {
+          this.disposeThreeScene();
+          return;
+        }
+      }
+
+      if (this.weaponsSystem?.ensureLoaded) {
+        await Promise.race([
+          this.weaponsSystem.ensureLoaded({ onlyOwned: true }).catch(() => false),
+          new Promise((resolve) => setTimeout(resolve, qp.mobile ? 4500 : 9000))
+        ]);
+      }
+
+      if (this.interiorsController?._initialAssetsPromise && !qp.mobile) {
+        await Promise.race([
+          this.interiorsController._initialAssetsPromise,
+          new Promise((resolve) => setTimeout(resolve, 6500))
+        ]);
       }
     } catch (err) {
       driveDiagnostics.recordError('launch', err?.message || '3D Drive init failed');
@@ -1996,10 +2036,16 @@ export class Driving3DModule {
       this.initDriveMultiplayer(config, myToken);
     }
 
-    const audio = this.context?.engine?.moduleManager?.getModule?.('audio');
-    if (audio && typeof audio.playSfx === 'function') {
-      audio.playSfx('choice');
+    // Stop story menu music as soon as 3D enters warmup
+    const audioMod = this.context?.engine?.moduleManager?.getModule?.('audio');
+    audioMod?.setMusic?.('none');
+    audioMod?.stopChannel?.('music', true);
+
+    if (this.fadeLabelEl) {
+      this.fadeLabelEl.textContent = 'Preparing GPU textures & shaders...';
     }
+    this.refreshDayNightAppearance();
+    this.updateWorldStreaming(true);
 
     driveDiagnostics.markStep('running_live');
     this.lastTime = performance.now();
@@ -2009,22 +2055,30 @@ export class Driving3DModule {
     this.updateCamera(0.016);
     this.updateFirstPersonArms(0.016);
     this.renderFrame();
-    this.scheduleNextFrame();
 
-    requestAnimationFrame(() => {
-      this.handleResize();
+    // Yield 2 animation frames while the black curtain remains opaque so initial GPU texture uploads & shaders finish before fade-out
+    await new Promise((resolve) => {
       requestAnimationFrame(() => {
-        if (this.isActive && this.launchToken === myToken) {
-          this.revealDriveCurtain();
-          const urlDiag = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('diag') === '1';
-          if (urlDiag) {
-            this.openDiagnosticsModal();
-          } else if (driveDiagnostics.previousInterrupted) {
-            this.showPickupToast('Last session closed early — check Perf & Crash in 3D Studio (or F8) for details.', 'warning');
-          }
+        if (!this.isActive || this.launchToken !== myToken) {
+          resolve();
+          return;
         }
+        this.handleResize();
+        this.renderFrame();
+        requestAnimationFrame(resolve);
       });
     });
+    if (!this.isActive || this.launchToken !== myToken) return;
+
+    this.scheduleNextFrame();
+    this.playInteractionAudio('choice');
+    this.revealDriveCurtain();
+    const urlDiag = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('diag') === '1';
+    if (urlDiag) {
+      this.openDiagnosticsModal();
+    } else if (driveDiagnostics.previousInterrupted) {
+      this.showPickupToast('Last session closed early — check Perf & Crash in 3D Studio (or F8) for details.', 'warning');
+    }
   }
 
   isKitsuneMissionActive() {
@@ -2418,6 +2472,10 @@ export class Driving3DModule {
       savedDefaultXforms = {};
     }
 
+    const mobileYield = () => (qp.mobile
+      ? new Promise((resolve) => setTimeout(resolve, 35))
+      : Promise.resolve());
+
     let restoredCount = 0;
     let bundledCount = 0;
     for (const slot of ['car', 'road']) {
@@ -2441,6 +2499,7 @@ export class Driving3DModule {
         });
         if (loaded) bundledCount += 1;
       }
+      await mobileYield();
     }
 
     driveDiagnostics.markStep('loading_city_buildings');
@@ -2448,6 +2507,7 @@ export class Driving3DModule {
     if (!this.isActive || this.launchToken !== token) return;
     restoredCount += buildingCounts.restored;
     bundledCount += buildingCounts.bundled;
+    await mobileYield();
 
     // Load Multi-Model Traffic Fleet (persisted user pool + default Silvia unless hidden)
     driveDiagnostics.markStep('loading_traffic_fleet');
@@ -2508,6 +2568,7 @@ export class Driving3DModule {
     } else {
       this.rebuildParkedCars();
     }
+    await mobileYield();
 
     let restoredTextures = 0;
     const textureEntries = Object.values(savedTextures || {});
@@ -5118,15 +5179,19 @@ export class Driving3DModule {
 
   createRoadAsphaltTexture(maxAnisotropy) {
     const THREE = this.THREE;
+    const isMobileTex = Boolean(this._qualityProfile?.mobile);
+    const sz = isMobileTex ? 256 : 512;
     const canvas = document.createElement('canvas');
-    canvas.width = 512;
-    canvas.height = 512;
+    canvas.width = sz;
+    canvas.height = sz;
     const ctx = canvas.getContext('2d');
+    if (isMobileTex) ctx.scale(0.5, 0.5);
 
     ctx.fillStyle = '#10131e';
     ctx.fillRect(0, 0, 512, 512);
 
-    for (let i = 0; i < 4200; i += 1) {
+    const speckleCount = isMobileTex ? 1600 : 4200;
+    for (let i = 0; i < speckleCount; i += 1) {
       const x = (i * 97) % 512;
       const y = (i * 233) % 512;
       ctx.fillStyle = i % 3 === 0 ? 'rgba(48, 58, 86, 0.26)' : 'rgba(5, 7, 12, 0.42)';
@@ -5277,12 +5342,15 @@ export class Driving3DModule {
 
   createParkingAndStationTextures(maxAnisotropy) {
     const THREE = this.THREE;
+    const isMobileTex = Boolean(this._qualityProfile?.mobile);
+    const scaleMul = isMobileTex ? 0.5 : 1.0;
 
     // 1. Compact Roadside Parallel Parking Bay Striping (2 crisp car-sized stalls)
     const bayCanvas = document.createElement('canvas');
-    bayCanvas.width = 256;
-    bayCanvas.height = 512;
+    bayCanvas.width = Math.round(256 * scaleMul);
+    bayCanvas.height = Math.round(512 * scaleMul);
     const bCtx = bayCanvas.getContext('2d');
+    if (isMobileTex) bCtx.scale(scaleMul, scaleMul);
     bCtx.clearRect(0, 0, 256, 512);
     bCtx.strokeStyle = 'rgba(232, 240, 255, 0.88)';
     bCtx.lineWidth = 10;
@@ -5305,9 +5373,10 @@ export class Driving3DModule {
 
     // 2. Compact Multi-Stall Parking Lot Striping (7 realistic ~3.1m wide car stalls)
     const lotCanvas = document.createElement('canvas');
-    lotCanvas.width = 512;
-    lotCanvas.height = 512;
+    lotCanvas.width = Math.round(512 * scaleMul);
+    lotCanvas.height = Math.round(512 * scaleMul);
     const lCtx = lotCanvas.getContext('2d');
+    if (isMobileTex) lCtx.scale(scaleMul, scaleMul);
     lCtx.clearRect(0, 0, 512, 512);
     lCtx.strokeStyle = 'rgba(248, 192, 92, 0.86)';
     lCtx.lineWidth = 7;
@@ -5345,9 +5414,10 @@ export class Driving3DModule {
 
     // 3. Gas Station Forecourt Stripes & Pump Lanes
     const gasCanvas = document.createElement('canvas');
-    gasCanvas.width = 512;
-    gasCanvas.height = 512;
+    gasCanvas.width = Math.round(512 * scaleMul);
+    gasCanvas.height = Math.round(512 * scaleMul);
     const gCtx = gasCanvas.getContext('2d');
+    if (isMobileTex) gCtx.scale(scaleMul, scaleMul);
     gCtx.clearRect(0, 0, 512, 512);
     gCtx.strokeStyle = 'rgba(242, 176, 72, 0.82)';
     gCtx.lineWidth = 9;
@@ -5375,9 +5445,10 @@ export class Driving3DModule {
 
     // 4. Separate Compact 2-Stall Store Customer Parking Texture (6.6m x 6.8m)
     const storeCanvas = document.createElement('canvas');
-    storeCanvas.width = 256;
-    storeCanvas.height = 256;
+    storeCanvas.width = Math.round(256 * scaleMul);
+    storeCanvas.height = Math.round(256 * scaleMul);
     const sCtx = storeCanvas.getContext('2d');
+    if (isMobileTex) sCtx.scale(scaleMul, scaleMul);
     sCtx.clearRect(0, 0, 256, 256);
     sCtx.strokeStyle = 'rgba(64, 240, 232, 0.92)';
     sCtx.lineWidth = 9;
@@ -5424,10 +5495,12 @@ export class Driving3DModule {
 
   createTireSmokeTexture() {
     const THREE = this.THREE;
+    const isMobileTex = Boolean(this._qualityProfile?.mobile);
     const canvas = document.createElement('canvas');
-    canvas.width = 256;
-    canvas.height = 256;
+    canvas.width = isMobileTex ? 128 : 256;
+    canvas.height = isMobileTex ? 128 : 256;
     const ctx = canvas.getContext('2d');
+    if (isMobileTex) ctx.scale(0.5, 0.5);
     ctx.clearRect(0, 0, 256, 256);
 
     // Rich 256x256 multi-lobe turbulent billow cloud for realistic tire smoke
@@ -5810,7 +5883,7 @@ export class Driving3DModule {
     scene.environmentIntensity = 0.56;
     this.scene = scene;
 
-    const camera = new THREE.PerspectiveCamera(56, width / height, 0.1, 1600);
+    const camera = new THREE.PerspectiveCamera(56, width / height, 0.1, qp.mobile ? 950 : 1600);
     camera.position.set(this.carX, 1.92, this.carZ + 4.62);
     this.camera = camera;
 
@@ -5989,12 +6062,13 @@ export class Driving3DModule {
           uQuarterTexelSize: { value: new THREE.Vector2(1 / effQWidth, 1 / effQHeight) },
           uNear: { value: camera.near },
           uFar: { value: camera.far },
-          uFocusDist: { value: 7.0 },
-          uFarStart: { value: 44.0 },
-          uFarEnd: { value: 165.0 },
-          uNearBlurScale: { value: 0.04 },
-          uMaxBlur: { value: 13.5 },
-          uHighlightBoost: { value: 1.25 },
+          uFocusDist: { value: 8.5 },
+          uFarStart: { value: 88.0 },
+          uFarEnd: { value: 290.0 },
+          uNearBlurScale: { value: 0.0 },
+          uMaxBlur: { value: 6.2 },
+          uMaxBlend: { value: 0.68 },
+          uHighlightBoost: { value: 1.05 },
           uDofEnabled: { value: 1.0 }
         };
 
@@ -6043,8 +6117,10 @@ export class Driving3DModule {
             }
 
             float calcCoc(float dist) {
-              float farCoc = smoothstep(uFarStart, uFarEnd, dist);
-              float nearCoc = smoothstep(uFocusDist * 0.55, 0.35, dist) * uNearBlurScale;
+              float farBegin = max(uFocusDist + 6.0, uFarStart);
+              float rawFar = smoothstep(farBegin, max(farBegin + 24.0, uFarEnd), dist);
+              float farCoc = pow(rawFar, 1.35);
+              float nearCoc = smoothstep(max(0.45, uFocusDist * 0.40), 0.18, dist) * uNearBlurScale;
               return clamp(max(farCoc, nearCoc), 0.0, 1.0);
             }
 
@@ -6065,8 +6141,8 @@ export class Driving3DModule {
                 float c = calcCoc(d);
                 vec3 col = max(texture2D(tDiffuse, uvs[i]).rgb, vec3(0.0));
                 float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
-                float specBoost = 1.0 + smoothstep(0.68, 2.4, luma) * uHighlightBoost * c;
-                float w = mix(0.04, 1.0, smoothstep(0.015, 0.24, c));
+                float specBoost = 1.0 + smoothstep(0.75, 2.4, luma) * uHighlightBoost * c;
+                float w = mix(0.04, 1.0, smoothstep(0.02, 0.28, c));
                 rgbAccum += col * specBoost * w;
                 cocAccum += c * w;
                 wAccum += w;
@@ -6097,13 +6173,13 @@ export class Driving3DModule {
 
             void main() {
               vec4 center = texture2D(tCocTex, vUv);
-              if (center.a < 0.012) {
+              if (center.a < 0.015) {
                 gl_FragColor = center;
                 return;
               }
 
               // Quarter-resolution 12-tap Golden-Angle Poisson bokeh disk (1/16th pixel cost)
-              vec2 rad = uQuarterTexelSize * (uMaxBlur * 0.25 * (0.30 + 0.70 * center.a));
+              vec2 rad = uQuarterTexelSize * (uMaxBlur * 0.20 * (0.25 + 0.75 * center.a));
               vec2 disk[12];
               disk[0]  = vec2( 0.289,  0.000);
               disk[1]  = vec2(-0.301,  0.277);
@@ -6118,14 +6194,14 @@ export class Driving3DModule {
               disk[10] = vec2(-0.168, -0.946);
               disk[11] = vec2( 0.728, -0.655);
 
-              float centerW = mix(0.06, 1.0, smoothstep(0.015, 0.24, center.a));
+              float centerW = mix(0.06, 1.0, smoothstep(0.02, 0.28, center.a));
               vec3 accum = center.rgb * centerW;
               float totalW = centerW;
 
               for (int i = 0; i < 12; i++) {
                 vec2 tapUv = clamp(vUv + disk[i] * rad, vec2(0.002), vec2(0.998));
                 vec4 tap = texture2D(tCocTex, tapUv);
-                float w = mix(0.03, 1.0, smoothstep(0.015, 0.22, tap.a));
+                float w = mix(0.03, 1.0, smoothstep(0.02, 0.26, tap.a));
                 accum += tap.rgb * w;
                 totalW += w;
               }
@@ -6149,6 +6225,7 @@ export class Driving3DModule {
             uFarStart: sharedDofUniforms.uFarStart,
             uFarEnd: sharedDofUniforms.uFarEnd,
             uNearBlurScale: sharedDofUniforms.uNearBlurScale,
+            uMaxBlend: sharedDofUniforms.uMaxBlend,
             uDofEnabled: sharedDofUniforms.uDofEnabled
           },
           vertexShader: dofVertexShader,
@@ -6162,6 +6239,7 @@ export class Driving3DModule {
             uniform float uFarStart;
             uniform float uFarEnd;
             uniform float uNearBlurScale;
+            uniform float uMaxBlend;
             uniform float uDofEnabled;
             varying vec2 vUv;
 
@@ -6172,8 +6250,10 @@ export class Driving3DModule {
             }
 
             float calcCoc(float dist) {
-              float farCoc = smoothstep(uFarStart, uFarEnd, dist);
-              float nearCoc = smoothstep(uFocusDist * 0.55, 0.35, dist) * uNearBlurScale;
+              float farBegin = max(uFocusDist + 6.0, uFarStart);
+              float rawFar = smoothstep(farBegin, max(farBegin + 24.0, uFarEnd), dist);
+              float farCoc = pow(rawFar, 1.35);
+              float nearCoc = smoothstep(max(0.45, uFocusDist * 0.40), 0.18, dist) * uNearBlurScale;
               return clamp(max(farCoc, nearCoc), 0.0, 1.0);
             }
 
@@ -6185,15 +6265,15 @@ export class Driving3DModule {
               }
               float centerDist = getViewDist(vUv);
               float centerCoc = calcCoc(centerDist);
-              if (centerCoc < 0.015) {
+              if (centerCoc < 0.025) {
                 gl_FragColor = sharpCol;
                 return;
               }
               vec3 bokehCol = texture2D(tBokeh, vUv).rgb;
-              float blendAmt = smoothstep(0.015, 0.38, centerCoc);
+              float blendAmt = smoothstep(0.025, 0.90, centerCoc) * clamp(uMaxBlend, 0.0, 0.92);
               vec3 outRgb = mix(max(sharpCol.rgb, vec3(0.0)), bokehCol, blendAmt);
-              float farPolish = smoothstep(uFarStart * 1.35, uFarEnd * 1.05, centerDist) * 0.06;
-              outRgb = mix(outRgb, outRgb * vec3(0.97, 0.985, 1.03), farPolish);
+              float farPolish = smoothstep(uFarStart * 1.45, uFarEnd * 1.05, centerDist) * 0.035;
+              outRgb = mix(outRgb, outRgb * vec3(0.975, 0.988, 1.025), farPolish);
               gl_FragColor = vec4(max(outRgb, vec3(0.0)), sharpCol.a);
             }
           `
@@ -7647,6 +7727,8 @@ export class Driving3DModule {
 
     this.scene.add(root);
     this.roadSegments.push(root);
+    this.registerDayNightSubtree(root);
+    this.refreshDayNightAppearance();
 
     Object.values(this.textureEdits).forEach((edit) => {
       if (edit?.slot === 'road') {
@@ -8018,6 +8100,8 @@ export class Driving3DModule {
     this.cityStreetPoolMat = null;
     this.cityStreetPoolMeshes = [];
     this.cityStreetPointLights = [];
+    this._dayNightMaterials?.clear();
+    this._dayNightPoolMeshes?.clear();
   }
 
   hasBuilderHiddenAncestor(obj) {
@@ -9917,28 +10001,182 @@ export class Driving3DModule {
     }
   }
 
+  getDayNightFactor(preset) {
+    if (!preset) return 1.0;
+    if (preset.id === 'coastalDay') return 0.0;
+    if (preset.id === 'goldenDusk') return 0.22;
+    return preset.isDay ? 0.0 : 1.0;
+  }
+
+  registerDayNightSubtree(rootNode) {
+    const THREE = this.THREE;
+    if (!THREE || !rootNode) return;
+    if (!this._dayNightMaterials) this._dayNightMaterials = new Set();
+    if (!this._dayNightPoolMeshes) this._dayNightPoolMeshes = new Set();
+
+    const stack = [rootNode];
+    while (stack.length > 0) {
+      const obj = stack.pop();
+      if (!obj || obj.userData?.dayNightExempt || obj.isSprite) continue;
+
+      if (obj.isMesh && obj.material) {
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        for (let i = 0; i < mats.length; i += 1) {
+          const mat = mats[i];
+          if (!mat || mat.userData?.dayNightExempt) continue;
+
+          if (!mat.userData) mat.userData = {};
+          const existingBase = mat.userData._dayNightBase;
+
+          if (
+            mat.isMeshBasicMaterial &&
+            mat.transparent &&
+            (
+              mat.blending === THREE.AdditiveBlending ||
+              mat.map === this.amberPoolTex ||
+              mat.map === this.pinkPoolTex ||
+              mat.map === this.cyanPoolTex
+            )
+          ) {
+            if (!existingBase) {
+              mat.userData._dayNightBase = {
+                kind: 'pool',
+                baseOpacity: Number.isFinite(mat.opacity) ? mat.opacity : 0.14
+              };
+            }
+            this._dayNightMaterials.add(mat);
+            this._dayNightPoolMeshes.add(obj);
+            continue;
+          }
+
+          if (mat.isMeshBasicMaterial && !mat.transparent) {
+            const c = mat.color;
+            const maxCh = c ? Math.max(c.r, c.g, c.b) : 0;
+            const isNeonBasic = mat.toneMapped === false || maxCh > 1.04;
+            if (isNeonBasic && c) {
+              if (!existingBase) {
+                const normScale = maxCh > 1.0 ? (1.0 / maxCh) : 1.0;
+                const dayColor = new THREE.Color()
+                  .copy(c)
+                  .multiplyScalar(normScale)
+                  .lerp(new THREE.Color(0x3a4358), 0.72)
+                  .multiplyScalar(0.46);
+                mat.userData._dayNightBase = {
+                  kind: 'basicNeon',
+                  nightColor: c.clone(),
+                  dayColor,
+                  baseToneMapped: mat.toneMapped !== false
+                };
+              }
+              this._dayNightMaterials.add(mat);
+              continue;
+            }
+          }
+
+          if (
+            (mat.isMeshStandardMaterial || mat.isMeshPhysicalMaterial) &&
+            Number(mat.emissiveIntensity) > 0.05 &&
+            mat.emissive &&
+            (mat.emissive.r + mat.emissive.g + mat.emissive.b) > 0.02
+          ) {
+            if (!existingBase) {
+              mat.userData._dayNightBase = {
+                kind: 'emissive',
+                baseEmissiveIntensity: Number(mat.emissiveIntensity)
+              };
+            }
+            this._dayNightMaterials.add(mat);
+          }
+        }
+      }
+
+      const children = obj.children;
+      if (children && children.length) {
+        for (let i = 0; i < children.length; i += 1) {
+          stack.push(children[i]);
+        }
+      }
+    }
+  }
+
+  refreshDayNightAppearance(presetOverride = null) {
+    const preset = presetOverride || AAA_SKY_PRESETS[this.atmosphereIndex] || AAA_SKY_PRESETS[0];
+    this.updateCityStreetLightsForSky(preset);
+  }
+
   updateCityStreetLightsForSky(preset) {
-    const isNight = !preset?.isDay;
+    const nightFactor = this.getDayNightFactor(preset);
+    const isLit = nightFactor > 0.08;
+
     if (this.cityStreetBulbMat) {
-      if (isNight) {
-        this.cityStreetBulbMat.color.setHex(0xffe6b0).multiplyScalar(2.85);
+      if (nightFactor > 0.05) {
+        this.cityStreetBulbMat.color.setHex(0xffe6b0).multiplyScalar(0.35 + 2.5 * nightFactor);
+        this.cityStreetBulbMat.toneMapped = nightFactor < 0.2;
       } else {
         this.cityStreetBulbMat.color.setHex(0x464e62);
+        this.cityStreetBulbMat.toneMapped = true;
       }
     }
     if (this.cityStreetPoolMat) {
-      this.cityStreetPoolMat.opacity = isNight ? 0.42 : 0.0;
+      this.cityStreetPoolMat.opacity = 0.42 * nightFactor;
     }
     for (let i = 0; i < this.cityStreetPoolMeshes.length; i += 1) {
       if (this.cityStreetPoolMeshes[i]) {
-        this.cityStreetPoolMeshes[i].visible = isNight;
+        this.cityStreetPoolMeshes[i].visible = isLit;
       }
     }
     for (let i = 0; i < this.cityStreetPointLights.length; i += 1) {
       if (this.cityStreetPointLights[i]) {
-        this.cityStreetPointLights[i].intensity = isNight ? 32 : 0;
+        this.cityStreetPointLights[i].intensity = 32 * nightFactor;
       }
     }
+
+    if (this._dayNightMaterials && this._dayNightMaterials.size > 0) {
+      this._dayNightMaterials.forEach((mat) => {
+        const base = mat?.userData?._dayNightBase;
+        if (!base) return;
+        if (base.kind === 'pool') {
+          mat.opacity = base.baseOpacity * nightFactor;
+        } else if (base.kind === 'basicNeon') {
+          mat.color.copy(base.dayColor).lerp(base.nightColor, nightFactor);
+          mat.toneMapped = nightFactor < 0.2 ? true : base.baseToneMapped;
+        } else if (base.kind === 'emissive') {
+          mat.emissiveIntensity = base.baseEmissiveIntensity * (0.04 + 0.96 * nightFactor);
+        }
+      });
+    }
+    if (this._dayNightPoolMeshes && this._dayNightPoolMeshes.size > 0) {
+      this._dayNightPoolMeshes.forEach((mesh) => {
+        if (mesh) mesh.visible = isLit;
+      });
+    }
+
+    if (Array.isArray(this.streamLights)) {
+      for (let i = 0; i < this.streamLights.length; i += 1) {
+        const entry = this.streamLights[i];
+        const src = entry?.light;
+        if (!src || entry.meta?.isCustomsBay || src.userData?.dayNightExempt) continue;
+        if (!Number.isFinite(entry.baseIntensity)) {
+          entry.baseIntensity = Number(src.intensity) || 0;
+        }
+        src.intensity = entry.baseIntensity * nightFactor;
+      }
+    }
+
+    if (this.heroHeadlightSpot) {
+      this.heroHeadlightSpot.intensity = 68 * nightFactor;
+    }
+    if (this.heroHeadlightBeamMat?.uniforms?.uAlpha) {
+      this.heroHeadlightBeamMat.uniforms.uAlpha.value = 0.11 * nightFactor;
+    }
+    if (this.taillightGlowLight) {
+      this.taillightGlowLight.intensity = 0.22 + 0.48 * nightFactor;
+    }
+    if (this.bloomPass) {
+      this.bloomPass.threshold = nightFactor < 0.5 ? 0.95 : 0.84;
+      this.bloomPass.strength = nightFactor < 0.5 ? 0.12 : 0.26;
+    }
+
     this.updateWorldStreaming(true);
   }
 
@@ -10569,7 +10807,15 @@ export class Driving3DModule {
       this.sideProps.push(interiorsRoot);
     }
 
-    this.updateCityStreetLightsForSky(AAA_SKY_PRESETS[this.atmosphereIndex] || AAA_SKY_PRESETS[0]);
+    this.roadSegments.forEach((seg) => this.registerDayNightSubtree(seg));
+    this.registerDayNightSubtree(root);
+    if (this.worldBuilder?.customGroupRoot) {
+      this.registerDayNightSubtree(this.worldBuilder.customGroupRoot);
+    }
+    if (this.worldBuilder?.customRoadRoot) {
+      this.registerDayNightSubtree(this.worldBuilder.customRoadRoot);
+    }
+    this.refreshDayNightAppearance();
     this.rebuildParkedCars();
     this.worldBuilder?.applyLayout({ rebuildMinimap: false });
     this.updateWorldStreaming(true);
@@ -10667,6 +10913,7 @@ export class Driving3DModule {
     carRoot.add(contactShadow);
 
     const beamMat = this.createVolumetricHeadlightMat(0.95, 0.91, 0.80, 0.11);
+    this.heroHeadlightBeamMat = beamMat;
     const beamGeo = new THREE.ConeGeometry(3.2, 19.0, 28, 1, true);
     beamGeo.translate(0, -9.5, 0);
     beamGeo.rotateX(Math.PI / 2);
@@ -13061,6 +13308,7 @@ export class Driving3DModule {
           }
           const stats = optimizeLoadedObject3D(this.THREE, gltf.scene, {
             maxTexSize: slot === 'car' ? qp.heroTexSize : qp.maxTexSize,
+            dataTexSize: qp.dataTexSize,
             maxAnisotropy: qp.maxAnisotropy,
             cullSmallShadows: true
           });
@@ -13139,6 +13387,7 @@ export class Driving3DModule {
           }
           const stats = optimizeLoadedObject3D(this.THREE, gltf.scene, {
             maxTexSize: slot === 'car' ? qp.heroTexSize : qp.maxTexSize,
+            dataTexSize: qp.dataTexSize,
             maxAnisotropy: qp.maxAnisotropy,
             cullSmallShadows: true
           });
@@ -13685,6 +13934,7 @@ export class Driving3DModule {
           const bldgMaxTex = isPrimaryBuilding ? qp.maxTexSize : (qp.secondaryBuildingTexSize || qp.maxTexSize);
           const stats = optimizeLoadedObject3D(this.THREE, gltf.scene, {
             maxTexSize: bldgMaxTex,
+            dataTexSize: qp.dataTexSize,
             maxAnisotropy: qp.maxAnisotropy,
             cullSmallShadows: true
           });
@@ -13756,6 +14006,7 @@ export class Driving3DModule {
           }
           const stats = optimizeLoadedObject3D(this.THREE, gltf.scene, {
             maxTexSize: qp.maxTexSize,
+            dataTexSize: qp.dataTexSize,
             maxAnisotropy: qp.maxAnisotropy,
             cullSmallShadows: true
           });
@@ -13825,6 +14076,7 @@ export class Driving3DModule {
     if (items.some(Boolean)) {
       this.discoverCityBuildingTargets();
       this.rebuildCityBuildings();
+      this.refreshDayNightAppearance();
       this.syncCityBuildingsUI();
       this.refreshSwapUI();
       this.updateWorldStreaming(true);
@@ -13863,7 +14115,7 @@ export class Driving3DModule {
       ))
       : orderedSpecs;
     const maxBuildings = Number.isFinite(qp.maxRepoBuildings)
-      ? Math.max(2, qp.maxRepoBuildings)
+      ? Math.max(1, qp.maxRepoBuildings)
       : filteredSpecs.length;
     const cappedSpecs = filteredSpecs.slice(0, maxBuildings);
     const deferSecondary = Boolean(qp.deferSecondaryBuildings && cappedSpecs.length > 2);
@@ -14126,6 +14378,8 @@ export class Driving3DModule {
 
     this.scene.add(root);
     this.cityBuildingGroup = root;
+    this.registerDayNightSubtree(root);
+    this.refreshDayNightAppearance();
     this.worldBuilder?.applyLayout({ rebuildMinimap: false });
     this.updateWorldStreaming(true);
   }
@@ -14663,9 +14917,6 @@ export class Driving3DModule {
       }
     }
     this.updateCityStreetLightsForSky(preset);
-    if (this.heroHeadlightSpot) {
-      this.heroHeadlightSpot.intensity = isDay ? 8 : 68;
-    }
     if (this.rainLines) {
       this.rainLines.visible = Boolean(preset.rain) && (this.carY || 0) > -1.8;
     }
@@ -15015,7 +15266,7 @@ export class Driving3DModule {
       }
     }
 
-    this.context?.engine?.moduleManager?.getModule?.('audio')?.playSfx?.('choice');
+    this.playInteractionAudio(price > 0 ? 'purchase' : 'choice');
     if (this.interiorNoteEl) {
       this.interiorNoteEl.classList.remove('is-warn');
       this.interiorNoteEl.classList.add('is-success');
@@ -15077,7 +15328,7 @@ export class Driving3DModule {
       }
     }
 
-    this.context?.engine?.moduleManager?.getModule?.('audio')?.playSfx?.('choice');
+    this.playInteractionAudio(price > 0 ? 'purchase' : 'choice');
     if (this.interiorNoteEl) {
       this.interiorNoteEl.classList.remove('is-warn');
       this.interiorNoteEl.classList.add('is-success');
@@ -15969,6 +16220,7 @@ export class Driving3DModule {
     this.streetMission.coffeePickedUp = true;
     this.firstPersonArms?.setHeldFood?.({ id: 'zack_coffee', name: "Zack's Coffee" });
     this.firstPersonArms?.triggerTalk?.(1.5, 0.75);
+    this.playInteractionAudio('pickup');
     this.showPickupToast('Picked up Zack\'s "coffee" — walk over & deliver it [E]', 'mission');
     this.syncStreetMissionWaypoint();
     this.updateMissionAndGpsUI(true);
@@ -15978,6 +16230,7 @@ export class Driving3DModule {
     const st = this.streetMission?.stage;
     this.firstPersonArms?.triggerTalk?.(2.4, 0.9);
     if (st === 'text_zack' || st === 'get_coffee') {
+      this.playInteractionAudio('choice');
       this.showPickupToast('Zack: "Yo, grab my coffee off the counter first, man."', 'info');
       return;
     }
@@ -15986,12 +16239,14 @@ export class Driving3DModule {
       this.firstPersonArms?.clearHeldFood?.();
       this.adjustCash(220, 'Coffee Delivery for Zack');
       this.phoneSystem?.unlockMickeyContact?.();
+      this.playInteractionAudio('purchase');
       this.syncPhoneHUDButton();
       this.syncStreetMissionWaypoint();
       this.showPickupToast('Delivered! New contact unlocked: Mickey — open Phone [P] & text him!', 'mission');
       this.updateMissionAndGpsUI(true);
       return;
     }
+    this.playInteractionAudio('choice');
     this.showPickupToast('Zack: "Hit up Mickey at Cotton Club whenever you\'re ready."', 'info');
   }
 
@@ -16001,15 +16256,18 @@ export class Driving3DModule {
     if (st === 'meet_mickey') {
       this.streetMission.stage = 'complete';
       this.adjustCash(450, 'Cotton Club VIP Drop (Mickey)');
+      this.playInteractionAudio('purchase');
       this.syncStreetMissionWaypoint();
       this.showPickupToast('Mickey: "Solid work Taleel. Take this $450 cut — stay sharp."', 'cash');
       this.updateMissionAndGpsUI(true);
       return;
     }
     if (st === 'complete') {
+      this.playInteractionAudio('choice');
       this.showPickupToast('Mickey: "You\'re locked in with us now, Taleel."', 'info');
       return;
     }
+    this.playInteractionAudio('choice');
     this.showPickupToast('Mickey: "Finish up with Zack and text me first."', 'info');
   }
 
@@ -16231,10 +16489,7 @@ export class Driving3DModule {
       this.lowFuelWarned = false;
     }
 
-    const audio = this.context?.engine?.moduleManager?.getModule?.('audio');
-    if (audio && typeof audio.playSfx === 'function') {
-      audio.playSfx('choice');
-    }
+    this.playInteractionAudio(item.fillFuel ? 'refuel' : (price > 0 || reward > 0 ? 'purchase' : 'choice'));
 
     if (this.interiorMenuEl) {
       this.interiorMenuEl.querySelectorAll('.driving-shop-item').forEach((btn) => {
@@ -16296,10 +16551,7 @@ export class Driving3DModule {
       this.firstPersonArms?.clearHeldFood();
     }
 
-    const audio = this.context?.engine?.moduleManager?.getModule?.('audio');
-    if (audio && typeof audio.playSfx === 'function') {
-      audio.playSfx('choice');
-    }
+    this.playInteractionAudio('choice');
 
     if (this.statusBadgeEl && !this.swapDrawerOpen) {
       this.statusBadgeEl.textContent = `Ate ${food.name} · Hunger ${Math.round(this.hunger)}% · Thirst ${Math.round(this.thirst)}%`;
@@ -16343,10 +16595,7 @@ export class Driving3DModule {
     this.showHeartPopup('Iris ♥');
     this.playIrisGiftExchange();
 
-    const audio = this.context?.engine?.moduleManager?.getModule?.('audio');
-    if (audio && typeof audio.playSfx === 'function') {
-      audio.playSfx('choice');
-    }
+    this.playInteractionAudio('pickup');
 
     if (this.statusBadgeEl && !this.swapDrawerOpen) {
       this.statusBadgeEl.textContent = `Handed ${food.name} to Iris!`;
@@ -16380,6 +16629,63 @@ export class Driving3DModule {
     return ctx;
   }
 
+  playInteractionAudio(kind = 'choice', intensity = 0.88) {
+    if (!this.isSoundEnabled()) return;
+    this._unlockAllDriveAudio?.();
+    if (this.driveAudio?.playUiChime) {
+      this.driveAudio.playUiChime(kind, intensity);
+      return;
+    }
+    const audio = this.context?.engine?.moduleManager?.getModule?.('audio');
+    if (audio && typeof audio.playSfx === 'function') {
+      audio.playSfx('choice');
+    }
+  }
+
+  _computeDofRaycastDist() {
+    const cam = this.camera;
+    const dir = this._vecA;
+    if (!cam || !dir) return 140.0;
+    cam.getWorldDirection(dir);
+    const ox = cam.position.x;
+    const oy = cam.position.y;
+    const oz = cam.position.z;
+    const dx = dir.x;
+    const dy = dir.y;
+    const dz = dir.z;
+    const invDx = Math.abs(dx) > 1e-5 ? 1 / dx : 1e8;
+    const invDy = Math.abs(dy) > 1e-5 ? 1 / dy : 1e8;
+    const invDz = Math.abs(dz) > 1e-5 ? 1 / dz : 1e8;
+
+    let bestT = 240.0;
+    if (dy < -0.035 && oy > 0.05) {
+      const groundT = -oy / dy;
+      if (groundT > 1.8 && groundT < bestT) {
+        bestT = groundT;
+      }
+    }
+
+    const colliders = this.cityColliders;
+    if (Array.isArray(colliders)) {
+      for (let i = 0; i < colliders.length; i += 1) {
+        const b = colliders[i];
+        if (!b || b.disabled) continue;
+        const t1x = (b.minX - ox) * invDx;
+        const t2x = (b.maxX - ox) * invDx;
+        const t1y = (b.minY - oy) * invDy;
+        const t2y = (b.maxY - oy) * invDy;
+        const t1z = (b.minZ - oz) * invDz;
+        const t2z = (b.maxZ - oz) * invDz;
+        const tmin = Math.max(Math.min(t1x, t2x), Math.min(t1y, t2y), Math.min(t1z, t2z));
+        const tmax = Math.min(Math.max(t1x, t2x), Math.max(t1y, t2y), Math.max(t1z, t2z));
+        if (tmax >= Math.max(1.8, tmin) && tmin < bestT && tmin > 0.2) {
+          bestT = Math.max(1.8, tmin);
+        }
+      }
+    }
+    return Math.max(4.0, Math.min(240.0, bestT));
+  }
+
   _unlockAllDriveAudio() {
     this.driveAudio?.unlock?.();
     this.driveRadio?.unlock?.();
@@ -16387,6 +16693,13 @@ export class Driving3DModule {
     const ctx = this._getSharedVoiceAudioContext(true);
     if (ctx && ctx.state === 'suspended' && typeof ctx.resume === 'function') {
       ctx.resume().catch(() => {});
+    }
+    if (this.isActive && this.fadeCurtainEl?.classList?.contains('is-revealed')) {
+      const audioMod = this.context?.engine?.moduleManager?.getModule?.('audio');
+      if (audioMod?.activeMusicKey) {
+        audioMod.setMusic?.('none');
+        audioMod.stopChannel?.('music', true);
+      }
     }
     this._preloadGiftVoices();
   }
@@ -16400,32 +16713,57 @@ export class Driving3DModule {
     const key = String(localPath || '');
     if (!key) return Promise.resolve(null);
     if (this._voiceBuffers?.has(key)) return Promise.resolve(this._voiceBuffers.get(key));
-    if (this._voiceBufferPromises?.has(key)) return this._voiceBufferPromises.get(key);
 
-    const ctx = this._getSharedVoiceAudioContext(false);
-    if (!ctx || typeof fetch !== 'function') return Promise.resolve(null);
+    const existingRaw = this._voiceRawBytes?.get(key);
+    const currentCtx = this._getSharedVoiceAudioContext(false);
+    if (existingRaw && currentCtx && typeof currentCtx.decodeAudioData === 'function') {
+      return currentCtx.decodeAudioData(existingRaw.slice(0))
+        .then((decoded) => {
+          if (decoded) this._voiceBuffers.set(key, decoded);
+          return decoded || null;
+        })
+        .catch(() => null);
+    }
+
+    if (this._voiceBufferPromises?.has(key)) return this._voiceBufferPromises.get(key);
+    if (typeof fetch !== 'function') return Promise.resolve(null);
 
     const encoded = encodeURI(key).replace(/#/g, '%23');
     const rawUrl = `https://raw.githubusercontent.com/web-verses/seevisions/main/${encoded.replace(/^\.?\//, '')}`;
     const p = (async () => {
-      for (const candidate of [encoded, rawUrl]) {
+      let arr = this._voiceRawBytes?.get(key) || null;
+      if (!arr) {
+        for (const candidate of [encoded, rawUrl]) {
+          try {
+            const res = await fetch(candidate, { cache: 'force-cache' });
+            if (!res.ok) continue;
+            arr = await res.arrayBuffer();
+            if (arr && arr.byteLength > 0) {
+              this._voiceRawBytes?.set(key, arr);
+              break;
+            }
+          } catch (_err) {
+            // Try next candidate
+          }
+        }
+      }
+      const activeCtx = this._getSharedVoiceAudioContext(false);
+      if (arr && activeCtx && typeof activeCtx.decodeAudioData === 'function') {
         try {
-          const res = await fetch(candidate, { cache: 'force-cache' });
-          if (!res.ok) continue;
-          const arr = await res.arrayBuffer();
-          const activeCtx = this._getSharedVoiceAudioContext(false) || ctx;
-          if (!activeCtx || typeof activeCtx.decodeAudioData !== 'function') continue;
           const decoded = await activeCtx.decodeAudioData(arr.slice(0));
           if (decoded) {
             this._voiceBuffers.set(key, decoded);
             return decoded;
           }
-        } catch (_err) {
-          // Try next candidate
-        }
+        } catch (_err) {}
       }
       return null;
     })();
+    p.then((decoded) => {
+      if (!decoded) this._voiceBufferPromises?.delete(key);
+    }).catch(() => {
+      this._voiceBufferPromises?.delete(key);
+    });
     this._voiceBufferPromises.set(key, p);
     return p;
   }
@@ -16451,8 +16789,10 @@ export class Driving3DModule {
       }
       if (st.audioEl) {
         try {
+          st.audioEl._disposed = true;
           st.audioEl.pause();
-          st.audioEl.src = '';
+          st.audioEl.removeAttribute('src');
+          st.audioEl.load();
         } catch (_err) {}
       }
       this._giftVoiceState = null;
@@ -16601,6 +16941,7 @@ export class Driving3DModule {
       el.addEventListener('loadedmetadata', scheduleExactFallbackTimer);
       el.addEventListener('ended', complete);
       el.addEventListener('error', () => {
+        if (el._disposed || state.cancelled) return;
         if (!triedRaw) {
           triedRaw = true;
           el.src = `https://raw.githubusercontent.com/web-verses/seevisions/main/${encoded.replace(/^\.?\//, '')}`;
@@ -16720,10 +17061,7 @@ export class Driving3DModule {
     if (okTal || okIris) {
       this.showHeartPopup(kind === 'long' ? 'Kiss ♥' : 'Sweet Kiss ♥');
       this.triggerGamepadRumble?.(0.16, 0.28, 130);
-      const audio = this.context?.engine?.moduleManager?.getModule?.('audio');
-      if (audio && typeof audio.playSfx === 'function') {
-        audio.playSfx('choice');
-      }
+      this.playInteractionAudio('choice');
       if (this.statusBadgeEl && !this.swapDrawerOpen) {
         this.statusBadgeEl.textContent = kind === 'long' ? 'Kissing Iris ♥' : 'Sweet Kiss ♥';
       }
@@ -17546,10 +17884,7 @@ export class Driving3DModule {
       this.fuel = 25;
       this.lowFuelWarned = false;
       this.isParked = false;
-      const audio = this.context?.engine?.moduleManager?.getModule?.('audio');
-      if (audio && typeof audio.playSfx === 'function') {
-        audio.playSfx('choice');
-      }
+      this.playInteractionAudio('refuel');
       this.updateFuelAndStatusUI();
     }
   }
@@ -18522,6 +18857,10 @@ export class Driving3DModule {
     }
     this.stageEl?.addEventListener('pointerdown', this._boundStageUnlock, { capture: true, passive: true });
     this.stageEl?.addEventListener('touchstart', this._boundStageUnlock, { capture: true, passive: true });
+    document.addEventListener('pointerdown', this._boundStageUnlock, { capture: true, passive: true });
+    document.addEventListener('touchstart', this._boundStageUnlock, { capture: true, passive: true });
+    document.addEventListener('click', this._boundStageUnlock, { capture: true, passive: true });
+    document.addEventListener('keydown', this._boundStageUnlock, { capture: true, passive: true });
     this.unsubFullscreenLock?.();
     this.unsubFullscreenLock = onFullscreenLockChange(({ locked }) => {
       if (!this.isActive) return;
@@ -18552,6 +18891,10 @@ export class Driving3DModule {
     if (this._boundStageUnlock) {
       this.stageEl?.removeEventListener('pointerdown', this._boundStageUnlock, { capture: true });
       this.stageEl?.removeEventListener('touchstart', this._boundStageUnlock, { capture: true });
+      document.removeEventListener('pointerdown', this._boundStageUnlock, { capture: true });
+      document.removeEventListener('touchstart', this._boundStageUnlock, { capture: true });
+      document.removeEventListener('click', this._boundStageUnlock, { capture: true });
+      document.removeEventListener('keydown', this._boundStageUnlock, { capture: true });
     }
     this.unsubFullscreenLock?.();
     this.unsubFullscreenLock = null;
@@ -18672,9 +19015,8 @@ export class Driving3DModule {
       this.fadeCurtainEl.classList.add('is-revealed');
     }
     const audioMod = this.context?.engine?.moduleManager?.getModule?.('audio');
-    if (audioMod?.activeMusicKey) {
-      audioMod.setMusic?.('none');
-    }
+    audioMod?.setMusic?.('none');
+    audioMod?.stopChannel?.('music', true);
     this._preloadGiftVoices();
     this.policeSystem?._preloadBuffers?.();
   }
@@ -18916,44 +19258,111 @@ export class Driving3DModule {
         const u = this.dofPass.uniforms;
         u.uNear.value = this.camera.near;
         u.uFar.value = this.camera.far;
+
+        const ds = this._dofSmooth;
+        ds.rayTimer -= dt;
+        if (ds.rayTimer <= 0) {
+          ds.rayTimer = 0.12;
+          ds.rayDist = this._computeDofRaycastDist();
+        }
+        const rayDist = ds.rayDist;
+        const speedAbs = Math.abs(this.speed || 0);
+        const speedFrac = Math.min(1, speedAbs / 34);
+        this.camera.getWorldDirection(this._vecA);
+        const pitchUp = Math.max(-0.4, Math.min(0.65, this._vecA.y));
+
+        let tFocus = 12.0;
+        let tFarStart = 115.0;
+        let tFarEnd = 340.0;
+        let tNearScale = 0.0;
+        let tMaxBlur = 5.4;
+        let tMaxBlend = 0.56;
+
         if (this.phoneCamBlend > 0.35 && !this.isInCustomsGarage && !this.isInsideBuilding) {
-          u.uFocusDist.value = 0.25;
-          u.uFarStart.value = 0.95;
-          u.uFarEnd.value = 6.8;
-          u.uNearBlurScale.value = 0.0;
-          u.uMaxBlur.value = 14.5;
+          tFocus = 0.28;
+          tFarStart = 1.45;
+          tFarEnd = 10.5;
+          tNearScale = 0.0;
+          tMaxBlur = 9.2;
+          tMaxBlend = 0.78;
         } else if (this.isInCustomsGarage) {
-          u.uFocusDist.value = Math.max(2.5, this.customsOrbitRadius || 5.4);
-          u.uFarStart.value = 14.0;
-          u.uFarEnd.value = 40.0;
-          u.uNearBlurScale.value = 0.08;
-          u.uMaxBlur.value = 14.0;
+          tFocus = Math.max(2.6, this.customsOrbitRadius || 5.4);
+          tFarStart = tFocus + 13.0;
+          tFarEnd = tFocus + 42.0;
+          tNearScale = 0.04;
+          tMaxBlur = 7.4;
+          tMaxBlend = 0.68;
+        } else if (this.isAiming) {
+          tFocus = Math.max(6.0, Math.min(85.0, rayDist));
+          tFarStart = tFocus + 28.0 + tFocus * 0.45;
+          tFarEnd = tFarStart + 95.0 + tFocus * 0.85;
+          tNearScale = 0.05;
+          tMaxBlur = 6.2;
+          tMaxBlend = 0.64;
         } else if (this.isOnFoot) {
           const isKissDof = Boolean(this.firstPersonArms?.kissActive || (this.firstPersonArms?.kissBlend || 0) > 0.04);
-          u.uFocusDist.value = isKissDof ? 1.72 : (this.footThirdPerson ? 2.05 : 2.5);
-          u.uFarStart.value = this.isInsideBuilding ? 14.0 : 28.0;
-          u.uFarEnd.value = this.isInsideBuilding ? 42.0 : 120.0;
-          u.uNearBlurScale.value = 0.0;
-          u.uMaxBlur.value = this.isInsideBuilding ? 11.5 : 13.5;
+          if (isKissDof) {
+            tFocus = 1.72;
+            tFarStart = 5.8;
+            tFarEnd = 22.0;
+            tNearScale = 0.0;
+            tMaxBlur = 8.4;
+            tMaxBlend = 0.72;
+          } else if (this.isInsideBuilding) {
+            tFocus = Math.max(2.2, Math.min(18.0, rayDist * 0.85));
+            tFarStart = tFocus + 16.0;
+            tFarEnd = tFocus + 52.0;
+            tNearScale = 0.0;
+            tMaxBlur = 5.2;
+            tMaxBlend = 0.56;
+          } else {
+            const baseFocus = this.footThirdPerson ? 3.2 : Math.max(4.5, Math.min(48.0, rayDist * 0.72));
+            tFocus = baseFocus + Math.max(0, pitchUp) * 14.0;
+            tFarStart = Math.max(44.0, tFocus + 42.0 + rayDist * 0.35);
+            tFarEnd = tFarStart + 145.0;
+            tNearScale = 0.0;
+            tMaxBlur = 5.0;
+            tMaxBlend = 0.52;
+          }
         } else if (mode === 'interior') {
-          u.uFocusDist.value = 18.0;
-          u.uFarStart.value = 58.0;
-          u.uFarEnd.value = 210.0;
-          u.uNearBlurScale.value = 0.0;
-          u.uMaxBlur.value = 11.0;
+          tFocus = 24.0 + speedFrac * 18.0;
+          tFarStart = 96.0 + speedFrac * 55.0;
+          tFarEnd = tFarStart + 210.0;
+          tNearScale = 0.0;
+          tMaxBlur = 4.2;
+          tMaxBlend = 0.44;
         } else if (mode === 'chase') {
-          u.uFocusDist.value = 6.8;
-          u.uFarStart.value = 44.0;
-          u.uFarEnd.value = 165.0;
-          u.uNearBlurScale.value = 0.04;
-          u.uMaxBlur.value = 13.5;
+          const viewLiftBonus = Math.max(0, pitchUp) * 32.0 - Math.min(0, pitchUp) * 14.0;
+          tFocus = Math.max(6.4, Math.min(28.0, (this.camDistSmoothed || 6.2) + 2.8 + speedFrac * 7.0));
+          tFarStart = Math.max(76.0, 92.0 + speedFrac * 54.0 + Math.min(36.0, rayDist * 0.18) + viewLiftBonus);
+          tFarEnd = tFarStart + 195.0 + speedFrac * 70.0;
+          tNearScale = 0.0;
+          tMaxBlur = 5.2 + (1 - speedFrac) * 0.8;
+          tMaxBlend = 0.54;
         } else {
-          u.uFocusDist.value = 18.0;
-          u.uFarStart.value = 52.0;
-          u.uFarEnd.value = 195.0;
-          u.uNearBlurScale.value = 0.0;
-          u.uMaxBlur.value = 12.5;
+          // Hood / Bumper camera: wide forward clarity with subtle distant skyline soften
+          tFocus = 26.0 + speedFrac * 20.0;
+          tFarStart = 104.0 + speedFrac * 58.0 + Math.min(30.0, rayDist * 0.15);
+          tFarEnd = tFarStart + 210.0;
+          tNearScale = 0.0;
+          tMaxBlur = 4.6;
+          tMaxBlend = 0.48;
         }
+
+        const alpha = 1 - Math.exp(-7.0 * dt);
+        ds.focus += (tFocus - ds.focus) * alpha;
+        ds.farStart += (tFarStart - ds.farStart) * alpha;
+        ds.farEnd += (tFarEnd - ds.farEnd) * alpha;
+        ds.nearScale += (tNearScale - ds.nearScale) * alpha;
+        ds.maxBlur += (tMaxBlur - ds.maxBlur) * alpha;
+        ds.maxBlend += (tMaxBlend - ds.maxBlend) * alpha;
+
+        u.uFocusDist.value = ds.focus;
+        u.uFarStart.value = ds.farStart;
+        u.uFarEnd.value = ds.farEnd;
+        u.uNearBlurScale.value = ds.nearScale;
+        u.uMaxBlur.value = ds.maxBlur;
+        if (u.uMaxBlend) u.uMaxBlend.value = ds.maxBlend;
       }
 
       if (this.cinematicPass?.uniforms) {
@@ -19866,10 +20275,7 @@ export class Driving3DModule {
           this.recordWalletTransaction('CoreLite Gas Pump', -this.sessionRefuelSpent);
           this.sessionRefuelSpent = 0;
         }
-        const audio = this.context?.engine?.moduleManager?.getModule?.('audio');
-        if (audio && typeof audio.playSfx === 'function') {
-          audio.playSfx('choice');
-        }
+        this.playInteractionAudio('refuel');
       }
     } else {
       if (this.sessionRefuelSpent > 0 && !wantRefuel) {
@@ -21800,6 +22206,9 @@ export class Driving3DModule {
     }
     this.taillightGlowLight = null;
     this.heroHeadlightSpot = null;
+    this.heroHeadlightBeamMat = null;
+    this._dayNightMaterials?.clear();
+    this._dayNightPoolMeshes?.clear();
     this.ferrisWheelAnim = null;
     if (this.railSubwayController) {
       this.railSubwayController.dispose();
@@ -23805,10 +24214,7 @@ export class Driving3DModule {
     this.updateWorldStreaming(true);
     this.renderCustomsUI();
 
-    const audio = this.context?.engine?.moduleManager?.getModule?.('audio');
-    if (audio && typeof audio.playSfx === 'function') {
-      audio.playSfx('choice');
-    }
+    this.playInteractionAudio('door');
   }
 
   exitCustomsGarage() {
@@ -24010,10 +24416,7 @@ export class Driving3DModule {
     this.saveCustomsState(this.customsAppliedState);
     this.applyCustomsConfigToHeroCar(this.customsAppliedState);
 
-    const audio = this.context?.engine?.moduleManager?.getModule?.('audio');
-    if (audio && typeof audio.playSfx === 'function') {
-      audio.playSfx('choice');
-    }
+    this.playInteractionAudio('purchase');
 
     // Fire celebratory test backfire burst inside the bay when installing a pop/anti-lag exhaust!
     const nextExhaust = this.customsAppliedState.perfUpgrades?.exhaust || 'stock';

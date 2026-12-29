@@ -300,10 +300,15 @@ export class DriveInteriorsController {
     this.buildNightClubInterior(root, mats);
     this._npcsLoadStarted = false;
     const profile = getQualityProfile();
+    const startupTasks = [];
+    if (this._cottonClubInitPromise) startupTasks.push(this._cottonClubInitPromise);
     if (!profile.deferCottonClubUntilNear) {
       this._npcsLoadStarted = true;
-      this._loadSharedIdleFbxAndAttachNpcs();
+      startupTasks.push(this._loadSharedIdleFbxAndAttachNpcs());
     }
+    this._initialAssetsPromise = startupTasks.length > 0
+      ? Promise.allSettled(startupTasks)
+      : Promise.resolve();
   }
 
   // ---------------------------------------------------------------------------
@@ -371,6 +376,7 @@ export class DriveInteriorsController {
     grp.add(mirrorGlass);
     const mirrorFrame = new THREE.Mesh(new THREE.BoxGeometry(0.08, 2.86, 4.0), pinkNeon);
     mirrorFrame.position.set(-38.6, 1.65, cz);
+    mirrorFrame.userData.dayNightExempt = true;
     grp.add(mirrorFrame);
 
     // Central 3D Clothing Stand (interactive centerpiece)
@@ -381,6 +387,7 @@ export class DriveInteriorsController {
     const baseRing = new THREE.Mesh(new THREE.TorusGeometry(1.18, 0.03, 8, 32), cyanNeon);
     baseRing.rotation.x = Math.PI * 0.5;
     baseRing.position.y = 0.16;
+    baseRing.userData.dayNightExempt = true;
     standGroup.add(baseDisc, baseRing);
 
     // Clothing rack attached neatly slightly behind/beside stand center so Taleel/Iris stand cleanly next to it
@@ -428,6 +435,7 @@ export class DriveInteriorsController {
     if (!this.moduleRef.isSoftwareGl) {
       const inLight = new THREE.PointLight(0xff92ec, 9.5, 22, 1.3);
       inLight.position.set(-30.0, 3.8, cz);
+      inLight.userData.dayNightExempt = true;
       grp.add(inLight);
       this.moduleRef.registerStreamLight?.(inLight, -30.0, cz, 45);
     }
@@ -515,8 +523,10 @@ export class DriveInteriorsController {
     pegBoard.position.set(-38.48, 1.95, cz);
     const topBar = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.08, 8.6), amberNeon);
     topBar.position.set(-38.44, 3.22, cz);
+    topBar.userData.dayNightExempt = true;
     const botBar = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.08, 8.6), amberNeon);
     botBar.position.set(-38.44, 0.70, cz);
+    botBar.userData.dayNightExempt = true;
     grp.add(pegBoard, topBar, botBar);
 
     // Mount slots on the Gun Wall for live 3D weapon instances
@@ -574,6 +584,7 @@ export class DriveInteriorsController {
     if (!this.moduleRef.isSoftwareGl) {
       const gLight = new THREE.PointLight(0xffbe66, 9.5, 22, 1.35);
       gLight.position.set(-34.5, 3.6, cz);
+      gLight.userData.dayNightExempt = true;
       grp.add(gLight);
       this.moduleRef.registerStreamLight?.(gLight, -34.5, cz, 45);
     }
@@ -805,6 +816,7 @@ export class DriveInteriorsController {
     if (!this.moduleRef.isSoftwareGl) {
       const sLight = new THREE.PointLight(0xffd288, 9.0, 26, 1.3);
       sLight.position.set(-28.0, 3.6, cz);
+      sLight.userData.dayNightExempt = true;
       grp.add(sLight);
       this.moduleRef.registerStreamLight?.(sLight, -28.0, cz, 48);
     }
@@ -907,6 +919,7 @@ export class DriveInteriorsController {
     if (!this.moduleRef.isSoftwareGl) {
       const cLight = new THREE.PointLight(0xffbe72, 10, 22, 1.35);
       cLight.position.set(29.5, 3.6, cz);
+      cLight.userData.dayNightExempt = true;
       grp.add(cLight);
       this.moduleRef.registerStreamLight?.(cLight, 29.5, cz, 45);
     }
@@ -984,6 +997,7 @@ export class DriveInteriorsController {
         const gltf = await loadGltfCached(THREE, gltfLoader, './assets/cotton_club.glb', {
           clone: true,
           maxTexSize: profile.secondaryBuildingTexSize || profile.maxTexSize,
+          dataTexSize: profile.dataTexSize,
           maxAnisotropy: profile.maxAnisotropy,
           label: 'Cotton Club Facade'
         });
@@ -993,14 +1007,17 @@ export class DriveInteriorsController {
         model.position.set(-113.6, 5.75, cz - 2.6);
         model.rotation.y = Math.PI * 0.5;
         grp.add(model);
+        this.moduleRef.registerDayNightSubtree?.(model);
+        this.moduleRef.refreshDayNightAppearance?.();
         this._cottonClubAttached = true;
       } catch (_err) {
       } finally {
         this._cottonClubLoading = false;
       }
     };
+    this._cottonClubInitPromise = null;
     if (!getQualityProfile().deferCottonClubUntilNear) {
-      this.ensureCottonClubFacadeAttached();
+      this._cottonClubInitPromise = this.ensureCottonClubFacadeAttached();
     }
 
     // Neon Dance Floor Grid (pulsing tiles)
@@ -1012,10 +1029,11 @@ export class DriveInteriorsController {
           transparent: true,
           opacity: 0.45
         });
+        tileMat.userData.dayNightExempt = true;
         const tile = new THREE.Mesh(new THREE.PlaneGeometry(2.1, 2.1), tileMat);
         tile.rotation.x = -Math.PI * 0.5;
         tile.position.set(-127.0 + ix * 2.25, 0.16, -49.5 + iz * 2.25);
-        tile.userData = { noBatch: true };
+        tile.userData = { noBatch: true, dayNightExempt: true };
         grp.add(tile);
         this._danceTiles.push({ mat: tileMat, phase: (ix + iz) * 0.85 });
       }
@@ -1026,6 +1044,7 @@ export class DriveInteriorsController {
     djBooth.position.set(-136.2, 0.81, cz);
     const djLed = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.9, 5.4), new THREE.MeshBasicMaterial({ color: 0x52ecff }));
     djLed.position.set(-135.05, 0.82, cz);
+    djLed.userData.dayNightExempt = true;
     grp.add(djBooth, djLed);
     this.moduleRef.addCityCollider(-137.4, -135.0, cz - 3.2, cz + 3.2, 0, 2.2);
 
@@ -1034,6 +1053,7 @@ export class DriveInteriorsController {
     clubBar.position.set(-125.5, 0.71, -56.4);
     const barGlow = new THREE.Mesh(new THREE.BoxGeometry(8.8, 0.12, 0.12), new THREE.MeshBasicMaterial({ color: 0xff3ea5 }));
     barGlow.position.set(-125.5, 1.26, -55.58);
+    barGlow.userData.dayNightExempt = true;
     grp.add(clubBar, barGlow);
     this.moduleRef.addCityCollider(-130.2, -120.8, -57.3, -55.5, 0, 2.0);
 
@@ -1048,8 +1068,10 @@ export class DriveInteriorsController {
     if (!this.moduleRef.isSoftwareGl) {
       const clubLightA = new THREE.PointLight(0xff3ea5, 11, 28, 1.35);
       clubLightA.position.set(-124.0, 4.9, -46.0);
+      clubLightA.userData.dayNightExempt = true;
       const clubLightB = new THREE.PointLight(0x52ecff, 10, 26, 1.35);
       clubLightB.position.set(-131.0, 4.8, -42.0);
+      clubLightB.userData.dayNightExempt = true;
       grp.add(clubLightA, clubLightB);
       this.moduleRef.registerStreamLight?.(clubLightA, -124.0, -46.0, 52);
       this.moduleRef.registerStreamLight?.(clubLightB, -131.0, -42.0, 52);
@@ -1117,6 +1139,7 @@ export class DriveInteriorsController {
         skeletonUtils,
         clone: true,
         maxTexSize: profile.maxTexSize,
+        dataTexSize: profile.dataTexSize,
         maxAnisotropy: profile.maxAnisotropy,
         label: `NPC ${name}`
       });

@@ -507,6 +507,111 @@ export class DriveAudioSynth {
     } catch (_err) {}
   }
 
+  playUiChime(kind = 'choice', intensity = 0.85) {
+    if (this.disposed || !this.isSoundEnabled()) return;
+    this.unlock();
+    const ctx = this.ctx;
+    if (!ctx) return;
+
+    const trigger = () => {
+      if (this.disposed || !this.isSoundEnabled()) return;
+      try {
+        const now = ctx.currentTime;
+        const amp = Math.max(0.2, Math.min(1.2, Number(intensity) || 0.85));
+        const dest = this.masterGain || ctx.destination;
+        // Keep masterGain audible even when vehicle engine is idle/off-foot
+        if (this.masterGain && this.masterGain.gain.value < 0.2) {
+          this.masterGain.gain.setTargetAtTime(0.42, now, 0.02);
+        }
+
+        const tone = (freq, delay, dur, type = 'sine', peak = 0.22) => {
+          const t0 = now + delay;
+          const osc = ctx.createOscillator();
+          osc.type = type;
+          osc.frequency.setValueAtTime(freq, t0);
+          const env = ctx.createGain();
+          env.gain.setValueAtTime(0.0005, t0);
+          env.gain.linearRampToValueAtTime(peak * amp, t0 + 0.012);
+          env.gain.exponentialRampToValueAtTime(0.0005, t0 + dur);
+          osc.connect(env);
+          env.connect(dest);
+          osc.start(t0);
+          osc.stop(t0 + dur + 0.025);
+        };
+
+        if (kind === 'purchase' || kind === 'coin') {
+          tone(1046.5, 0, 0.14, 'triangle', 0.24);
+          tone(1567.98, 0.06, 0.28, 'sine', 0.26);
+        } else if (kind === 'pickup' || kind === 'unlock') {
+          tone(783.99, 0, 0.18, 'sine', 0.22);
+          tone(1174.66, 0.07, 0.26, 'sine', 0.24);
+        } else if (kind === 'refuel') {
+          tone(587.33, 0, 0.14, 'sine', 0.2);
+          tone(880.0, 0.08, 0.22, 'sine', 0.24);
+          tone(1174.66, 0.16, 0.3, 'sine', 0.22);
+        } else if (kind === 'door') {
+          tone(220, 0, 0.09, 'triangle', 0.24);
+          tone(145, 0.045, 0.11, 'sine', 0.2);
+        } else if (kind === 'error') {
+          tone(311.13, 0, 0.15, 'sawtooth', 0.12);
+          tone(233.08, 0.09, 0.22, 'triangle', 0.16);
+        } else {
+          tone(540, 0, 0.09, 'triangle', 0.22);
+          tone(810, 0.015, 0.08, 'sine', 0.15);
+        }
+      } catch (_err) {}
+    };
+
+    if (ctx.state === 'suspended' && typeof ctx.resume === 'function') {
+      ctx.resume().then(trigger).catch(() => {});
+    } else if (ctx.state === 'running') {
+      trigger();
+    }
+  }
+
+  playCarHorn(duration = 0.24) {
+    if (this.disposed || !this.isSoundEnabled()) return;
+    this.unlock();
+    const ctx = this.ctx;
+    if (!ctx) return;
+
+    const trigger = () => {
+      if (this.disposed || ctx.state !== 'running' || !this.isSoundEnabled()) return;
+      try {
+        const now = ctx.currentTime;
+        const dur = Math.max(0.12, Math.min(0.65, Number(duration) || 0.24));
+        const dest = this.masterGain || ctx.destination;
+        if (this.masterGain && this.masterGain.gain.value < 0.25) {
+          this.masterGain.gain.setTargetAtTime(0.42, now, 0.02);
+        }
+        [370.0, 466.16].forEach((hz, idx) => {
+          const osc = ctx.createOscillator();
+          osc.type = idx === 0 ? 'sawtooth' : 'triangle';
+          osc.frequency.setValueAtTime(hz, now);
+          const lp = ctx.createBiquadFilter();
+          lp.type = 'lowpass';
+          lp.frequency.value = 1450;
+          const env = ctx.createGain();
+          env.gain.setValueAtTime(0.001, now);
+          env.gain.linearRampToValueAtTime(idx === 0 ? 0.16 : 0.12, now + 0.02);
+          env.gain.setValueAtTime(idx === 0 ? 0.16 : 0.12, now + dur - 0.03);
+          env.gain.exponentialRampToValueAtTime(0.001, now + dur + 0.04);
+          osc.connect(lp);
+          lp.connect(env);
+          env.connect(dest);
+          osc.start(now);
+          osc.stop(now + dur + 0.05);
+        });
+      } catch (_err) {}
+    };
+
+    if (ctx.state === 'suspended' && typeof ctx.resume === 'function') {
+      ctx.resume().then(trigger).catch(() => {});
+    } else {
+      trigger();
+    }
+  }
+
   dispose() {
     this.disposed = true;
     this.started = false;

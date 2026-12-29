@@ -341,21 +341,40 @@ export class DrivePedestrianSpawner {
       skeletonUtils: skeletonUtilsMod,
       clone: true,
       maxTexSize: profile.maxTexSize,
+      dataTexSize: profile.dataTexSize,
       maxAnisotropy: profile.maxAnisotropy,
       label
     });
     const loadFbx = (url, label) => (fbxLoader
       ? loadFbxCached(fbxLoader, url, label)
       : Promise.resolve(null));
+    const yieldMobile = () => (profile.mobile
+      ? new Promise((resolve) => setTimeout(resolve, 35))
+      : Promise.resolve());
 
     try {
-      const [maleGltf, femaleGltf, idleFbx, walkFbx, runFbx] = await Promise.all([
-        loadGltf(PED_MALE_URL, 'Pedestrian Male Rig'),
-        loadGltf(PED_FEMALE_URL, 'Pedestrian Female Rig').catch(() => null),
-        loadFbx(PED_IDLE_FBX_URL, 'Breathing Idle.fbx').catch(() => null),
-        loadFbx(PED_WALK_FBX_URL, 'Walking.fbx').catch(() => null),
-        loadFbx(PED_RUN_FBX_URL, 'Fast Run.fbx').catch(() => null)
-      ]);
+      let maleGltf = null;
+      let femaleGltf = null;
+      let idleFbx = null;
+      let walkFbx = null;
+      let runFbx = null;
+      if (profile.mobile) {
+        maleGltf = await loadGltf(PED_MALE_URL, 'Pedestrian Male Rig').catch(() => null);
+        await yieldMobile();
+        idleFbx = await loadFbx(PED_IDLE_FBX_URL, 'Breathing Idle.fbx').catch(() => null);
+        await yieldMobile();
+        walkFbx = await loadFbx(PED_WALK_FBX_URL, 'Walking.fbx').catch(() => null);
+        await yieldMobile();
+        runFbx = await loadFbx(PED_RUN_FBX_URL, 'Fast Run.fbx').catch(() => null);
+      } else {
+        [maleGltf, femaleGltf, idleFbx, walkFbx, runFbx] = await Promise.all([
+          loadGltf(PED_MALE_URL, 'Pedestrian Male Rig'),
+          loadGltf(PED_FEMALE_URL, 'Pedestrian Female Rig').catch(() => null),
+          loadFbx(PED_IDLE_FBX_URL, 'Breathing Idle.fbx').catch(() => null),
+          loadFbx(PED_WALK_FBX_URL, 'Walking.fbx').catch(() => null),
+          loadFbx(PED_RUN_FBX_URL, 'Fast Run.fbx').catch(() => null)
+        ]);
+      }
       if (this.disposed) return false;
 
       const templates = [];
