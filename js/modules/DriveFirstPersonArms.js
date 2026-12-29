@@ -17,7 +17,11 @@ const DEFAULT_CHARACTER_URL = 'assets/ntaleel.glb';
 const DEFAULT_IDLE_FBX_URL = 'assets/Breathing Idle.fbx';
 const DEFAULT_WALK_FBX_URL = 'assets/Walking.fbx';
 const DEFAULT_RUN_FBX_URL = 'assets/Fast Run.fbx';
+const DEFAULT_TAL_SHORT_KISS_FBX_URL = 'assets/talshortkiss.fbx';
+const DEFAULT_TAL_KISS_FBX_URL = 'assets/talkiss.fbx';
 const DEFAULT_IRIS_URL = 'assets/niris.glb';
+const DEFAULT_IRIS_SHORT_KISS_FBX_URL = 'assets/irisshortkiss.fbx';
+const DEFAULT_IRIS_KISS_FBX_URL = 'assets/iriskiss.fbx';
 
 const CANONICAL_HUMANOID_BONES = new Set([
   'Hips', 'Spine', 'Spine1', 'Spine2', 'Neck', 'Head', 'HeadTop_End',
@@ -83,7 +87,9 @@ export class DriveFirstPersonArms {
     this._fbxUrls = {
       idle: DEFAULT_IDLE_FBX_URL,
       walk: DEFAULT_WALK_FBX_URL,
-      run: DEFAULT_RUN_FBX_URL
+      run: DEFAULT_RUN_FBX_URL,
+      shortKiss: DEFAULT_TAL_SHORT_KISS_FBX_URL,
+      kiss: DEFAULT_TAL_KISS_FBX_URL
     };
 
     this.rigRoot = new THREE.Group();
@@ -127,6 +133,18 @@ export class DriveFirstPersonArms {
     this.runAction = null;
     this.runClip = null;
     this.runClipLoaded = false;
+    this.shortKissAction = null;
+    this.shortKissClip = null;
+    this.shortKissClipLoaded = false;
+    this.kissAction = null;
+    this.kissClip = null;
+    this.kissClipLoaded = false;
+    this.kissActive = false;
+    this.kissKind = 'short';
+    this.kissTimer = 0;
+    this.kissDuration = 3.733;
+    this.kissBlend = 0;
+    this._onKissComplete = null;
 
     this.currentMode = 'none'; // 'none' | 'foot_fp' | 'foot_tp' | 'car_interior' | 'car_exterior' | 'car_passenger'
 
@@ -268,7 +286,11 @@ export class DriveFirstPersonArms {
     this.activeModelUrl = url;
     this._fbxUrls = { idle: idleUrl, walk: walkUrl, run: runUrl };
 
-    this._skeletonUtilsRef = arguments[7]?.skeletonUtils || this._skeletonUtilsRef || null;
+    const extraOpts = arguments[7] || {};
+    this._skeletonUtilsRef = extraOpts.skeletonUtils || this._skeletonUtilsRef || null;
+    const shortKissUrl = extraOpts.shortKissUrl || this._fbxUrls.shortKiss || (this.isIris ? DEFAULT_IRIS_SHORT_KISS_FBX_URL : DEFAULT_TAL_SHORT_KISS_FBX_URL);
+    const kissUrl = extraOpts.kissUrl || this._fbxUrls.kiss || (this.isIris ? DEFAULT_IRIS_KISS_FBX_URL : DEFAULT_TAL_KISS_FBX_URL);
+    this._fbxUrls = { idle: idleUrl, walk: walkUrl, run: runUrl, shortKiss: shortKissUrl, kiss: kissUrl };
 
     try {
       const profile = getQualityProfile();
@@ -289,17 +311,19 @@ export class DriveFirstPersonArms {
         applyOutfitToCharacterRig(this, this.activeOutfitSpec);
       }
 
-      // Load and bake Breathing Idle, Walking, and Fast Run FBX clips onto Taleel's Mixamo skeleton
+      // Load and bake Idle, Walking, Fast Run, and Paired Kiss FBX clips onto Mixamo skeleton
       if (fbxLoader && this.ready && !this.disposed) {
         const loadFbx = (fbxUrl, label) => {
           if (!fbxUrl) return Promise.resolve(null);
           return loadFbxCached(fbxLoader, fbxUrl, label);
         };
 
-        const [idleRes, walkRes, runRes] = await Promise.allSettled([
+        const [idleRes, walkRes, runRes, shortKissRes, kissRes] = await Promise.allSettled([
           loadFbx(idleUrl, 'Breathing Idle.fbx'),
           loadFbx(walkUrl, 'Walking.fbx'),
-          loadFbx(runUrl, 'Fast Run.fbx')
+          loadFbx(runUrl, 'Fast Run.fbx'),
+          loadFbx(shortKissUrl, this.isIris ? 'irisshortkiss.fbx' : 'talshortkiss.fbx'),
+          loadFbx(kissUrl, this.isIris ? 'iriskiss.fbx' : 'talkiss.fbx')
         ]);
 
         if (!this.disposed) {
@@ -348,6 +372,44 @@ export class DriveFirstPersonArms {
             }
           } else if (runRes.status === 'rejected') {
             console.warn('Could not load Fast Run FBX animation:', runRes.reason);
+          }
+
+          if (shortKissRes.status === 'fulfilled' && shortKissRes.value?.animations?.length) {
+            const clip = this._bakeFbxClip(
+              shortKissRes.value,
+              shortKissRes.value.animations[0],
+              this.isIris ? 'iris_short_kiss' : 'taleel_short_kiss',
+              { preserveHorizontalHips: true }
+            );
+            if (clip) {
+              this.shortKissClip = clip;
+              this.shortKissAction = this.idleMixer.clipAction(clip);
+              this.shortKissAction.setLoop(THREE.LoopOnce, 1);
+              this.shortKissAction.clampWhenFinished = true;
+              this.shortKissAction.setEffectiveWeight(0);
+              this.shortKissClipLoaded = true;
+            }
+          } else if (shortKissRes.status === 'rejected') {
+            console.warn('Could not load Short Kiss FBX animation:', shortKissRes.reason);
+          }
+
+          if (kissRes.status === 'fulfilled' && kissRes.value?.animations?.length) {
+            const clip = this._bakeFbxClip(
+              kissRes.value,
+              kissRes.value.animations[0],
+              this.isIris ? 'iris_kiss' : 'taleel_kiss',
+              { preserveHorizontalHips: true }
+            );
+            if (clip) {
+              this.kissClip = clip;
+              this.kissAction = this.idleMixer.clipAction(clip);
+              this.kissAction.setLoop(THREE.LoopOnce, 1);
+              this.kissAction.clampWhenFinished = true;
+              this.kissAction.setEffectiveWeight(0);
+              this.kissClipLoaded = true;
+            }
+          } else if (kissRes.status === 'rejected') {
+            console.warn('Could not load Kiss FBX animation:', kissRes.reason);
           }
         }
       }
@@ -584,11 +646,12 @@ export class DriveFirstPersonArms {
     sideRig.anatToLowerRestQuat.copy(anatWorldQuat).invert().multiply(lowerWorldRest);
   }
 
-  // Retargets a Mixamo FBX clip via world-space delta quaternions & scaled vertical hip bounce
+  // Retargets a Mixamo FBX clip via world-space delta quaternions & scaled hip translation
   // onto a baked Three.js AnimationClip directly keyed to character___rigged.glb bone names.
-  _bakeFbxClip(fbxRoot, fbxClip, clipName = 'retargeted_clip') {
+  _bakeFbxClip(fbxRoot, fbxClip, clipName = 'retargeted_clip', opts = {}) {
     const THREE = this.THREE;
     if (!this.modelRoot || !fbxRoot || !fbxClip) return null;
+    const preserveHorizontalHips = Boolean(opts?.preserveHorizontalHips);
 
     this.modelRoot.position.set(0, 0, 0);
     this.modelRoot.rotation.set(0, Math.PI, 0);
@@ -639,12 +702,18 @@ export class DriveFirstPersonArms {
     const glbHipBone = this.bones.mixamorigHips || null;
     const restHipPos = this.restLocalPositions.get('mixamorigHips') || null;
     const fbxHipRestPos = new THREE.Vector3();
+    const glbHipRestWorld = new THREE.Vector3();
     if (fbxHipBone) {
       fbxHipBone.getWorldPosition(fbxHipRestPos);
+    }
+    if (glbHipBone) {
+      glbHipBone.getWorldPosition(glbHipRestWorld);
     }
     const useHipPosTrack = Boolean(fbxHipBone && glbHipBone && restHipPos && fbxHipRestPos.y > 1e-3);
     const hipPosBuffer = useHipPosTrack ? new Float32Array(frameCount * 3) : null;
     const hipScaleY = useHipPosTrack ? (this.hipsRestLocalY / fbxHipRestPos.y) : 1.0;
+    const worldHipScale = useHipPosTrack && glbHipRestWorld.y > 1e-3 ? (glbHipRestWorld.y / fbxHipRestPos.y) : hipScaleY;
+    const targetHipW = new THREE.Vector3();
 
     const fbxMixer = new THREE.AnimationMixer(fbxRoot);
     const fbxAction = fbxMixer.clipAction(fbxClip);
@@ -667,9 +736,22 @@ export class DriveFirstPersonArms {
         if (hipPosBuffer && fbxHipBone) {
           fbxHipBone.getWorldPosition(pFbxHip);
           const hOff = f * 3;
-          hipPosBuffer[hOff] = restHipPos.x;
-          hipPosBuffer[hOff + 1] = pFbxHip.y * hipScaleY;
-          hipPosBuffer[hOff + 2] = restHipPos.z;
+          if (preserveHorizontalHips && glbHipBone?.parent) {
+            glbHipBone.parent.updateMatrixWorld(true);
+            targetHipW.set(
+              glbHipRestWorld.x + (pFbxHip.x - fbxHipRestPos.x) * worldHipScale,
+              pFbxHip.y * worldHipScale,
+              glbHipRestWorld.z + (pFbxHip.z - fbxHipRestPos.z) * worldHipScale
+            );
+            glbHipBone.parent.worldToLocal(targetHipW);
+            hipPosBuffer[hOff] = targetHipW.x;
+            hipPosBuffer[hOff + 1] = targetHipW.y;
+            hipPosBuffer[hOff + 2] = targetHipW.z;
+          } else {
+            hipPosBuffer[hOff] = restHipPos.x;
+            hipPosBuffer[hOff + 1] = pFbxHip.y * hipScaleY;
+            hipPosBuffer[hOff + 2] = restHipPos.z;
+          }
         }
 
         for (let i = 0; i < matchedKeys.length; i += 1) {
@@ -712,17 +794,29 @@ export class DriveFirstPersonArms {
   }
 
   _setClipWeights(idleW, walkW, runW, walkScale = 1, runScale = 1) {
+    const kissW = Math.max(0, Math.min(1, this.kissBlend || 0));
+    const locoScale = Math.max(0, 1 - kissW);
     if (this.idleAction) {
-      this.idleAction.setEffectiveWeight(idleW);
+      this.idleAction.setEffectiveWeight(idleW * locoScale);
       this.idleAction.setEffectiveTimeScale(1.0);
     }
     if (this.walkAction) {
-      this.walkAction.setEffectiveWeight(walkW);
+      this.walkAction.setEffectiveWeight(walkW * locoScale);
       this.walkAction.setEffectiveTimeScale(walkScale);
     }
     if (this.runAction) {
-      this.runAction.setEffectiveWeight(runW);
+      this.runAction.setEffectiveWeight(runW * locoScale);
       this.runAction.setEffectiveTimeScale(runScale);
+    }
+    if (this.shortKissAction) {
+      const wShort = this.kissKind === 'short' ? kissW : 0;
+      this.shortKissAction.setEffectiveWeight(wShort);
+      this.shortKissAction.setEffectiveTimeScale(1.0);
+    }
+    if (this.kissAction) {
+      const wLong = this.kissKind === 'long' ? kissW : 0;
+      this.kissAction.setEffectiveWeight(wLong);
+      this.kissAction.setEffectiveTimeScale(1.0);
     }
   }
 
@@ -782,9 +876,15 @@ export class DriveFirstPersonArms {
       this.idleAction = null;
       this.walkAction = null;
       this.runAction = null;
+      this.shortKissAction = null;
+      this.kissAction = null;
       this.idleClipLoaded = false;
       this.walkClipLoaded = false;
       this.runClipLoaded = false;
+      this.shortKissClipLoaded = false;
+      this.kissClipLoaded = false;
+      this.kissActive = false;
+      this.kissBlend = 0;
       if (this._outfitTorsoGroup?.parent) this._outfitTorsoGroup.parent.remove(this._outfitTorsoGroup);
       if (this._outfitHeadGroup?.parent) this._outfitHeadGroup.parent.remove(this._outfitHeadGroup);
       this._outfitTorsoGroup = null;
@@ -803,7 +903,9 @@ export class DriveFirstPersonArms {
       this.sides = { left: null, right: null };
 
       await this.load(gltfLoader, sceneRef, targetUrl, fbxLoader, fbxUrls.idle, fbxUrls.walk, fbxUrls.run, {
-        skeletonUtils: this._skeletonUtilsRef
+        skeletonUtils: this._skeletonUtilsRef,
+        shortKissUrl: fbxUrls.shortKiss,
+        kissUrl: fbxUrls.kiss
       });
       if (this.rigRoot) this.rigRoot.visible = savedVisible;
     }
@@ -1012,6 +1114,65 @@ export class DriveFirstPersonArms {
     }
   }
 
+  triggerKiss(kind = 'short', onComplete = null) {
+    const isLong = kind === 'long';
+    const action = isLong ? (this.kissAction || this.shortKissAction) : (this.shortKissAction || this.kissAction);
+    const clip = isLong ? (this.kissClip || this.shortKissClip) : (this.shortKissClip || this.kissClip);
+    if (!this.ready || !this.idleMixer || !action || !clip) return false;
+
+    const THREE = this.THREE;
+    this.eatActive = false;
+    this.kissKind = isLong && this.kissAction ? 'long' : 'short';
+    this.kissDuration = Math.max(0.6, clip.duration || (this.kissKind === 'long' ? 7.067 : 3.733));
+    this.kissTimer = 0;
+    this.kissActive = true;
+    this._onKissComplete = typeof onComplete === 'function' ? onComplete : null;
+    this.smileTimer = Math.max(this.smileTimer, this.kissDuration + 1.4);
+
+    if (this.shortKissAction && this.shortKissAction !== action) {
+      this.shortKissAction.setEffectiveWeight(0);
+    }
+    if (this.kissAction && this.kissAction !== action) {
+      this.kissAction.setEffectiveWeight(0);
+    }
+    action.reset();
+    action.setLoop(THREE.LoopOnce, 1);
+    action.clampWhenFinished = true;
+    action.setEffectiveTimeScale(1.0);
+    action.play();
+    return true;
+  }
+
+  cancelKiss() {
+    if (!this.kissActive && this.kissBlend <= 0.002) return;
+    this.kissActive = false;
+    this._onKissComplete = null;
+  }
+
+  _updateKissState(dt) {
+    if (this.kissActive) {
+      this.kissTimer += dt;
+      if (this.kissTimer >= this.kissDuration) {
+        const cb = this._onKissComplete;
+        this.kissActive = false;
+        this._onKissComplete = null;
+        if (typeof cb === 'function') {
+          cb(this.kissKind);
+        }
+      }
+    }
+    let kissTarget = 0;
+    if (this.kissActive) {
+      const fadeIn = Math.min(1, this.kissTimer / 0.22);
+      const fadeOut = Math.min(1, Math.max(0, (this.kissDuration - this.kissTimer) / 0.32));
+      kissTarget = Math.min(fadeIn, fadeOut);
+    }
+    this.kissBlend += (kissTarget - this.kissBlend) * dampAlpha(16, dt);
+    if (this.kissBlend < 0.002 && !this.kissActive) {
+      this.kissBlend = 0;
+    }
+  }
+
   triggerBlink(doubleBlink = false) {
     this.blinkPhase = 0.0001;
     if (doubleBlink) {
@@ -1147,12 +1308,25 @@ export class DriveFirstPersonArms {
       mouthPucker = Math.max(mouthPucker, this.eatBlend * (1 - chew) * 0.18);
     }
 
+    let kissEyesClosed = 0;
+    let kissSquint = 0;
+    if (this.kissBlend > 0.02 && this.kissDuration > 0.1) {
+      const p = Math.max(0, Math.min(1, this.kissTimer / this.kissDuration));
+      const inBell = Math.max(0, Math.min(1, (p - 0.12) / 0.18));
+      const outBell = 1 - Math.max(0, Math.min(1, (p - 0.70) / 0.18));
+      const bell = inBell * inBell * (3 - 2 * inBell) * (outBell * outBell * (3 - 2 * outBell)) * this.kissBlend;
+      kissEyesClosed = bell * 0.96;
+      kissSquint = bell * 0.24;
+      mouthPucker = Math.max(mouthPucker, bell * 0.50);
+    }
+
+    const finalBlink = Math.max(blinkAmt, kissEyesClosed);
     const smileAmt = 0.06 + this.smileBlend * 0.38 + this.talkBlend * 0.07;
-    const squintAmt = blinkAmt * 0.16 + this.smileBlend * 0.18;
+    const squintAmt = Math.max(finalBlink * 0.16 + this.smileBlend * 0.18, kissSquint);
 
     const m = this._morphValues;
-    m.set('eyeBlinkLeft', blinkAmt);
-    m.set('eyeBlinkRight', blinkAmt);
+    m.set('eyeBlinkLeft', finalBlink);
+    m.set('eyeBlinkRight', finalBlink);
     m.set('eyeSquintLeft', squintAmt);
     m.set('eyeSquintRight', squintAmt);
     m.set('jawOpen', jawOpen);
@@ -1233,6 +1407,7 @@ export class DriveFirstPersonArms {
     if (!this.ready || this.disposed || !state) return;
 
     this._updateEatState(dt);
+    this._updateKissState(dt);
 
     const {
       isOnFoot,
@@ -1568,12 +1743,13 @@ export class DriveFirstPersonArms {
       }
     }
 
-    // If refuel, Phone Open, Weapon Aiming/Holding, or holding/eating food in 3rd-person, pose arms cleanly
-    const refuelTarget = isRefueling && this.phoneBlend < 0.2 ? 1 : 0;
+    // If refuel, Phone Open, Weapon Aiming/Holding, or holding/eating food in 3rd-person, pose arms cleanly (skip while kissing)
+    const refuelTarget = isRefueling && this.phoneBlend < 0.2 && this.kissBlend < 0.05 ? 1 : 0;
     this.smoothedReachRight += (refuelTarget - this.smoothedReachRight) * dampAlpha(10, dt);
 
-    const gunPoseW = this.phoneBlend < 0.2 && this._activeWeaponId ? this.weaponBlend : 0;
-    const foodPoseWeight = this.phoneBlend < 0.2 && !gunPoseW ? Math.max(this.holdFoodBlend * 0.85, this.eatBlend) : 0;
+    const gunPoseW = this.phoneBlend < 0.2 && this.kissBlend < 0.05 && this._activeWeaponId ? this.weaponBlend : 0;
+    const foodPoseWeight = this.phoneBlend < 0.2 && this.kissBlend < 0.05 && !gunPoseW ? Math.max(this.holdFoodBlend * 0.85, this.eatBlend) : 0;
+    const phonePoseActive = this.phoneBlend > 0.02 && this.kissBlend < 0.05;
 
     if (gunPoseW > 0.05) {
       // GTA 6 Style 3rd-person pistol carry & over-shoulder aim IK
@@ -1635,7 +1811,7 @@ export class DriveFirstPersonArms {
         this._qLeftGoal.multiplyQuaternions(this._anchorQuat, this._gunLeftQuatGoal);
         this._solveArmIK(this.sides.left, this._gunLeftWristGoal, this._qLeftGoal, this._polePos, 0.85 * this.aimBlend);
       }
-    } else if (this.phoneBlend > 0.02 || this.smoothedReachRight > 0.02 || foodPoseWeight > 0.02) {
+    } else if (phonePoseActive || this.smoothedReachRight > 0.02 || foodPoseWeight > 0.02) {
       this.rigRoot.updateMatrixWorld(true);
       this.sides.right.upper.getWorldPosition(this._shoulderPos);
 
@@ -2403,6 +2579,13 @@ export class DriveIrisPassenger extends DriveFirstPersonArms {
     this.rigRoot.name = 'IrisCompanionRig';
     this.defaultModelUrl = DEFAULT_IRIS_URL;
     this.altModelUrl = DEFAULT_CHARACTER_URL;
+    this._fbxUrls = {
+      idle: DEFAULT_IDLE_FBX_URL,
+      walk: DEFAULT_WALK_FBX_URL,
+      run: DEFAULT_RUN_FBX_URL,
+      shortKiss: DEFAULT_IRIS_SHORT_KISS_FBX_URL,
+      kiss: DEFAULT_IRIS_KISS_FBX_URL
+    };
     this.worldX = 0;
     this.worldY = 0;
     this.worldZ = 0;
@@ -2424,7 +2607,11 @@ export class DriveIrisPassenger extends DriveFirstPersonArms {
     runUrl = DEFAULT_RUN_FBX_URL,
     extraOpts = {}
   ) {
-    return super.load(gltfLoader, scene, url, fbxLoader, idleUrl, walkUrl, runUrl, extraOpts);
+    return super.load(gltfLoader, scene, url, fbxLoader, idleUrl, walkUrl, runUrl, {
+      shortKissUrl: DEFAULT_IRIS_SHORT_KISS_FBX_URL,
+      kissUrl: DEFAULT_IRIS_KISS_FBX_URL,
+      ...extraOpts
+    });
   }
 
   receiveAndEatFood(foodItem, onEatComplete = null) {
@@ -2456,6 +2643,7 @@ export class DriveIrisPassenger extends DriveFirstPersonArms {
     if (!this.ready || this.disposed || !state) return;
 
     this._updateEatState(dt);
+    this._updateKissState(dt);
 
     const {
       isCompanionActive = false,
@@ -2479,7 +2667,9 @@ export class DriveIrisPassenger extends DriveFirstPersonArms {
       resolveFootCollider = null,
       boutiquePreviewTarget = null,
       boutiqueStandPos = null,
-      boutiqueStandYaw = 0
+      boutiqueStandYaw = 0,
+      kissTargetPos = null,
+      kissTargetYaw = null
     } = state;
 
     if (boutiquePreviewTarget === 'iris' && boutiqueStandPos) {
@@ -2533,7 +2723,9 @@ export class DriveIrisPassenger extends DriveFirstPersonArms {
         playerYaw,
         isSprinting,
         sampleGroundY,
-        resolveFootCollider
+        resolveFootCollider,
+        kissTargetPos,
+        kissTargetYaw
       });
       this.wasOnFoot = true;
       this._syncFoodAttachment();
@@ -2668,7 +2860,9 @@ export class DriveIrisPassenger extends DriveFirstPersonArms {
       playerX, playerY, playerZ, playerYaw,
       isSprinting,
       sampleGroundY,
-      resolveFootCollider
+      resolveFootCollider,
+      kissTargetPos = null,
+      kissTargetYaw = null
     } = opts;
 
     this.currentMode = 'foot_companion';
@@ -2703,67 +2897,84 @@ export class DriveIrisPassenger extends DriveFirstPersonArms {
       this.hasFootPos = true;
     }
 
-    // Desired companion spot slightly behind & beside Taleel
-    const goalX = playerX + pRightX * 1.25 - pFwdX * 1.05;
-    const goalZ = playerZ + pRightZ * 1.25 - pFwdZ * 1.05;
-    const dxGoal = goalX - this.worldX;
-    const dzGoal = goalZ - this.worldZ;
-    const distGoal = Math.hypot(dxGoal, dzGoal);
-    const distPlayer = Math.hypot(playerX - this.worldX, playerZ - this.worldZ);
-
-    // Teleport safety if player warped far away across map
-    if (distPlayer > 34) {
-      this.worldX = goalX;
-      this.worldZ = goalZ;
+    if ((this.kissActive || this.kissBlend > 0.05) && kissTargetPos) {
+      const kAlpha = dampAlpha(15, dt);
+      this.worldX += (kissTargetPos.x - this.worldX) * kAlpha;
+      this.worldZ += (kissTargetPos.z - this.worldZ) * kAlpha;
       this.velX = 0;
       this.velZ = 0;
       this.moveSpeed = 0;
-    }
-
-    let targetVx = 0;
-    let targetVz = 0;
-    if (distGoal > 1.05 && distPlayer > 1.45) {
-      const wantFast = distGoal > 4.2 || (Boolean(isSprinting) && distGoal > 2.0);
-      const speedCap = wantFast ? 8.1 : Math.min(4.5, 2.2 + distGoal * 1.15);
-      targetVx = (dxGoal / distGoal) * speedCap;
-      targetVz = (dzGoal / distGoal) * speedCap;
-    } else if (distPlayer < 1.15 && distPlayer > 0.01) {
-      // Step gently aside if Taleel walks directly into Iris
-      const pushAway = (1.15 - distPlayer) * 3.0;
-      targetVx = ((this.worldX - playerX) / distPlayer) * pushAway;
-      targetVz = ((this.worldZ - playerZ) / distPlayer) * pushAway;
-    }
-
-    const velAlpha = dampAlpha(11, dt);
-    this.velX += (targetVx - this.velX) * velAlpha;
-    this.velZ += (targetVz - this.velZ) * velAlpha;
-    this.moveSpeed = Math.hypot(this.velX, this.velZ);
-
-    this.worldX += this.velX * dt;
-    this.worldZ += this.velZ * dt;
-
-    if (typeof resolveFootCollider === 'function') {
-      const adjusted = resolveFootCollider(this.worldX, this.worldY, this.worldZ);
-      if (adjusted) {
-        this.worldX = adjusted.x;
-        this.worldZ = adjusted.z;
+      this.worldY = typeof sampleGroundY === 'function'
+        ? sampleGroundY(this.worldX, this.worldZ, this.worldY || playerY)
+        : playerY;
+      if (typeof kissTargetYaw === 'number') {
+        let kYawDiff = kissTargetYaw - this.worldYaw;
+        kYawDiff = Math.atan2(Math.sin(kYawDiff), Math.cos(kYawDiff));
+        this.worldYaw += kYawDiff * dampAlpha(18, dt);
       }
-    }
+    } else {
+      // Desired companion spot slightly behind & beside Taleel
+      const goalX = playerX + pRightX * 1.25 - pFwdX * 1.05;
+      const goalZ = playerZ + pRightZ * 1.25 - pFwdZ * 1.05;
+      const dxGoal = goalX - this.worldX;
+      const dzGoal = goalZ - this.worldZ;
+      const distGoal = Math.hypot(dxGoal, dzGoal);
+      const distPlayer = Math.hypot(playerX - this.worldX, playerZ - this.worldZ);
 
-    this.worldY = typeof sampleGroundY === 'function'
-      ? sampleGroundY(this.worldX, this.worldZ, this.worldY || playerY)
-      : playerY;
+      // Teleport safety if player warped far away across map
+      if (distPlayer > 34) {
+        this.worldX = goalX;
+        this.worldZ = goalZ;
+        this.velX = 0;
+        this.velZ = 0;
+        this.moveSpeed = 0;
+      }
 
-    // Face direction of movement, or turn gently toward Taleel when standing idle
-    let desiredYaw = this.worldYaw;
-    if (this.moveSpeed > 0.45) {
-      desiredYaw = Math.atan2(-this.velX, -this.velZ);
-    } else if (distPlayer > 0.35) {
-      desiredYaw = Math.atan2(-(playerX - this.worldX), -(playerZ - this.worldZ));
+      let targetVx = 0;
+      let targetVz = 0;
+      if (distGoal > 1.05 && distPlayer > 1.45) {
+        const wantFast = distGoal > 4.2 || (Boolean(isSprinting) && distGoal > 2.0);
+        const speedCap = wantFast ? 8.1 : Math.min(4.5, 2.2 + distGoal * 1.15);
+        targetVx = (dxGoal / distGoal) * speedCap;
+        targetVz = (dzGoal / distGoal) * speedCap;
+      } else if (distPlayer < 1.15 && distPlayer > 0.01) {
+        // Step gently aside if Taleel walks directly into Iris
+        const pushAway = (1.15 - distPlayer) * 3.0;
+        targetVx = ((this.worldX - playerX) / distPlayer) * pushAway;
+        targetVz = ((this.worldZ - playerZ) / distPlayer) * pushAway;
+      }
+
+      const velAlpha = dampAlpha(11, dt);
+      this.velX += (targetVx - this.velX) * velAlpha;
+      this.velZ += (targetVz - this.velZ) * velAlpha;
+      this.moveSpeed = Math.hypot(this.velX, this.velZ);
+
+      this.worldX += this.velX * dt;
+      this.worldZ += this.velZ * dt;
+
+      if (typeof resolveFootCollider === 'function') {
+        const adjusted = resolveFootCollider(this.worldX, this.worldY, this.worldZ);
+        if (adjusted) {
+          this.worldX = adjusted.x;
+          this.worldZ = adjusted.z;
+        }
+      }
+
+      this.worldY = typeof sampleGroundY === 'function'
+        ? sampleGroundY(this.worldX, this.worldZ, this.worldY || playerY)
+        : playerY;
+
+      // Face direction of movement, or turn gently toward Taleel when standing idle
+      let desiredYaw = this.worldYaw;
+      if (this.moveSpeed > 0.45) {
+        desiredYaw = Math.atan2(-this.velX, -this.velZ);
+      } else if (distPlayer > 0.35) {
+        desiredYaw = Math.atan2(-(playerX - this.worldX), -(playerZ - this.worldZ));
+      }
+      let yawDiff = desiredYaw - this.worldYaw;
+      yawDiff = Math.atan2(Math.sin(yawDiff), Math.cos(yawDiff));
+      this.worldYaw += yawDiff * dampAlpha(9.5, dt);
     }
-    let yawDiff = desiredYaw - this.worldYaw;
-    yawDiff = Math.atan2(Math.sin(yawDiff), Math.cos(yawDiff));
-    this.worldYaw += yawDiff * dampAlpha(9.5, dt);
 
     this._setHeadHidden(false);
     this.modelRoot.scale.setScalar(0.95);
@@ -2796,8 +3007,8 @@ export class DriveIrisPassenger extends DriveFirstPersonArms {
       this._resetAllBonesToRest();
     }
 
-    // If Iris is holding/eating food on foot, raise her right arm cleanly to mouth
-    const eatFoodW = Math.max(this.holdFoodBlend * 0.85, this.eatBlend);
+    // If Iris is holding/eating food on foot (and not kissing), raise her right arm cleanly to mouth
+    const eatFoodW = this.kissBlend < 0.05 ? Math.max(this.holdFoodBlend * 0.85, this.eatBlend) : 0;
     if (eatFoodW > 0.02) {
       this.rigRoot.updateMatrixWorld(true);
       this.sides.right.upper.getWorldPosition(this._shoulderPos);

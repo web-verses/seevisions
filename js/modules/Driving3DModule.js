@@ -684,6 +684,8 @@ export class Driving3DModule {
     this.playerZ = 34;
     this.playerYaw = 0;
     this.playerPitch = 0;
+    this.footCamYaw = 0;
+    this.footCamPitch = 0;
     this.footSpeed = 0;
     this.footVelX = 0;
     this.footVelZ = 0;
@@ -691,6 +693,22 @@ export class Driving3DModule {
     this.footDragging = false;
     this.footDragLast = { x: 0, y: 0 };
     this.isPointerLocked = false;
+    this.partnerL2Active = false;
+    this._partnerKeyL2Held = false;
+    this._partnerKeySquareHeld = false;
+    this._partnerKeySquareJust = false;
+    this._kissSquareHolding = false;
+    this._kissSquareHoldTime = 0;
+    this._kissSquareTriggeredHold = false;
+    this._kissReturnToFirstPerson = false;
+    this._kissIrisTargetPos = { x: 0, z: 0 };
+    this._kissIrisTargetYaw = 0;
+    this.partnerHeartHudEl = null;
+    this.partnerHeartBtnEl = null;
+    this.partnerHeartTitleEl = null;
+    this.partnerHeartSubEl = null;
+    this.partnerHeartBadgeEl = null;
+    this.partnerHeartFillEl = null;
     this.carIdleTime = 0;
     this.idleOrbitBlend = 0;
     this.idleOrbitAngle = 0;
@@ -1085,8 +1103,21 @@ export class Driving3DModule {
     };
     this.boundMouseMove = (e) => {
       if (!this.isActive || !this.isOnFoot || !this.isPointerLocked || this.swapDrawerOpen || this.isInsideBuilding || this.isPhoneOpen || this.activeShopMode) return;
-      this.playerYaw -= (e.movementX || 0) * 0.0022;
-      this.playerPitch = Math.max(-1.22, Math.min(1.22, this.playerPitch - (e.movementY || 0) * 0.002));
+      const dx = (e.movementX || 0) * 0.0022;
+      const dy = (e.movementY || 0) * 0.002;
+      if (this.footThirdPerson) {
+        this.footCamYaw -= dx;
+        this.footCamPitch = Math.max(-0.65, Math.min(1.05, this.footCamPitch - dy));
+        if (this.isAiming && this.weaponsSystem?.getEquippedSpec?.() && !this.firstPersonArms?.kissActive) {
+          this.playerYaw = this.footCamYaw;
+          this.playerPitch = this.footCamPitch;
+        }
+      } else {
+        this.playerYaw -= dx;
+        this.playerPitch = Math.max(-1.22, Math.min(1.22, this.playerPitch - dy));
+        this.footCamYaw = this.playerYaw;
+        this.footCamPitch = this.playerPitch;
+      }
     };
     this.boundMouseUp = (e) => {
       if (e.button === 0) this.isTriggerHeld = false;
@@ -1683,6 +1714,8 @@ export class Driving3DModule {
     this.playerZ = 34;
     this.playerYaw = 0;
     this.playerPitch = 0;
+    this.footCamYaw = 0;
+    this.footCamPitch = 0;
     this.footSpeed = 0;
     this.footVelX = 0;
     this.footVelZ = 0;
@@ -1690,6 +1723,14 @@ export class Driving3DModule {
     this.footDragging = false;
     this.footThirdPerson = false;
     this.isPointerLocked = false;
+    this.partnerL2Active = false;
+    this._partnerKeyL2Held = false;
+    this._partnerKeySquareHeld = false;
+    this._partnerKeySquareJust = false;
+    this._kissSquareHolding = false;
+    this._kissSquareHoldTime = 0;
+    this._kissSquareTriggeredHold = false;
+    this._kissReturnToFirstPerson = false;
     this.carIdleTime = 0;
     this.idleOrbitBlend = 0;
     this.idleOrbitAngle = 0;
@@ -2179,10 +2220,12 @@ export class Driving3DModule {
     const boutiquePos = this.interiorsController?.boutiqueCharacterPos || null;
     const boutiqueYaw = this.interiorsController?.boutiqueCharacterYaw ?? -1.32;
 
+    const isKissingNow = Boolean(this.firstPersonArms?.kissActive || (this.firstPersonArms?.kissBlend || 0) > 0.04);
+
     if (this.firstPersonArms) {
       this.firstPersonArms.update(dt, {
         isOnFoot: this.isOnFoot && !this.inRideShare && !this.inBusRide,
-        footThirdPerson: Boolean(this.footThirdPerson),
+        footThirdPerson: Boolean(this.footThirdPerson || isKissingNow),
         isInteriorCam,
         isInCustomsGarage: this.isInCustomsGarage,
         isInsideBuilding: this.isInsideBuilding || this.inRideShare || this.inBusRide,
@@ -2240,7 +2283,9 @@ export class Driving3DModule {
         resolveFootCollider: (x, y, z) => this.resolveCompanionFootCollision(x, y, z),
         boutiquePreviewTarget: boutiqueTarget,
         boutiqueStandPos: boutiquePos,
-        boutiqueStandYaw: boutiqueYaw
+        boutiqueStandYaw: boutiqueYaw,
+        kissTargetPos: isKissingNow ? this._kissIrisTargetPos : null,
+        kissTargetYaw: isKissingNow ? this._kissIrisTargetYaw : null
       });
     }
 
@@ -2685,6 +2730,23 @@ export class Driving3DModule {
         </div>
       </div>
       <div class="driving-heart-popups" id="driving-heart-popups" aria-hidden="true"></div>
+      <div class="driving-partner-heart-hud is-hidden" id="driving-partner-heart-hud" role="region" aria-label="Partner Heart Action">
+        <button type="button" class="driving-partner-heart-btn" id="btn-drive-partner-heart">
+          <span class="driving-partner-heart-emblem" aria-hidden="true">
+            <svg viewBox="0 0 32 30" width="24" height="22" fill="currentColor">
+              <path d="M16 28.4C15.5 28.4 15 28.2 14.6 27.9C9.4 23.6 1.5 16.5 1.5 9.6C1.5 4.9 5.2 1.2 9.8 1.2C12.5 1.2 14.8 2.5 16 4.4C17.2 2.5 19.5 1.2 22.2 1.2C26.8 1.2 30.5 4.9 30.5 9.6C30.5 16.5 22.6 23.6 17.4 27.9C17 28.2 16.5 28.4 16 28.4Z"/>
+            </svg>
+          </span>
+          <span class="driving-partner-heart-copy">
+            <span class="driving-partner-heart-title" id="driving-partner-heart-title">Kiss Iris</span>
+            <span class="driving-partner-heart-sub" id="driving-partner-heart-sub">Tap □ Short Kiss · Hold □ Kiss</span>
+          </span>
+          <span class="driving-partner-square-badge" id="driving-partner-square-badge">□</span>
+          <span class="driving-partner-heart-progress" aria-hidden="true">
+            <span class="driving-partner-heart-fill" id="driving-partner-heart-fill"></span>
+          </span>
+        </button>
+      </div>
 
       <div class="driving-heat-hud is-hidden" id="driving-heat-hud" aria-label="Police Heat Level">
         <div class="driving-heat-stars" id="driving-heat-stars">
@@ -3499,6 +3561,26 @@ export class Driving3DModule {
     this.eatFoodBtnEl = document.getElementById('btn-drive-eat-food');
     this.giveIrisBtnEl = document.getElementById('btn-drive-give-iris');
     this.heartPopupsEl = document.getElementById('driving-heart-popups');
+    this.partnerHeartHudEl = document.getElementById('driving-partner-heart-hud');
+    this.partnerHeartBtnEl = document.getElementById('btn-drive-partner-heart');
+    this.partnerHeartTitleEl = document.getElementById('driving-partner-heart-title');
+    this.partnerHeartSubEl = document.getElementById('driving-partner-heart-sub');
+    this.partnerHeartBadgeEl = document.getElementById('driving-partner-square-badge');
+    this.partnerHeartFillEl = document.getElementById('driving-partner-heart-fill');
+    if (this.partnerHeartBtnEl) {
+      this.partnerHeartBtnEl.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        this._partnerKeySquareJust = true;
+        this._partnerKeySquareHeld = true;
+      });
+      const releasePartnerHeart = () => {
+        this._partnerKeySquareHeld = false;
+      };
+      this.partnerHeartBtnEl.addEventListener('pointerup', releasePartnerHeart);
+      this.partnerHeartBtnEl.addEventListener('pointercancel', releasePartnerHeart);
+      this.partnerHeartBtnEl.addEventListener('pointerleave', releasePartnerHeart);
+    }
     if (this.eatFoodBtnEl) {
       this.eatFoodBtnEl.addEventListener('click', () => {
         this.eatHeldFood();
@@ -4197,8 +4279,16 @@ export class Driving3DModule {
             if (e.button === 2) {
               if (this.weaponsSystem?.getEquippedSpec?.()) {
                 this.isAiming = true;
+                if (this.footThirdPerson && !this.firstPersonArms?.kissActive) {
+                  this.playerYaw = this.footCamYaw;
+                  this.playerPitch = this.footCamPitch;
+                }
               }
             } else if (e.button === 0 && this.weaponsSystem?.getEquippedSpec?.()) {
+              if (this.footThirdPerson && !this.firstPersonArms?.kissActive) {
+                this.playerYaw = this.footCamYaw;
+                this.playerPitch = this.footCamPitch;
+              }
               this.isTriggerHeld = true;
               this.weaponsSystem.tryFire(false);
               this.syncWeaponHUD();
@@ -4248,8 +4338,19 @@ export class Driving3DModule {
           const dy = e.clientY - this.footDragLast.y;
           this.footDragLast.x = e.clientX;
           this.footDragLast.y = e.clientY;
-          this.playerYaw -= dx * 0.0046;
-          this.playerPitch = Math.max(-1.22, Math.min(1.22, this.playerPitch - dy * 0.004));
+          if (this.footThirdPerson) {
+            this.footCamYaw -= dx * 0.0046;
+            this.footCamPitch = Math.max(-0.65, Math.min(1.05, this.footCamPitch - dy * 0.004));
+            if (this.isAiming && this.weaponsSystem?.getEquippedSpec?.() && !this.firstPersonArms?.kissActive) {
+              this.playerYaw = this.footCamYaw;
+              this.playerPitch = this.footCamPitch;
+            }
+          } else {
+            this.playerYaw -= dx * 0.0046;
+            this.playerPitch = Math.max(-1.22, Math.min(1.22, this.playerPitch - dy * 0.004));
+            this.footCamYaw = this.playerYaw;
+            this.footCamPitch = this.playerPitch;
+          }
         }
       });
       const stopCustomsDrag = (e) => {
@@ -16212,6 +16313,166 @@ export class Driving3DModule {
     }, 2200);
   }
 
+  triggerPartnerKiss(kind = 'short') {
+    if (!this.isActive || !this.isOnFoot || this.isInsideBuilding || this.isInCustomsGarage) return false;
+    if (!this.isStoryInstance() || !this.irisPassenger?.ready || !this.firstPersonArms?.ready) return false;
+
+    const dx = this.irisPassenger.worldX - this.playerX;
+    const dz = this.irisPassenger.worldZ - this.playerZ;
+    const dist = Math.hypot(dx, dz);
+    if (dist > 5.5) {
+      if (this.statusBadgeEl) {
+        this.statusBadgeEl.textContent = 'Walk closer to Iris to kiss!';
+      }
+      return false;
+    }
+
+    const kissYaw = dist > 0.05 ? Math.atan2(-dx, -dz) : this.playerYaw;
+    const fwdX = -Math.sin(kissYaw);
+    const fwdZ = -Math.cos(kissYaw);
+    this.playerYaw = kissYaw;
+    this.footSpeed = 0;
+    this.footVelX = 0;
+    this.footVelZ = 0;
+
+    // Position Iris 0.66m in front of Taleel facing opposite direction so animations align face-to-face
+    this._kissIrisTargetPos.x = this.playerX + fwdX * 0.66;
+    this._kissIrisTargetPos.z = this.playerZ + fwdZ * 0.66;
+    this._kissIrisTargetYaw = kissYaw + Math.PI;
+
+    if (!this.footThirdPerson) {
+      this._kissReturnToFirstPerson = true;
+      this.footCamYaw = kissYaw + Math.PI * 0.42;
+      this.footCamPitch = 0.06;
+    }
+
+    const okTal = this.firstPersonArms.triggerKiss(kind, () => {
+      if (this._kissReturnToFirstPerson) {
+        this._kissReturnToFirstPerson = false;
+      }
+      this.irisPassenger?.triggerExpression?.('smile', 2.6);
+      this.firstPersonArms?.triggerExpression?.('smile', 2.6);
+    });
+    const okIris = this.irisPassenger.triggerKiss(kind);
+
+    if (okTal || okIris) {
+      this.showHeartPopup(kind === 'long' ? 'Kiss ♥' : 'Sweet Kiss ♥');
+      this.triggerGamepadRumble?.(0.16, 0.28, 130);
+      const audio = this.context?.engine?.moduleManager?.getModule?.('audio');
+      if (audio && typeof audio.playSfx === 'function') {
+        audio.playSfx('choice');
+      }
+      if (this.statusBadgeEl && !this.swapDrawerOpen) {
+        this.statusBadgeEl.textContent = kind === 'long' ? 'Kissing Iris ♥' : 'Sweet Kiss ♥';
+      }
+      return true;
+    }
+    return false;
+  }
+
+  updatePartnerInteraction(dt, { l2Down = false, squareDown = false, justPressedSquare = false } = {}) {
+    const eqWeapon = this.weaponsSystem?.getEquippedSpec?.() || null;
+    const holdingFood = Boolean(
+      (Array.isArray(this.heldFoodItems) && this.heldFoodItems.length > 0) ||
+      this.firstPersonArms?.heldFoodItem
+    );
+    const canInteractBase = Boolean(
+      this.isActive &&
+      this.isOnFoot &&
+      this.isStoryInstance() &&
+      this.irisPassenger?.ready &&
+      !this.inRideShare &&
+      !this.inBusRide &&
+      !this.activeShopMode &&
+      !this.isInsideBuilding &&
+      !this.isInCustomsGarage &&
+      !this.isPhoneOpen &&
+      !this.weaponWheelOpen &&
+      (!eqWeapon || holdingFood)
+    );
+
+    const irisDist = canInteractBase
+      ? (this.irisPassenger?.getDistanceToPlayer?.(this.playerX, this.playerZ) ?? Infinity)
+      : Infinity;
+    const inRange = canInteractBase && irisDist <= 5.5;
+    const active = Boolean(l2Down && inRange);
+    this.partnerL2Active = active;
+
+    if (active) {
+      if (holdingFood) {
+        this._kissSquareHolding = false;
+        this._kissSquareHoldTime = 0;
+        this._kissSquareTriggeredHold = false;
+        if (justPressedSquare) {
+          this.giveFoodToIris();
+        }
+      } else {
+        if (justPressedSquare || (squareDown && !this._kissSquareHolding && !this._kissSquareTriggeredHold)) {
+          this._kissSquareHolding = true;
+          this._kissSquareHoldTime = 0;
+          this._kissSquareTriggeredHold = false;
+        }
+        if (squareDown && this._kissSquareHolding) {
+          this._kissSquareHoldTime += dt;
+          if (!this._kissSquareTriggeredHold && this._kissSquareHoldTime >= 0.32) {
+            this._kissSquareTriggeredHold = true;
+            this.triggerPartnerKiss('long');
+          }
+        } else if (!squareDown && this._kissSquareHolding) {
+          if (!this._kissSquareTriggeredHold) {
+            this.triggerPartnerKiss('short');
+          }
+          this._kissSquareHolding = false;
+          this._kissSquareHoldTime = 0;
+        }
+      }
+    } else {
+      if (this._kissSquareHolding && !this._kissSquareTriggeredHold && !holdingFood && inRange) {
+        this.triggerPartnerKiss('short');
+      }
+      this._kissSquareHolding = false;
+      this._kissSquareHoldTime = 0;
+      this._kissSquareTriggeredHold = false;
+    }
+
+    this.syncPartnerHeartHUD(holdingFood);
+  }
+
+  syncPartnerHeartHUD(holdingFood = false) {
+    if (!this.partnerHeartHudEl) return;
+    const visible = Boolean(this.partnerL2Active);
+    this.partnerHeartHudEl.classList.toggle('is-hidden', !visible);
+    if (!visible) return;
+
+    const food = holdingFood ? (this.heldFoodItems?.[0] || this.firstPersonArms?.heldFoodItem || null) : null;
+    if (food) {
+      if (this.partnerHeartTitleEl) {
+        this.partnerHeartTitleEl.textContent = `Give ${food.name} to Iris`;
+      }
+      if (this.partnerHeartSubEl) {
+        this.partnerHeartSubEl.textContent = 'Press □ to hand food to Iris';
+      }
+    } else {
+      if (this.partnerHeartTitleEl) {
+        this.partnerHeartTitleEl.textContent = 'Kiss Iris';
+      }
+      if (this.partnerHeartSubEl) {
+        this.partnerHeartSubEl.textContent = 'Tap □ Short Kiss · Hold □ Kiss';
+      }
+    }
+
+    if (this.partnerHeartBadgeEl) {
+      this.partnerHeartBadgeEl.textContent = this.gamepad?.connected ? '□' : 'E';
+    }
+    if (this.partnerHeartFillEl) {
+      const pct = (!holdingFood && this._kissSquareHolding && !this._kissSquareTriggeredHold)
+        ? Math.max(0, Math.min(100, (this._kissSquareHoldTime / 0.32) * 100))
+        : (this._kissSquareTriggeredHold ? 100 : 0);
+      this.partnerHeartFillEl.style.width = `${pct.toFixed(1)}%`;
+    }
+    this.partnerHeartBtnEl?.classList.toggle('is-holding', Boolean(this._kissSquareHolding));
+  }
+
   closeStoreInterior() {
     this.isInsideBuilding = false;
     this.insideZone = null;
@@ -16727,6 +16988,8 @@ export class Driving3DModule {
     this.playerY = this.sampleElevationAt(spawnX, spawnZ, cy);
     this.playerYaw = this.carYaw;
     this.playerPitch = 0;
+    this.footCamYaw = this.carYaw;
+    this.footCamPitch = 0;
     this.footSpeed = 0;
     this.footVelX = 0;
     this.footVelZ = 0;
@@ -16758,6 +17021,10 @@ export class Driving3DModule {
     this.isPointerLocked = false;
     this.footDragging = false;
     this.isOnFoot = false;
+    this.firstPersonArms?.cancelKiss?.();
+    this.irisPassenger?.cancelKiss?.();
+    this.partnerL2Active = false;
+    this.syncPartnerHeartHUD(false);
     this.footSpeed = 0;
     this.footVelX = 0;
     this.footVelZ = 0;
@@ -17149,8 +17416,15 @@ export class Driving3DModule {
         this.closeWeaponWheel(false);
         this.toggleOnFootMode();
       }
+    } else if (e.code === 'KeyL') {
+      e.preventDefault();
+      this._partnerKeyL2Held = true;
     } else if (e.code === 'KeyE') {
-      if (this.canTriggerEnterOrBoard()) {
+      if (this.partnerL2Active) {
+        e.preventDefault();
+        if (!e.repeat) this._partnerKeySquareJust = true;
+        this._partnerKeySquareHeld = true;
+      } else if (this.canTriggerEnterOrBoard()) {
         e.preventDefault();
         this.triggerEnterBuildingAction();
       }
@@ -17193,6 +17467,8 @@ export class Driving3DModule {
     else if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') this.keys.boost = false;
     else if (e.code === 'KeyF') this.keys.refuel = false;
     else if (e.code === 'KeyR') this.keys.rev = false;
+    else if (e.code === 'KeyL') this._partnerKeyL2Held = false;
+    else if (e.code === 'KeyE') this._partnerKeySquareHeld = false;
   }
 
   resetInputs() {
@@ -17224,6 +17500,14 @@ export class Driving3DModule {
       this.gamepad.aimHeld = false;
       this.gamepad.shootHeld = false;
     }
+    this.partnerL2Active = false;
+    this._partnerKeyL2Held = false;
+    this._partnerKeySquareHeld = false;
+    this._partnerKeySquareJust = false;
+    this._kissSquareHolding = false;
+    this._kissSquareHoldTime = 0;
+    this._kissSquareTriggeredHold = false;
+    this.syncPartnerHeartHUD(false);
     this.isTriggerHeld = false;
     this.isAiming = false;
     this.syncFootSprintUI();
@@ -17302,6 +17586,13 @@ export class Driving3DModule {
       if (this.wheelPanelOpen) {
         this.updateWheelPanelLiveUI();
       }
+      const justKeySq = Boolean(this._partnerKeySquareJust);
+      this._partnerKeySquareJust = false;
+      this.updatePartnerInteraction(dt, {
+        l2Down: Boolean(this._partnerKeyL2Held),
+        squareDown: Boolean(this._partnerKeySquareHeld),
+        justPressedSquare: justKeySq
+      });
       return;
     }
     const isWheelNow = Boolean(this.wheelFfb?.isUsingWheel(gp));
@@ -17621,12 +17912,17 @@ export class Driving3DModule {
       }
 
       const eqWeapon = this.weaponsSystem?.getEquippedSpec?.() || null;
+      const holdingFood = Boolean(
+        (Array.isArray(this.heldFoodItems) && this.heldFoodItems.length > 0) ||
+        this.firstPersonArms?.heldFoodItem
+      );
 
-      // L2(6) -> Aim Down Sights (ADS / Red Dot)
-      const l2Aim = btnVal(6) > 0.25;
+      // L2(6) -> Aim Down Sights when armed (no food), OR Partner Heart Interaction (Kiss / Give Food)
+      const l2Trigger = btnVal(6) > 0.25;
+      const l2Aim = Boolean(l2Trigger && eqWeapon && !holdingFood);
       if (l2Aim !== this.gamepad.aimHeld) {
         this.gamepad.aimHeld = l2Aim;
-        if (eqWeapon) {
+        if (eqWeapon && !holdingFood) {
           this.isAiming = l2Aim;
           this.syncFootModeUI();
         } else if (!l2Aim) {
@@ -17634,10 +17930,22 @@ export class Driving3DModule {
         }
       }
 
+      const justKeySq = Boolean(this._partnerKeySquareJust);
+      this._partnerKeySquareJust = false;
+      this.updatePartnerInteraction(dt, {
+        l2Down: Boolean((l2Trigger && (!eqWeapon || holdingFood)) || this._partnerKeyL2Held),
+        squareDown: Boolean(pressed(2) || this._partnerKeySquareHeld),
+        justPressedSquare: Boolean(justPressed(2) || justKeySq)
+      });
+
       // R2(7) -> Fire weapon (single pull or hold for Full-Auto Switch)
       const r2Shoot = btnVal(7) > 0.32;
       if (r2Shoot && !this.gamepad.shootHeld) {
         if (eqWeapon) {
+          if (this.footThirdPerson) {
+            this.playerYaw = this.footCamYaw;
+            this.playerPitch = this.footCamPitch;
+          }
           this.weaponsSystem.tryFire(false);
           this.syncWeaponHUD();
         } else {
@@ -17703,10 +18011,10 @@ export class Driving3DModule {
         this.syncFootSprintUI();
       }
 
-      // Square(2) -> Interact / Enter Building / Talk / Gun Wall / Clothing Stand / Refuel (or Reload if armed away from interactables)
+      // Square(2) -> Interact / Enter Building / Talk / Gun Wall / Clothing Stand / Refuel (unless L2 Partner Heart menu is active)
       const squareDown = pressed(2);
       const isBuildingNearby = this.canTriggerEnterOrBoard();
-      if (justPressed(2)) {
+      if (justPressed(2) && !this.partnerL2Active) {
         if (isBuildingNearby) {
           this.triggerEnterBuildingAction();
         } else if (this.fuel <= 0.1 && !this.nearbyPump) {
@@ -17716,7 +18024,7 @@ export class Driving3DModule {
           this.syncWeaponHUD();
         }
       }
-      this.gamepad.refuel = squareDown && !isBuildingNearby;
+      this.gamepad.refuel = squareDown && !isBuildingNearby && !this.partnerL2Active;
 
       // Triangle(3) -> Get back in car
       if (justPressed(3)) {
@@ -17916,10 +18224,17 @@ export class Driving3DModule {
     }
     if (this.isOnFoot) {
       this.footThirdPerson = !this.footThirdPerson;
+      if (this.footThirdPerson) {
+        this.footCamYaw = this.playerYaw;
+        this.footCamPitch = Math.max(-0.55, Math.min(0.85, this.playerPitch));
+      } else {
+        this.playerYaw = this.footCamYaw;
+        this.playerPitch = Math.max(-1.22, Math.min(1.22, this.footCamPitch));
+      }
       this.syncFootModeUI();
       if (this.statusBadgeEl) {
         this.statusBadgeEl.textContent = this.footThirdPerson
-          ? '3rd Person On Foot · Move mouse/drag to look · [C] switch to 1st Person'
+          ? '3rd Person On Foot · Right stick/drag orbits camera · [C] 1st Person'
           : '1st Person On Foot · [C] switch to 3rd Person';
       }
       return;
@@ -18234,7 +18549,8 @@ export class Driving3DModule {
           u.uNearBlurScale.value = 0.08;
           u.uMaxBlur.value = 14.0;
         } else if (this.isOnFoot) {
-          u.uFocusDist.value = this.footThirdPerson ? 3.4 : 2.5;
+          const isKissDof = Boolean(this.firstPersonArms?.kissActive || (this.firstPersonArms?.kissBlend || 0) > 0.04);
+          u.uFocusDist.value = isKissDof ? 1.72 : (this.footThirdPerson ? 2.05 : 2.5);
           u.uFarStart.value = this.isInsideBuilding ? 14.0 : 28.0;
           u.uFarEnd.value = this.isInsideBuilding ? 42.0 : 120.0;
           u.uNearBlurScale.value = 0.0;
@@ -18702,12 +19018,31 @@ export class Driving3DModule {
         return;
       }
 
-      // Controller right stick look when on foot
+      // Controller right stick look when on foot:
+      // In 3rd-person, orbit footCamYaw/footCamPitch freely around player without spinning Taleel!
       const lookX = this.gamepad?.lookX || 0;
       const lookY = this.gamepad?.lookY || 0;
-      if (Math.abs(lookX) > 0.01) this.playerYaw -= lookX * 2.25 * dt;
-      if (Math.abs(lookY) > 0.01) {
-        this.playerPitch = Math.max(-1.22, Math.min(1.22, this.playerPitch - lookY * 1.55 * dt));
+      const aimingWeapon = Boolean(this.isAiming && this.weaponsSystem?.getEquippedSpec?.() && !this.isPhoneOpen);
+      const isKissing = Boolean(this.firstPersonArms?.kissActive);
+
+      if (this.footThirdPerson || isKissing) {
+        if (Math.abs(lookX) > 0.01) this.footCamYaw -= lookX * 2.25 * dt;
+        if (Math.abs(lookY) > 0.01) {
+          this.footCamPitch = Math.max(-0.65, Math.min(1.05, this.footCamPitch - lookY * 1.55 * dt));
+        }
+        if (aimingWeapon && !isKissing) {
+          let aimDiff = this.footCamYaw - this.playerYaw;
+          aimDiff = Math.atan2(Math.sin(aimDiff), Math.cos(aimDiff));
+          this.playerYaw += aimDiff * (1 - Math.exp(-18.0 * dt));
+          this.playerPitch = this.footCamPitch;
+        }
+      } else {
+        if (Math.abs(lookX) > 0.01) this.playerYaw -= lookX * 2.25 * dt;
+        if (Math.abs(lookY) > 0.01) {
+          this.playerPitch = Math.max(-1.22, Math.min(1.22, this.playerPitch - lookY * 1.55 * dt));
+        }
+        this.footCamYaw = this.playerYaw;
+        this.footCamPitch = this.playerPitch;
       }
 
       const keyFwd = ((this.keys.gas || this.touch.gas) ? 1 : 0) - ((this.keys.brake || this.touch.brake) ? 1 : 0);
@@ -18715,11 +19050,16 @@ export class Driving3DModule {
       const fwdRaw = Math.max(-1, Math.min(1, keyFwd + (this.touch.walkY || 0) + (this.gamepad?.walkY || 0)));
       const strafeRaw = Math.max(-1, Math.min(1, keyStrafe + (this.touch.walkX || 0) + (this.gamepad?.walkX || 0)));
       const moveLen = Math.hypot(fwdRaw, strafeRaw);
+      if (isKissing && moveLen > 0.38 && (this.firstPersonArms?.kissTimer || 0) > 0.35) {
+        this.firstPersonArms?.cancelKiss?.();
+        this.irisPassenger?.cancelKiss?.();
+      }
       const running = Boolean(this.keys.boost || this.touch.boost || this.touch.sprint || this.gamepad?.sprint) && moveLen > 0.05;
       const targetWalkSpeed = running ? 8.4 : 4.6;
 
-      const pySin = Math.sin(this.playerYaw);
-      const pyCos = Math.cos(this.playerYaw);
+      const moveBasisYaw = this.footThirdPerson ? this.footCamYaw : this.playerYaw;
+      const pySin = Math.sin(moveBasisYaw);
+      const pyCos = Math.cos(moveBasisYaw);
       const pFwdX = -pySin;
       const pFwdZ = -pyCos;
       const pRightX = pyCos;
@@ -18739,7 +19079,7 @@ export class Driving3DModule {
         return;
       }
 
-      if (moveLen > 0.04) {
+      if (moveLen > 0.04 && !this.firstPersonArms?.kissActive) {
         const nf = fwdRaw / Math.max(1, moveLen);
         const ns = strafeRaw / Math.max(1, moveLen);
         targetVx = (pFwdX * nf + pRightX * ns) * targetWalkSpeed;
@@ -18750,6 +19090,15 @@ export class Driving3DModule {
       this.footVelX += (targetVx - this.footVelX) * velBlend;
       this.footVelZ += (targetVz - this.footVelZ) * velBlend;
       this.footSpeed = Math.hypot(this.footVelX, this.footVelZ);
+
+      // In 3rd person, smoothly turn Taleel toward walking direction ONLY when moving (never rotate when orbiting right stick!)
+      if (this.footThirdPerson && !this.firstPersonArms?.kissActive && !aimingWeapon && moveLen > 0.04 && this.footSpeed > 0.22) {
+        const desiredMoveYaw = Math.atan2(-this.footVelX, -this.footVelZ);
+        let mYawDiff = desiredMoveYaw - this.playerYaw;
+        mYawDiff = Math.atan2(Math.sin(mYawDiff), Math.cos(mYawDiff));
+        this.playerYaw += mYawDiff * (1 - Math.exp(-12.5 * dt));
+      }
+
       if (this.footSpeed > 0.15) {
         this.footBobPhase += dt * (running ? 13.2 : 8.8) * Math.min(1.2, this.footSpeed / targetWalkSpeed);
       }
@@ -20483,8 +20832,10 @@ export class Driving3DModule {
 
       const running = Boolean(this.keys.boost || this.touch.boost || this.touch.sprint || this.gamepad?.sprint) && this.footSpeed > 5.0;
       const aimingWeapon = Boolean(this.isAiming && this.weaponsSystem?.getEquippedSpec?.() && !this.isPhoneOpen);
-      const targetFootFov = this.footThirdPerson
-        ? (aimingWeapon ? 46 : (running ? 64 : 58))
+      const kissCamActive = Boolean(this.firstPersonArms?.kissActive || (this.firstPersonArms?.kissBlend || 0) > 0.04);
+      const useThirdPersonCam = Boolean(this.footThirdPerson || kissCamActive);
+      const targetFootFov = useThirdPersonCam
+        ? (aimingWeapon ? 45 : (kissCamActive ? 46 : (running ? 58 : 52)))
         : (aimingWeapon ? 48 : (running ? 70 : 66));
       if (Math.abs(targetFootFov - this.camera.fov) > 0.05) {
         this.camera.fov += (targetFootFov - this.camera.fov) * (1 - Math.exp(-9.0 * dt));
@@ -20493,25 +20844,34 @@ export class Driving3DModule {
       const strideAmp = Math.min(1, this.footSpeed / 6.0) * (aimingWeapon ? 0.35 : 1.0);
       const bobY = Math.sin(this.footBobPhase) * 0.052 * strideAmp;
       const swayX = Math.cos(this.footBobPhase * 0.5) * 0.024 * strideAmp;
-      const pSin = Math.sin(this.playerYaw);
-      const pCos = Math.cos(this.playerYaw);
+
+      const camYaw = useThirdPersonCam ? this.footCamYaw : this.playerYaw;
+      const camPitch = useThirdPersonCam ? this.footCamPitch : this.playerPitch;
+      const pSin = Math.sin(camYaw);
+      const pCos = Math.cos(camYaw);
       const fwdX = -pSin;
       const fwdZ = -pCos;
       const rightX = pCos;
       const rightZ = -pSin;
-      const cosPitch = Math.cos(this.playerPitch);
-      const sinPitch = Math.sin(this.playerPitch);
+      const cosPitch = Math.cos(camPitch);
+      const sinPitch = Math.sin(camPitch);
 
-      if (this.footThirdPerson) {
-        // GTA 6 over-right-shoulder orbit camera around Taleel (tighter ADS shoulder framing when aiming)
+      if (useThirdPersonCam) {
+        // Closer free-orbit 3rd-person camera around Taleel (or centered midpoint when kissing Iris)
         const baseY = this.playerY || 0;
-        const shoulderOff = aimingWeapon ? 0.56 : 0.34;
-        const pivotX = this.playerX + rightX * shoulderOff;
-        const pivotY = baseY + (aimingWeapon ? 1.50 : 1.44) + Math.abs(Math.sin(this.footBobPhase)) * 0.02 * strideAmp;
-        const pivotZ = this.playerZ + rightZ * shoulderOff;
-        const desiredDist = aimingWeapon ? 1.78 : (running ? 3.45 : 3.05);
+        const anchorX = kissCamActive && this.irisPassenger?.ready
+          ? (this.playerX + this.irisPassenger.worldX) * 0.5
+          : this.playerX;
+        const anchorZ = kissCamActive && this.irisPassenger?.ready
+          ? (this.playerZ + this.irisPassenger.worldZ) * 0.5
+          : this.playerZ;
+        const shoulderOff = aimingWeapon ? 0.44 : (kissCamActive ? 0.12 : 0.22);
+        const pivotX = anchorX + rightX * shoulderOff;
+        const pivotY = baseY + (aimingWeapon ? 1.52 : (kissCamActive ? 1.48 : 1.46)) + Math.abs(Math.sin(this.footBobPhase)) * 0.02 * strideAmp;
+        const pivotZ = anchorZ + rightZ * shoulderOff;
+        const desiredDist = aimingWeapon ? 1.42 : (kissCamActive ? 1.62 : (running ? 2.25 : 1.85));
 
-        // Shrink distance cleanly if wall collider sits behind Taleel
+        // Shrink distance cleanly if wall collider sits behind camera
         let safeDist = desiredDist;
         for (let step = 1; step <= 4; step += 1) {
           const testD = (desiredDist * step) / 4;
@@ -20529,7 +20889,7 @@ export class Driving3DModule {
             }
           }
           if (hit) {
-            safeDist = Math.max(0.95, testD - 0.35);
+            safeDist = Math.max(0.78, testD - 0.30);
             break;
           }
         }
@@ -20538,7 +20898,7 @@ export class Driving3DModule {
         const rawCamY = pivotY - sinPitch * safeDist;
         const camZ = pivotZ - fwdZ * cosPitch * safeDist;
         const groundAtCam = this.sampleElevationAt(camX, camZ, baseY);
-        const camY = Math.max(groundAtCam + 0.36, rawCamY);
+        const camY = Math.max(groundAtCam + 0.32, rawCamY);
 
         this.camera.position.set(camX, camY, camZ);
         this._camLookPos.set(

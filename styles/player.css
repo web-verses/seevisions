@@ -2758,6 +2758,116 @@ body[data-font-size='large'] .choice-btn {
   }
 }
 
+/* L2 Partner Heart Interaction Option (Kiss / Give Food) */
+.driving-partner-heart-hud {
+  position: absolute;
+  left: 50%;
+  bottom: clamp(5.8rem, 13vh, 8.2rem);
+  transform: translateX(-50%);
+  z-index: 36;
+  pointer-events: auto;
+}
+
+.driving-partner-heart-hud.is-hidden {
+  display: none;
+}
+
+.driving-partner-heart-btn {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  min-width: 248px;
+  max-width: 340px;
+  padding: 0.58rem 0.86rem 0.72rem;
+  border-radius: 16px;
+  border: 1.5px solid rgba(255, 92, 224, 0.82);
+  background: rgba(18, 10, 26, 0.94);
+  color: #fff2fc;
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.68), 0 0 22px rgba(255, 74, 216, 0.34);
+  cursor: pointer;
+  overflow: hidden;
+  text-align: left;
+  transition: transform 0.12s ease, border-color 0.12s ease, box-shadow 0.12s ease;
+}
+
+.driving-partner-heart-btn.is-holding,
+.driving-partner-heart-btn:active {
+  transform: scale(0.97);
+  border-color: #ff9ef0;
+  box-shadow: 0 12px 30px rgba(255, 74, 216, 0.55);
+}
+
+.driving-partner-heart-emblem {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 12px;
+  background: rgba(255, 74, 216, 0.18);
+  border: 1px solid rgba(255, 118, 228, 0.55);
+  color: #ff4ad8;
+  filter: drop-shadow(0 0 8px rgba(255, 74, 216, 0.75));
+  flex-shrink: 0;
+}
+
+.driving-partner-heart-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 0.12rem;
+  flex: 1;
+  min-width: 0;
+}
+
+.driving-partner-heart-title {
+  font-size: 0.84rem;
+  font-weight: 800;
+  color: #ffffff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.driving-partner-heart-sub {
+  font-size: 0.66rem;
+  font-weight: 600;
+  color: #ffc8f5;
+  white-space: nowrap;
+}
+
+.driving-partner-square-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  border: 1.5px solid rgba(255, 134, 232, 0.85);
+  background: rgba(255, 74, 216, 0.22);
+  color: #ffffff;
+  font-size: 0.92rem;
+  font-weight: 800;
+  flex-shrink: 0;
+}
+
+.driving-partner-heart-progress {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 4px;
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.driving-partner-heart-fill {
+  display: block;
+  width: 0%;
+  height: 100%;
+  background: linear-gradient(90deg, #ff4ad8 0%, #ff9cf0 100%);
+  transition: width 0.04s linear;
+}
+
 .driving-bottom-dock.is-hidden {
   display: none;
 }

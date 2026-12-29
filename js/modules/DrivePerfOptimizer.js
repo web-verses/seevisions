@@ -486,36 +486,53 @@ export async function loadFbxCached(fbxLoader, url, label = '') {
   let entryPromise = fbxCache.get(key);
   if (!entryPromise) {
     const tStart = performance.now();
+    const fallbackUrl = /^assets\//i.test(key)
+      ? `https://raw.githubusercontent.com/web-verses/seevisions/main/${key.split('/').map((seg) => encodeURIComponent(seg)).join('/')}`
+      : '';
     entryPromise = new Promise((resolve, reject) => {
+      const handleLoaded = (fbxObj) => {
+        const loadMs = Math.round(performance.now() - tStart);
+        driveDiagnostics.recordAssetLoad({
+          url: key,
+          label: label || key.split('/').pop(),
+          kind: 'FBX',
+          loadMs,
+          textures: 0,
+          downscaled: 0,
+          estVramMB: 0,
+          triangles: 0
+        });
+        // Store clean bone-only template in bind pose so cached root never leaks mesh memory or gets posed
+        const cleanTemplate = cloneFbxBoneHierarchy(fbxObj) || fbxObj;
+        if (fbxObj && cleanTemplate !== fbxObj) {
+          fbxObj.traverse?.((obj) => {
+            if (obj.geometry?.dispose) obj.geometry.dispose();
+            if (obj.material) {
+              const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+              mats.forEach((m) => m?.dispose?.());
+            }
+          });
+        }
+        resolve(cleanTemplate);
+      };
+
       fbxLoader.load(
         encodeURI(url),
-        (fbxObj) => {
-          const loadMs = Math.round(performance.now() - tStart);
-          driveDiagnostics.recordAssetLoad({
-            url: key,
-            label: label || key.split('/').pop(),
-            kind: 'FBX',
-            loadMs,
-            textures: 0,
-            downscaled: 0,
-            estVramMB: 0,
-            triangles: 0
-          });
-          // Store clean bone-only template in bind pose so cached root never leaks mesh memory or gets posed
-          const cleanTemplate = cloneFbxBoneHierarchy(fbxObj) || fbxObj;
-          if (fbxObj && cleanTemplate !== fbxObj) {
-            fbxObj.traverse?.((obj) => {
-              if (obj.geometry?.dispose) obj.geometry.dispose();
-              if (obj.material) {
-                const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-                mats.forEach((m) => m?.dispose?.());
-              }
-            });
-          }
-          resolve(cleanTemplate);
-        },
+        handleLoaded,
         undefined,
         (err) => {
+          if (fallbackUrl && fallbackUrl !== url) {
+            fbxLoader.load(
+              fallbackUrl,
+              handleLoaded,
+              undefined,
+              () => {
+                fbxCache.delete(key);
+                reject(err);
+              }
+            );
+            return;
+          }
           fbxCache.delete(key);
           reject(err);
         }
