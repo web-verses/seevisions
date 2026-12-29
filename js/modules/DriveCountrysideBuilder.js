@@ -776,7 +776,8 @@ export function createCountrysideTextures(THREE, maxAnisotropy = 4) {
 function createSilverCreekWaterMaterial(THREE) {
   return new THREE.ShaderMaterial({
     uniforms: {
-      uTime: { value: 0 }
+      uTime: { value: 0 },
+      uWetness: { value: 0 }
     },
     vertexShader: `
       varying vec2 vWorldXZ;
@@ -788,14 +789,16 @@ function createSilverCreekWaterMaterial(THREE) {
     `,
     fragmentShader: `
       uniform float uTime;
+      uniform float uWetness;
       varying vec2 vWorldXZ;
       void main() {
         float flow = sin(vWorldXZ.y * 0.42 - uTime * 2.1 + sin(vWorldXZ.x * 0.5) * 1.4);
         float ripple = cos(vWorldXZ.x * 0.75 + vWorldXZ.y * 0.25 - uTime * 1.5);
-        float glint = pow(max(0.0, flow * 0.5 + ripple * 0.5), 4.0);
+        float rainWave = sin(length(fract(vWorldXZ * 0.42) - 0.5) * 26.0 - uTime * 10.5) * step(0.15, uWetness) * uWetness * 0.25;
+        float glint = pow(max(0.0, flow * 0.5 + ripple * 0.5 + rainWave), 4.0);
         vec3 deepCreek = vec3(0.03, 0.11, 0.15);
         vec3 shallowCreek = vec3(0.07, 0.20, 0.22);
-        vec3 col = mix(deepCreek, shallowCreek, 0.5 + 0.5 * ripple) + vec3(0.28, 0.52, 0.58) * glint * 0.55;
+        vec3 col = mix(deepCreek, shallowCreek, 0.5 + 0.5 * ripple) + vec3(0.28, 0.52, 0.58) * glint * (0.55 + uWetness * 0.35);
         gl_FragColor = vec4(col, 1.0);
       }
     `

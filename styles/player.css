@@ -9008,6 +9008,164 @@ html.is-mobile-device .driving-heat-star svg {
 }
 
 /* ==========================================================================
+   GTA 6 GRAPHICS SETTINGS MODAL (NO backdrop-filter OVER WEBGL CANVAS)
+   ========================================================================== */
+.driving-graphics-panel {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: min(94vw, 840px);
+  max-height: min(88dvh, 760px);
+  z-index: 49;
+  background: rgba(8, 11, 22, 0.96);
+  border: 1px solid rgba(255, 84, 198, 0.45);
+  border-top: 2px solid #52ecff;
+  border-radius: 18px;
+  padding: 1rem 1.2rem;
+  box-shadow: 0 28px 75px rgba(0, 0, 0, 0.88);
+  color: #eef4ff;
+  display: flex;
+  flex-direction: column;
+  gap: 0.8rem;
+}
+
+.driving-graphics-panel.is-hidden {
+  display: none;
+}
+
+.gfx-preset-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.42rem;
+  padding: 0.55rem 0.65rem;
+  border-radius: 12px;
+  background: rgba(15, 22, 39, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.gfx-preset-btn {
+  padding: 0.36rem 0.72rem;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.04);
+  color: rgba(226, 236, 252, 0.86);
+  font-size: 0.73rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.gfx-preset-btn:hover {
+  border-color: rgba(82, 236, 255, 0.55);
+  color: #ffffff;
+}
+
+.gfx-preset-btn.is-active {
+  background: rgba(82, 236, 255, 0.22);
+  border-color: #52ecff;
+  color: #ffffff;
+}
+
+.gfx-panel-body {
+  overflow-y: auto;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+  padding-right: 0.2rem;
+}
+
+.gfx-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.52rem;
+  padding: 0.72rem 0.82rem;
+  border-radius: 12px;
+  background: rgba(14, 20, 35, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.gfx-group-title {
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: #52ecff;
+  padding-bottom: 0.28rem;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.gfx-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  min-height: 28px;
+}
+
+.gfx-row-stack {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.26rem;
+}
+
+.gfx-label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.08rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: #eaf2ff;
+}
+
+.gfx-sub {
+  font-size: 0.65rem;
+  font-weight: 500;
+  color: rgba(190, 208, 236, 0.72);
+}
+
+.gfx-val {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: #7eeeff;
+  font-variant-numeric: tabular-nums;
+}
+
+.gfx-row-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.gfx-check {
+  width: 18px;
+  height: 18px;
+  accent-color: #52ecff;
+  cursor: pointer;
+}
+
+.gfx-cap-note {
+  font-size: 0.7rem;
+  color: rgba(255, 205, 130, 0.92);
+  padding: 0.42rem 0.62rem;
+  border-radius: 8px;
+  background: rgba(242, 185, 80, 0.12);
+  border: 1px solid rgba(242, 185, 80, 0.34);
+}
+
+@media (max-width: 720px) {
+  .driving-graphics-panel {
+    padding: 0.85rem;
+    max-height: 90dvh;
+  }
+  .gfx-panel-body {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ==========================================================================
    ROOM 114 SPLIT MODE SELECTION SCREEN & MINIMAL BOTTOM SUBTITLES
    ========================================================================== */
 

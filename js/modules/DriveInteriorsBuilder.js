@@ -173,6 +173,19 @@ export class DriveInteriorsController {
     return best;
   }
 
+  isPointInsideInterior(x, y, z) {
+    for (let i = 0; i < this.floorRects.length; i += 1) {
+      const r = this.floorRects[i];
+      if (x >= r.minX && x <= r.maxX && z >= r.minZ && z <= r.maxZ) {
+        if (y >= r.minYFilter && y <= r.y + 4.4) {
+          const isClub = x <= -111.5 && x >= -141.0 && z >= -60.5 && z <= -31.5;
+          return { inside: true, kind: isClub ? 'club' : 'interior' };
+        }
+      }
+    }
+    return { inside: false, kind: 'exterior' };
+  }
+
   async _getGltfLoader() {
     if (this.gltfLoader) return this.gltfLoader;
     if (this.moduleRef?.ensureConfiguredGltfLoader) {

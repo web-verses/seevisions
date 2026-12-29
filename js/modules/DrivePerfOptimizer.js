@@ -198,6 +198,257 @@ export function getQualityProfile(overrideMode = null, { gpuRenderer = null } = 
   };
 }
 
+export const GRAPHICS_SETTINGS_KEY = 'corelite_drive_graphics_v1';
+
+export const GRAPHICS_PRESETS = {
+  mobile_low: {
+    preset: 'mobile_low',
+    renderScale: 0.85,
+    antialias: 'off',
+    shadowQuality: 'low',
+    shadowDistance: 'short',
+    aoQuality: 'off',
+    reflectionQuality: 'sky',
+    volumetricQuality: 'off',
+    dofMode: 'off',
+    autoExposure: true,
+    bloomStrength: 0.0,
+    motionBlur: 0.0,
+    lensFlare: false,
+    filmGrain: 0.0,
+    wetRoadsMode: 'auto',
+    windFoliage: false,
+    trafficDensity: 0.55,
+    pedestrianDensity: 0.45,
+    drawDistance: 0.72,
+    fpsCap: 0
+  },
+  balanced: {
+    preset: 'balanced',
+    renderScale: 1.0,
+    antialias: 'fxaa',
+    shadowQuality: 'medium',
+    shadowDistance: 'medium',
+    aoQuality: 'fast',
+    reflectionQuality: 'wet_ssr',
+    volumetricQuality: 'low',
+    dofMode: 'subtle',
+    autoExposure: true,
+    bloomStrength: 0.24,
+    motionBlur: 0.28,
+    lensFlare: true,
+    filmGrain: 0.3,
+    wetRoadsMode: 'auto',
+    windFoliage: true,
+    trafficDensity: 0.85,
+    pedestrianDensity: 0.85,
+    drawDistance: 1.0,
+    fpsCap: 0
+  },
+  high: {
+    preset: 'high',
+    renderScale: 1.15,
+    antialias: 'fxaa',
+    shadowQuality: 'high',
+    shadowDistance: 'far',
+    aoQuality: 'high',
+    reflectionQuality: 'car_probe',
+    volumetricQuality: 'high',
+    dofMode: 'cinematic',
+    autoExposure: true,
+    bloomStrength: 0.28,
+    motionBlur: 0.45,
+    lensFlare: true,
+    filmGrain: 0.4,
+    wetRoadsMode: 'auto',
+    windFoliage: true,
+    trafficDensity: 1.0,
+    pedestrianDensity: 1.0,
+    drawDistance: 1.15,
+    fpsCap: 0
+  },
+  ultra: {
+    preset: 'ultra',
+    renderScale: 1.35,
+    antialias: 'fxaa',
+    shadowQuality: 'high',
+    shadowDistance: 'far',
+    aoQuality: 'high',
+    reflectionQuality: 'ultra',
+    volumetricQuality: 'high',
+    dofMode: 'cinematic',
+    autoExposure: true,
+    bloomStrength: 0.32,
+    motionBlur: 0.55,
+    lensFlare: true,
+    filmGrain: 0.45,
+    wetRoadsMode: 'auto',
+    windFoliage: true,
+    trafficDensity: 1.0,
+    pedestrianDensity: 1.0,
+    drawDistance: 1.3,
+    fpsCap: 0
+  }
+};
+
+function clampNum(v, min, max, fallback) {
+  const n = Number(v);
+  return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fallback;
+}
+
+export function getDefaultGraphicsSettings(qualityProfile = null) {
+  const qp = qualityProfile || getQualityProfile();
+  if (qp.mobile || qp.mode === 'performance') {
+    const base = { ...GRAPHICS_PRESETS.mobile_low };
+    base.preset = qp.mode === 'performance' ? 'mobile_low' : 'auto';
+    base.renderScale = clampNum(qp.maxDpr, 0.75, 1.2, 0.95);
+    base.windFoliage = !qp.mobile || qp.mode !== 'performance';
+    base.trafficDensity = qp.mobile ? 0.65 : 0.75;
+    base.pedestrianDensity = qp.mobile ? 0.5 : 0.75;
+    base.drawDistance = qp.mobile ? 0.82 : 0.88;
+    return base;
+  }
+  if (qp.constrained) {
+    const base = { ...GRAPHICS_PRESETS.balanced };
+    base.preset = 'auto';
+    base.renderScale = clampNum(qp.maxDpr, 0.8, 1.1, 0.95);
+    base.shadowQuality = 'low';
+    base.shadowDistance = 'short';
+    base.aoQuality = 'off';
+    base.reflectionQuality = 'sky';
+    base.volumetricQuality = 'low';
+    base.dofMode = 'subtle';
+    base.bloomStrength = 0.16;
+    base.motionBlur = 0.2;
+    return base;
+  }
+  if (qp.mode === 'quality') {
+    return { ...GRAPHICS_PRESETS.ultra, preset: 'ultra', renderScale: clampNum(qp.maxDpr, 1.0, 1.5, 1.35) };
+  }
+  return { ...GRAPHICS_PRESETS.high, preset: 'auto', renderScale: clampNum(qp.maxDpr, 1.0, 1.35, 1.15) };
+}
+
+export function sanitizeGraphicsSettings(raw = {}, fallbackProfile = null) {
+  const defaults = getDefaultGraphicsSettings(fallbackProfile);
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const validPresets = new Set(['auto', 'mobile_low', 'balanced', 'high', 'ultra', 'custom']);
+  const validAA = new Set(['off', 'fxaa']);
+  const validShadows = new Set(['off', 'low', 'medium', 'high']);
+  const validShadowDist = new Set(['short', 'medium', 'far']);
+  const validAo = new Set(['off', 'fast', 'high']);
+  const validRefl = new Set(['sky', 'wet_ssr', 'car_probe', 'ultra']);
+  const validVol = new Set(['off', 'low', 'high']);
+  const validDof = new Set(['off', 'subtle', 'cinematic']);
+  const validWet = new Set(['auto', 'dry', 'wet']);
+  const validFps = new Set([0, 30, 60]);
+
+  const fpsNum = Number(src.fpsCap);
+  return {
+    preset: validPresets.has(src.preset) ? src.preset : defaults.preset,
+    renderScale: clampNum(src.renderScale, 0.65, 1.5, defaults.renderScale),
+    antialias: validAA.has(src.antialias) ? src.antialias : defaults.antialias,
+    shadowQuality: validShadows.has(src.shadowQuality) ? src.shadowQuality : defaults.shadowQuality,
+    shadowDistance: validShadowDist.has(src.shadowDistance) ? src.shadowDistance : defaults.shadowDistance,
+    aoQuality: validAo.has(src.aoQuality) ? src.aoQuality : defaults.aoQuality,
+    reflectionQuality: validRefl.has(src.reflectionQuality) ? src.reflectionQuality : defaults.reflectionQuality,
+    volumetricQuality: validVol.has(src.volumetricQuality) ? src.volumetricQuality : defaults.volumetricQuality,
+    dofMode: validDof.has(src.dofMode) ? src.dofMode : defaults.dofMode,
+    autoExposure: typeof src.autoExposure === 'boolean' ? src.autoExposure : defaults.autoExposure,
+    bloomStrength: clampNum(src.bloomStrength, 0.0, 0.6, defaults.bloomStrength),
+    motionBlur: clampNum(src.motionBlur, 0.0, 1.0, defaults.motionBlur),
+    lensFlare: typeof src.lensFlare === 'boolean' ? src.lensFlare : defaults.lensFlare,
+    filmGrain: clampNum(src.filmGrain, 0.0, 1.0, defaults.filmGrain),
+    wetRoadsMode: validWet.has(src.wetRoadsMode) ? src.wetRoadsMode : defaults.wetRoadsMode,
+    windFoliage: typeof src.windFoliage === 'boolean' ? src.windFoliage : defaults.windFoliage,
+    trafficDensity: clampNum(src.trafficDensity, 0.25, 1.0, defaults.trafficDensity),
+    pedestrianDensity: clampNum(src.pedestrianDensity, 0.25, 1.0, defaults.pedestrianDensity),
+    drawDistance: clampNum(src.drawDistance, 0.6, 1.35, defaults.drawDistance),
+    fpsCap: validFps.has(fpsNum) ? fpsNum : defaults.fpsCap
+  };
+}
+
+export function getGraphicsSettings(qualityProfile = null) {
+  try {
+    const rawStr = localStorage.getItem(GRAPHICS_SETTINGS_KEY);
+    if (rawStr) {
+      const parsed = JSON.parse(rawStr);
+      if (parsed && parsed.preset === 'auto') {
+        return getDefaultGraphicsSettings(qualityProfile);
+      }
+      return sanitizeGraphicsSettings(parsed, qualityProfile);
+    }
+  } catch (_err) {}
+  return getDefaultGraphicsSettings(qualityProfile);
+}
+
+export function saveGraphicsSettings(nextSettings, qualityProfile = null) {
+  let clean;
+  if (nextSettings?.preset && nextSettings.preset !== 'custom' && nextSettings.preset !== 'auto' && GRAPHICS_PRESETS[nextSettings.preset] && Object.keys(nextSettings).length === 1) {
+    clean = sanitizeGraphicsSettings({ ...GRAPHICS_PRESETS[nextSettings.preset], preset: nextSettings.preset }, qualityProfile);
+  } else if (nextSettings?.preset === 'auto' && Object.keys(nextSettings).length === 1) {
+    clean = getDefaultGraphicsSettings(qualityProfile);
+    clean.preset = 'auto';
+  } else {
+    const current = getGraphicsSettings(qualityProfile);
+    clean = sanitizeGraphicsSettings({ ...current, ...nextSettings }, qualityProfile);
+  }
+  try {
+    localStorage.setItem(GRAPHICS_SETTINGS_KEY, JSON.stringify(clean));
+  } catch (_err) {}
+  return clean;
+}
+
+export function resetGraphicsSettings(qualityProfile = null) {
+  const clean = getDefaultGraphicsSettings(qualityProfile);
+  clean.preset = 'auto';
+  try {
+    localStorage.setItem(GRAPHICS_SETTINGS_KEY, JSON.stringify(clean));
+  } catch (_err) {}
+  return clean;
+}
+
+export function resolveEffectiveGraphics(baseProfile, settings, { supportsFloatTarget = true, isSoftwareGl = false } = {}) {
+  const qp = baseProfile || getQualityProfile();
+  const gs = sanitizeGraphicsSettings(settings, qp);
+  const canPost = Boolean(!qp.mobile && !isSoftwareGl && supportsFloatTarget);
+
+  const shadowMap = { off: 0, low: 512, medium: 1024, high: 2048 };
+  const shadowDistMap = { short: 24, medium: 36, far: 54 };
+  const maxAllowedDpr = qp.mobile ? 1.25 : 1.5;
+
+  const shadowRes = isSoftwareGl ? 0 : (shadowMap[gs.shadowQuality] ?? 1024);
+  const cappedShadowRes = qp.mobile ? Math.min(shadowRes, 1024) : shadowRes;
+
+  return {
+    settings: gs,
+    canPost,
+    maxDpr: isSoftwareGl ? 1.0 : Math.min(maxAllowedDpr, Math.max(0.65, gs.renderScale)),
+    shadowEnabled: !isSoftwareGl && cappedShadowRes > 0,
+    shadowRes: cappedShadowRes,
+    shadowFrustumHalf: shadowDistMap[gs.shadowDistance] ?? 32,
+    fastShadows: qp.mobile || gs.shadowQuality === 'low',
+    fxaaEnabled: canPost && gs.antialias === 'fxaa',
+    aoLevel: canPost ? (gs.aoQuality === 'high' ? 2 : (gs.aoQuality === 'fast' ? 1 : 0)) : 0,
+    ssrLevel: canPost ? ((gs.reflectionQuality === 'wet_ssr' || gs.reflectionQuality === 'ultra') ? (gs.reflectionQuality === 'ultra' ? 2 : 1) : 0) : 0,
+    carProbeEnabled: canPost && (gs.reflectionQuality === 'car_probe' || gs.reflectionQuality === 'ultra'),
+    volumetricLevel: canPost ? (gs.volumetricQuality === 'high' ? 2 : (gs.volumetricQuality === 'low' ? 1 : 0)) : 0,
+    dofEnabled: canPost && gs.dofMode !== 'off',
+    dofMode: gs.dofMode,
+    bloomEnabled: canPost && gs.bloomStrength > 0.01,
+    bloomStrength: canPost ? gs.bloomStrength : 0,
+    motionBlur: canPost ? gs.motionBlur : 0,
+    lensFlare: canPost && gs.lensFlare,
+    filmGrain: canPost ? gs.filmGrain : 0,
+    autoExposure: gs.autoExposure,
+    wetRoadsMode: gs.wetRoadsMode,
+    windFoliage: gs.windFoliage,
+    trafficDensity: gs.trafficDensity,
+    pedestrianDensity: gs.pedestrianDensity,
+    drawDistance: gs.drawDistance,
+    fpsCap: gs.fpsCap
+  };
+}
+
 export function normalizeAssetUrl(url) {
   if (!url) return '';
   let str = String(url).trim();
