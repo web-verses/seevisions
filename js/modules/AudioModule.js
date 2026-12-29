@@ -129,7 +129,10 @@ export class AudioModule {
       : (isResume && state.ambient ? state.ambient : config.defaultAmbient);
 
     if (nextMusic !== undefined) {
-      this.setMusic(nextMusic);
+      const keepMenuDuringLoad = Boolean(scene.drive3d?.enabled && nextMusic === 'none' && this.activeMusicKey);
+      if (!keepMenuDuringLoad) {
+        this.setMusic(nextMusic);
+      }
     }
     if (nextAmbient !== undefined) {
       this.setAmbient(nextAmbient);

@@ -6,7 +6,7 @@
      tab kills across reloads) plus live frame-time / VRAM / draw-call profiling.
    ========================================================================== */
 
-import { isMobileDevice, isIosDevice } from '../platform/mobileViewport.js?v=2';
+import { isMobileDevice, isIosDevice } from '../platform/mobileViewport.js?v=3';
 
 export const QUALITY_MODE_KEY = 'corelite_drive_quality_v1';
 export const DIAG_STORAGE_KEY = 'corelite_drive_diag_v1';
@@ -86,10 +86,10 @@ export function getQualityProfile(overrideMode = null, { gpuRenderer = null } = 
 
   const maxTexSize = mobile
     ? (effectivePerfMobile
-      ? (ios ? 512 : 640)
+      ? 512
       : mode === 'quality'
-        ? (ios ? 1024 : 1536)
-        : (ios ? 768 : 1024))
+        ? (ios ? 768 : 1024)
+        : (ios ? 512 : 640))
     : effectivePerfDesktop
       ? 512
       : mode === 'quality'
@@ -98,10 +98,10 @@ export function getQualityProfile(overrideMode = null, { gpuRenderer = null } = 
 
   const heroTexSize = mobile
     ? (effectivePerfMobile
-      ? 640
+      ? 512
       : mode === 'quality'
-        ? (ios ? 1536 : 2048)
-        : (ios ? 1024 : 1280))
+        ? (ios ? 1024 : 1280)
+        : (ios ? 768 : 896))
     : mode === 'quality'
       ? 2048
       : constrainedDesktop
@@ -109,7 +109,7 @@ export function getQualityProfile(overrideMode = null, { gpuRenderer = null } = 
         : 1536;
 
   const dataTexSize = mobile
-    ? (effectivePerfMobile ? 256 : (mode === 'quality' ? 512 : 384))
+    ? (effectivePerfMobile ? 256 : (mode === 'quality' ? 384 : 256))
     : effectivePerfDesktop
       ? 256
       : mode === 'quality'
@@ -118,16 +118,16 @@ export function getQualityProfile(overrideMode = null, { gpuRenderer = null } = 
 
   const secondaryBuildingTexSize = mobile
     ? (effectivePerfMobile
-      ? (ios ? 384 : 512)
+      ? 384
       : mode === 'quality'
-        ? (ios ? 768 : 1024)
-        : (ios ? 512 : 768))
+        ? 512
+        : 384)
     : effectivePerfDesktop
       ? 384
       : maxTexSize;
 
   const maxRepoBuildings = mobile
-    ? (mode === 'quality' ? 6 : (mode === 'performance' ? 2 : 4))
+    ? (mode === 'quality' ? 4 : (mode === 'performance' ? 2 : 3))
     : (chromebook || lowPowerGpu)
       ? (mode === 'quality' ? 8 : (mode === 'performance' ? 2 : 3))
       : lowEndDesktop
@@ -144,10 +144,10 @@ export function getQualityProfile(overrideMode = null, { gpuRenderer = null } = 
         : (lowEndDesktop ? 1.0 : 1.25);
 
   const mobileDpr = mode === 'performance'
-    ? 1.25
+    ? 1.15
     : mode === 'quality'
-      ? 2.0
-      : (ios ? 1.65 : 1.75);
+      ? 1.75
+      : (ios ? 1.45 : 1.5);
 
   return {
     mode,
@@ -164,10 +164,10 @@ export function getQualityProfile(overrideMode = null, { gpuRenderer = null } = 
     maxRepoBuildings,
     maxAnisotropy: (effectivePerfDesktop || effectivePerfMobile) ? 2 : mode === 'quality' ? 8 : 4,
     maxDpr: mobile ? mobileDpr : desktopDpr,
-    antialias: !probed.isSoftware && mode !== 'performance' && !chromebook && !lowPowerGpu && !lowEndDesktop,
+    antialias: !probed.isSoftware && !ios && mode !== 'performance' && !chromebook && !lowPowerGpu && !lowEndDesktop,
     shadowEnabled: !(mobile && mode === 'performance'),
     shadowRes: mobile
-      ? (mode === 'performance' ? 512 : 1024)
+      ? (mode === 'quality' ? 1024 : 512)
       : (effectivePerfDesktop ? 512 : 1024),
     shadowUpdateStride: mobile
       ? (mode === 'performance' ? 3 : (mode === 'quality' ? 1 : 2))

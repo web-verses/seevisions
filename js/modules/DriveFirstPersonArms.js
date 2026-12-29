@@ -318,13 +318,40 @@ export class DriveFirstPersonArms {
           return loadFbxCached(fbxLoader, fbxUrl, label);
         };
 
-        const [idleRes, walkRes, runRes, shortKissRes, kissRes] = await Promise.allSettled([
-          loadFbx(idleUrl, 'Breathing Idle.fbx'),
-          loadFbx(walkUrl, 'Walking.fbx'),
-          loadFbx(runUrl, 'Fast Run.fbx'),
-          loadFbx(shortKissUrl, this.isIris ? 'irisshortkiss.fbx' : 'talshortkiss.fbx'),
-          loadFbx(kissUrl, this.isIris ? 'iriskiss.fbx' : 'talkiss.fbx')
-        ]);
+        const fbxJobs = [
+          [idleUrl, 'Breathing Idle.fbx'],
+          [walkUrl, 'Walking.fbx'],
+          [runUrl, 'Fast Run.fbx'],
+          [shortKissUrl, this.isIris ? 'irisshortkiss.fbx' : 'talshortkiss.fbx'],
+          [kissUrl, this.isIris ? 'iriskiss.fbx' : 'talkiss.fbx']
+        ];
+
+        let fbxResults;
+        if (profile.mobile) {
+          fbxResults = [];
+          for (let j = 0; j < fbxJobs.length; j += 1) {
+            if (this.disposed) break;
+            const [fbxUrl, label] = fbxJobs[j];
+            try {
+              const val = await loadFbx(fbxUrl, label);
+              fbxResults.push({ status: 'fulfilled', value: val });
+            } catch (err) {
+              fbxResults.push({ status: 'rejected', reason: err });
+            }
+            if (j + 1 < fbxJobs.length && !this.disposed) {
+              await new Promise((resolve) => setTimeout(resolve, 24));
+            }
+          }
+          while (fbxResults.length < fbxJobs.length) {
+            fbxResults.push({ status: 'fulfilled', value: null });
+          }
+        } else {
+          fbxResults = await Promise.allSettled(
+            fbxJobs.map(([fbxUrl, label]) => loadFbx(fbxUrl, label))
+          );
+        }
+
+        const [idleRes, walkRes, runRes, shortKissRes, kissRes] = fbxResults;
 
         if (!this.disposed) {
           const THREE = this.THREE;

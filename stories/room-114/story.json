@@ -40,7 +40,7 @@
       "title": "Drive to Kitsune Noodles",
       "background": "",
       "ambient": "none",
-      "music": "none",
+      "music": "assets/menu.mp3",
       "drive3d": {
         "enabled": true,
         "walletMode": "story",
@@ -68,7 +68,7 @@
       "title": "Midnight Boulevard — Online",
       "background": "",
       "ambient": "none",
-      "music": "none",
+      "music": "assets/menu.mp3",
       "drive3d": {
         "enabled": true,
         "walletMode": "online",

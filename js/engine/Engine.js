@@ -16,17 +16,19 @@ import { RelationshipModule } from '../modules/RelationshipModule.js';
 import { ExplorationModule } from '../modules/ExplorationModule.js';
 import { EconomyModule } from '../modules/EconomyModule.js';
 import { AudioModule } from '../modules/AudioModule.js';
-import { Driving3DModule } from '../modules/Driving3DModule.js?v=56';
+import { Driving3DModule } from '../modules/Driving3DModule.js?v=57';
 import { AccountService } from '../services/AccountService.js?v=34';
 import {
   initMobileViewportLock,
+  setFullscreenLocked,
+  requestNativeFullscreen,
   toggleFullscreenLocked,
   onFullscreenLockChange
-} from '../platform/mobileViewport.js?v=1';
+} from '../platform/mobileViewport.js?v=3';
 
 export class StoryEngine {
   constructor() {
-    initMobileViewportLock({ autoFullscreenOnMobile: true });
+    initMobileViewportLock({ autoFullscreen: true, autoFullscreenOnMobile: true });
     this.renderer = new Renderer();
     this.moduleManager = new ModuleManager();
     this.conditionEngine = new ConditionEngine();
@@ -330,6 +332,7 @@ export class StoryEngine {
 
   openModeSelectScreen(modeConfig = {}) {
     if (!this.renderer) return;
+    setFullscreenLocked(true, { attemptNative: true });
     const gps = typeof navigator !== 'undefined' && navigator.getGamepads ? Array.from(navigator.getGamepads() || []) : [];
     const hasGamepad = gps.some(Boolean);
     this.modeSelectGpHighlight = hasGamepad;
@@ -360,6 +363,8 @@ export class StoryEngine {
 
   confirmModeSelect(index = this.modeSelectIndex) {
     if (!this.story?.modeSelect) return;
+    setFullscreenLocked(true, { attemptNative: true });
+    requestNativeFullscreen();
     const pickedIdx = index === 1 ? 1 : 0;
     this.modeSelectIndex = pickedIdx;
     const targetScene = pickedIdx === 1
@@ -370,7 +375,10 @@ export class StoryEngine {
     if (audioModule) {
       audioModule.unlockAudio?.();
       audioModule.playSfx?.('choice');
-      audioModule.setMusic?.('none');
+      const menuTrack = this.story.modeSelect.music || 'assets/menu.mp3';
+      if (menuTrack && menuTrack !== 'none') {
+        audioModule.setMusic?.(menuTrack);
+      }
     }
     this.closeModeSelectScreen();
     this.enterScene(targetScene, 0);

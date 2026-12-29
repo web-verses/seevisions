@@ -13,6 +13,7 @@ let iosFlag = false;
 let standaloneFlag = false;
 let fullscreenLocked = false;
 let usingNativeFullscreen = false;
+let userDismissedNative = false;
 const lockListeners = new Set();
 
 export function detectMobileDevice(env = {}) {
@@ -217,6 +218,11 @@ export async function setFullscreenLocked(enabled, options = {}) {
   const { attemptNative = true, targetEl = null } = options;
 
   fullscreenLocked = nextLocked;
+  if (nextLocked) {
+    userDismissedNative = false;
+  } else {
+    userDismissedNative = true;
+  }
   applyDocumentFullscreenClasses();
   syncMobileViewport();
 
@@ -244,6 +250,7 @@ export function handleBrowserFullscreenChange() {
   if (activeFs) {
     usingNativeFullscreen = true;
     fullscreenLocked = true;
+    userDismissedNative = false;
     applyDocumentFullscreenClasses();
   } else if (isMobileDevice()) {
     // On mobile & iOS web browsers, keep visual fullscreen locked even if browser drops native API
@@ -252,8 +259,9 @@ export function handleBrowserFullscreenChange() {
       applyDocumentFullscreenClasses();
     }
   } else if (usingNativeFullscreen) {
-    // On desktop browsers, Escape key exits fullscreen normally
+    // On desktop / Chromebook browsers, Escape key exits fullscreen normally until re-requested
     usingNativeFullscreen = false;
+    userDismissedNative = true;
     fullscreenLocked = false;
     applyDocumentFullscreenClasses();
   }
@@ -281,7 +289,7 @@ function isScrollableAncestor(el) {
   return false;
 }
 
-export function initMobileViewportLock({ autoFullscreenOnMobile = true } = {}) {
+export function initMobileViewportLock({ autoFullscreen = false, autoFullscreenOnMobile = true } = {}) {
   if (typeof window === 'undefined' || typeof document === 'undefined') {
     return { isMobile: false, isIos: false, isStandalone: false };
   }
@@ -317,6 +325,23 @@ export function initMobileViewportLock({ autoFullscreenOnMobile = true } = {}) {
     window.visualViewport?.addEventListener('resize', onViewportChange);
     window.visualViewport?.addEventListener('scroll', onViewportChange);
 
+    // Upgrade to native fullscreen on the first user gesture whenever locked and not dismissed
+    const acquireNativeOnGesture = (e) => {
+      if (!fullscreenLocked || userDismissedNative || isStandaloneWebApp() || getFullscreenElement()) return;
+      if (e.target?.closest?.('#btn-player-fullscreen, #btn-drive-fullscreen, #btn-drive-collapsed-fullscreen')) {
+        return;
+      }
+      const el = document.documentElement || document.getElementById('player-stage');
+      if (typeof (el?.requestFullscreen || el?.webkitRequestFullscreen) === 'function') {
+        requestNativeFullscreen(el);
+      }
+    };
+    document.addEventListener('pointerdown', acquireNativeOnGesture, { capture: true, passive: true });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') return;
+      acquireNativeOnGesture(e);
+    }, { capture: true, passive: true });
+
     if (mobileFlag) {
       window.addEventListener('scroll', () => {
         if (window.scrollX !== 0 || window.scrollY !== 0) {
@@ -340,18 +365,6 @@ export function initMobileViewportLock({ autoFullscreenOnMobile = true } = {}) {
         }
       }, { passive: false });
 
-      // Re-acquire native fullscreen on first user gesture if supported while locked
-      document.addEventListener('pointerdown', (e) => {
-        if (!fullscreenLocked || isStandaloneWebApp() || getFullscreenElement()) return;
-        if (e.target?.closest?.('#btn-player-fullscreen, #btn-drive-fullscreen, #btn-drive-collapsed-fullscreen')) {
-          return;
-        }
-        const el = document.documentElement || document.getElementById('player-stage');
-        if (typeof (el?.requestFullscreen || el?.webkitRequestFullscreen) === 'function') {
-          requestNativeFullscreen(el);
-        }
-      }, { passive: true });
-
       document.addEventListener('focusout', () => {
         setTimeout(syncMobileViewport, 60);
       });
@@ -361,8 +374,8 @@ export function initMobileViewportLock({ autoFullscreenOnMobile = true } = {}) {
     document.addEventListener('webkitfullscreenchange', handleBrowserFullscreenChange);
   }
 
-  if (mobileFlag && autoFullscreenOnMobile && !fullscreenLocked) {
-    setFullscreenLocked(true, { attemptNative: false });
+  if ((autoFullscreen || (mobileFlag && autoFullscreenOnMobile)) && !fullscreenLocked) {
+    setFullscreenLocked(true, { attemptNative: true });
   } else {
     syncMobileViewport();
   }

@@ -97,7 +97,7 @@ import {
   roundCurrency,
   normalizeWalletData
 } from '../services/AccountService.js?v=35';
-import { DriveFirstPersonArms, DriveIrisPassenger } from './DriveFirstPersonArms.js?v=6';
+import { DriveFirstPersonArms, DriveIrisPassenger } from './DriveFirstPersonArms.js?v=7';
 import { DriveWheelFFB } from './DriveWheelFFB.js?v=1';
 import {
   RACE_TRACK_CATALOG,
@@ -121,11 +121,11 @@ import {
   HEAT_MAX_STARS,
   getPoliceTrafficSpawnSpecs,
   buildPoliceCruiserGroup
-} from './DrivePoliceSystem.js?v=3';
+} from './DrivePoliceSystem.js?v=4';
 import { DrivePedestrianSpawner } from './DrivePedestrians.js?v=3';
 import { DriveRideShareController } from './DriveRideShare.js?v=1';
 import { DriveBusController } from './DriveBusSystem.js?v=1';
-import { DriveWorldBuilder } from './DriveWorldBuilder.js?v=8';
+import { DriveWorldBuilder } from './DriveWorldBuilder.js?v=9';
 import {
   DriveWeaponsSystem,
   WEAPON_CATALOG,
@@ -163,7 +163,7 @@ import {
   isFullscreenLocked,
   onFullscreenLockChange,
   syncMobileViewport
-} from '../platform/mobileViewport.js?v=1';
+} from '../platform/mobileViewport.js?v=3';
 import {
   getQualityMode,
   setQualityMode,
@@ -928,6 +928,12 @@ export class Driving3DModule {
     this.interiorOverlayEl = null;
     this.subtitleHudEl = null;
     this._giftVoiceState = null;
+    this._giftVoiceActive = false;
+    this._irisGiftTalking = false;
+    this._taleelGiftTalking = false;
+    this._voiceAudioCtx = null;
+    this._voiceBuffers = new Map();
+    this._voiceBufferPromises = new Map();
     this.interiorKickerEl = null;
     this.interiorTitleEl = null;
     this.interiorStatsEl = null;
@@ -1877,7 +1883,8 @@ export class Driving3DModule {
       getAudioContext: () => this.driveAudio?.ctx || null
     });
     this.policeSystem = new DrivePoliceSystem({
-      isSoundEnabled: () => this.isSoundEnabled()
+      isSoundEnabled: () => this.isSoundEnabled(),
+      getAudioContext: () => this._getSharedVoiceAudioContext(false)
     });
     this.pedestrianSpawner = null;
     this.rideShare = null;
@@ -1920,9 +1927,11 @@ export class Driving3DModule {
     }
 
     this.buildDOM();
-    if (isMobileDevice() && !isFullscreenLocked()) {
+    if (!isFullscreenLocked() && isMobileDevice()) {
       setFullscreenLocked(true, { attemptNative: false });
     }
+    this.isFullscreen = isFullscreenLocked();
+    this.usingNativeFullscreen = Boolean(this.getFullscreenElement());
     this.applyFullscreenVisualState();
     this.syncTouchControlsVisibility();
     this.stageEl.tabIndex = -1;
@@ -2063,9 +2072,10 @@ export class Driving3DModule {
       const irisModelSpec = getAvatarModelSpec(irisEntry.equippedModel);
       const taleelUrl = resolveAvatarModelUrl(taleelModelSpec, false) || 'assets/ntaleel.glb';
       const irisUrl = resolveAvatarModelUrl(irisModelSpec, true) || 'assets/niris.glb';
+      const qp = this._qualityProfile || getQualityProfile();
 
-      const loadTasks = [
-        arms.load(
+      if (qp.mobile) {
+        await arms.load(
           loader,
           this.scene,
           taleelUrl,
@@ -2074,10 +2084,19 @@ export class Driving3DModule {
           'assets/Walking.fbx',
           'assets/Fast Run.fbx',
           { skeletonUtils }
-        )
-      ];
-      loadTasks.push(
-        iris.load(
+        );
+        if (!this.isActive || this.launchToken !== token || this.firstPersonArms !== arms) {
+          arms.dispose();
+          iris?.dispose();
+          return;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 40));
+        if (!this.isActive || this.launchToken !== token || this.firstPersonArms !== arms) {
+          arms.dispose();
+          iris?.dispose();
+          return;
+        }
+        await iris.load(
           loader,
           this.scene,
           irisUrl,
@@ -2089,10 +2108,36 @@ export class Driving3DModule {
         ).catch((err) => {
           console.warn('Iris character rig load failed:', err);
           return false;
-        })
-      );
+        });
+      } else {
+        const loadTasks = [
+          arms.load(
+            loader,
+            this.scene,
+            taleelUrl,
+            fbxLoader,
+            'assets/Breathing Idle.fbx',
+            'assets/Walking.fbx',
+            'assets/Fast Run.fbx',
+            { skeletonUtils }
+          ),
+          iris.load(
+            loader,
+            this.scene,
+            irisUrl,
+            fbxLoader,
+            'assets/Breathing Idle.fbx',
+            'assets/Walking.fbx',
+            'assets/Fast Run.fbx',
+            { skeletonUtils }
+          ).catch((err) => {
+            console.warn('Iris character rig load failed:', err);
+            return false;
+          })
+        ];
+        await Promise.all(loadTasks);
+      }
 
-      await Promise.all(loadTasks);
       if (!this.isActive || this.launchToken !== token || this.firstPersonArms !== arms) {
         arms.dispose();
         iris?.dispose();
@@ -2106,10 +2151,15 @@ export class Driving3DModule {
         this.weaponsSystem.ensureLoaded?.({ onlyOwned: true });
       }
       // Apply saved clothing outfits to player (Taleel) and partner (Iris) while keeping active avatar model
-      await Promise.all([
-        arms.applyOutfit(getOutfitSpec(taleelEntry.equipped), taleelModelSpec).catch(() => false),
-        iris ? iris.applyOutfit(getOutfitSpec(irisEntry.equipped), irisModelSpec).catch(() => false) : Promise.resolve()
-      ]);
+      if (qp.mobile) {
+        await arms.applyOutfit(getOutfitSpec(taleelEntry.equipped), taleelModelSpec).catch(() => false);
+        await (iris ? iris.applyOutfit(getOutfitSpec(irisEntry.equipped), irisModelSpec).catch(() => false) : Promise.resolve());
+      } else {
+        await Promise.all([
+          arms.applyOutfit(getOutfitSpec(taleelEntry.equipped), taleelModelSpec).catch(() => false),
+          iris ? iris.applyOutfit(getOutfitSpec(irisEntry.equipped), irisModelSpec).catch(() => false) : Promise.resolve()
+        ]);
+      }
       if (this.streetMission?.stage === 'meet_zack') {
         arms.setHeldFood?.({ id: 'iced_latte', name: "Zack's Coffee" });
       }
@@ -2258,7 +2308,11 @@ export class Driving3DModule {
     }
 
     const onPhoneCall = Boolean(this.isPhoneOpen && this.phoneSystem?.screen === 'call');
-    this.firstPersonArms?.setTalking?.(onPhoneCall, 0.92);
+    const taleelVoiceActive = onPhoneCall || Boolean(this._taleelGiftTalking);
+    this.firstPersonArms?.setTalking?.(taleelVoiceActive, 0.92);
+    if (this._giftVoiceActive) {
+      this.irisPassenger?.setTalking?.(Boolean(this._irisGiftTalking), 0.92);
+    }
 
     if (this.irisPassenger) {
       this.irisPassenger.update(dt, {
@@ -2293,6 +2347,7 @@ export class Driving3DModule {
     if (
       this.isStoryInstance() &&
       !onPhoneCall &&
+      !this._giftVoiceActive &&
       !this.isInsideBuilding &&
       !this.isInCustomsGarage &&
       (!this.activeShopMode || this.activeShopMode === 'boutique')
@@ -2317,7 +2372,8 @@ export class Driving3DModule {
   }
 
   async restoreSavedAndConfiguredModels(config = {}, token) {
-    const armsLoadPromise = this.initFirstPersonArms(token);
+    const qp = this._qualityProfile || getQualityProfile();
+    const armsLoadPromise = qp.mobile ? null : this.initFirstPersonArms(token);
     const [savedModels, savedTrafficPool, savedTextures, savedSky] = await Promise.all([
       DriveGarageStore.getAllModels(),
       DriveGarageStore.getTrafficPool(),
@@ -2474,7 +2530,11 @@ export class Driving3DModule {
     this.refreshSwapUI();
     this.updateWorldStreaming(true);
     driveDiagnostics.markStep('loading_character_rigs');
-    await armsLoadPromise;
+    if (armsLoadPromise) {
+      await armsLoadPromise;
+    } else {
+      await this.initFirstPersonArms(token);
+    }
     if (!this.isActive || this.launchToken !== token) return;
     const skipCompile = Boolean(this._qualityProfile?.skipBlockingCompileOnLaunch);
     if (!this.isSoftwareGl && !skipCompile && this.renderer && this.scene && this.camera) {
@@ -2591,6 +2651,13 @@ export class Driving3DModule {
     this.disposeThreeScene();
     this.exitFullscreen({ preservePlayerOnMobile: true });
 
+    if (this.voiceAudioCtx || this._voiceAudioCtx) {
+      try {
+        if (typeof this._voiceAudioCtx?.close === 'function') this._voiceAudioCtx.close();
+      } catch (_err) {}
+      this._voiceAudioCtx = null;
+    }
+
     if (this.stageEl) {
       this.stageEl.classList.add('is-hidden');
       this.stageEl.setAttribute('aria-hidden', 'true');
@@ -2604,6 +2671,9 @@ export class Driving3DModule {
 
     if (nextSceneId && this.context?.engine) {
       this.context.engine.enterScene(nextSceneId, 0);
+    } else {
+      const audioMod = this.context?.engine?.moduleManager?.getModule?.('audio');
+      audioMod?.setMusic?.('none');
     }
   }
 
@@ -13785,10 +13855,17 @@ export class Driving3DModule {
       const szB = Number(b?.fileSizeBytes) || 5 * 1024 * 1024;
       return szA - szB;
     });
+    const filteredSpecs = qp.mobile
+      ? orderedSpecs.filter((s) => (
+        s?.id === 'builtin-build-1' ||
+        s?.id === 'builtin-build-2' ||
+        (Number(s?.fileSizeBytes) || 0) <= 4.5 * 1024 * 1024
+      ))
+      : orderedSpecs;
     const maxBuildings = Number.isFinite(qp.maxRepoBuildings)
       ? Math.max(2, qp.maxRepoBuildings)
-      : orderedSpecs.length;
-    const cappedSpecs = orderedSpecs.slice(0, maxBuildings);
+      : filteredSpecs.length;
+    const cappedSpecs = filteredSpecs.slice(0, maxBuildings);
     const deferSecondary = Boolean(qp.deferSecondaryBuildings && cappedSpecs.length > 2);
     const initialSpecs = deferSecondary ? cappedSpecs.slice(0, 2) : cappedSpecs;
     const deferredSpecs = deferSecondary ? cappedSpecs.slice(2) : [];
@@ -15413,7 +15490,9 @@ export class Driving3DModule {
     } else {
       await this.irisPassenger?.applyOutfit?.(fitSpec, modelSpec);
       this.irisPassenger?.triggerExpression?.('smile', 2.8);
-      this.irisPassenger?.triggerTalk?.(1.7, 0.85);
+      if (!(price > 0)) {
+        this.irisPassenger?.triggerTalk?.(1.7, 0.85);
+      }
       this.showHeartPopup('Iris ♥');
       if (price > 0) {
         this.playIrisGiftExchange();
@@ -16255,11 +16334,12 @@ export class Driving3DModule {
 
     this.irisPassenger.receiveAndEatFood(food, () => {
       this.irisPassenger?.triggerExpression?.('smile', 2.6);
-      this.irisPassenger?.triggerTalk?.(1.6, 0.8);
+      if (!this._giftVoiceActive) {
+        this.irisPassenger?.triggerTalk?.(1.6, 0.8);
+      }
       this.syncHeldFoodUI();
     });
     this.irisPassenger?.triggerExpression?.('smile', 2.4);
-    this.firstPersonArms?.triggerTalk?.(1.4, 0.75);
     this.showHeartPopup('Iris ♥');
     this.playIrisGiftExchange();
 
@@ -16275,10 +16355,96 @@ export class Driving3DModule {
     return true;
   }
 
+  _getSharedVoiceAudioContext(createIfMissing = false) {
+    let ctx = this.driveAudio?.ctx || this.driveRadio?.ctx || null;
+    if (!ctx) {
+      const audioMod = this.context?.engine?.moduleManager?.getModule?.('audio');
+      ctx = audioMod?.audioCtx || null;
+    }
+    if (!ctx) ctx = this._voiceAudioCtx || null;
+    if (!ctx && createIfMissing && typeof window !== 'undefined') {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (AudioCtx) {
+        try {
+          ctx = new AudioCtx();
+          this._voiceAudioCtx = ctx;
+        } catch (_err) {
+          ctx = null;
+        }
+      }
+    }
+    return ctx;
+  }
+
+  _unlockAllDriveAudio() {
+    this.driveAudio?.unlock?.();
+    this.driveRadio?.unlock?.();
+    this.policeSystem?.unlock?.();
+    const ctx = this._getSharedVoiceAudioContext(true);
+    if (ctx && ctx.state === 'suspended' && typeof ctx.resume === 'function') {
+      ctx.resume().catch(() => {});
+    }
+    this._preloadGiftVoices();
+  }
+
+  _preloadGiftVoices() {
+    this._loadVoiceAudioBuffer('assets/iris thanks.mp3');
+    this._loadVoiceAudioBuffer('assets/taleel no prob.mp3');
+  }
+
+  _loadVoiceAudioBuffer(localPath) {
+    const key = String(localPath || '');
+    if (!key) return Promise.resolve(null);
+    if (this._voiceBuffers?.has(key)) return Promise.resolve(this._voiceBuffers.get(key));
+    if (this._voiceBufferPromises?.has(key)) return this._voiceBufferPromises.get(key);
+
+    const ctx = this._getSharedVoiceAudioContext(false);
+    if (!ctx || typeof fetch !== 'function') return Promise.resolve(null);
+
+    const encoded = encodeURI(key).replace(/#/g, '%23');
+    const rawUrl = `https://raw.githubusercontent.com/web-verses/seevisions/main/${encoded.replace(/^\.?\//, '')}`;
+    const p = (async () => {
+      for (const candidate of [encoded, rawUrl]) {
+        try {
+          const res = await fetch(candidate, { cache: 'force-cache' });
+          if (!res.ok) continue;
+          const arr = await res.arrayBuffer();
+          const activeCtx = this._getSharedVoiceAudioContext(false) || ctx;
+          if (!activeCtx || typeof activeCtx.decodeAudioData !== 'function') continue;
+          const decoded = await activeCtx.decodeAudioData(arr.slice(0));
+          if (decoded) {
+            this._voiceBuffers.set(key, decoded);
+            return decoded;
+          }
+        } catch (_err) {
+          // Try next candidate
+        }
+      }
+      return null;
+    })();
+    this._voiceBufferPromises.set(key, p);
+    return p;
+  }
+
   stopIrisGiftExchange() {
     const st = this._giftVoiceState;
     if (st) {
+      st.cancelled = true;
       if (st.timerId) clearTimeout(st.timerId);
+      if (st.bufferSource) {
+        try {
+          st.bufferSource.onended = null;
+          st.bufferSource.stop();
+          st.bufferSource.disconnect();
+        } catch (_err) {}
+        st.bufferSource = null;
+      }
+      if (st.gainNode) {
+        try {
+          st.gainNode.disconnect();
+        } catch (_err) {}
+        st.gainNode = null;
+      }
       if (st.audioEl) {
         try {
           st.audioEl.pause();
@@ -16287,52 +16453,148 @@ export class Driving3DModule {
       }
       this._giftVoiceState = null;
     }
-    if (this.subtitleHudEl) {
-      this.subtitleHudEl.textContent = '';
-      this.subtitleHudEl.classList.add('is-hidden');
+    this._giftVoiceActive = false;
+    this._irisGiftTalking = false;
+    this._taleelGiftTalking = false;
+    if (this.irisPassenger) {
+      this.irisPassenger.setTalking?.(false, 0);
+      this.irisPassenger.talkTimer = 0;
+    }
+    if (this.firstPersonArms) {
+      this.firstPersonArms.setTalking?.(false, 0);
+      this.firstPersonArms.talkTimer = 0;
+    }
+    const subEl = this.subtitleHudEl || document.getElementById('driving-subtitle-hud');
+    if (subEl) {
+      subEl.textContent = '';
+      subEl.classList.add('is-hidden');
     }
   }
 
   playIrisGiftExchange() {
     this.stopIrisGiftExchange();
-    const state = { cancelled: false, timerId: null, audioEl: null };
+    this._unlockAllDriveAudio();
+    const state = { cancelled: false, timerId: null, audioEl: null, bufferSource: null, gainNode: null };
     this._giftVoiceState = state;
+    this._giftVoiceActive = true;
 
-    const showSub = (text) => {
-      if (!this.subtitleHudEl || state.cancelled) return;
-      this.subtitleHudEl.textContent = text;
-      this.subtitleHudEl.classList.remove('is-hidden');
+    const getSubEl = () => {
+      if (!this.subtitleHudEl || !this.subtitleHudEl.isConnected) {
+        this.subtitleHudEl = document.getElementById('driving-subtitle-hud');
+      }
+      return this.subtitleHudEl;
     };
 
-    const playClip = (localPath, fallbackDurationMs, onDone) => {
+    const showSub = (text) => {
+      const subEl = getSubEl();
+      if (!subEl || state.cancelled) return;
+      subEl.textContent = text;
+      subEl.classList.remove('is-hidden');
+    };
+
+    const setSpeakerTalking = (who, active) => {
+      if (who === 'iris') {
+        this._irisGiftTalking = Boolean(active);
+        this.irisPassenger?.setTalking?.(Boolean(active), active ? 0.92 : 0);
+        if (!active && this.irisPassenger) this.irisPassenger.talkTimer = 0;
+        if (active) this.irisPassenger?.triggerExpression?.('smile', 4.5);
+      } else {
+        this._taleelGiftTalking = Boolean(active);
+        this.firstPersonArms?.setTalking?.(Boolean(active), active ? 0.92 : 0);
+        if (!active && this.firstPersonArms) this.firstPersonArms.talkTimer = 0;
+        if (active) this.firstPersonArms?.triggerExpression?.('smile', 4.0);
+      }
+    };
+
+    const playVoiceClipExact = async (localPath, who, fallbackDurationMs, onDone) => {
       if (state.cancelled) return;
-      if (!this.isSoundEnabled() || typeof Audio === 'undefined') {
+      if (!this.isSoundEnabled()) {
+        setSpeakerTalking(who, true);
         state.timerId = setTimeout(() => {
+          setSpeakerTalking(who, false);
           if (!state.cancelled) onDone();
         }, fallbackDurationMs);
         return;
       }
 
-      const encoded = encodeURI(localPath).replace(/#/g, '%23');
-      const el = new Audio(encoded);
-      el.volume = 0.92;
-      state.audioEl = el;
       let finished = false;
-      let triedRaw = false;
-
       const complete = () => {
         if (finished || state.cancelled) return;
         finished = true;
+        setSpeakerTalking(who, false);
         if (state.timerId) {
           clearTimeout(state.timerId);
           state.timerId = null;
         }
-        if (state.audioEl === el) {
-          state.audioEl = null;
+        if (state.bufferSource) {
+          try {
+            state.bufferSource.onended = null;
+            state.bufferSource.disconnect();
+          } catch (_err) {}
+          state.bufferSource = null;
         }
+        if (state.gainNode) {
+          try {
+            state.gainNode.disconnect();
+          } catch (_err) {}
+          state.gainNode = null;
+        }
+        state.audioEl = null;
         onDone();
       };
 
+      const ctx = this._getSharedVoiceAudioContext(true);
+      if (ctx && ctx.state === 'suspended' && typeof ctx.resume === 'function') {
+        await ctx.resume().catch(() => {});
+      }
+      const decodedBuf = this._voiceBuffers?.get(localPath) || await this._loadVoiceAudioBuffer(localPath);
+      if (state.cancelled || !this.isActive) return;
+
+      if (ctx && decodedBuf && ctx.state === 'running') {
+        try {
+          const src = ctx.createBufferSource();
+          src.buffer = decodedBuf;
+          const gain = ctx.createGain();
+          gain.gain.value = 0.96;
+          src.connect(gain);
+          gain.connect(ctx.destination);
+          state.bufferSource = src;
+          state.gainNode = gain;
+
+          const exactMs = Math.max(250, Math.round((decodedBuf.duration || 1.5) * 1000));
+          setSpeakerTalking(who, true);
+          src.onended = () => complete();
+          state.timerId = setTimeout(complete, exactMs + 350);
+          src.start(0);
+          return;
+        } catch (_err) {
+          // Fall through to HTML5 Audio element
+        }
+      }
+
+      if (typeof Audio === 'undefined') {
+        setSpeakerTalking(who, true);
+        state.timerId = setTimeout(complete, fallbackDurationMs);
+        return;
+      }
+
+      const encoded = encodeURI(localPath).replace(/#/g, '%23');
+      const el = new Audio(encoded);
+      el.preload = 'auto';
+      el.volume = 0.96;
+      state.audioEl = el;
+      let triedRaw = false;
+
+      const scheduleExactFallbackTimer = () => {
+        if (finished || state.cancelled) return;
+        const durSec = Number(el.duration);
+        if (Number.isFinite(durSec) && durSec > 0.05) {
+          if (state.timerId) clearTimeout(state.timerId);
+          state.timerId = setTimeout(complete, Math.round(durSec * 1000) + 450);
+        }
+      };
+
+      el.addEventListener('loadedmetadata', scheduleExactFallbackTimer);
       el.addEventListener('ended', complete);
       el.addEventListener('error', () => {
         if (!triedRaw) {
@@ -16342,26 +16604,25 @@ export class Driving3DModule {
           el.play().catch(() => {});
           return;
         }
-        state.timerId = setTimeout(complete, Math.min(1600, fallbackDurationMs));
+        if (state.timerId) clearTimeout(state.timerId);
+        state.timerId = setTimeout(complete, Math.min(1800, fallbackDurationMs));
       });
 
-      state.timerId = setTimeout(complete, fallbackDurationMs + 1400);
-      el.play().catch(() => {
+      setSpeakerTalking(who, true);
+      state.timerId = setTimeout(complete, fallbackDurationMs + 2200);
+      el.play().then(() => {
+        scheduleExactFallbackTimer();
+      }).catch(() => {
         if (state.timerId) clearTimeout(state.timerId);
         state.timerId = setTimeout(complete, fallbackDurationMs);
       });
     };
 
     showSub('Iris: awwee... thanks babe');
-    this.irisPassenger?.triggerExpression?.('smile', 2.8);
-    this.irisPassenger?.triggerTalk?.(2.1, 0.9);
-
-    playClip('assets/iris thanks.mp3', 2200, () => {
+    playVoiceClipExact('assets/iris thanks.mp3', 'iris', 2200, () => {
       if (state.cancelled || !this.isActive) return;
       showSub('Taleel: no problem');
-      this.firstPersonArms?.triggerExpression?.('smile', 2.1);
-      this.firstPersonArms?.triggerTalk?.(1.5, 0.85);
-      playClip('assets/taleel no prob.mp3', 1650, () => {
+      playVoiceClipExact('assets/taleel no prob.mp3', 'taleel', 1650, () => {
         if (!state.cancelled && this._giftVoiceState === state) {
           this.stopIrisGiftExchange();
         }
@@ -16862,12 +17123,13 @@ export class Driving3DModule {
       : 0.14;
     const gain = telemetry.isEvading ? 0.38 : Math.min(1.0, 0.58 + stars * 0.12);
 
-    el.style.setProperty('--cop-red-pulse', (redPulse * gain).toFixed(3));
-    el.style.setProperty('--cop-blue-pulse', (bluePulse * gain).toFixed(3));
-    el.style.setProperty('--edge-top', Math.min(1, telemetry.edgeTop || (telemetry.isTargeting ? 0.22 : 0.12)).toFixed(3));
-    el.style.setProperty('--edge-right', Math.min(1, telemetry.edgeRight || 0).toFixed(3));
-    el.style.setProperty('--edge-bottom', Math.min(1, telemetry.edgeBottom || 0).toFixed(3));
-    el.style.setProperty('--edge-left', Math.min(1, telemetry.edgeLeft || 0).toFixed(3));
+    const safeNum = (v, fallback = 0) => (Number.isFinite(v) ? v : fallback);
+    el.style.setProperty('--cop-red-pulse', Math.max(0, Math.min(1, safeNum(redPulse * gain, 0))).toFixed(3));
+    el.style.setProperty('--cop-blue-pulse', Math.max(0, Math.min(1, safeNum(bluePulse * gain, 0))).toFixed(3));
+    el.style.setProperty('--edge-top', Math.max(0, Math.min(1, safeNum(telemetry.edgeTop || (telemetry.isTargeting ? 0.22 : 0.12), 0))).toFixed(3));
+    el.style.setProperty('--edge-right', Math.max(0, Math.min(1, safeNum(telemetry.edgeRight, 0))).toFixed(3));
+    el.style.setProperty('--edge-bottom', Math.max(0, Math.min(1, safeNum(telemetry.edgeBottom, 0))).toFixed(3));
+    el.style.setProperty('--edge-left', Math.max(0, Math.min(1, safeNum(telemetry.edgeLeft, 0))).toFixed(3));
   }
 
   getMechanicDeliveryInfo() {
@@ -17316,8 +17578,7 @@ export class Driving3DModule {
       this.closeRaceLobby();
       return;
     }
-    this.driveAudio?.unlock();
-    this.driveRadio?.unlock();
+    this._unlockAllDriveAudio();
     this.carIdleTime = 0;
 
     if (this.activeShopMode === 'boutique' || this.activeShopMode === 'boutique_select') {
@@ -17751,8 +18012,7 @@ export class Driving3DModule {
       }
     }
     if (anyEngaged) {
-      this.driveAudio?.unlock();
-      this.driveRadio?.unlock();
+      this._unlockAllDriveAudio();
     }
 
     // PS5 DualSense Touchpad click (button 17) toggles 3D phone anywhere outside menus
@@ -18253,6 +18513,11 @@ export class Driving3DModule {
     window.addEventListener('mousemove', this.boundMouseMove);
     window.addEventListener('mouseup', this.boundMouseUp);
     window.addEventListener('blur', this.boundWindowBlur);
+    if (!this._boundStageUnlock) {
+      this._boundStageUnlock = () => this._unlockAllDriveAudio();
+    }
+    this.stageEl?.addEventListener('pointerdown', this._boundStageUnlock, { capture: true, passive: true });
+    this.stageEl?.addEventListener('touchstart', this._boundStageUnlock, { capture: true, passive: true });
     this.unsubFullscreenLock?.();
     this.unsubFullscreenLock = onFullscreenLockChange(({ locked }) => {
       if (!this.isActive) return;
@@ -18280,6 +18545,10 @@ export class Driving3DModule {
     window.removeEventListener('mousemove', this.boundMouseMove);
     window.removeEventListener('mouseup', this.boundMouseUp);
     window.removeEventListener('blur', this.boundWindowBlur);
+    if (this._boundStageUnlock) {
+      this.stageEl?.removeEventListener('pointerdown', this._boundStageUnlock, { capture: true });
+      this.stageEl?.removeEventListener('touchstart', this._boundStageUnlock, { capture: true });
+    }
     this.unsubFullscreenLock?.();
     this.unsubFullscreenLock = null;
   }
@@ -18395,8 +18664,15 @@ export class Driving3DModule {
   }
 
   revealDriveCurtain() {
-    if (!this.fadeCurtainEl) return;
-    this.fadeCurtainEl.classList.add('is-revealed');
+    if (this.fadeCurtainEl) {
+      this.fadeCurtainEl.classList.add('is-revealed');
+    }
+    const audioMod = this.context?.engine?.moduleManager?.getModule?.('audio');
+    if (audioMod?.activeMusicKey) {
+      audioMod.setMusic?.('none');
+    }
+    this._preloadGiftVoices();
+    this.policeSystem?._preloadBuffers?.();
   }
 
   getFullscreenElement() {
@@ -18518,10 +18794,12 @@ export class Driving3DModule {
             const avgFps = this._perfSampleFrames / this._perfSampleTimer;
             const tier1Fps = qp.mobile ? 42 : (qp.chromebook || qp.lowPowerGpu ? 34 : 36);
             const tier2Fps = qp.mobile ? 28 : (qp.chromebook || qp.lowPowerGpu ? 27 : 24);
+            const recoverFps = (qp.chromebook || qp.lowPowerGpu) ? 34 : 52;
             if (avgFps < tier1Fps && this._perfTier < 1) {
               this._perfTier = 1;
               this._perfRecoverTimer = 0;
-              if (this.dofPass) this.dofPass.enabled = false;
+              // Keep Chromebook/desktop Depth of Field enabled permanently while shedding bloom/realtime shadows first
+              if (this.dofPass && qp.mobile) this.dofPass.enabled = false;
               if (this.bloomPass) this.bloomPass.enabled = false;
               if (this.renderer.shadowMap.enabled) {
                 this.renderer.shadowMap.autoUpdate = false;
@@ -18538,7 +18816,7 @@ export class Driving3DModule {
                 this.handleResize();
               }
               this.updateWorldStreaming(true);
-            } else if (this._perfTier > 0 && avgFps >= 52) {
+            } else if (this._perfTier > 0 && avgFps >= recoverFps) {
               this._perfRecoverTimer = (this._perfRecoverTimer || 0) + this._perfSampleTimer;
               if (this._perfRecoverTimer >= 4.0) {
                 this._perfTier = 0;

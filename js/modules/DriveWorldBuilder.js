@@ -3904,15 +3904,31 @@ export class DriveWorldBuilder {
       const THREE = this.getTHREE();
       const host = this.host;
       if (!THREE || !host?.ensureConfiguredGltfLoader) return null;
-      try {
+      const qp = host?._qualityProfile || getQualityProfile();
+
+      const executeLoad = async () => {
         const loader = await host.ensureConfiguredGltfLoader();
-        const qp = host?._qualityProfile || getQualityProfile();
         const gltf = await loadGltfCached(THREE, loader, glbUrl, {
           clone: true,
           maxTexSize: qp.secondaryBuildingTexSize || qp.maxTexSize,
+          dataTexSize: qp.dataTexSize,
           maxAnisotropy: qp.maxAnisotropy,
           label: `WorldBuilder ${itemKind}`
         });
+        return gltf;
+      };
+
+      try {
+        let gltf;
+        if (qp.mobile) {
+          const prev = this._mobileGlbChain || Promise.resolve();
+          const cur = prev.then(() => executeLoad());
+          this._mobileGlbChain = cur.catch(() => null);
+          gltf = await cur;
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        } else {
+          gltf = await executeLoad();
+        }
         if (!gltf?.scene) return null;
 
         let result;

@@ -172,6 +172,7 @@ export function buildPoliceCruiserGroup(THREE, assets) {
 export class DrivePoliceSystem {
   constructor(options = {}) {
     this.isSoundEnabled = typeof options.isSoundEnabled === 'function' ? options.isSoundEnabled : (() => true);
+    this.getAudioContext = typeof options.getAudioContext === 'function' ? options.getAudioContext : (() => null);
     this.heatStars = 0; // 0..6
     this.heatPoints = 0; // 0..600 (100 pts per star)
     this.lastCrimeAtMs = 0;
@@ -186,6 +187,86 @@ export class DrivePoliceSystem {
     this._lastAlertPlayMs = 0;
     this._alertAudio = null;
     this._sirenAudio = null;
+    this._fallbackCtx = null;
+    this._buffers = { alert: null, siren: null };
+    this._bufferPromises = {};
+    this._sirenSource = null;
+    this._sirenGain = null;
+    this._sirenDesiredActive = false;
+    this._sirenDesiredVolume = 0.35;
+  }
+
+  _resolveAudioContext(createIfMissing = false) {
+    let ctx = null;
+    try {
+      ctx = this.getAudioContext?.() || null;
+    } catch (_err) {
+      ctx = null;
+    }
+    if (!ctx) ctx = this._fallbackCtx;
+    if (!ctx && createIfMissing && typeof window !== 'undefined') {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (AudioCtx) {
+        try {
+          ctx = new AudioCtx();
+          this._fallbackCtx = ctx;
+        } catch (_err) {
+          ctx = null;
+        }
+      }
+    }
+    return ctx;
+  }
+
+  unlock() {
+    const ctx = this._resolveAudioContext(true);
+    if (ctx && ctx.state === 'suspended' && typeof ctx.resume === 'function') {
+      ctx.resume().then(() => {
+        if (this._sirenDesiredActive && this.heatStars > 0 && this.isSoundEnabled()) {
+          this._ensureSirenLoopPlaying(this._sirenDesiredVolume);
+        }
+      }).catch(() => {});
+    }
+    this._preloadBuffers();
+  }
+
+  _preloadBuffers() {
+    this._loadDecodedBuffer('alert', 'assets/police.mp3');
+    this._loadDecodedBuffer('siren', 'assets/siren.mp3');
+  }
+
+  _loadDecodedBuffer(key, localPath) {
+    if (this._buffers[key]) return Promise.resolve(this._buffers[key]);
+    if (this._bufferPromises[key]) return this._bufferPromises[key];
+    const ctx = this._resolveAudioContext(false);
+    if (!ctx || typeof fetch !== 'function') return Promise.resolve(null);
+
+    const encoded = encodeURI(localPath).replace(/#/g, '%23');
+    const rawUrl = `https://raw.githubusercontent.com/web-verses/seevisions/main/${encoded.replace(/^\.?\//, '')}`;
+    const p = (async () => {
+      for (const candidate of [encoded, rawUrl]) {
+        try {
+          const res = await fetch(candidate, { cache: 'force-cache' });
+          if (!res.ok) continue;
+          const arr = await res.arrayBuffer();
+          const activeCtx = this._resolveAudioContext(false) || ctx;
+          if (!activeCtx || typeof activeCtx.decodeAudioData !== 'function') continue;
+          const decoded = await activeCtx.decodeAudioData(arr.slice(0));
+          if (decoded) {
+            this._buffers[key] = decoded;
+            if (key === 'siren' && this._sirenDesiredActive && this.heatStars > 0 && this.isSoundEnabled()) {
+              this._ensureSirenLoopPlaying(this._sirenDesiredVolume);
+            }
+            return decoded;
+          }
+        } catch (_err) {
+          // Try next candidate
+        }
+      }
+      return null;
+    })();
+    this._bufferPromises[key] = p;
+    return p;
   }
 
   _createAudioEl(localPath, { loop = false, volume = 0.6 } = {}) {
@@ -201,7 +282,7 @@ export class DrivePoliceSystem {
       triedRaw = true;
       el.src = `https://raw.githubusercontent.com/web-verses/seevisions/main/${encoded.replace(/^\.?\//, '')}`;
       el.load();
-      if (loop && this.heatStars > 0 && this.isSoundEnabled()) {
+      if (loop && this.heatStars > 0 && this.isSoundEnabled() && !this._sirenSource) {
         el.play().catch(() => {});
       }
     });
@@ -209,30 +290,104 @@ export class DrivePoliceSystem {
   }
 
   _playPoliceAlert(soundEnabled = this.isSoundEnabled()) {
-    if (!soundEnabled || typeof Audio === 'undefined') return;
+    if (!soundEnabled) return;
     const now = performance.now();
     if (now - this._lastAlertPlayMs < 1800) return;
     this._lastAlertPlayMs = now;
+
+    this.unlock();
+    const ctx = this._resolveAudioContext(true);
+    const buf = this._buffers.alert;
+    if (ctx && buf && ctx.state === 'running') {
+      try {
+        const src = ctx.createBufferSource();
+        src.buffer = buf;
+        const gain = ctx.createGain();
+        gain.gain.value = 0.78;
+        src.connect(gain);
+        gain.connect(ctx.destination);
+        src.start(0);
+        return;
+      } catch (_err) {}
+    }
+
+    if (typeof Audio === 'undefined') return;
     try {
       if (!this._alertAudio) {
-        this._alertAudio = this._createAudioEl('assets/police.mp3', { loop: false, volume: 0.72 });
+        this._alertAudio = this._createAudioEl('assets/police.mp3', { loop: false, volume: 0.78 });
       }
       if (!this._alertAudio) return;
       this._alertAudio.currentTime = 0;
-      this._alertAudio.volume = 0.72;
-      this._alertAudio.play().catch(() => {});
+      this._alertAudio.volume = 0.78;
+      this._alertAudio.play().catch(() => {
+        this._loadDecodedBuffer('alert', 'assets/police.mp3').then((loadedBuf) => {
+          const activeCtx = this._resolveAudioContext(false);
+          if (loadedBuf && activeCtx && activeCtx.state === 'running' && this.heatStars > 0 && this.isSoundEnabled()) {
+            try {
+              const s = activeCtx.createBufferSource();
+              s.buffer = loadedBuf;
+              const g = activeCtx.createGain();
+              g.gain.value = 0.78;
+              s.connect(g);
+              g.connect(activeCtx.destination);
+              s.start(0);
+            } catch (_err) {}
+          }
+        });
+      });
     } catch (_err) {}
   }
 
   _ensureSirenLoopPlaying(volume = 0.35) {
+    const vol = Math.max(0, Math.min(0.7, Number.isFinite(volume) ? volume : 0.35));
+    this._sirenDesiredActive = true;
+    this._sirenDesiredVolume = vol;
+
+    const ctx = this._resolveAudioContext(true);
+    if (ctx && ctx.state === 'suspended' && typeof ctx.resume === 'function') {
+      ctx.resume().catch(() => {});
+    }
+    this._loadDecodedBuffer('siren', 'assets/siren.mp3');
+
+    const sirenBuf = this._buffers.siren;
+    if (ctx && sirenBuf && ctx.state === 'running') {
+      if (this._sirenAudio && !this._sirenAudio.paused) {
+        try {
+          this._sirenAudio.pause();
+        } catch (_err) {}
+      }
+      try {
+        if (!this._sirenGain) {
+          this._sirenGain = ctx.createGain();
+          this._sirenGain.gain.value = vol;
+          this._sirenGain.connect(ctx.destination);
+        }
+        this._sirenGain.gain.setTargetAtTime(vol, ctx.currentTime, 0.06);
+        if (!this._sirenSource) {
+          const src = ctx.createBufferSource();
+          src.buffer = sirenBuf;
+          src.loop = true;
+          src.connect(this._sirenGain);
+          src.onended = () => {
+            if (this._sirenSource === src) {
+              this._sirenSource = null;
+            }
+          };
+          src.start(0);
+          this._sirenSource = src;
+        }
+        return;
+      } catch (_err) {}
+    }
+
     if (typeof Audio === 'undefined') return;
     try {
       if (!this._sirenAudio) {
-        this._sirenAudio = this._createAudioEl('assets/siren.mp3', { loop: true, volume });
+        this._sirenAudio = this._createAudioEl('assets/siren.mp3', { loop: true, volume: vol });
       }
       if (!this._sirenAudio) return;
       this._sirenAudio.loop = true;
-      this._sirenAudio.volume = Math.max(0, Math.min(1, volume));
+      this._sirenAudio.volume = vol;
       if (this._sirenAudio.paused) {
         this._sirenAudio.play().catch(() => {});
       }
@@ -240,19 +395,40 @@ export class DrivePoliceSystem {
   }
 
   _pauseSirenLoop(resetTime = false) {
-    if (!this._sirenAudio) return;
-    try {
-      if (!this._sirenAudio.paused) {
-        this._sirenAudio.pause();
-      }
-      if (resetTime) {
-        this._sirenAudio.currentTime = 0;
-      }
-    } catch (_err) {}
+    this._sirenDesiredActive = false;
+    if (this._sirenSource) {
+      try {
+        this._sirenSource.stop();
+        this._sirenSource.disconnect();
+      } catch (_err) {}
+      this._sirenSource = null;
+    }
+    if (this._sirenAudio) {
+      try {
+        if (!this._sirenAudio.paused) {
+          this._sirenAudio.pause();
+        }
+        if (resetTime) {
+          this._sirenAudio.currentTime = 0;
+        }
+      } catch (_err) {}
+    }
   }
 
   dispose() {
     this._pauseSirenLoop(true);
+    if (this._sirenGain) {
+      try {
+        this._sirenGain.disconnect();
+      } catch (_err) {}
+      this._sirenGain = null;
+    }
+    if (this._fallbackCtx) {
+      try {
+        if (typeof this._fallbackCtx.close === 'function') this._fallbackCtx.close();
+      } catch (_err) {}
+      this._fallbackCtx = null;
+    }
     if (this._sirenAudio) {
       try {
         this._sirenAudio.src = '';
@@ -550,13 +726,15 @@ export class DrivePoliceSystem {
 
   _updateSirenLoop(nearestDist, anyLOS, host) {
     const soundOn = host?.isSoundEnabled ? Boolean(host.isSoundEnabled()) : Boolean(this.isSoundEnabled());
-    if (!soundOn || this.heatStars <= 0 || !Number.isFinite(nearestDist) || nearestDist >= 195) {
-      this._pauseSirenLoop(false);
+    if (!soundOn || this.heatStars <= 0) {
+      this._pauseSirenLoop(this.heatStars <= 0);
       return;
     }
-    const distFactor = Math.max(0, Math.min(1, 1 - nearestDist / 195));
-    const maxVol = anyLOS ? 0.54 : 0.36;
-    const vol = Math.max(0.03, Math.min(0.62, maxVol * (0.16 + 0.84 * distFactor * distFactor)));
+    const maxAudioRange = 340;
+    const dist = Number.isFinite(nearestDist) ? Math.min(maxAudioRange, Math.max(0, nearestDist)) : maxAudioRange * 0.72;
+    const distFactor = Math.max(0, Math.min(1, 1 - dist / maxAudioRange));
+    const maxVol = anyLOS ? 0.56 : 0.38;
+    const vol = Math.max(0.05, Math.min(0.64, maxVol * (0.18 + 0.82 * distFactor * distFactor)));
     this._ensureSirenLoopPlaying(vol);
   }
 
@@ -643,12 +821,12 @@ export class DrivePoliceSystem {
     return {
       active: true,
       heatStars: this.heatStars,
-      isTargeting,
-      isEvading,
-      edgeLeft,
-      edgeRight,
-      edgeTop,
-      edgeBottom,
+      isTargeting: Boolean(isTargeting),
+      isEvading: Boolean(isEvading),
+      edgeLeft: Number.isFinite(edgeLeft) ? Math.max(0, Math.min(1, edgeLeft)) : 0,
+      edgeRight: Number.isFinite(edgeRight) ? Math.max(0, Math.min(1, edgeRight)) : 0,
+      edgeTop: Number.isFinite(edgeTop) ? Math.max(0, Math.min(1, edgeTop)) : 0,
+      edgeBottom: Number.isFinite(edgeBottom) ? Math.max(0, Math.min(1, edgeBottom)) : 0,
       radarBlips
     };
   }
