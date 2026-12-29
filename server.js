@@ -129,6 +129,12 @@ async function scanDirectoryForGlbAssets(baseDir, urlPrefix, skipFolders = new S
       continue;
     }
 
+    let fileSizeBytes = 0;
+    try {
+      const st = await fs.stat(fullPath);
+      fileSizeBytes = Number(st?.size || 0);
+    } catch (_statErr) {}
+
     const relPath = `${urlPrefix}/${entry.name}`;
     const encodedUrl = relPath.split('/').map((seg) => encodeURIComponent(seg)).join('/');
     const { category, kind } = inferWorldAssetClassification(relPath, entry.name);
@@ -143,6 +149,7 @@ async function scanDirectoryForGlbAssets(baseDir, urlPrefix, skipFolders = new S
       category,
       kind,
       url: encodedUrl,
+      fileSizeBytes,
       builtinKey: builtin ? (entry.name === 'miami_style_condominium.glb' ? 'city_condo_glb' : 'vizcayne_tower_glb') : null,
       order: builtin?.order || 100
     });

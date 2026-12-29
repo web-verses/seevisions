@@ -33,6 +33,10 @@ import {
   DriveBuilderThumbnailService,
   buildSvgFallbackThumbnail
 } from './DriveBuilderThumbnails.js?v=1';
+import {
+  getQualityProfile,
+  loadGltfCached
+} from './DrivePerfOptimizer.js?v=1';
 
 export const BUILDER_PALETTE = [
   // --- Signature & City Buildings ---
@@ -3898,8 +3902,12 @@ export class DriveWorldBuilder {
       if (!THREE || !host?.ensureConfiguredGltfLoader) return null;
       try {
         const loader = await host.ensureConfiguredGltfLoader();
-        const gltf = await new Promise((resolve, reject) => {
-          loader.load(glbUrl, resolve, undefined, reject);
+        const qp = host?._qualityProfile || getQualityProfile();
+        const gltf = await loadGltfCached(THREE, loader, glbUrl, {
+          clone: true,
+          maxTexSize: qp.secondaryBuildingTexSize || qp.maxTexSize,
+          maxAnisotropy: qp.maxAnisotropy,
+          label: `WorldBuilder ${itemKind}`
         });
         if (!gltf?.scene) return null;
 

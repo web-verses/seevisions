@@ -304,7 +304,7 @@ export class DriveFirstPersonArms {
   }
 
   _normalizeBoneKey(name) {
-    return String(name || '').replace(/^mixamorig:/i, 'mixamorig');
+    return String(name || '').replace(/^mixamorig\d*:?/i, 'mixamorig');
   }
 
   _setupModel(rawScene, scene) {
@@ -332,6 +332,12 @@ export class DriveFirstPersonArms {
         obj.frustumCulled = false;
         obj.castShadow = !scene.userData?.isSoftwareGl;
         obj.receiveShadow = true;
+        // Clone material instances so outfits/tints on Taleel or Iris never mutate shared GLB cache materials
+        if (Array.isArray(obj.material)) {
+          obj.material = obj.material.map((m) => (m && typeof m.clone === 'function' ? m.clone() : m));
+        } else if (obj.material && typeof obj.material.clone === 'function') {
+          obj.material = obj.material.clone();
+        }
         const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
         mats.forEach((mat) => {
           if (!mat) return;
@@ -556,42 +562,46 @@ export class DriveFirstPersonArms {
     const parentWorldInv = new THREE.Quaternion();
     const outLocal = new THREE.Quaternion();
 
-    for (let f = 0; f < frameCount; f += 1) {
-      const t = (f / (frameCount - 1)) * duration;
-      times[f] = t;
-      fbxMixer.setTime(t);
-      fbxRoot.updateMatrixWorld(true);
+    try {
+      for (let f = 0; f < frameCount; f += 1) {
+        const t = (f / (frameCount - 1)) * duration;
+        times[f] = t;
+        fbxMixer.setTime(t);
+        fbxRoot.updateMatrixWorld(true);
 
-      if (hipPosBuffer && fbxHipBone) {
-        fbxHipBone.getWorldPosition(pFbxHip);
-        const hOff = f * 3;
-        hipPosBuffer[hOff] = restHipPos.x;
-        hipPosBuffer[hOff + 1] = pFbxHip.y * hipScaleY;
-        hipPosBuffer[hOff + 2] = restHipPos.z;
+        if (hipPosBuffer && fbxHipBone) {
+          fbxHipBone.getWorldPosition(pFbxHip);
+          const hOff = f * 3;
+          hipPosBuffer[hOff] = restHipPos.x;
+          hipPosBuffer[hOff + 1] = pFbxHip.y * hipScaleY;
+          hipPosBuffer[hOff + 2] = restHipPos.z;
+        }
+
+        for (let i = 0; i < matchedKeys.length; i += 1) {
+          const k = matchedKeys[i];
+          const fb = fbxBones.get(k);
+          const gb = this.bones[k];
+          const buf = quatBuffers.get(k);
+
+          fb.getWorldQuaternion(qFbx);
+          deltaW.copy(fbxRestWorld.get(k)).invert().premultiply(qFbx);
+          targetW.multiplyQuaternions(deltaW, this.restWorldQuats.get(k));
+
+          gb.parent.updateMatrixWorld(true);
+          gb.parent.getWorldQuaternion(parentWorldInv).invert();
+          outLocal.multiplyQuaternions(parentWorldInv, targetW);
+          gb.quaternion.copy(outLocal);
+          gb.updateMatrixWorld(true);
+
+          const off = f * 4;
+          buf[off] = outLocal.x;
+          buf[off + 1] = outLocal.y;
+          buf[off + 2] = outLocal.z;
+          buf[off + 3] = outLocal.w;
+        }
       }
-
-      for (let i = 0; i < matchedKeys.length; i += 1) {
-        const k = matchedKeys[i];
-        const fb = fbxBones.get(k);
-        const gb = this.bones[k];
-        const buf = quatBuffers.get(k);
-
-        fb.getWorldQuaternion(qFbx);
-        deltaW.copy(fbxRestWorld.get(k)).invert().premultiply(qFbx);
-        targetW.multiplyQuaternions(deltaW, this.restWorldQuats.get(k));
-
-        gb.parent.updateMatrixWorld(true);
-        gb.parent.getWorldQuaternion(parentWorldInv).invert();
-        outLocal.multiplyQuaternions(parentWorldInv, targetW);
-        gb.quaternion.copy(outLocal);
-        gb.updateMatrixWorld(true);
-
-        const off = f * 4;
-        buf[off] = outLocal.x;
-        buf[off + 1] = outLocal.y;
-        buf[off + 2] = outLocal.z;
-        buf[off + 3] = outLocal.w;
-      }
+    } finally {
+      try { fbxMixer.stopAllAction(); } catch (_err) {}
     }
 
     // Restore rest pose on character after baking
@@ -692,7 +702,9 @@ export class DriveFirstPersonArms {
       this.restWorldQuats.clear();
       this.sides = { left: null, right: null };
 
-      await this.load(gltfLoader, sceneRef, targetUrl, fbxLoader, fbxUrls.idle, fbxUrls.walk, fbxUrls.run);
+      await this.load(gltfLoader, sceneRef, targetUrl, fbxLoader, fbxUrls.idle, fbxUrls.walk, fbxUrls.run, {
+        skeletonUtils: this._skeletonUtilsRef
+      });
       if (this.rigRoot) this.rigRoot.visible = savedVisible;
     }
 

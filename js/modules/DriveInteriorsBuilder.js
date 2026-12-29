@@ -298,7 +298,12 @@ export class DriveInteriorsController {
     this.buildStorageLockupBuilding(root, mats);
     this.buildCoffeeShopInterior(root, mats);
     this.buildNightClubInterior(root, mats);
-    this._loadSharedIdleFbxAndAttachNpcs();
+    this._npcsLoadStarted = false;
+    const profile = getQualityProfile();
+    if (!profile.deferCottonClubUntilNear) {
+      this._npcsLoadStarted = true;
+      this._loadSharedIdleFbxAndAttachNpcs();
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -959,27 +964,37 @@ export class DriveInteriorsController {
     signMesh.position.set(-112.8, 5.2, cz);
     grp.add(signMesh);
 
-    // Load uploaded cotton_club.glb via shared cache & texture clamping
-    this._getGltfLoader()
-      .then((gltfLoader) => {
-        if (!gltfLoader) return null;
+    // Lazy-load cotton_club.glb via shared cache & texture clamping (deferred on mobile/Chromebook until nearby)
+    this._cottonClubAttached = false;
+    this._cottonClubLoading = false;
+    this.ensureCottonClubFacadeAttached = async () => {
+      if (this._cottonClubAttached || this._cottonClubLoading || this.moduleRef.disposed) return;
+      this._cottonClubLoading = true;
+      try {
+        const gltfLoader = await this._getGltfLoader();
+        if (!gltfLoader || this.moduleRef.disposed) return;
         const profile = getQualityProfile();
-        return loadGltfCached(THREE, gltfLoader, './assets/cotton_club.glb', {
+        const gltf = await loadGltfCached(THREE, gltfLoader, './assets/cotton_club.glb', {
           clone: true,
-          maxTexSize: profile.maxTexSize,
+          maxTexSize: profile.secondaryBuildingTexSize || profile.maxTexSize,
           maxAnisotropy: profile.maxAnisotropy,
           label: 'Cotton Club Facade'
         });
-      })
-      .then((gltf) => {
         if (!gltf?.scene || this.moduleRef.disposed) return;
         const model = gltf.scene;
         model.scale.setScalar(0.0052);
         model.position.set(-113.6, 5.75, cz - 2.6);
         model.rotation.y = Math.PI * 0.5;
         grp.add(model);
-      })
-      .catch(() => {});
+        this._cottonClubAttached = true;
+      } catch (_err) {
+      } finally {
+        this._cottonClubLoading = false;
+      }
+    };
+    if (!getQualityProfile().deferCottonClubUntilNear) {
+      this.ensureCottonClubFacadeAttached();
+    }
 
     // Neon Dance Floor Grid (pulsing tiles)
     const danceColors = [0xff3ea5, 0x52ecff, 0x9b5cff, 0xf2b950];
@@ -1196,8 +1211,14 @@ export class DriveInteriorsController {
 
     const fbxBones = new Map();
     const fbxRestWorld = new Map();
+    const fbxSavedLocal = [];
     fbxObj.traverse((o) => {
       if (!o.isBone) return;
+      fbxSavedLocal.push({
+        bone: o,
+        q: o.quaternion.clone(),
+        p: o.position.clone()
+      });
       const clean = String(o.name || '').replace(/^mixamorig\d*:?/i, 'mixamorig');
       if (targetBones[clean]) {
         fbxBones.set(clean, o);
@@ -1246,49 +1267,56 @@ export class DriveInteriorsController {
     const parentWorldInv = new THREE.Quaternion();
     const outLocal = new THREE.Quaternion();
 
-    for (let f = 0; f < frameCount; f += 1) {
-      const t = (f / (frameCount - 1)) * duration;
-      times[f] = t;
-      fbxMixer.setTime(t);
-      fbxObj.updateMatrixWorld(true);
+    try {
+      for (let f = 0; f < frameCount; f += 1) {
+        const t = (f / (frameCount - 1)) * duration;
+        times[f] = t;
+        fbxMixer.setTime(t);
+        fbxObj.updateMatrixWorld(true);
 
-      if (hipPosBuffer && fbxHipBone) {
-        fbxHipBone.getWorldPosition(pFbxHip);
-        const hOff = f * 3;
-        hipPosBuffer[hOff] = restHipPos.x;
-        hipPosBuffer[hOff + 1] = pFbxHip.y * hipScaleY;
-        hipPosBuffer[hOff + 2] = restHipPos.z;
-      }
-
-      for (let i = 0; i < matchedKeys.length; i += 1) {
-        const k = matchedKeys[i];
-        const fb = fbxBones.get(k);
-        const gb = targetBones[k];
-        const buf = quatBuffers.get(k);
-
-        fb.getWorldQuaternion(qFbx);
-        deltaW.copy(fbxRestWorld.get(k)).invert().premultiply(qFbx);
-        targetW.multiplyQuaternions(deltaW, targetRestWorld.get(k));
-
-        if (gb.parent) {
-          gb.parent.updateMatrixWorld(true);
-          gb.parent.getWorldQuaternion(parentWorldInv).invert();
-          outLocal.multiplyQuaternions(parentWorldInv, targetW);
-        } else {
-          outLocal.copy(targetW);
+        if (hipPosBuffer && fbxHipBone) {
+          fbxHipBone.getWorldPosition(pFbxHip);
+          const hOff = f * 3;
+          hipPosBuffer[hOff] = restHipPos.x;
+          hipPosBuffer[hOff + 1] = pFbxHip.y * hipScaleY;
+          hipPosBuffer[hOff + 2] = restHipPos.z;
         }
-        gb.quaternion.copy(outLocal);
-        gb.updateMatrixWorld(true);
 
-        const off = f * 4;
-        buf[off] = outLocal.x;
-        buf[off + 1] = outLocal.y;
-        buf[off + 2] = outLocal.z;
-        buf[off + 3] = outLocal.w;
+        for (let i = 0; i < matchedKeys.length; i += 1) {
+          const k = matchedKeys[i];
+          const fb = fbxBones.get(k);
+          const gb = targetBones[k];
+          const buf = quatBuffers.get(k);
+
+          fb.getWorldQuaternion(qFbx);
+          deltaW.copy(fbxRestWorld.get(k)).invert().premultiply(qFbx);
+          targetW.multiplyQuaternions(deltaW, targetRestWorld.get(k));
+
+          if (gb.parent) {
+            gb.parent.updateMatrixWorld(true);
+            gb.parent.getWorldQuaternion(parentWorldInv).invert();
+            outLocal.multiplyQuaternions(parentWorldInv, targetW);
+          } else {
+            outLocal.copy(targetW);
+          }
+          gb.quaternion.copy(outLocal);
+          gb.updateMatrixWorld(true);
+
+          const off = f * 4;
+          buf[off] = outLocal.x;
+          buf[off + 1] = outLocal.y;
+          buf[off + 2] = outLocal.z;
+          buf[off + 3] = outLocal.w;
+        }
       }
+    } finally {
+      try { fbxMixer.stopAllAction(); } catch (_err) {}
+      for (let i = 0; i < fbxSavedLocal.length; i += 1) {
+        fbxSavedLocal[i].bone.quaternion.copy(fbxSavedLocal[i].q);
+        fbxSavedLocal[i].bone.position.copy(fbxSavedLocal[i].p);
+      }
+      fbxObj.updateMatrixWorld(true);
     }
-
-    try { fbxMixer.stopAllAction(); } catch (_err) {}
     resetModelToRest();
 
     const tracks = matchedKeys.map(
@@ -1515,12 +1543,28 @@ export class DriveInteriorsController {
       this._clubLights[1].intensity = 8 + Math.cos(this._neonElapsed * 4.3) * 3.5;
     }
 
-    // Lazy-attach gun store display wall only when player approaches CoreLite Armory
+    // Lazy-attach gun store display wall, Cotton Club facade & contact NPCs when player approaches
     const pPos = playerState?.position;
-    if (!this._wallGunsAttached && !this._wallGunsLoading && pPos) {
-      const dArmory = Math.hypot(pPos.x - -30, pPos.z - 57);
-      if (dArmory < 34) {
-        this.ensureGunWallAttached?.();
+    if (pPos) {
+      if (!this._wallGunsAttached && !this._wallGunsLoading) {
+        const dArmory = Math.hypot(pPos.x - -30, pPos.z - 57);
+        if (dArmory < 34) {
+          this.ensureGunWallAttached?.();
+        }
+      }
+      if (!this._cottonClubAttached && !this._cottonClubLoading) {
+        const dClub = Math.hypot(pPos.x - -126, pPos.z - -46);
+        if (dClub < 95) {
+          this.ensureCottonClubFacadeAttached?.();
+        }
+      }
+      if (!this._npcsLoadStarted) {
+        const dZack = Math.hypot(pPos.x - this.zackPos.x, pPos.z - this.zackPos.z);
+        const dMickey = Math.hypot(pPos.x - this.mickeyPos.x, pPos.z - this.mickeyPos.z);
+        if (dZack < 135 || dMickey < 135) {
+          this._npcsLoadStarted = true;
+          this._loadSharedIdleFbxAndAttachNpcs();
+        }
       }
     }
 

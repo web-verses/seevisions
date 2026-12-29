@@ -13,6 +13,8 @@
      mossy creek boulders, and Oakwood Farmstead (barn, silo, fences, hay).
    ========================================================================== */
 
+import { getQualityProfile } from './DrivePerfOptimizer.js?v=1';
+
 export const HIGHWAY_WIDTH = 20.4;
 export const TRACK_WIDTH = 16.8;
 export const COUNTRYSIDE_MIN_X = -1040.0;
@@ -1760,6 +1762,9 @@ function buildScenicOverlook(THREE, moduleRef, root, cx, cz, baseY, mats) {
  */
 export function buildCountrysideLandscapeAndVegetation(moduleRef, root, highwayIndex, mats, texPack, bridgeMergePts = [], bridgeSamples = []) {
   const THREE = moduleRef.THREE;
+  const qp = moduleRef._qualityProfile || getQualityProfile();
+  const vegScale = Math.max(0.25, Math.min(1.0, qp.vegetationScale ?? 1.0));
+  const treeCastShadows = qp.treeCastShadows !== false;
 
   const getNearestBridgeInfo = (x, z, radius = 16.0) => {
     if (!Array.isArray(bridgeSamples) || !bridgeSamples.length) return null;
@@ -2086,7 +2091,9 @@ export function buildCountrysideLandscapeAndVegetation(moduleRef, root, highwayI
 
   const grassPlacements = [];
   const grassTints = [0x6e9c52, 0x5a8544, 0x80ab5a, 0x4b743a, 0x8dae5f, 0x62904a];
-  for (let i = 0; i < 9600 && grassPlacements.length < 5200; i += 1) {
+  const grassAttemptCap = Math.round(9600 * vegScale);
+  const grassCountCap = Math.round(5200 * vegScale);
+  for (let i = 0; i < grassAttemptCap && grassPlacements.length < grassCountCap; i += 1) {
     const gx = -218 - deterministicRand(i * 1.13 + 7) * 845;
     const gz = (deterministicRand(i * 2.41 + 19) - 0.5) * 820;
     const creekDist = Math.abs(gx - getSilverCreekCenterX(gz));
@@ -2250,7 +2257,9 @@ export function buildCountrysideLandscapeAndVegetation(moduleRef, root, highwayI
     return true;
   };
 
-  for (let i = 0; i < 4200 && (pinePlacements.length + oakPlacements.length) < 720; i += 1) {
+  const treeAttemptCap = Math.round(4200 * vegScale);
+  const treeCountCap = Math.round(720 * Math.max(0.45, vegScale));
+  for (let i = 0; i < treeAttemptCap && (pinePlacements.length + oakPlacements.length) < treeCountCap; i += 1) {
     const tx = -222 - deterministicRand(i * 3.17 + 11) * 850;
     const tz = (deterministicRand(i * 5.23 + 37) - 0.5) * 840;
     const forestWave = Math.sin(tx * 0.024) * Math.cos(tz * 0.022) + (tx < -560 ? 0.45 : 0) + (Math.abs(tz) > 255 ? 0.55 : 0);
@@ -2287,7 +2296,9 @@ export function buildCountrysideLandscapeAndVegetation(moduleRef, root, highwayI
   }
 
   // Shrubs along tree edges, fencerows & creek banks
-  for (let i = 0; i < 2000 && shrubPlacements.length < 680; i += 1) {
+  const shrubAttemptCap = Math.round(2000 * vegScale);
+  const shrubCountCap = Math.round(680 * vegScale);
+  for (let i = 0; i < shrubAttemptCap && shrubPlacements.length < shrubCountCap; i += 1) {
     const sx = -218 - deterministicRand(i * 4.41 + 5) * 845;
     const sz = (deterministicRand(i * 6.73 + 29) - 0.5) * 820;
     const creekDist = Math.abs(sx - getSilverCreekCenterX(sz));
@@ -2315,7 +2326,9 @@ export function buildCountrysideLandscapeAndVegetation(moduleRef, root, highwayI
   }
 
   // Natural boulders along Silver Creek banks & hillsides
-  for (let i = 0; i < 360 && rockPlacements.length < 210; i += 1) {
+  const rockAttemptCap = Math.round(360 * Math.max(0.5, vegScale));
+  const rockCountCap = Math.round(210 * Math.max(0.5, vegScale));
+  for (let i = 0; i < rockAttemptCap && rockPlacements.length < rockCountCap; i += 1) {
     const nearCreek = i < 85;
     const rz = (deterministicRand(i * 5.13 + 3) - 0.5) * 760;
     const rx = nearCreek
@@ -2391,11 +2404,11 @@ export function buildCountrysideLandscapeAndVegetation(moduleRef, root, highwayI
     });
   };
 
-  spawnStreamedInstanced(pineTrunkGeo, barkMat, pinePlacements, true, false, 255);
-  spawnStreamedInstanced(pineCanopyGeo, foliageMat, pinePlacements, true, true, 255);
+  spawnStreamedInstanced(pineTrunkGeo, barkMat, pinePlacements, treeCastShadows, false, 255);
+  spawnStreamedInstanced(pineCanopyGeo, foliageMat, pinePlacements, treeCastShadows, true, 255);
 
-  spawnStreamedInstanced(oakTrunkGeo, barkMat, oakPlacements, true, false, 255);
-  spawnStreamedInstanced(oakCanopyGeo, foliageMat, oakPlacements, true, true, 255);
+  spawnStreamedInstanced(oakTrunkGeo, barkMat, oakPlacements, treeCastShadows, false, 255);
+  spawnStreamedInstanced(oakCanopyGeo, foliageMat, oakPlacements, treeCastShadows, true, 255);
 
   spawnStreamedInstanced(shrubGeo, foliageMat, shrubPlacements, false, true, 215);
   spawnStreamedInstanced(boulderGeo, rockMat, rockPlacements, false, true, 230);

@@ -260,12 +260,6 @@ const BUILTIN_CITY_BUILDINGS = [
     url: 'assets/building.glb'
   },
   {
-    id: 'gh_assets_graffiti_building',
-    fileName: 'graffiti_building.glb',
-    label: 'Graffiti Building',
-    url: 'assets/graffiti_building.glb'
-  },
-  {
     id: 'gh_assets_low_poly_night_city_building_skyline',
     fileName: 'low_poly_night_city_building_skyline.glb',
     label: 'Low Poly Night City Building Skyline',
@@ -2013,8 +2007,8 @@ export class Driving3DModule {
       const irisEntry = this.outfitState?.iris || {};
       const taleelModelSpec = getAvatarModelSpec(taleelEntry.equippedModel);
       const irisModelSpec = getAvatarModelSpec(irisEntry.equippedModel);
-      const taleelUrl = resolveAvatarModelUrl('taleel', taleelModelSpec.id) || 'assets/character___rigged.glb';
-      const irisUrl = resolveAvatarModelUrl('iris', irisModelSpec.id) || 'assets/fashioncharacter___rigged.glb';
+      const taleelUrl = resolveAvatarModelUrl(taleelModelSpec, false) || 'assets/character___rigged.glb';
+      const irisUrl = resolveAvatarModelUrl(irisModelSpec, true) || 'assets/fashioncharacter___rigged.glb';
 
       const loadTasks = [
         arms.load(
@@ -2065,8 +2059,17 @@ export class Driving3DModule {
       if (this.streetMission?.stage === 'meet_zack') {
         arms.setHeldFood?.({ id: 'iced_latte', name: "Zack's Coffee" });
       }
-      // Initialize staggered sidewalk walking NPCs asynchronously using already-loaded GLTF/FBX loaders
-      this.initPedestrianSpawner(token, loader, fbxLoader);
+      // Initialize staggered sidewalk walking NPCs asynchronously (deferred on mobile/Chromebook to prevent launch spike)
+      const pedDelay = this._qualityProfile?.deferPedestriansDelayMs || 0;
+      if (pedDelay > 0) {
+        setTimeout(() => {
+          if (this.isActive && this.launchToken === token) {
+            this.initPedestrianSpawner(token, loader, fbxLoader);
+          }
+        }, pedDelay);
+      } else {
+        this.initPedestrianSpawner(token, loader, fbxLoader);
+      }
     } catch (err) {
       console.warn('Taleel character rig load failed:', err);
     }
@@ -5565,8 +5568,8 @@ export class Driving3DModule {
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = mobileGpu ? 0.90 : 0.84;
-    renderer.shadowMap.enabled = !this.isSoftwareGl;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.enabled = !this.isSoftwareGl && qp.shadowEnabled !== false;
+    renderer.shadowMap.type = qp.fastShadows ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
     if (renderer.shadowMap.enabled && qp.shadowUpdateStride > 1) {
       renderer.shadowMap.autoUpdate = false;
       renderer.shadowMap.needsUpdate = true;
@@ -5952,7 +5955,7 @@ export class Driving3DModule {
     moonKey.position.set(this.carX - 24, 38, this.carZ - 24);
     moonKey.target.position.set(this.carX, 0, this.carZ);
     this.scene.add(moonKey.target);
-    if (!this.isSoftwareGl) {
+    if (!this.isSoftwareGl && this._qualityProfile?.shadowEnabled !== false) {
       const shadowRes = this._qualityProfile?.shadowRes || (isMobileDevice() ? 512 : 1024);
       moonKey.castShadow = true;
       moonKey.shadow.mapSize.set(shadowRes, shadowRes);
@@ -5962,9 +5965,11 @@ export class Driving3DModule {
       moonKey.shadow.camera.right = 26;
       moonKey.shadow.camera.top = 26;
       moonKey.shadow.camera.bottom = -26;
-      moonKey.shadow.radius = 2.0;
+      moonKey.shadow.radius = this._qualityProfile?.fastShadows ? 1.2 : 2.0;
       moonKey.shadow.bias = -0.00025;
       moonKey.shadow.normalBias = 0.028;
+    } else {
+      moonKey.castShadow = false;
     }
     this.scene.add(moonKey);
 
@@ -11055,8 +11060,10 @@ export class Driving3DModule {
 
   buildRain(visible = true) {
     const THREE = this.THREE;
-    const positions = new Float32Array(RAIN_COUNT * 2 * 3);
-    for (let i = 0; i < RAIN_COUNT; i += 1) {
+    const rainCount = Math.max(60, Math.min(RAIN_COUNT, this._qualityProfile?.rainCount || RAIN_COUNT));
+    this.rainCount = rainCount;
+    const positions = new Float32Array(rainCount * 2 * 3);
+    for (let i = 0; i < rainCount; i += 1) {
       const rx = (Math.random() - 0.5) * 44;
       const ry = Math.random() * 14 + 0.5;
       const rz = (Math.random() - 0.5) * 48;
@@ -13162,8 +13169,10 @@ export class Driving3DModule {
             resolve(null);
             return;
           }
+          const isPrimaryBuilding = spec.id === 'builtin-build-1' || spec.id === 'builtin-build-2';
+          const bldgMaxTex = isPrimaryBuilding ? qp.maxTexSize : (qp.secondaryBuildingTexSize || qp.maxTexSize);
           const stats = optimizeLoadedObject3D(this.THREE, gltf.scene, {
-            maxTexSize: qp.maxTexSize,
+            maxTexSize: bldgMaxTex,
             maxAnisotropy: qp.maxAnisotropy,
             cullSmallShadows: true
           });
@@ -13326,9 +13335,21 @@ export class Driving3DModule {
 
     const xformMap = this.loadCityBuildingXformMap();
     const qp = this._qualityProfile || getQualityProfile();
-    const deferSecondary = Boolean(qp.deferSecondaryBuildings && specs.length > 2);
-    const initialSpecs = deferSecondary ? specs.slice(0, 2) : specs;
-    const deferredSpecs = deferSecondary ? specs.slice(2) : [];
+    const orderedSpecs = specs.slice().sort((a, b) => {
+      const pA = a?.id === 'builtin-build-1' ? 0 : (a?.id === 'builtin-build-2' ? 1 : 2);
+      const pB = b?.id === 'builtin-build-1' ? 0 : (b?.id === 'builtin-build-2' ? 1 : 2);
+      if (pA !== pB) return pA - pB;
+      const szA = Number(a?.fileSizeBytes) || 5 * 1024 * 1024;
+      const szB = Number(b?.fileSizeBytes) || 5 * 1024 * 1024;
+      return szA - szB;
+    });
+    const maxBuildings = Number.isFinite(qp.maxRepoBuildings)
+      ? Math.max(2, qp.maxRepoBuildings)
+      : orderedSpecs.length;
+    const cappedSpecs = orderedSpecs.slice(0, maxBuildings);
+    const deferSecondary = Boolean(qp.deferSecondaryBuildings && cappedSpecs.length > 2);
+    const initialSpecs = deferSecondary ? cappedSpecs.slice(0, 2) : cappedSpecs;
+    const deferredSpecs = deferSecondary ? cappedSpecs.slice(2) : [];
 
     const loadedRepoItems = await runConcurrencyQueue(
       initialSpecs,
@@ -17518,7 +17539,7 @@ export class Driving3DModule {
         this.renderer.shadowMap.needsUpdate = true;
       }
     }
-    if (this.composer && !this.isSoftwareGl) {
+    if (this.composer && !this.isSoftwareGl && this._qualityProfile?.enablePostProcessing !== false) {
       try {
         this.composer.render();
         return;
@@ -19685,7 +19706,8 @@ export class Driving3DModule {
       const rainFall = 26 * dt;
       const halfSpanX = 22;
       const halfSpanZ = 24;
-      for (let i = 0; i < RAIN_COUNT; i += 1) {
+      const rainCount = this.rainCount || RAIN_COUNT;
+      for (let i = 0; i < rainCount; i += 1) {
         const idx = i * 6;
         pos[idx + 1] -= rainFall;
         pos[idx + 2] += 1.6 * dt;
@@ -23529,21 +23551,28 @@ export class Driving3DModule {
       const maxDpr = this.isSoftwareGl ? 1 : qp.maxDpr;
       this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
       this.handleResize();
+      this.renderer.shadowMap.enabled = !this.isSoftwareGl && qp.shadowEnabled !== false;
+      if (this.THREE) {
+        this.renderer.shadowMap.type = qp.fastShadows ? this.THREE.PCFShadowMap : this.THREE.PCFSoftShadowMap;
+      }
       if (this.renderer.shadowMap.enabled) {
         this.renderer.shadowMap.autoUpdate = qp.shadowUpdateStride <= 1;
         this.renderer.shadowMap.needsUpdate = true;
       }
     }
 
-    if (this.lightingRefs?.moonKey?.shadow) {
-      const shadow = this.lightingRefs.moonKey.shadow;
-      if (shadow.mapSize.x !== qp.shadowRes) {
-        shadow.mapSize.set(qp.shadowRes, qp.shadowRes);
-        if (shadow.map) {
-          shadow.map.dispose();
-          shadow.map = null;
+    if (this.lightingRefs?.moonKey) {
+      this.lightingRefs.moonKey.castShadow = !this.isSoftwareGl && qp.shadowEnabled !== false;
+      if (this.lightingRefs.moonKey.shadow) {
+        const shadow = this.lightingRefs.moonKey.shadow;
+        if (shadow.mapSize.x !== qp.shadowRes) {
+          shadow.mapSize.set(qp.shadowRes, qp.shadowRes);
+          if (shadow.map) {
+            shadow.map.dispose();
+            shadow.map = null;
+          }
         }
-        if (this.renderer?.shadowMap) {
+        if (this.renderer?.shadowMap?.enabled) {
           this.renderer.shadowMap.needsUpdate = true;
         }
       }

@@ -115,7 +115,7 @@ export function sampleSidewalkLoopPose(loop, sDist, lateralJitter = 0) {
 }
 
 function normalizeBoneName(name) {
-  return String(name || '').replace(/^mixamorig:/i, 'mixamorig');
+  return String(name || '').replace(/^mixamorig\d*:?/i, 'mixamorig');
 }
 
 function prepareCharacterTemplate(THREE, rawScene, tag) {
@@ -198,8 +198,14 @@ function bakeFbxClipForModel(THREE, tpl, fbxRoot, fbxClip, outName) {
 
   const fbxBones = new Map();
   const fbxRestWorld = new Map();
+  const fbxSavedLocal = [];
   fbxRoot.traverse((obj) => {
     if (!obj.isBone) return;
+    fbxSavedLocal.push({
+      bone: obj,
+      q: obj.quaternion.clone(),
+      p: obj.position.clone()
+    });
     const key = normalizeBoneName(obj.name);
     if (tpl.bones[key]) {
       fbxBones.set(key, obj);
@@ -248,49 +254,56 @@ function bakeFbxClipForModel(THREE, tpl, fbxRoot, fbxClip, outName) {
   const parentWorldInv = new THREE.Quaternion();
   const outLocal = new THREE.Quaternion();
 
-  for (let f = 0; f < frameCount; f += 1) {
-    const t = (f / (frameCount - 1)) * duration;
-    times[f] = t;
-    fbxMixer.setTime(t);
-    fbxRoot.updateMatrixWorld(true);
+  try {
+    for (let f = 0; f < frameCount; f += 1) {
+      const t = (f / (frameCount - 1)) * duration;
+      times[f] = t;
+      fbxMixer.setTime(t);
+      fbxRoot.updateMatrixWorld(true);
 
-    if (hipPosBuffer && fbxHipBone) {
-      fbxHipBone.getWorldPosition(pFbxHip);
-      const hOff = f * 3;
-      hipPosBuffer[hOff] = restHipPos.x;
-      hipPosBuffer[hOff + 1] = pFbxHip.y * hipScaleY;
-      hipPosBuffer[hOff + 2] = restHipPos.z;
-    }
-
-    for (let i = 0; i < matchedKeys.length; i += 1) {
-      const k = matchedKeys[i];
-      const fb = fbxBones.get(k);
-      const gb = tpl.bones[k];
-      const buf = quatBuffers.get(k);
-
-      fb.getWorldQuaternion(qFbx);
-      deltaW.copy(fbxRestWorld.get(k)).invert().premultiply(qFbx);
-      targetW.multiplyQuaternions(deltaW, tpl.restWorldQuats.get(k));
-
-      if (gb.parent) {
-        gb.parent.updateMatrixWorld(true);
-        gb.parent.getWorldQuaternion(parentWorldInv).invert();
-        outLocal.multiplyQuaternions(parentWorldInv, targetW);
-      } else {
-        outLocal.copy(targetW);
+      if (hipPosBuffer && fbxHipBone) {
+        fbxHipBone.getWorldPosition(pFbxHip);
+        const hOff = f * 3;
+        hipPosBuffer[hOff] = restHipPos.x;
+        hipPosBuffer[hOff + 1] = pFbxHip.y * hipScaleY;
+        hipPosBuffer[hOff + 2] = restHipPos.z;
       }
-      gb.quaternion.copy(outLocal);
-      gb.updateMatrixWorld(true);
 
-      const off = f * 4;
-      buf[off] = outLocal.x;
-      buf[off + 1] = outLocal.y;
-      buf[off + 2] = outLocal.z;
-      buf[off + 3] = outLocal.w;
+      for (let i = 0; i < matchedKeys.length; i += 1) {
+        const k = matchedKeys[i];
+        const fb = fbxBones.get(k);
+        const gb = tpl.bones[k];
+        const buf = quatBuffers.get(k);
+
+        fb.getWorldQuaternion(qFbx);
+        deltaW.copy(fbxRestWorld.get(k)).invert().premultiply(qFbx);
+        targetW.multiplyQuaternions(deltaW, tpl.restWorldQuats.get(k));
+
+        if (gb.parent) {
+          gb.parent.updateMatrixWorld(true);
+          gb.parent.getWorldQuaternion(parentWorldInv).invert();
+          outLocal.multiplyQuaternions(parentWorldInv, targetW);
+        } else {
+          outLocal.copy(targetW);
+        }
+        gb.quaternion.copy(outLocal);
+        gb.updateMatrixWorld(true);
+
+        const off = f * 4;
+        buf[off] = outLocal.x;
+        buf[off + 1] = outLocal.y;
+        buf[off + 2] = outLocal.z;
+        buf[off + 3] = outLocal.w;
+      }
     }
+  } finally {
+    try { fbxMixer.stopAllAction(); } catch (_err) {}
+    for (let i = 0; i < fbxSavedLocal.length; i += 1) {
+      fbxSavedLocal[i].bone.quaternion.copy(fbxSavedLocal[i].q);
+      fbxSavedLocal[i].bone.position.copy(fbxSavedLocal[i].p);
+    }
+    fbxRoot.updateMatrixWorld(true);
   }
-
-  try { fbxMixer.stopAllAction(); } catch (_err) {}
   resetTemplateToRest(tpl);
 
   const tracks = matchedKeys.map(

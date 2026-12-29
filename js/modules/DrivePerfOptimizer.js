@@ -29,63 +29,99 @@ export function setQualityMode(mode) {
   return clean;
 }
 
+export function detectChromebookDevice() {
+  if (typeof navigator === 'undefined') return false;
+  return /\bCrOS\b/i.test(String(navigator.userAgent || ''));
+}
+
 export function getQualityProfile(overrideMode = null) {
   const mode = VALID_QUALITY_MODES.has(overrideMode) ? overrideMode : getQualityMode();
   const mobile = isMobileDevice();
   const ios = isIosDevice();
+  const chromebook = !mobile && detectChromebookDevice();
   const cores = Number(typeof navigator !== 'undefined' ? navigator.hardwareConcurrency || 4 : 4);
   const devMem = Number(typeof navigator !== 'undefined' ? navigator.deviceMemory || 0 : 0);
-  const lowEndDesktop = !mobile && ((devMem > 0 && devMem <= 4) || cores <= 4);
+  const lowEndDesktop = !mobile && (chromebook || (devMem > 0 && devMem <= 4) || cores <= 4);
+  const constrained = mobile || chromebook || lowEndDesktop;
 
   const effectivePerf =
     mode === 'performance' ||
-    (mode === 'auto' && mobile);
+    (mode === 'auto' && (mobile || chromebook));
 
   const maxTexSize = effectivePerf
-    ? (ios ? 512 : 512)
+    ? (ios ? 384 : 512)
     : mode === 'quality'
       ? 2048
       : lowEndDesktop
-        ? 1024
+        ? 768
         : 1024;
 
-  const heroTexSize = effectivePerf
-    ? 768
+  const heroTexSize = mobile
+    ? (mode === 'performance' ? 512 : 768)
     : mode === 'quality'
       ? 2048
-      : 1536;
+      : chromebook
+        ? 1024
+        : 1536;
+
+  const secondaryBuildingTexSize = mobile
+    ? (mode === 'quality' ? 512 : 384)
+    : (chromebook || mode === 'performance')
+      ? 512
+      : maxTexSize;
+
+  const maxRepoBuildings = mobile
+    ? (mode === 'quality' ? 6 : (mode === 'performance' ? 2 : 4))
+    : chromebook
+      ? (mode === 'quality' ? 10 : (mode === 'performance' ? 3 : 6))
+      : lowEndDesktop && mode === 'performance'
+        ? 4
+        : Infinity;
 
   return {
     mode,
     mobile,
     ios,
+    chromebook,
     lowEndDesktop,
+    constrained,
     maxTexSize,
     heroTexSize,
+    secondaryBuildingTexSize,
+    maxRepoBuildings,
     maxAnisotropy: effectivePerf ? 2 : mode === 'quality' ? 8 : 4,
     maxDpr: mobile
       ? (mode === 'performance' ? 0.85 : 1.0)
       : mode === 'performance'
         ? 1.0
-        : mode === 'quality'
-          ? 1.5
-          : (lowEndDesktop ? 1.05 : 1.25),
-    shadowRes: mobile ? 512 : (mode === 'performance' ? 512 : 1024),
-    shadowUpdateStride: mobile ? 3 : (mode === 'performance' ? 2 : 1),
-    enablePostProcessing: !mobile && mode !== 'performance',
-    enableDof: !mobile && mode !== 'performance' && !lowEndDesktop,
-    loadConcurrency: mobile ? 1 : (mode === 'performance' ? 1 : 2),
-    parseYieldMs: mobile ? 32 : 8,
-    deferSecondaryBuildings: mobile || mode === 'performance' || lowEndDesktop,
+        : chromebook
+          ? 1.0
+          : mode === 'quality'
+            ? 1.5
+            : (lowEndDesktop ? 1.05 : 1.25),
+    shadowEnabled: !(mobile && mode === 'performance'),
+    shadowRes: mobile ? 512 : (mode === 'performance' || chromebook || lowEndDesktop ? 512 : 1024),
+    shadowUpdateStride: mobile ? 4 : (chromebook || mode === 'performance' ? 3 : (lowEndDesktop ? 2 : 1)),
+    fastShadows: mobile || chromebook || lowEndDesktop || mode === 'performance',
+    treeCastShadows: !mobile && !chromebook && !lowEndDesktop && mode !== 'performance',
+    enablePostProcessing: !mobile && !chromebook && !lowEndDesktop && mode !== 'performance',
+    enableDof: !mobile && !chromebook && !lowEndDesktop && mode !== 'performance',
+    loadConcurrency: mobile || chromebook ? 1 : (mode === 'performance' ? 1 : 2),
+    parseYieldMs: mobile ? 42 : (chromebook ? 24 : 8),
+    deferSecondaryBuildings: mobile || chromebook || mode === 'performance' || lowEndDesktop,
+    deferCottonClubUntilNear: mobile || chromebook || lowEndDesktop || mode === 'performance',
+    deferPedestriansDelayMs: mobile ? 2600 : (chromebook ? 1400 : 350),
     deferUnownedWeapons: true,
-    pedestrianCount: mobile ? (mode === 'performance' ? 6 : 8) : (mode === 'performance' ? 10 : 18),
-    pedestrianVisRadius: mobile ? 82 : 130,
-    trafficVisRadius: mobile ? 145 : (mode === 'performance' ? 175 : 230),
-    streamRadiusScale: mobile ? (mode === 'performance' ? 0.68 : 0.78) : (mode === 'performance' ? 0.82 : 1.0),
+    pedestrianCount: mobile ? (mode === 'performance' ? 5 : 7) : (chromebook || mode === 'performance' ? 10 : 18),
+    pedestrianVisRadius: mobile ? 76 : (chromebook ? 98 : 130),
+    trafficVisRadius: mobile ? 140 : (chromebook || mode === 'performance' ? 170 : 230),
+    streamRadiusScale: mobile ? (mode === 'performance' ? 0.65 : 0.76) : (chromebook || mode === 'performance' ? 0.78 : 1.0),
+    vegetationScale: mobile ? (mode === 'performance' ? 0.34 : 0.46) : ((chromebook || lowEndDesktop || mode === 'performance') ? 0.58 : 1.0),
+    rainCount: mobile ? 180 : ((chromebook || lowEndDesktop || mode === 'performance') ? 260 : 520),
     pbrSize: effectivePerf ? 256 : 512,
     pbrDataSize: effectivePerf ? 128 : 256,
-    minimapScale: mobile ? 0.5 : 1.0,
-    skipBlockingCompileOnLaunch: mobile || mode === 'performance'
+    minimapScale: mobile ? 0.5 : (chromebook ? 0.75 : 1.0),
+    skipBlockingCompileOnLaunch: mobile || chromebook || mode === 'performance'
   };
 }
 
@@ -328,6 +364,23 @@ export async function loadGltfCached(THREE, gltfLoader, url, opts = {}) {
   };
 }
 
+function cloneFbxBoneHierarchy(node) {
+  if (!node || typeof node.clone !== 'function') return null;
+  // Skip heavy SkinnedMesh/Mesh/Light/Camera objects inside Mixamo FBXs; retargeting only needs the bone skeleton + animations
+  if (node.isMesh || node.isSkinnedMesh || node.isLight || node.isCamera) return null;
+  const copy = node.clone(false);
+  if (Array.isArray(node.children)) {
+    for (let i = 0; i < node.children.length; i += 1) {
+      const childCopy = cloneFbxBoneHierarchy(node.children[i]);
+      if (childCopy) copy.add(childCopy);
+    }
+  }
+  if (Array.isArray(node.animations) && node.animations.length > 0) {
+    copy.animations = node.animations;
+  }
+  return copy;
+}
+
 export async function loadFbxCached(fbxLoader, url, label = '') {
   const key = normalizeAssetUrl(url);
   if (!fbxLoader || !key) return null;
@@ -350,7 +403,18 @@ export async function loadFbxCached(fbxLoader, url, label = '') {
             estVramMB: 0,
             triangles: 0
           });
-          resolve(fbxObj);
+          // Store clean bone-only template in bind pose so cached root never leaks mesh memory or gets posed
+          const cleanTemplate = cloneFbxBoneHierarchy(fbxObj) || fbxObj;
+          if (fbxObj && cleanTemplate !== fbxObj) {
+            fbxObj.traverse?.((obj) => {
+              if (obj.geometry?.dispose) obj.geometry.dispose();
+              if (obj.material) {
+                const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+                mats.forEach((m) => m?.dispose?.());
+              }
+            });
+          }
+          resolve(cleanTemplate);
         },
         undefined,
         (err) => {
@@ -362,7 +426,8 @@ export async function loadFbxCached(fbxLoader, url, label = '') {
     fbxCache.set(key, entryPromise);
   }
 
-  return entryPromise;
+  const cachedRoot = await entryPromise;
+  return cloneFbxBoneHierarchy(cachedRoot) || cachedRoot;
 }
 
 /* --------------------------------------------------------------------------
@@ -481,7 +546,11 @@ class DriveDiagnostics {
 
     const cores = typeof navigator !== 'undefined' ? (navigator.hardwareConcurrency || '?') : '?';
     const mem = typeof navigator !== 'undefined' && navigator.deviceMemory ? `${navigator.deviceMemory}GB` : '?';
-    const plat = qualityProfile?.mobile ? (qualityProfile.ios ? 'iOS Mobile' : 'Mobile') : 'Desktop';
+    const plat = qualityProfile?.mobile
+      ? (qualityProfile.ios ? 'iOS Mobile' : 'Mobile')
+      : qualityProfile?.chromebook
+        ? 'Chromebook (ChromeOS)'
+        : (qualityProfile?.lowEndDesktop ? 'Low-End Desktop' : 'Desktop');
     this.deviceSummary = `${plat} · ${cores} cores · RAM ${mem} · Mode: ${qualityProfile?.mode || 'auto'}`;
     this._persist(true);
   }
