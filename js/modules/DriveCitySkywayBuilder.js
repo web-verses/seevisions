@@ -20,50 +20,52 @@ export function getCitySkywayCorridorSpecs() {
       id: 'skyway_crosstown_ew',
       label: 'CROSSTOWN ELEVATED SKYWAY',
       width: 15.0,
-      segments: 260,
-      gantries: [0.22, 0.42, 0.65, 0.84],
+      segments: 240,
+      gantries: [0.22, 0.45, 0.68, 0.88],
       signTexts: [
         ['WEST INTERSTATE', 'AIRPORT · SILVER RING'],
         ['DOWNTOWN CORE', 'GRAND OCEAN · PRECINCT 04'],
-        ['STARLIGHT KEY', 'CASINO · MARINA · HAVANA'],
-        ['ATLANTIC EXIT', 'PROMENADE · RIGHT LANE']
+        ['BISCAYNE BAY SPAN', 'BAY RAMPS · KEEP RIGHT'],
+        ['STARLIGHT KEY EXIT', 'WEST KEY · CASINO · MARINA']
       ],
       pts: [
-        [-295, 1.5, -18],
-        [-248, 5.2, -6],
-        [-195, 8.8, 0],
+        [-298, 1.25, -22],
+        [-268, 2.55, -12],
+        [-232, 6.0, -3],
+        [-195, 8.85, 0],
         [-100, 9.0, 0],
         [0, 9.0, 0],
         [100, 9.0, 0],
-        [205, 9.4, 0],
-        [330, 9.8, 0],
-        [465, 9.0, 0],
-        [565, 8.4, 0],
-        [665, 5.4, 0],
-        [718, 2.2, 0],
-        [762, 0.0, 0]
+        [205, 9.15, 0],
+        [288, 8.85, 0],
+        [356, 6.05, 0],
+        [416, 2.35, 0],
+        [448, 0.45, 0],
+        [465, 0.0, 0]
       ]
     },
     {
       id: 'skyway_midtown_ns',
       label: 'MIDTOWN UPPER TIER EXPRESSWAY',
       width: 14.0,
-      segments: 200,
-      gantries: [0.26, 0.74],
+      segments: 210,
+      gantries: [0.28, 0.72],
       signTexts: [
         ['SOUTH INTERSTATE', 'HOSPITAL · BAY ARCH'],
         ['NORTH INTERSTATE', 'SILICON VALLEY · ESTATES']
       ],
       pts: [
+        [-204, 6.46, -252],
         [-168, 5.9, -252],
-        [-126, 8.0, -234],
+        [-126, 7.6, -234],
         [-100, 9.6, -185],
-        [-100, 10.6, -100],
-        [-100, 12.2, 0],
-        [-100, 10.6, 100],
+        [-100, 11.6, -100],
+        [-100, 14.6, 0],
+        [-100, 11.6, 100],
         [-100, 9.6, 185],
-        [-128, 8.0, 238],
-        [-174, 5.9, 258]
+        [-128, 7.6, 240],
+        [-174, 5.9, 258],
+        [-210, 6.44, 260]
       ]
     },
     {
@@ -72,11 +74,12 @@ export function getCitySkywayCorridorSpecs() {
       width: 11.2,
       segments: 96,
       pts: [
-        [-28, 0.0, -195],
-        [-52, 1.4, -206],
-        [-84, 5.4, -208],
-        [-100, 8.8, -185],
-        [-100, 10.1, -145]
+        [-22, 0.0, -195],
+        [-46, 0.42, -196],
+        [-76, 3.85, -203],
+        [-98, 8.35, -182],
+        [-100, 10.6, -142],
+        [-100, 11.6, -100]
       ]
     },
     {
@@ -85,37 +88,44 @@ export function getCitySkywayCorridorSpecs() {
       width: 11.2,
       segments: 96,
       pts: [
-        [-28, 0.0, 195],
-        [-52, 1.4, 206],
-        [-84, 5.4, 208],
-        [-100, 8.8, 185],
-        [-100, 10.1, 145]
+        [-22, 0.0, 195],
+        [-46, 0.42, 196],
+        [-76, 3.85, 203],
+        [-98, 8.35, 182],
+        [-100, 10.6, 142],
+        [-100, 11.6, 100]
       ]
     },
     {
       id: 'skyway_ramp_bay_north',
       label: 'NORTH BAY INTERCHANGE',
       width: 11.4,
-      segments: 110,
+      segments: 120,
       pts: [
-        [248, 4.4, -195],
-        [278, 6.4, -172],
-        [296, 8.4, -95],
-        [310, 9.5, -34],
-        [330, 9.8, 0]
+        [226, 2.2, -195],
+        [252, 4.65, -195],
+        [284, 6.85, -174],
+        [296, 8.45, -106],
+        [284, 8.75, -34],
+        [308, 7.85, -6],
+        [342, 6.65, 0],
+        [378, 4.72, 0]
       ]
     },
     {
       id: 'skyway_ramp_bay_south',
       label: 'SOUTH BAY INTERCHANGE',
       width: 11.4,
-      segments: 110,
+      segments: 120,
       pts: [
-        [248, 4.4, 195],
-        [278, 6.4, 172],
-        [296, 8.4, 95],
-        [310, 9.5, 34],
-        [330, 9.8, 0]
+        [226, 2.2, 195],
+        [252, 4.45, 195],
+        [284, 6.75, 174],
+        [296, 8.45, 106],
+        [284, 8.75, 34],
+        [308, 7.85, 6],
+        [342, 6.65, 0],
+        [378, 4.72, 0]
       ]
     }
   ];
@@ -139,6 +149,36 @@ function makeHighwayGantryTex(THREE, line1, line2, maxAniso = 4) {
   }, { maxAnisotropy: maxAniso, wrap: false });
 }
 
+function sampleYAtX(curve, targetX) {
+  let bestT = 0;
+  let bestD = Infinity;
+  for (let i = 0; i <= 200; i += 1) {
+    const t = i / 200;
+    const p = curve.getPointAt(t);
+    const d = Math.abs(p.x - targetX);
+    if (d < bestD) {
+      bestD = d;
+      bestT = t;
+    }
+  }
+  return curve.getPointAt(bestT);
+}
+
+function sampleYAtZ(curve, targetZ) {
+  let bestT = 0;
+  let bestD = Infinity;
+  for (let i = 0; i <= 200; i += 1) {
+    const t = i / 200;
+    const p = curve.getPointAt(t);
+    const d = Math.abs(p.z - targetZ);
+    if (d < bestD) {
+      bestD = d;
+      bestT = t;
+    }
+  }
+  return curve.getPointAt(bestT);
+}
+
 export function buildCitySkywayInfrastructure(host, root, roadMats, mats, landmarkAssets) {
   const THREE = host.THREE;
   if (!THREE || !root) return [];
@@ -153,8 +193,7 @@ export function buildCitySkywayInfrastructure(host, root, roadMats, mats, landma
   const maxAniso = host.maxAnisotropy || 4;
 
   const specs = getCitySkywayCorridorSpecs();
-  const builtSkyways = [];
-
+  const curveById = new Map();
   specs.forEach((spec) => {
     const curve = new THREE.CatmullRomCurve3(
       spec.pts.map(([px, py, pz]) => new THREE.Vector3(px, py, pz)),
@@ -162,6 +201,90 @@ export function buildCitySkywayInfrastructure(host, root, roadMats, mats, landma
       'centripetal',
       0.34
     );
+    curveById.set(spec.id, curve);
+  });
+
+  // Snap ramp endpoints onto main skyway & coastal bridge centerlines for flush 0.000m elevation merges
+  const crosstownCurve = curveById.get('skyway_crosstown_ew');
+  const midtownCurve = curveById.get('skyway_midtown_ns');
+  const coastalNorthCurve = host.coastalBridgeCurves?.find?.((c) => c.id === 'coastal_north_bridge')?.curve || null;
+  const coastalSouthCurve = host.coastalBridgeCurves?.find?.((c) => c.id === 'coastal_south_bridge')?.curve || null;
+
+  const snapSpec = (id, fn) => {
+    const spec = specs.find((s) => s.id === id);
+    if (!spec) return;
+    fn(spec);
+    curveById.set(
+      id,
+      new THREE.CatmullRomCurve3(spec.pts.map(([px, py, pz]) => new THREE.Vector3(px, py, pz)), false, 'centripetal', 0.34)
+    );
+  };
+
+  if (midtownCurve) {
+    snapSpec('skyway_ramp_north_city', (spec) => {
+      const pA = sampleYAtZ(midtownCurve, -142);
+      const pB = sampleYAtZ(midtownCurve, -104);
+      spec.pts[4] = [pA.x, pA.y + 0.01, pA.z];
+      spec.pts[5] = [pB.x, pB.y + 0.01, pB.z];
+    });
+    snapSpec('skyway_ramp_south_city', (spec) => {
+      const pA = sampleYAtZ(midtownCurve, 142);
+      const pB = sampleYAtZ(midtownCurve, 104);
+      spec.pts[4] = [pA.x, pA.y + 0.01, pA.z];
+      spec.pts[5] = [pB.x, pB.y + 0.01, pB.z];
+    });
+  }
+  if (crosstownCurve) {
+    snapSpec('skyway_ramp_bay_north', (spec) => {
+      if (coastalNorthCurve) {
+        const cA = sampleYAtX(coastalNorthCurve, 226);
+        const cB = sampleYAtX(coastalNorthCurve, 252);
+        spec.pts[0] = [cA.x, cA.y + 0.01, cA.z];
+        spec.pts[1] = [cB.x, cB.y + 0.01, cB.z];
+      }
+      const eA = sampleYAtX(crosstownCurve, 342);
+      const eB = sampleYAtX(crosstownCurve, 378);
+      spec.pts[6] = [eA.x, eA.y + 0.01, eA.z];
+      spec.pts[7] = [eB.x, eB.y + 0.01, eB.z];
+    });
+    snapSpec('skyway_ramp_bay_south', (spec) => {
+      if (coastalSouthCurve) {
+        const cA = sampleYAtX(coastalSouthCurve, 226);
+        const cB = sampleYAtX(coastalSouthCurve, 252);
+        spec.pts[0] = [cA.x, cA.y + 0.01, cA.z];
+        spec.pts[1] = [cB.x, cB.y + 0.01, cB.z];
+      }
+      const eA = sampleYAtX(crosstownCurve, 342);
+      const eB = sampleYAtX(crosstownCurve, 378);
+      spec.pts[6] = [eA.x, eA.y + 0.01, eA.z];
+      spec.pts[7] = [eB.x, eB.y + 0.01, eB.z];
+    });
+  }
+
+  // Merge zones where parapets and columns must remain cleanly open so traffic flows across junctions
+  const mergeJunctionPts = [
+    { x: -298, z: -22, r: 22 },
+    { x: 465, z: 0, r: 20 },
+    { x: -168, z: -252, r: 22 },
+    { x: -204, z: -252, r: 22 },
+    { x: -174, z: 258, r: 22 },
+    { x: -210, z: 260, r: 22 },
+    { x: -100, z: -142, r: 20 },
+    { x: -100, z: -104, r: 20 },
+    { x: -100, z: 142, r: 20 },
+    { x: -100, z: 104, r: 20 },
+    { x: 226, z: -195, r: 20 },
+    { x: 252, z: -195, r: 20 },
+    { x: 226, z: 195, r: 20 },
+    { x: 252, z: 195, r: 20 },
+    { x: 342, z: 0, r: 22 },
+    { x: 378, z: 0, r: 22 }
+  ];
+
+  const builtSkyways = [];
+
+  specs.forEach((spec) => {
+    const curve = curveById.get(spec.id);
 
     const deckRibbon = new THREE.Mesh(
       host.createCurvedRoadRibbonGeo(curve, spec.width, spec.segments),
@@ -192,19 +315,19 @@ export function buildCitySkywayInfrastructure(host, root, roadMats, mats, landma
     const halfW = spec.width * 0.5;
     const isMainTrunk = spec.id === 'skyway_crosstown_ew' || spec.id === 'skyway_midtown_ns';
 
-    // 1. Wide Straddle Portal Frames (standing outside ground city lanes on sidewalks)
+    // 1. Wide Straddle Portal Frames (standing outside ground city lanes, clear of merges and tracks)
     const pierStepM = isMainTrunk ? 34 : 38;
     const pierCount = Math.max(3, Math.floor(len / pierStepM));
     for (let i = 1; i < pierCount; i += 1) {
       const u = i / pierCount;
       const pt = curve.getPointAt(u);
-      if (pt.y < 3.4) continue;
-      // Avoid planting a column inside another perpendicular street intersection
-      const nearCityCrossX = Math.abs(pt.x) < 10.5 || Math.abs(Math.abs(pt.x) - 100) < 10.5 || Math.abs(pt.x - 565) < 10.5 || Math.abs(pt.x - 665) < 10.5;
-      const nearCityCrossZ = Math.abs(pt.z) < 10.5 || Math.abs(Math.abs(pt.z) - 100) < 10.5 || Math.abs(Math.abs(pt.z) - 195) < 10.5;
+      if (pt.y < 3.6) continue;
+      if (mergeJunctionPts.some((j) => Math.hypot(pt.x - j.x, pt.z - j.z) < j.r + 4.0)) continue;
+      const nearCityCrossX = Math.abs(pt.x) < 11.0 || Math.abs(Math.abs(pt.x) - 100) < 11.0 || Math.abs(Math.abs(pt.x) - 195) < 11.0 || Math.abs(pt.x - 465) < 11.0;
+      const nearCityCrossZ = Math.abs(pt.z) < 11.0 || Math.abs(Math.abs(pt.z) - 100) < 11.0 || Math.abs(Math.abs(pt.z) - 195) < 11.0;
       if (spec.id === 'skyway_crosstown_ew' && nearCityCrossX) continue;
       if (spec.id === 'skyway_midtown_ns' && nearCityCrossZ) continue;
-      if (Math.abs(pt.x - 615) < 9.0) continue; // Keep clear of Island Rail Track at x = 615
+      if (Math.abs(pt.x - (-209.5)) < 9.0 || Math.abs(pt.x - 615) < 9.0) continue;
 
       const tan = curve.getTangentAt(u);
       const yaw = Math.atan2(tan.x, tan.z);
@@ -222,7 +345,6 @@ export function buildCitySkywayInfrastructure(host, root, roadMats, mats, landma
         col.rotation.y = yaw;
         col.castShadow = !host.isSoftwareGl;
         grp.add(col);
-        // Column ground collider ONLY up to deck underside (clear of elevated driving!)
         if (pt.x > -205 && (pt.x < 224 || pt.x > 442)) {
           host.addCityCollider(cx - 0.62, cx + 0.62, cz - 0.68, cz + 0.68, -2.0, pt.y - 0.85, 'skyway_pier');
         }
@@ -235,7 +357,7 @@ export function buildCitySkywayInfrastructure(host, root, roadMats, mats, landma
     }
 
     // 2. Concrete Parapets, Steel Railings, Parapet Colliders & Highway Cobra Lamps
-    const segs = isMainTrunk ? 92 : 44;
+    const segs = isMainTrunk ? 96 : 48;
     const startPt = curve.getPointAt(0);
     const endPt = curve.getPointAt(1);
     for (let s = 0; s < segs; s += 1) {
@@ -249,6 +371,7 @@ export function buildCitySkywayInfrastructure(host, root, roadMats, mats, landma
       if (midY < 1.2) continue;
       if (Math.hypot(midX - startPt.x, midZ - startPt.z) < 16.0) continue;
       if (Math.hypot(midX - endPt.x, midZ - endPt.z) < 16.0) continue;
+      if (mergeJunctionPts.some((j) => Math.hypot(midX - j.x, midZ - j.z) < j.r)) continue;
 
       const dx = p1.x - p0.x;
       const dz = p1.z - p0.z;
@@ -275,7 +398,6 @@ export function buildCitySkywayInfrastructure(host, root, roadMats, mats, landma
         rail.rotation.x = pitch;
         grp.add(rail);
 
-        // Parapet colliders scoped vertically to deck height only (so cars drive freely UNDER the viaduct!)
         const subSteps = Math.max(2, Math.ceil(segLen / 2.2));
         for (let k = 0; k < subSteps; k += 1) {
           const f = (k + 0.5) / subSteps;

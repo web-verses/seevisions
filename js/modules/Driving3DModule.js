@@ -125,6 +125,7 @@ import {
 } from './DrivePoliceSystem.js?v=3';
 import { DrivePedestrianSpawner } from './DrivePedestrians.js?v=3';
 import { DriveRideShareController } from './DriveRideShare.js?v=1';
+import { DriveBusController } from './DriveBusSystem.js?v=1';
 import { DriveWorldBuilder } from './DriveWorldBuilder.js?v=8';
 import {
   DriveWeaponsSystem,
@@ -803,6 +804,9 @@ export class Driving3DModule {
     this.pedestrianSpawner = null;
     this.rideShare = null;
     this.inRideShare = false;
+    this.busSystem = null;
+    this.inBusRide = false;
+    this.busPanelEl = null;
     this.heatHudEl = null;
     this.heatStarEls = [];
     this.heatStateTagEl = null;
@@ -1834,6 +1838,8 @@ export class Driving3DModule {
     this.pedestrianSpawner = null;
     this.rideShare = null;
     this.inRideShare = false;
+    this.busSystem = null;
+    this.inBusRide = false;
     this.worldBuilder = new DriveWorldBuilder(this);
     this._lastHeatUiKey = '';
     this.outfitState = loadSavedOutfitState();
@@ -2160,6 +2166,7 @@ export class Driving3DModule {
       equippedWeaponId &&
       this.isOnFoot &&
       !this.inRideShare &&
+      !this.inBusRide &&
       !this.activeShopMode &&
       !this.isPhoneOpen &&
       !this.isInsideBuilding
@@ -2171,11 +2178,11 @@ export class Driving3DModule {
 
     if (this.firstPersonArms) {
       this.firstPersonArms.update(dt, {
-        isOnFoot: this.isOnFoot && !this.inRideShare,
+        isOnFoot: this.isOnFoot && !this.inRideShare && !this.inBusRide,
         footThirdPerson: Boolean(this.footThirdPerson),
         isInteriorCam,
         isInCustomsGarage: this.isInCustomsGarage,
-        isInsideBuilding: this.isInsideBuilding || this.inRideShare,
+        isInsideBuilding: this.isInsideBuilding || this.inRideShare || this.inBusRide,
         isPhoneOpen: this.isPhoneOpen,
         idleOrbitBlend: this.idleOrbitBlend,
         camera: this.camera,
@@ -2207,9 +2214,9 @@ export class Driving3DModule {
     if (this.irisPassenger) {
       this.irisPassenger.update(dt, {
         isCompanionActive: this.isStoryInstance(),
-        isOnFoot: this.isOnFoot && !this.inRideShare,
+        isOnFoot: this.isOnFoot && !this.inRideShare && !this.inBusRide,
         isInCustomsGarage: this.isInCustomsGarage,
-        isInsideBuilding: this.isInsideBuilding || this.inRideShare,
+        isInsideBuilding: this.isInsideBuilding || this.inRideShare || this.inBusRide,
         raceState: this.raceState,
         carBodyGroup: this.carBodyGroup,
         steerWheelObj,
@@ -3040,6 +3047,7 @@ export class Driving3DModule {
 
       <section class="driving-shop-overlay is-hidden" id="driving-boutique-stand-panel" role="dialog" aria-modal="true" aria-label="Neon Threads Boutique Stand"></section>
       <section class="driving-shop-overlay is-hidden" id="driving-gunwall-panel" role="dialog" aria-modal="true" aria-label="CoreLite Armory Gun Wall"></section>
+      <section class="driving-shop-overlay is-bus is-hidden" id="driving-bus-panel" role="dialog" aria-modal="true" aria-label="Metro Bus 04 Transit"></section>
 
       <section class="driving-interior-overlay is-hidden" id="driving-interior-overlay" role="dialog" aria-modal="true" aria-labelledby="driving-interior-title">
         <div class="driving-interior-frame">
@@ -3523,6 +3531,7 @@ export class Driving3DModule {
     this.pickupToastEl = document.getElementById('driving-pickup-toast');
     this.boutiqueStandPanelEl = document.getElementById('driving-boutique-stand-panel');
     this.gunWallPanelEl = document.getElementById('driving-gunwall-panel');
+    this.busPanelEl = document.getElementById('driving-bus-panel');
     this.footShootBtnEl = document.getElementById('btn-foot-shoot');
     this.footAimBtnEl = document.getElementById('btn-foot-aim');
     this.footReloadBtnEl = document.getElementById('btn-foot-reload');
@@ -5694,6 +5703,17 @@ export class Driving3DModule {
       },
       onRequestRideShare: (poi) => this.requestRideShareTo(poi),
       onCancelRideShare: () => this.rideShare?.cancelRide(this),
+      getBusState: () => {
+        const px = this.isOnFoot ? this.playerX : this.carX;
+        const pz = this.isOnFoot ? this.playerZ : this.carZ;
+        return this.busSystem?.getSnapshot(px, pz) || null;
+      },
+      onHailMetroBus: (stopIdx) => {
+        const res = this.busSystem?.hailBusToStop(stopIdx ?? 0);
+        if (!res) return { ok: false, message: 'Metro Bus unavailable.' };
+        this.updateFuelAndStatusUI();
+        return { ok: true, message: `${res.bus.label} arriving in ~${res.etaSec}s!` };
+      },
       getMechanicDeliveryInfo: () => this.getMechanicDeliveryInfo(),
       onRequestMechanicDelivery: () => this.requestMechanicDelivery(),
       getMultiplayerState: () => this.getPhoneMultiplayerSnapshot(),
@@ -5710,6 +5730,7 @@ export class Driving3DModule {
     });
     scene.add(this.phoneSystem.phoneGroup);
     this.rideShare = new DriveRideShareController(THREE);
+    this.busSystem = new DriveBusController(THREE, this);
     if (this.firstPersonArms) {
       this.firstPersonArms.setPhoneGroup(this.phoneSystem.phoneGroup);
       this.firstPersonArms.setWeaponsSystem(this.weaponsSystem);
@@ -7013,23 +7034,27 @@ export class Driving3DModule {
       const tLen = Math.hypot(mergeTan.x, mergeTan.z) || 1;
       const nx = mergeTan.x / tLen;
       const nz = mergeTan.z / tLen;
-      const preMergeX = mergePt.x - nx * 28 - nz * 3.5;
-      const preMergeZ = mergePt.z - nz * 28 + nx * 3.5;
+      const preMergeX = mergePt.x - nx * 28;
+      const preMergeZ = mergePt.z - nz * 28;
+      const preMerge2X = mergePt.x - nx * 62;
+      const preMerge2Z = mergePt.z - nz * 62;
       this.bridgeMergePts.push({ x: mergePt.x, y: mergePt.y, z: mergePt.z });
       bridgeSpecs.push({
         id: 'north_highway_bridge',
         label: 'North Interstate Bridge',
         width: 14.0,
-        segments: 148,
+        segments: 156,
+        skywayMergePt: { x: -168, z: -252 },
+        mergePt: { x: mergePt.x, z: mergePt.z },
         pts: [
           [-100, northStartPt.y, -195],
-          [-100, northStartPt.y, -206],
-          [-114, 1.9, -234],
+          [-100, northStartPt.y + 0.15, -208],
+          [-116, 2.0, -234],
           [-168, 5.9, -252],
           [-250, 7.1, -252],
           [-330, 5.1, -244],
-          [-395, 3.7, -232],
-          [preMergeX, mergePt.y + 0.14, preMergeZ],
+          [preMerge2X, mergePt.y + 0.68, preMerge2Z],
+          [preMergeX, mergePt.y + 0.05, preMergeZ],
           [mergePt.x, mergePt.y + 0.005, mergePt.z]
         ]
       });
@@ -7039,23 +7064,27 @@ export class Driving3DModule {
       const tLen = Math.hypot(mergeTan.x, mergeTan.z) || 1;
       const nx = mergeTan.x / tLen;
       const nz = mergeTan.z / tLen;
-      const preMergeX = mergePt.x + nx * 26;
-      const preMergeZ = Math.max(mergePt.z + nz * 26 + 2.8, 256.5);
+      const preMergeX = mergePt.x + nx * 28;
+      const preMergeZ = mergePt.z + nz * 28;
+      const preMerge2X = mergePt.x + nx * 62;
+      const preMerge2Z = mergePt.z + nz * 62;
       this.bridgeMergePts.push({ x: mergePt.x, y: mergePt.y, z: mergePt.z });
       bridgeSpecs.push({
         id: 'south_highway_bridge',
         label: 'South Interstate Bridge',
         width: 14.0,
-        segments: 148,
+        segments: 156,
+        skywayMergePt: { x: -174, z: 258 },
+        mergePt: { x: mergePt.x, z: mergePt.z },
         pts: [
           [-100, southStartPt.y, 195],
-          [-100, southStartPt.y, 206],
-          [-114, 1.9, 236],
+          [-100, southStartPt.y + 0.15, 208],
+          [-116, 2.0, 236],
           [-174, 5.9, 258],
           [-256, 7.1, 262],
-          [-334, 4.9, 262],
-          [-384, 3.3, 259],
-          [preMergeX, mergePt.y + 0.14, preMergeZ],
+          [-332, 4.9, 262],
+          [preMerge2X, mergePt.y + 0.68, preMerge2Z],
+          [preMergeX, mergePt.y + 0.05, preMergeZ],
           [mergePt.x, mergePt.y + 0.005, mergePt.z]
         ]
       });
@@ -7122,6 +7151,61 @@ export class Driving3DModule {
           const u = i / bSamples;
           const bp = bCurve.getPointAt(u);
           this.highwayBridgeSamples.push({ x: bp.x, y: bp.y, z: bp.z, u });
+        }
+
+        // Add clean bridge piers & parapet guardrails (gapped at city entrance, highway merge, and skyway merge)
+        const halfW = bSpec.width * 0.5;
+        const startPt = bCurve.getPointAt(0);
+        const endPt = bCurve.getPointAt(1);
+        for (let i = 1; i < 8; i += 1) {
+          const u = i / 8;
+          const pt = bCurve.getPointAt(u);
+          if (pt.y < 2.2) continue;
+          if (Math.abs(pt.x - (-209.5)) < 9.5) continue;
+          if (bSpec.skywayMergePt && Math.hypot(pt.x - bSpec.skywayMergePt.x, pt.z - bSpec.skywayMergePt.z) < 22) continue;
+          const tan = bCurve.getTangentAt(u);
+          const yaw = Math.atan2(tan.x, tan.z);
+          const rLen = Math.hypot(tan.z, -tan.x) || 1;
+          const nx = tan.z / rLen;
+          const nz = -tan.x / rLen;
+          [-1, 1].forEach((side) => {
+            const pile = new THREE.Mesh(new THREE.BoxGeometry(1.1, pt.y + 0.4, 1.3), curbMat);
+            pile.position.set(pt.x + side * nx * (halfW - 1.1), (pt.y - 0.5) * 0.5, pt.z + side * nz * (halfW - 1.1));
+            pile.rotation.y = yaw;
+            grp.add(pile);
+          });
+          const cap = new THREE.Mesh(new THREE.BoxGeometry(bSpec.width - 0.4, 0.72, 1.4), curbMat);
+          cap.position.set(pt.x, pt.y - 0.55, pt.z);
+          cap.rotation.y = yaw;
+          grp.add(cap);
+        }
+
+        const railSegs = 46;
+        for (let s = 0; s < railSegs; s += 1) {
+          const p0 = bCurve.getPointAt(s / railSegs);
+          const p1 = bCurve.getPointAt((s + 1) / railSegs);
+          const midX = (p0.x + p1.x) * 0.5;
+          const midY = (p0.y + p1.y) * 0.5;
+          const midZ = (p0.z + p1.z) * 0.5;
+          if (midY < 1.2) continue;
+          if (Math.hypot(midX - startPt.x, midZ - startPt.z) < 18.0) continue;
+          if (Math.hypot(midX - endPt.x, midZ - endPt.z) < 26.0) continue;
+          if (bSpec.skywayMergePt && Math.hypot(midX - bSpec.skywayMergePt.x, midZ - bSpec.skywayMergePt.z) < 28.0) continue;
+          const dx = p1.x - p0.x;
+          const dz = p1.z - p0.z;
+          const segLen = Math.hypot(dx, dz) || 1;
+          const yaw = Math.atan2(dx, dz);
+          const pitch = -Math.atan2(p1.y - p0.y, segLen);
+          const rx = dz / segLen;
+          const rz = -dx / segLen;
+          [-1, 1].forEach((side) => {
+            const wall = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.88, segLen + 0.2), curbMat);
+            wall.position.set(midX + side * rx * (halfW + 0.3), midY + 0.42, midZ + side * rz * (halfW + 0.3));
+            wall.rotation.order = 'YXZ';
+            wall.rotation.y = yaw;
+            wall.rotation.x = pitch;
+            grp.add(wall);
+          });
         }
       });
     });
@@ -14391,12 +14475,13 @@ export class Driving3DModule {
     recipientRow.appendChild(pills);
     this.interiorMenuEl.appendChild(recipientRow);
 
-    // Section 1: Purchasable 3D Avatar Models (Default original models <-> bought alternate models)
     const modelSec = document.createElement('div');
     modelSec.className = 'driving-interior-section';
     const modelTitle = document.createElement('span');
     modelTitle.className = 'driving-interior-section-title';
-    modelTitle.innerHTML = `3D Avatar Models · Swap ${targetName} between Default &amp; Bought Sets`;
+    modelTitle.innerHTML = isPartner
+      ? 'Neon Threads Clothing · Iris <span class="boutique-heart-icon">&#9829;</span> (Default &amp; Hawaiian Set)'
+      : 'Neon Threads Clothing · Taleel (Default &amp; Hawaiian Set)';
     modelSec.appendChild(modelTitle);
 
     const modelGrid = document.createElement('div');
@@ -14408,8 +14493,8 @@ export class Driving3DModule {
       const canAfford = isOwned || this.cash + 0.0001 >= mSpec.price;
       const roleLabel = isPartner ? mSpec.irisLabel : mSpec.taleelLabel;
       let statusLabel = '';
-      if (isEquipped) statusLabel = 'ACTIVE AVATAR';
-      else if (isOwned) statusLabel = mSpec.id === 'default_avatar' ? 'Switch to Default' : 'Swap Model';
+      if (isEquipped) statusLabel = 'ACTIVE SET';
+      else if (isOwned) statusLabel = mSpec.id === 'default_avatar' ? 'Switch to Default' : 'Equip Hawaiian Set';
       else statusLabel = this.formatCurrency(mSpec.price);
 
       const card = document.createElement('button');
@@ -14420,7 +14505,7 @@ export class Driving3DModule {
       card.innerHTML = `
         <div class="driving-shop-item-head">
           <span class="driving-shop-item-name">
-            <span class="boutique-type-badge is-model">3D MODEL</span>
+            <span class="boutique-type-badge is-model">${mSpec.id === 'hawaiian_set' ? 'HAWAIIAN' : 'DEFAULT'}</span>
             ${mSpec.name}
           </span>
           <span class="driving-shop-item-price${isEquipped ? ' is-equipped-badge' : ''}">${statusLabel}</span>
@@ -14434,59 +14519,6 @@ export class Driving3DModule {
     });
     modelSec.appendChild(modelGrid);
     this.interiorMenuEl.appendChild(modelSec);
-
-    // Section 2: Clothing Fits (layered onto whichever 3D Avatar Model is currently active)
-    const secEl = document.createElement('div');
-    secEl.className = 'driving-interior-section';
-    const titleEl = document.createElement('span');
-    titleEl.className = 'driving-interior-section-title';
-    titleEl.innerHTML = isPartner
-      ? 'Clothing Fits for Iris <span class="boutique-heart-icon">&#9829;</span> · Swap colors &amp; fabrics on any avatar'
-      : 'Clothing Fits for Taleel · Swap colors &amp; fabrics on your active avatar';
-    secEl.appendChild(titleEl);
-
-    const gridEl = document.createElement('div');
-    gridEl.className = 'driving-interior-grid driving-boutique-grid';
-
-    CHARACTER_OUTFITS.forEach((outfit) => {
-      const isOwned = ownedFitsSet.has(outfit.id) || outfit.price === 0;
-      const isEquipped = activeFitId === outfit.id;
-      const canAfford = isOwned || this.cash + 0.0001 >= outfit.price;
-
-      const card = document.createElement('button');
-      card.type = 'button';
-      card.dataset.gpItem = `fit:${outfit.id}`;
-      card.className = `driving-shop-item driving-outfit-card${isEquipped ? ' is-equipped' : ''}${isPartner ? ' is-partner-mode' : ''}`;
-      card.disabled = !canAfford || isEquipped;
-
-      const swatches = (outfit.swatch || ['#2d354d', '#52ecff'])
-        .map((c) => `<span class="boutique-swatch" style="background:${c}"></span>`)
-        .join('');
-
-      let statusLabel = '';
-      if (isEquipped) statusLabel = isPartner ? 'Equipped ♥' : 'Equipped';
-      else if (isOwned) statusLabel = isPartner ? 'Swap Fit ♥' : 'Swap Fit';
-      else statusLabel = `${this.formatCurrency(outfit.price)}${isPartner ? ' ♥' : ''}`;
-
-      card.innerHTML = `
-        <div class="driving-shop-item-head">
-          <span class="driving-shop-item-name">
-            <span class="boutique-swatches">${swatches}</span>
-            ${outfit.name}
-          </span>
-          <span class="driving-shop-item-price${isEquipped ? ' is-equipped-badge' : ''}">${statusLabel}</span>
-        </div>
-        <span class="driving-shop-item-meta">${outfit.tagline}</span>
-      `;
-
-      card.addEventListener('click', () => {
-        this.buyOrEquipOutfit(outfit, this.boutiqueTarget);
-      });
-      gridEl.appendChild(card);
-    });
-
-    secEl.appendChild(gridEl);
-    this.interiorMenuEl.appendChild(secEl);
     this._syncShopGamepadFocus(this.interiorMenuEl);
   }
 
@@ -14689,7 +14721,7 @@ export class Driving3DModule {
   }
 
   openWeaponWheel() {
-    if (!this.isActive || !this.isOnFoot || this.inRideShare || this.isInsideBuilding || this.activeShopMode || this.isPhoneOpen || this.isInCustomsGarage) {
+    if (!this.isActive || !this.isOnFoot || this.inRideShare || this.inBusRide || this.isInsideBuilding || this.activeShopMode || this.isPhoneOpen || this.isInCustomsGarage) {
       return false;
     }
     this.weaponsSystem?.ensureLoaded?.();
@@ -14807,6 +14839,7 @@ export class Driving3DModule {
       this.isActive &&
       this.isOnFoot &&
       !this.inRideShare &&
+      !this.inBusRide &&
       !this.isInsideBuilding &&
       !this.activeShopMode &&
       !this.isPhoneOpen &&
@@ -14855,7 +14888,7 @@ export class Driving3DModule {
     }
   }
 
-  openBoutiqueStandShop() {
+  openBoutiqueStandShop(chosenTarget = null) {
     if (!this.isActive || !this.isOnFoot || this.activeShopMode) return;
     this.closeWeaponWheel(false);
     if (document.pointerLockElement && typeof document.exitPointerLock === 'function') {
@@ -14868,8 +14901,27 @@ export class Driving3DModule {
       this.gamepad.aimHeld = false;
       this.gamepad.shootHeld = false;
     }
+    this.boutiquePreviewOutfitId = null;
+    this.boutiquePreviewModelId = null;
+    this._gpMenuIndex = 0;
+
+    if (chosenTarget === 'taleel' || chosenTarget === 'iris') {
+      this.enterLockedBoutiquePreview(chosenTarget);
+    } else {
+      // Ask which character to view BEFORE loading into the 3D fitting preview
+      this.activeShopMode = 'boutique_select';
+      this.renderBoutiqueCharacterSelect();
+    }
+    this.boutiqueStandPanelEl?.classList.remove('is-hidden');
+    this.syncFootModeUI();
+    this.updateFuelAndStatusUI();
+  }
+
+  enterLockedBoutiquePreview(targetKey = 'taleel') {
+    const target = targetKey === 'iris' ? 'iris' : 'taleel';
+    this.boutiqueStandTarget = target;
+    this.boutiqueTarget = target;
     this.activeShopMode = 'boutique';
-    this.boutiqueStandTarget = this.boutiqueTarget === 'iris' ? 'iris' : 'taleel';
     this.boutiquePreviewOutfitId = null;
     this.boutiquePreviewModelId = null;
     this._gpMenuIndex = 0;
@@ -14877,6 +14929,46 @@ export class Driving3DModule {
     this.boutiqueStandPanelEl?.classList.remove('is-hidden');
     this.syncFootModeUI();
     this.updateFuelAndStatusUI();
+  }
+
+  renderBoutiqueCharacterSelect() {
+    const panel = this.boutiqueStandPanelEl;
+    if (!panel) return;
+    panel.classList.remove('is-armory');
+    panel.innerHTML = `
+      <div class="shop-overlay-head">
+        <div>
+          <span class="shop-overlay-kicker">Step 1 · Choose Before Preview</span>
+          <h2 class="shop-overlay-title">Neon Threads Boutique</h2>
+        </div>
+        <span class="shop-overlay-cash">${this.formatCurrency(this.cash)}</span>
+      </div>
+      <div class="shop-row-sub">
+        Select who you want to view clothes on before loading into the 3D fitting preview.
+      </div>
+      <div class="boutique-preselect-grid">
+        <button type="button" class="boutique-preselect-btn" data-gp-item="preselect:taleel" data-preselect-target="taleel">
+          <span class="boutique-preselect-name">View as Taleel</span>
+          <span class="boutique-preselect-meta">Default &amp; Hawaiian Set (taleelhawaian)</span>
+        </button>
+        <button type="button" class="boutique-preselect-btn is-iris" data-gp-item="preselect:iris" data-preselect-target="iris">
+          <span class="boutique-preselect-name">View as Iris ♥</span>
+          <span class="boutique-preselect-meta">Default &amp; Hawaiian Set (irishawaian)</span>
+        </button>
+      </div>
+      <div class="shop-overlay-foot">
+        <span class="shop-row-sub">Preview stays locked to your choice</span>
+        <button type="button" class="driving-btn driving-btn-sm" id="btn-stand-select-close">Cancel (Esc / ○)</button>
+      </div>
+    `;
+    panel.querySelectorAll('[data-preselect-target]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const chosen = btn.dataset.preselectTarget === 'iris' ? 'iris' : 'taleel';
+        this.enterLockedBoutiquePreview(chosen);
+      });
+    });
+    panel.querySelector('#btn-stand-select-close')?.addEventListener('click', () => this.closeBoutiqueStandShop());
+    this._syncShopGamepadFocus(panel);
   }
 
   async previewBoutiqueModel(modelId) {
@@ -15017,30 +15109,23 @@ export class Driving3DModule {
     };
     const ownedModelsSet = new Set(entry.ownedModels || ['default_avatar']);
     const equippedModelId = entry.equippedModel || 'default_avatar';
-    const ownedSet = new Set(entry.owned || ['original_fit']);
-    const equippedId = entry.equipped || 'original_fit';
 
     panel.classList.remove('is-armory');
     panel.innerHTML = `
       <div class="shop-overlay-head">
         <div>
-          <span class="shop-overlay-kicker">3D Clothing Stand · L1/R1 Target · Stick Nav</span>
+          <span class="shop-overlay-kicker">3D Fitting Preview · Character Locked</span>
           <h2 class="shop-overlay-title">Neon Threads Boutique</h2>
         </div>
         <span class="shop-overlay-cash">${this.formatCurrency(this.cash)}</span>
       </div>
-      <div class="shop-target-toggle" role="tablist">
-        <button type="button" class="shop-target-tab ${target === 'taleel' ? 'is-active' : ''}" data-stand-target="taleel">
-          Look at Taleel
-        </button>
-        <button type="button" class="shop-target-tab ${target === 'iris' ? 'is-active' : ''}" data-stand-target="iris">
-          Look at Iris ♥
-        </button>
+      <div class="boutique-locked-pill ${target === 'iris' ? 'is-iris' : ''}">
+        Viewing: ${target === 'iris' ? 'Iris ♥ (irishawaian / Default)' : 'Taleel (taleelhawaian / Default)'} · Preview Locked
       </div>
       <div class="shop-item-list">
         <div class="boutique-section-kicker">
-          <span>3D Avatar Models (Default ↔ Bought)</span>
-          <span class="boutique-type-badge is-model">MODELS</span>
+          <span>Outfits (Default &amp; Hawaiian Set)</span>
+          <span class="boutique-type-badge is-model">3D SETS</span>
         </div>
         ${CHARACTER_MODELS.map((m) => {
           const isOwned = ownedModelsSet.has(m.id) || m.price === 0;
@@ -15051,7 +15136,7 @@ export class Driving3DModule {
           return `
             <div class="shop-row-card ${isPreview || isEquipped ? 'is-selected' : ''}" data-gp-row="model:${m.id}">
               <div class="shop-row-head">
-                <span class="shop-row-title"><span class="boutique-type-badge is-model">MODEL</span> ${m.name}</span>
+                <span class="shop-row-title"><span class="boutique-type-badge is-model">${m.id === 'hawaiian_set' ? 'HAWAIIAN' : 'DEFAULT'}</span> ${m.name}</span>
                 <span class="shop-row-price">${priceStr}</span>
               </div>
               <div class="shop-row-sub">${roleLabel} · ${m.tagline}</div>
@@ -15059,39 +15144,10 @@ export class Driving3DModule {
                 <button type="button" class="shop-btn-mini" data-stand-model-try="${m.id}">Try On</button>
                 ${
                   isEquipped
-                    ? '<button type="button" class="shop-btn-mini is-primary" disabled>Active Avatar</button>'
+                    ? '<button type="button" class="shop-btn-mini is-primary" disabled>Active Outfit</button>'
                     : isOwned
-                      ? `<button type="button" class="shop-btn-mini is-primary" data-gp-item="model:${m.id}" data-stand-model-buy="${m.id}">${m.id === 'default_avatar' ? 'Switch to Default' : 'Swap Avatar'}</button>`
-                      : `<button type="button" class="shop-btn-mini is-primary" data-gp-item="model:${m.id}" data-stand-model-buy="${m.id}">Buy &amp; Swap (${this.formatCurrency(m.price)})</button>`
-                }
-              </div>
-            </div>
-          `;
-        }).join('')}
-        <div class="boutique-section-kicker" style="margin-top:0.55rem;">
-          <span>Clothing Fits (Applies to Active Avatar)</span>
-          <span class="boutique-type-badge">FITS</span>
-        </div>
-        ${CHARACTER_OUTFITS.map((o) => {
-          const isOwned = ownedSet.has(o.id) || o.price === 0;
-          const isEquipped = equippedId === o.id;
-          const isPreview = this.boutiquePreviewOutfitId === o.id;
-          const priceStr = isEquipped ? 'EQUIPPED' : isOwned ? 'OWNED' : this.formatCurrency(o.price);
-          return `
-            <div class="shop-row-card ${isPreview || isEquipped ? 'is-selected' : ''}" data-gp-row="fit:${o.id}">
-              <div class="shop-row-head">
-                <span class="shop-row-title">${o.name}</span>
-                <span class="shop-row-price">${priceStr}</span>
-              </div>
-              <div class="shop-row-sub">${o.tagline}</div>
-              <div class="shop-row-actions">
-                <button type="button" class="shop-btn-mini" data-stand-try="${o.id}">Try On</button>
-                ${
-                  isEquipped
-                    ? '<button type="button" class="shop-btn-mini is-primary" disabled>Equipped Fit</button>'
-                    : isOwned
-                      ? `<button type="button" class="shop-btn-mini is-primary" data-gp-item="fit:${o.id}" data-stand-buy="${o.id}">Swap Fit</button>`
-                      : `<button type="button" class="shop-btn-mini is-primary" data-gp-item="fit:${o.id}" data-stand-buy="${o.id}">Buy &amp; Equip (${this.formatCurrency(o.price)})</button>`
+                      ? `<button type="button" class="shop-btn-mini is-primary" data-gp-item="model:${m.id}" data-stand-model-buy="${m.id}">${m.id === 'default_avatar' ? 'Switch to Default' : 'Equip Hawaiian Set'}</button>`
+                      : `<button type="button" class="shop-btn-mini is-primary" data-gp-item="model:${m.id}" data-stand-model-buy="${m.id}">Buy &amp; Equip (${this.formatCurrency(m.price)})</button>`
                 }
               </div>
             </div>
@@ -15099,32 +15155,16 @@ export class Driving3DModule {
         }).join('')}
       </div>
       <div class="shop-overlay-foot">
-        <span class="shop-row-sub">Camera locked to ${target === 'iris' ? 'Iris ♥' : 'Taleel'} · □ Try On · × Buy</span>
+        <span class="shop-row-sub">Locked to ${target === 'iris' ? 'Iris ♥' : 'Taleel'} · □ Try On · × Buy / Equip</span>
         <button type="button" class="driving-btn driving-btn-sm" id="btn-stand-close">Step Back (Esc / ○)</button>
       </div>
     `;
 
-    panel.querySelectorAll('[data-stand-target]').forEach((btn) => {
-      btn.addEventListener('click', async () => {
-        const nextTarget = btn.dataset.standTarget === 'iris' ? 'iris' : 'taleel';
-        await this._restoreBoutiqueStandPreview();
-        this.boutiqueStandTarget = nextTarget;
-        this.boutiqueTarget = nextTarget;
-        this._gpMenuIndex = 0;
-        this.renderBoutiqueStandShop();
-      });
-    });
     panel.querySelectorAll('[data-stand-model-try]').forEach((btn) => {
       btn.addEventListener('click', () => this.previewBoutiqueModel(btn.dataset.standModelTry));
     });
     panel.querySelectorAll('[data-stand-model-buy]').forEach((btn) => {
       btn.addEventListener('click', () => this.buyOrEquipStandModel(btn.dataset.standModelBuy));
-    });
-    panel.querySelectorAll('[data-stand-try]').forEach((btn) => {
-      btn.addEventListener('click', () => this.previewBoutiqueOutfit(btn.dataset.standTry));
-    });
-    panel.querySelectorAll('[data-stand-buy]').forEach((btn) => {
-      btn.addEventListener('click', () => this.buyOrEquipStandOutfit(btn.dataset.standBuy));
     });
     panel.querySelector('#btn-stand-close')?.addEventListener('click', () => this.closeBoutiqueStandShop());
     this._syncShopGamepadFocus(panel);
@@ -15146,10 +15186,126 @@ export class Driving3DModule {
   }
 
   async closeBoutiqueStandShop() {
-    if (this.activeShopMode !== 'boutique') return;
-    await this._restoreBoutiqueStandPreview();
+    if (this.activeShopMode !== 'boutique' && this.activeShopMode !== 'boutique_select') return;
+    if (this.activeShopMode === 'boutique') {
+      await this._restoreBoutiqueStandPreview();
+    }
     this.activeShopMode = null;
     this.boutiqueStandPanelEl?.classList.add('is-hidden');
+    this.syncFootModeUI();
+    this.updateFuelAndStatusUI();
+  }
+
+  openBusDestinationPicker() {
+    if (!this.isActive || !this.isOnFoot || this.activeShopMode || !this.busSystem) return;
+    this.closeWeaponWheel(false);
+    if (document.pointerLockElement && typeof document.exitPointerLock === 'function') {
+      try { document.exitPointerLock(); } catch (_err) {}
+    }
+    this.isPointerLocked = false;
+    this.isTriggerHeld = false;
+    this.isAiming = false;
+    if (this.gamepad) {
+      this.gamepad.aimHeld = false;
+      this.gamepad.shootHeld = false;
+    }
+    this.activeShopMode = 'bus';
+    this._gpMenuIndex = 0;
+    this.renderBusPanel();
+    this.busPanelEl?.classList.remove('is-hidden');
+    this.syncFootModeUI();
+    this.updateFuelAndStatusUI();
+  }
+
+  renderBusPanel() {
+    const panel = this.busPanelEl;
+    if (!panel || !this.busSystem) return;
+    const px = this.isOnFoot ? this.playerX : this.carX;
+    const pz = this.isOnFoot ? this.playerZ : this.carZ;
+    const snap = this.busSystem.getSnapshot(px, pz);
+    const stops = snap.stops || [];
+
+    panel.innerHTML = `
+      <div class="shop-overlay-head">
+        <div>
+          <span class="shop-overlay-kicker">City Transit · $2.00 Flat Fare</span>
+          <h2 class="shop-overlay-title">${snap.isRiding ? 'Choose Bus Drop-Off Stop' : 'Metro Bus 04 · Pick Destination'}</h2>
+        </div>
+        <span class="shop-overlay-cash">${this.formatCurrency(this.cash)}</span>
+      </div>
+      <div class="shop-row-sub">
+        ${snap.isRiding
+          ? `Onboard ${snap.ridingBus?.label || 'Metro 04'} · Select where you want to get off.`
+          : snap.canBoard
+            ? `${snap.boardBusTarget?.label || 'Metro 04'} doors open at curb! Pick a stop to board immediately.`
+            : `${snap.nearStop?.name || 'Stop'} · Next bus in ~${snap.nextBusEta}s (picking a stop calls an express bus here).`
+        }
+      </div>
+      <div class="shop-item-list">
+        ${stops.map((st, idx) => {
+          const isHere = !snap.isRiding && snap.atStop && snap.nearStopIndex === idx;
+          const isSelected = snap.selectedDestIdx === idx;
+          const dist = Math.round(Math.hypot(st.shelterX - px, st.shelterZ - pz));
+          const btnLabel = snap.isRiding
+            ? (isSelected ? 'Current Stop' : 'Get Off Here')
+            : (snap.canBoard ? 'Board -> Go Here' : 'Call Bus -> Stop');
+          return `
+            <div class="shop-row-card ${isSelected ? 'is-selected' : ''}" data-gp-row="bus:${idx}">
+              <div class="shop-row-head">
+                <span class="shop-row-title">${st.name}</span>
+                <span class="shop-row-price">${isHere ? 'YOU ARE HERE' : `${dist}m`}</span>
+              </div>
+              <div class="shop-row-actions">
+                <button
+                  type="button"
+                  class="shop-btn-mini is-gold"
+                  data-gp-item="bus:${idx}"
+                  data-bus-dest="${idx}"
+                  ${isHere ? 'disabled' : ''}
+                >${isHere ? 'Current Shelter' : btnLabel}</button>
+              </div>
+            </div>
+          `;
+        }).join('')}
+      </div>
+      <div class="shop-overlay-foot">
+        <span class="shop-row-sub">${snap.isRiding ? '[C] Window / Chase View · [G] Step Off' : 'Press [E] at doors when bus arrives'}</span>
+        <button type="button" class="driving-btn driving-btn-sm" id="btn-bus-close">Close (Esc / ○)</button>
+      </div>
+    `;
+
+    panel.querySelectorAll('[data-bus-dest]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const destIdx = Number(btn.dataset.busDest);
+        if (!Number.isFinite(destIdx)) return;
+        const curSnap = this.busSystem.getSnapshot(this.playerX, this.playerZ);
+        if (curSnap.isRiding) {
+          this.busSystem.setDestinationStop(destIdx);
+          this.showPickupToast(`Bus destination set to ${stops[destIdx]?.name}`, 'info');
+          this.closeBusDestinationPicker();
+        } else if (curSnap.canBoard && curSnap.boardBusTarget) {
+          this.closeBusDestinationPicker();
+          this.busSystem.boardBus(curSnap.boardBusTarget, this, destIdx);
+        } else {
+          const stopIdx = curSnap.nearStopIndex >= 0 ? curSnap.nearStopIndex : 0;
+          const hailRes = this.busSystem.hailBusToStop(stopIdx, destIdx);
+          this.showPickupToast(
+            `${hailRes?.bus?.label || 'Metro 04'} dispatched (~${hailRes?.etaSec || 4}s) -> ${stops[destIdx]?.name}`,
+            'info'
+          );
+          this.closeBusDestinationPicker();
+        }
+        this.updateFuelAndStatusUI();
+      });
+    });
+    panel.querySelector('#btn-bus-close')?.addEventListener('click', () => this.closeBusDestinationPicker());
+    this._syncShopGamepadFocus(panel);
+  }
+
+  closeBusDestinationPicker() {
+    if (this.activeShopMode !== 'bus') return;
+    this.activeShopMode = null;
+    this.busPanelEl?.classList.add('is-hidden');
     this.syncFootModeUI();
     this.updateFuelAndStatusUI();
   }
@@ -16183,6 +16339,13 @@ export class Driving3DModule {
 
   toggleOnFootMode() {
     if (!this.isActive || this.isInCustomsGarage || this.isInsideBuilding) return;
+    if (this.inBusRide || this.busSystem?.ridingBus) {
+      this.busSystem.alightBus(this, 'early');
+      this.inBusRide = false;
+      this.syncFootModeUI();
+      this.updateFuelAndStatusUI();
+      return;
+    }
     if (this.inRideShare || this.rideShare?.state === 'enroute_dest') {
       this.rideShare.exitRideEarly(this);
       this.inRideShare = false;
@@ -16306,9 +16469,14 @@ export class Driving3DModule {
 
   canTriggerEnterOrBoard() {
     if (this.activeShopMode) return false;
+    if (this.inBusRide) return true;
     const px = this.isOnFoot ? this.playerX : this.carX;
     const pz = this.isOnFoot ? this.playerZ : this.carZ;
     if (this.rideShare?.getSnapshot(px, pz).canBoard) return true;
+    if (this.isOnFoot && this.busSystem) {
+      const busSnap = this.busSystem.getSnapshot(px, pz);
+      if (busSnap.canBoard || busSnap.atStop) return true;
+    }
     if (
       this.isOnFoot &&
       this.interiorsController?.getNearestInteractable?.({ x: px, y: this.playerY, z: pz })
@@ -16331,12 +16499,32 @@ export class Driving3DModule {
       this.closeStoreInterior();
       return;
     }
+    if (this.inBusRide) {
+      this.openBusDestinationPicker();
+      return;
+    }
     const px = this.isOnFoot ? this.playerX : this.carX;
     const pz = this.isOnFoot ? this.playerZ : this.carZ;
     if (this.rideShare?.getSnapshot(px, pz).canBoard) {
       this.rideShare.boardRide(this);
       this.updateFuelAndStatusUI();
       return;
+    }
+    if (this.isOnFoot && this.busSystem) {
+      const busSnap = this.busSystem.getSnapshot(px, pz);
+      if (busSnap.canBoard && busSnap.boardBusTarget) {
+        if (typeof busSnap.selectedDestIdx === 'number') {
+          this.busSystem.boardBus(busSnap.boardBusTarget, this, busSnap.selectedDestIdx);
+          this.updateFuelAndStatusUI();
+        } else {
+          this.openBusDestinationPicker();
+        }
+        return;
+      }
+      if (busSnap.atStop) {
+        this.openBusDestinationPicker();
+        return;
+      }
     }
     if (this.isOnFoot && this.interiorsController) {
       const pPos = { x: px, y: this.playerY, z: pz };
@@ -16464,7 +16652,7 @@ export class Driving3DModule {
     this.driveRadio?.unlock();
     this.carIdleTime = 0;
 
-    if (this.activeShopMode === 'boutique') {
+    if (this.activeShopMode === 'boutique' || this.activeShopMode === 'boutique_select') {
       if (e.code === 'Escape') {
         e.preventDefault();
         this.closeBoutiqueStandShop();
@@ -16475,6 +16663,13 @@ export class Driving3DModule {
       if (e.code === 'Escape') {
         e.preventDefault();
         this.closeGunWallShop();
+      }
+      return;
+    }
+    if (this.activeShopMode === 'bus') {
+      if (e.code === 'Escape') {
+        e.preventDefault();
+        this.closeBusDestinationPicker();
       }
       return;
     }
@@ -16590,7 +16785,7 @@ export class Driving3DModule {
       return;
     }
 
-    if (this.isOnFoot && !this.inRideShare && !e.repeat) {
+    if (this.isOnFoot && !this.inRideShare && !this.inBusRide && !e.repeat) {
       if (e.code === 'Tab' || e.code === 'KeyQ') {
         e.preventDefault();
         this.toggleWeaponWheel();
@@ -16664,7 +16859,7 @@ export class Driving3DModule {
       this.keys.refuel = true;
     } else if (e.code === 'KeyR') {
       e.preventDefault();
-      if (this.isOnFoot && !this.inRideShare && this.weaponsSystem?.getEquippedSpec?.()) {
+      if (this.isOnFoot && !this.inRideShare && !this.inBusRide && this.weaponsSystem?.getEquippedSpec?.()) {
         if (!e.repeat) {
           this.weaponsSystem.startReload(true);
           this.syncWeaponHUD();
@@ -16951,29 +17146,42 @@ export class Driving3DModule {
       if (justPressed(1) || justPressed(9)) {
         this.closeGunWallShop();
       }
-    } else if (this.activeShopMode === 'boutique') {
+    } else if (this.activeShopMode === 'boutique_select') {
       zeroMovementInputs();
       const stickX = axes[0] || 0;
-      const switchTarget = justPressed(4) || justPressed(5) || justPressed(14) || justPressed(15) || (Math.abs(stickX) > 0.62 && this._gpStickCycleCooldown <= 0);
-      if (switchTarget) {
-        const nextTarget = this.boutiqueStandTarget === 'iris' ? 'taleel' : 'iris';
-        this.boutiqueStandPanelEl?.querySelector(`[data-stand-target="${nextTarget}"]`)?.click?.();
-        this._gpStickCycleCooldown = 0.26;
+      const moveLeft = justPressed(14) || (stickX < -0.58 && this._gpStickCycleCooldown <= 0);
+      const moveRight = justPressed(15) || (stickX > 0.58 && this._gpStickCycleCooldown <= 0);
+      const preItems = Array.from(this.boutiqueStandPanelEl?.querySelectorAll('[data-gp-item]') || []).filter((el) => !el.disabled);
+      if (preItems.length && (moveLeft || moveRight)) {
+        this._gpMenuIndex = ((this._gpMenuIndex || 0) + (moveRight ? 1 : -1) + preItems.length) % preItems.length;
+        this._gpStickCycleCooldown = 0.22;
+        this._syncShopGamepadFocus(this.boutiqueStandPanelEl);
       }
       navigateShopPanel(this.boutiqueStandPanelEl);
+      if (justPressed(1) || justPressed(9)) {
+        this.closeBoutiqueStandShop();
+      }
+    } else if (this.activeShopMode === 'boutique') {
+      zeroMovementInputs();
+      // Character target is locked inside the preview; only vertical list navigation, Try On, Buy/Equip, and Exit are allowed.
+      navigateShopPanel(this.boutiqueStandPanelEl);
       if (justPressed(2)) {
-        // Square tries on focused model/fit row
+        // Square tries on focused model row
         const items = Array.from(this.boutiqueStandPanelEl?.querySelectorAll('[data-gp-item]') || []).filter((el) => !el.disabled);
         const focused = items[Math.max(0, Math.min(items.length - 1, this._gpMenuIndex || 0))];
         const gpKey = focused?.dataset?.gpItem || '';
         if (gpKey.startsWith('model:')) {
           this.previewBoutiqueModel(gpKey.slice(6));
-        } else if (gpKey.startsWith('fit:')) {
-          this.previewBoutiqueOutfit(gpKey.slice(4));
         }
       }
       if (justPressed(1) || justPressed(9)) {
         this.closeBoutiqueStandShop();
+      }
+    } else if (this.activeShopMode === 'bus') {
+      zeroMovementInputs();
+      navigateShopPanel(this.busPanelEl);
+      if (justPressed(1) || justPressed(9)) {
+        this.closeBusDestinationPicker();
       }
     } else if (this.isInCustomsGarage) {
       if (justPressed(1) || justPressed(2) || justPressed(9)) {
@@ -17389,6 +17597,18 @@ export class Driving3DModule {
   }
 
   cycleCameraMode() {
+    if (this.inBusRide && this.busSystem) {
+      const nextView = this.busSystem.toggleCameraView();
+      if (this.camBtnEl) {
+        this.camBtnEl.textContent = nextView === 'window' ? 'Bus Window' : 'Bus Chase';
+      }
+      if (this.statusBadgeEl) {
+        this.statusBadgeEl.textContent = nextView === 'window'
+          ? 'Metro Bus Window Seat · Press [C] for Chase View · [G] Step Off'
+          : 'Metro Bus Exterior Chase · Press [C] for Window Seat · [G] Step Off';
+      }
+      return;
+    }
     if (this.isOnFoot) {
       this.footThirdPerson = !this.footThirdPerson;
       this.syncFootModeUI();
@@ -17417,7 +17637,8 @@ export class Driving3DModule {
       this.isPhoneOpen ||
       this.swapDrawerOpen ||
       this.crewModalOpen ||
-      this.wheelPanelOpen
+      this.wheelPanelOpen ||
+      this.inBusRide
     );
 
     if (this.touchRowEl) {
@@ -17906,7 +18127,8 @@ export class Driving3DModule {
     const px = this.isOnFoot ? this.playerX : this.carX;
     const pz = this.isOnFoot ? this.playerZ : this.carZ;
     const rideSnap = this.rideShare?.getSnapshot(px, pz) || { state: 'idle' };
-    const footInteractable = (this.isOnFoot && !this.activeShopMode && !rideSnap.canBoard)
+    const busSnap = this.isOnFoot ? (this.busSystem?.getSnapshot(px, pz) || null) : null;
+    const footInteractable = (this.isOnFoot && !this.activeShopMode && !rideSnap.canBoard && !busSnap?.canBoard && !busSnap?.atStop && !busSnap?.isRiding)
       ? this.interiorsController?.getNearestInteractable?.({ x: px, y: this.playerY, z: pz })
       : null;
 
@@ -17918,9 +18140,15 @@ export class Driving3DModule {
     const parkedInDistrict = Boolean(districtCfg && stopOk);
     const parkedAtMissionTarget = Boolean(this.nearbyZone && this.isMissionTargetZone(this.nearbyZone) && stopOk);
 
-    const enterHidden = !rideSnap.canBoard && !footInteractable && !parkedInMotel && !parkedInGasStore && !parkedInFoodShop && !parkedInDistrict && !parkedInPaddock;
+    const enterHidden = !rideSnap.canBoard && !busSnap?.isRiding && !busSnap?.canBoard && !busSnap?.atStop && !footInteractable && !parkedInMotel && !parkedInGasStore && !parkedInFoodShop && !parkedInDistrict && !parkedInPaddock;
     let enterText = 'Go Inside (E)';
-    if (rideSnap.canBoard) {
+    if (busSnap?.isRiding) {
+      enterText = 'Change Bus Stop (E)';
+    } else if (busSnap?.canBoard) {
+      enterText = 'Board Metro Bus (E)';
+    } else if (busSnap?.atStop) {
+      enterText = 'Bus Schedule / Dest (E)';
+    } else if (rideSnap.canBoard) {
       enterText = `Board RideShare (E)`;
     } else if (footInteractable) {
       enterText = `${footInteractable.label} (E)`;
@@ -17972,7 +18200,17 @@ export class Driving3DModule {
 
     if (this.statusBadgeEl && !this.swapDrawerOpen) {
       let badgeText = this.baseControlsHint;
-      if (rideSnap.isRiding) {
+      if (busSnap?.isRiding) {
+        const destStr = busSnap.destStop
+          ? `${busSnap.destStop.name} (${busSnap.distToDest}m · ${busSnap.stopsRemaining} stops)`
+          : 'City Loop Tour';
+        badgeText = `${busSnap.ridingBus?.label || 'Metro 04'} -> ${destStr} · [C] View · [E] Stop · [G] Step Off`;
+      } else if (busSnap?.canBoard) {
+        badgeText = `${busSnap.boardBusTarget?.label || 'Metro 04'} at curb ($2.00) · Press [E] to board`;
+      } else if (busSnap?.atStop) {
+        const destNote = busSnap.destStop ? ` -> ${busSnap.destStop.name}` : '';
+        badgeText = `${busSnap.nearStop?.name || 'Bus Stop'} (Next Bus ~${busSnap.nextBusEta}s${destNote}) · Press [E] to pick destination`;
+      } else if (rideSnap.isRiding) {
         badgeText = `RideShare to ${rideSnap.destination?.label || 'Destination'} (${rideSnap.distToDest}m left) · Press [G] to exit early`;
       } else if (rideSnap.canBoard) {
         badgeText = `RideShare arrived (${rideSnap.driverName}) · Press [E] to board (${this.formatCurrency(rideSnap.fare)})`;
@@ -18176,11 +18414,12 @@ export class Driving3DModule {
 
       let targetVx = 0;
       let targetVz = 0;
-      if (this.inRideShare) {
+      if (this.inRideShare || this.inBusRide) {
         this.footSpeed = 0;
         this.footVelX = 0;
         this.footVelZ = 0;
-        const rsMph = Math.round((this.rideShare?.speed || 0) * 2.237);
+        const transitSpd = this.inBusRide ? (this.busSystem?.ridingBus?.speed || 0) : (this.rideShare?.speed || 0);
+        const rsMph = Math.round(transitSpd * 2.237);
         if (this.speedEl) this.speedEl.textContent = String(rsMph);
         this.wheelFfb?.updateFfbTelemetry({ isPaused: true });
         this.updateFuelAndStatusUI();
@@ -19311,7 +19550,8 @@ export class Driving3DModule {
         !this.activeShopMode &&
         !this.isInsideBuilding &&
         !this.isPhoneOpen &&
-        !this.inRideShare
+        !this.inRideShare &&
+        !this.inBusRide
       );
       this.weaponsSystem.update(dt, triggerHeld);
       const isReloadingNow = (this.weaponsSystem.reloadTimer || 0) > 0;
@@ -19666,6 +19906,8 @@ export class Driving3DModule {
     this.pedestrianSpawner?.update(dt, focusX, focusZ, this);
     this.rideShare?.update(dt, this);
     this.inRideShare = this.rideShare?.state === 'enroute_dest';
+    this.busSystem?.update(dt, this);
+    this.inBusRide = Boolean(this.busSystem?.ridingBus);
 
     // Update GPU tire smoke particles
     if (this.smokeSystem && this.smokeData) {
@@ -19852,6 +20094,25 @@ export class Driving3DModule {
         this.skyDomeMesh.position.set(this.camera.position.x, 0, this.camera.position.z);
       }
       return;
+    }
+
+    if (this.inBusRide && this.busSystem) {
+      const camTargets = this.busSystem.getCameraTargets();
+      if (camTargets) {
+        const targetBusFov = this.busSystem.cameraView === 'window' ? 68 : 58;
+        if (Math.abs(targetBusFov - this.camera.fov) > 0.05) {
+          this.camera.fov += (targetBusFov - this.camera.fov) * (1 - Math.exp(-8.0 * dt));
+          this.camera.updateProjectionMatrix();
+        }
+        const blend = 1 - Math.exp(-10.0 * dt);
+        this.camera.position.lerp(camTargets.pos, blend);
+        this._camLookPos.lerp(camTargets.look, blend);
+        this.camera.lookAt(this._camLookPos);
+        if (this.skyDomeMesh) {
+          this.skyDomeMesh.position.set(this.camera.position.x, 0, this.camera.position.z);
+        }
+        return;
+      }
     }
 
     if (this.inRideShare && this.rideShare) {
@@ -20704,6 +20965,10 @@ export class Driving3DModule {
     this.pedestrianSpawner = null;
     this.rideShare?.dispose?.();
     this.rideShare = null;
+    this.busSystem?.dispose?.();
+    this.busSystem = null;
+    this.busPanelEl = null;
+    this.inBusRide = false;
     this.policeSystem?.reset?.();
     this.policeSystem = null;
     this.silverRingCircuit = null;
@@ -23124,7 +23389,10 @@ export class Driving3DModule {
     rawSegs.push([148, -195, 207, -195]);
     rawSegs.push([207, -195, 465, -195]);
     rawSegs.push([208, -44, 214, 0]);
-    rawSegs.push([208, -44, 465, 0]);
+    rawSegs.push([208, -44, 465, -44]);
+    rawSegs.push([465, -195, 465, -44]);
+    rawSegs.push([465, -44, 465, 0]);
+    rawSegs.push([214, 0, 465, 0]);
     rawSegs.push([148, 195, 207, 195]);
     rawSegs.push([207, 195, 465, 195]);
     // Starlight Key Avenues (x = 465, 565, 665, 765) & Streets (z = -195, 0, 195)
@@ -26137,6 +26405,12 @@ export class Driving3DModule {
         this.drawMinimapCarIcon(ctx, this.rideShare.x, this.rideShare.z, this.rideShare.yaw || 0, '#38f2d4', '#07101d', 2.1, Boolean(rsSnapOv.canBoard));
       }
 
+      if (this.busSystem?.buses) {
+        this.busSystem.buses.forEach((b) => {
+          this.drawMinimapCarIcon(ctx, b.x, b.z, b.yaw || 0, '#ffbf3f', '#07101d', 2.4, true);
+        });
+      }
+
       if (this.isOnFoot) {
         this.drawMinimapCarIcon(ctx, this.carX, this.carZ, this.carYaw, '#f2b950', '#07101d', 2.0, false);
       }
@@ -26238,6 +26512,12 @@ export class Driving3DModule {
       if (this.rideShare && this.rideShare.state !== 'idle') {
         const rsSnapRad = this.rideShare.getSnapshot(activeX, activeZ);
         this.drawMinimapCarIcon(ctx, this.rideShare.x, this.rideShare.z, this.rideShare.yaw || 0, '#38f2d4', '#07101d', 1.0, Boolean(rsSnapRad.canBoard));
+      }
+
+      if (this.busSystem?.buses) {
+        this.busSystem.buses.forEach((b) => {
+          this.drawMinimapCarIcon(ctx, b.x, b.z, b.yaw || 0, '#ffbf3f', '#07101d', 1.35, true);
+        });
       }
 
       if (this.isOnFoot) {

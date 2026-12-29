@@ -259,6 +259,8 @@ export class DrivePhoneSystem {
     this.getRideShareState = callbacks.getRideShareState || (() => ({ state: 'idle' }));
     this.onRequestRideShare = callbacks.onRequestRideShare || (() => ({ ok: false, message: 'Unavailable' }));
     this.onCancelRideShare = callbacks.onCancelRideShare || (() => {});
+    this.getBusState = callbacks.getBusState || (() => null);
+    this.onHailMetroBus = callbacks.onHailMetroBus || (() => ({ ok: false, message: 'Unavailable' }));
     this.getMechanicDeliveryInfo = callbacks.getMechanicDeliveryInfo || (() => ({ fee: 75, canAfford: true, distMeters: 0, blockedReason: '' }));
     this.onRequestMechanicDelivery = callbacks.onRequestMechanicDelivery || (() => ({ ok: false, message: 'Mechanic unavailable' }));
     this.onMissionMessageSent = callbacks.onMissionMessageSent || (() => {});
@@ -2952,6 +2954,60 @@ export class DrivePhoneSystem {
       });
 
       cy += cardH + 18;
+    }
+
+    // Metro Bus 04 Flat-Fare Transit Quick Card
+    const busSnap = this.getBusState?.() || null;
+    if (busSnap && Array.isArray(busSnap.stops) && busSnap.stops.length) {
+      const busCardH = 122;
+      this._roundRect(ctx, 28, cy, CANVAS_W - 56, busCardH, 20);
+      ctx.fillStyle = 'rgba(18, 30, 56, 0.94)';
+      ctx.fill();
+      ctx.strokeStyle = '#ffbf3f';
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#ffbf3f';
+      ctx.font = '800 14px Inter, system-ui, sans-serif';
+      ctx.fillText('METRO BUS 04 · $2.00 FLAT FARE', 46, cy + 28);
+
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '700 20px Inter, system-ui, sans-serif';
+      const busLine = busSnap.isRiding
+        ? `Riding -> ${busSnap.destStop?.name || 'City Loop'}`
+        : `Nearest Stop: ${busSnap.nearStop?.name || 'Westside'} (${busSnap.nearStopDist}m)`;
+      ctx.fillText(busLine.slice(0, 32), 46, cy + 62);
+
+      ctx.fillStyle = 'rgba(205, 224, 248, 0.78)';
+      ctx.font = '600 15px Inter, system-ui, sans-serif';
+      ctx.fillText(
+        busSnap.isRiding
+          ? `${busSnap.distToDest}m left · [C] View · [G] Step Off`
+          : `Next Bus ~${busSnap.nextBusEta}s · Press [E] at shelter to board`,
+        46,
+        cy + 94
+      );
+
+      if (!busSnap.isRiding) {
+        this._roundRect(ctx, CANVAS_W - 158, cy + 32, 114, 58, 14);
+        ctx.fillStyle = '#d99316';
+        ctx.fill();
+        ctx.fillStyle = '#0b111e';
+        ctx.font = '800 16px Inter, system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('Hail Bus', CANVAS_W - 101, cy + 62);
+        this._drawFocusOutline(ctx, 'bus_hail_btn', CANVAS_W - 158, cy + 32, 114, 58, 14, '#ffbf3f');
+        this._registerHitbox('bus_hail_btn', CANVAS_W - 158, cy + 32, 114, 58, () => {
+          const res = this.onHailMetroBus?.(busSnap.nearStopIndex);
+          this.rideNotice = res?.message || 'Metro Bus 04 dispatched to nearest shelter!';
+          this.rideNoticeOk = true;
+          this.rideNoticeUntil = performance.now() + 3400;
+          this._playUiTone('notify');
+          this.dirty = true;
+        });
+      }
+      cy += busCardH + 16;
     }
 
     if (this.rideNotice && performance.now() < this.rideNoticeUntil) {

@@ -101,9 +101,9 @@ export function getHighwayCurveSpecs() {
       width: HIGHWAY_WIDTH,
       segments: 340,
       pts: [
-        [-195, 0.0, 0],
-        [-212, 0.0, 0],
-        [-238, 0.16, -2],
+        [-202, 0.0, 0],
+        [-222, 0.0, 0],
+        [-250, 0.35, -4],
         [-298, 1.25, -22],
         [-362, 2.85, -40],
         [-438, 3.65, -20],
@@ -112,10 +112,9 @@ export function getHighwayCurveSpecs() {
         [-530, 2.15, 224],
         [-425, 2.60, 254],
         [-318, 1.55, 202],
-        [-252, 0.44, 120],
-        [-226, 0.06, 100],
-        [-210, 0.0, 100],
-        [-195, 0.0, 100]
+        [-252, 0.44, 118],
+        [-224, 0.0, 100],
+        [-202, 0.0, 100]
       ]
     },
     {
@@ -123,9 +122,9 @@ export function getHighwayCurveSpecs() {
       width: HIGHWAY_WIDTH,
       segments: 240,
       pts: [
-        [-195, 0.0, -100],
-        [-212, 0.0, -100],
-        [-238, 0.18, -102],
+        [-202, 0.0, -100],
+        [-222, 0.0, -100],
+        [-248, 0.25, -104],
         [-308, 1.55, -148],
         [-415, 3.15, -222],
         [-530, 2.75, -212],
@@ -926,11 +925,12 @@ export function buildCountrysideHighways(moduleRef, root, curbMat, texPack, opts
       const t = i / totalPts;
       const pt = curve.getPointAt(t);
       const nearCityGate = pt.x > -226.0;
+      const nearWestSkywayPortal = Math.hypot(pt.x - (-298), pt.z - (-22)) < 28.0;
       const nearMerge = Math.hypot(pt.x - (-516), pt.z - 36) < 26.0;
       const nearNorthRaceExit = Math.hypot(pt.x - (-580), pt.z - (-110)) < 28.0;
       const nearSouthRaceExit = Math.hypot(pt.x - (-568), pt.z - 128) < 28.0;
       const nearBridgeMerge = bridgeMergePts.some((m) => Math.hypot(pt.x - m.x, pt.z - m.z) < 36.0);
-      if (nearCityGate || nearMerge || nearNorthRaceExit || nearSouthRaceExit || nearBridgeMerge || t < 0.05 || t > 0.95) {
+      if (nearCityGate || nearWestSkywayPortal || nearMerge || nearNorthRaceExit || nearSouthRaceExit || nearBridgeMerge || t < 0.05 || t > 0.95) {
         if (currentRun.length > 6) addBarrierRun(currentRun);
         currentRun = [];
       } else {

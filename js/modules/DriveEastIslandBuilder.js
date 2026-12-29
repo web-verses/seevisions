@@ -86,12 +86,12 @@ export function getCoastalBridgeSpecs() {
       style: 'bascule',
       pts: [
         [208, 0.0, -44],
-        [225, 0.6, -44],
-        [274, 4.9, -40],
-        [336, 6.5, -24],
-        [398, 4.7, -8],
-        [442, 1.3, 0],
-        [465, 0.0, 0]
+        [240, 1.55, -44],
+        [288, 5.15, -44],
+        [336, 6.65, -44],
+        [384, 5.15, -44],
+        [432, 1.55, -44],
+        [465, 0.0, -44]
       ]
     },
     {
@@ -204,6 +204,11 @@ export function buildCoastalBridgeRoads(host, root, mats) {
       const midZ = (p0.z + p1.z) * 0.5;
       if (Math.hypot(midX - startPt.x, midZ - startPt.z) < 20.0) continue;
       if (Math.hypot(midX - endPt.x, midZ - endPt.z) < 16.0) continue;
+      // Leave clean opening where Bay Interchange skyway ramps peel off North/South bridges
+      if (
+        (bSpec.id === 'coastal_north_bridge' || bSpec.id === 'coastal_south_bridge') &&
+        midX >= 216 && midX <= 264
+      ) continue;
 
       const dx = p1.x - p0.x;
       const dz = p1.z - p0.z;
@@ -452,9 +457,13 @@ export function buildEastIslandRoadNetwork(host, root, roadMats) {
   eastBoardwalk.userData = { editSlot: 'road', editTarget: 'sidewalk' };
   root.add(eastBoardwalk);
 
-  const westSeawallNorth = new THREE.Mesh(host.createMiamiBoxGeo(8, 0.18, 174, 4.4), sidewalkMat);
-  westSeawallNorth.position.set(451, 0.08, -98);
-  root.add(westSeawallNorth);
+  const westSeawallNorthTop = new THREE.Mesh(host.createMiamiBoxGeo(8, 0.18, 134, 4.4), sidewalkMat);
+  westSeawallNorthTop.position.set(451, 0.08, -118);
+  root.add(westSeawallNorthTop);
+
+  const westSeawallNorthMid = new THREE.Mesh(host.createMiamiBoxGeo(8, 0.18, 26, 4.4), sidewalkMat);
+  westSeawallNorthMid.position.set(451, 0.08, -23);
+  root.add(westSeawallNorthMid);
 
   const westSeawallSouth = new THREE.Mesh(host.createMiamiBoxGeo(8, 0.18, 174, 4.4), sidewalkMat);
   westSeawallSouth.position.set(451, 0.08, 98);

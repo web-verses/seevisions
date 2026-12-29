@@ -12,37 +12,32 @@ export const LEGACY_OUTFIT_STORAGE_KEY = 'corelite_outfits_v1';
 export const CHARACTER_MODELS = [
   {
     id: 'default_avatar',
-    name: 'Original Default Avatar',
+    name: 'Default',
     price: 0,
-    tagline: 'Signature classic model (Taleel / Iris)',
+    tagline: 'Original default character look',
     swatch: ['#2d354d', '#52ecff'],
     taleelUrl: 'assets/character___rigged.glb',
-    irisUrl: 'assets/fashioncharacter___rigged.glb'
+    irisUrl: 'assets/fashioncharacter___rigged.glb',
+    taleelLabel: 'Taleel (Default)',
+    irisLabel: 'Iris (Default)'
   },
   {
-    id: 'hawaiian_resort_model',
-    name: 'Island Resort & Street Set',
+    id: 'hawaiian_set',
+    name: 'Hawaiian Set',
     price: 140,
-    tagline: 'Swaps avatar to Island Resort Iris / Streetwear Taleel 3D model',
+    tagline: 'Tropical Hawaiian 3D set (taleelhawaian / irishawaian)',
     swatch: ['#ff5ea8', '#34f5a8'],
-    taleelUrl: 'assets/zack.glb',
-    irisUrl: 'assets/irishawaian.glb'
-  },
-  {
-    id: 'runway_crossover_model',
-    name: 'Runway Studio Alternate',
-    price: 185,
-    tagline: 'Swaps to alternate studio character rig model',
-    swatch: ['#34f5a8', '#8a4fff'],
-    taleelUrl: 'assets/fashioncharacter___rigged.glb',
-    irisUrl: 'assets/character___rigged.glb'
+    taleelUrl: 'assets/taleelhawaian.glb',
+    irisUrl: 'assets/irishawaian.glb',
+    taleelLabel: 'Taleel · taleelhawaian',
+    irisLabel: 'Iris · irishawaian'
   }
 ];
 
 export const CHARACTER_OUTFITS = [
   {
     id: 'original_fit',
-    name: 'Original Night Fit',
+    name: 'Default',
     price: 0,
     tagline: 'Clean default outfit on active avatar',
     swatch: ['#2d354d', '#52ecff'],
@@ -51,59 +46,12 @@ export const CHARACTER_OUTFITS = [
     tintStrength: 0.0,
     emissiveHex: '#000000',
     accessories: []
-  },
-  {
-    id: 'midnight_varsity',
-    name: 'Midnight Cyber Bomber',
-    price: 45,
-    tagline: 'Matte obsidian jacket · neon cyan collar & chain',
-    swatch: ['#151a28', '#4be8ff'],
-    tintHex: '#8da2c6',
-    accentHex: '#4be8ff',
-    tintStrength: 0.45,
-    emissiveHex: '#081826',
-    accessories: ['jacket_trim', 'chain', 'shades']
-  },
-  {
-    id: 'ocean_vice_linen',
-    name: 'Ocean Drive Vice',
-    price: 60,
-    tagline: 'Coral & turquoise Miami couture · gold shades',
-    swatch: ['#ff5ea8', '#3cf2e2'],
-    tintHex: '#f5b8d8',
-    accentHex: '#3cf2e2',
-    tintStrength: 0.48,
-    emissiveHex: '#1c0b18',
-    accessories: ['jacket_trim', 'chain', 'shades']
-  },
-  {
-    id: 'silver_ring_racer',
-    name: 'Silver Ring Pro Suit',
-    price: 85,
-    tagline: 'Crimson motorsport racing vest & visor shades',
-    swatch: ['#d91c3c', '#ffd466'],
-    tintHex: '#eb7a8c',
-    accentHex: '#ffd466',
-    tintStrength: 0.52,
-    emissiveHex: '#20050b',
-    accessories: ['racing_vest', 'cap', 'shades']
-  },
-  {
-    id: 'biscayne_gold_luxe',
-    name: 'Biscayne Gold Luxe',
-    price: 110,
-    tagline: 'Champagne cream tailored fit · 24K chain & cap',
-    swatch: ['#f0d28b', '#1b2030'],
-    tintHex: '#f6e4b8',
-    accentHex: '#ffd466',
-    tintStrength: 0.42,
-    emissiveHex: '#1a1408',
-    accessories: ['jacket_trim', 'chain', 'cap']
   }
 ];
 
 export function getAvatarModelSpec(modelId) {
-  return CHARACTER_MODELS.find((m) => m.id === modelId) || CHARACTER_MODELS[0];
+  const normalizedId = modelId === 'hawaiian_resort_model' ? 'hawaiian_set' : modelId;
+  return CHARACTER_MODELS.find((m) => m.id === normalizedId) || CHARACTER_MODELS[0];
 }
 
 export function resolveAvatarModelUrl(modelSpec, isIris = false) {
@@ -136,6 +84,7 @@ export function loadSavedOutfitState() {
     const parsed = JSON.parse(raw);
     const validFitIds = new Set(CHARACTER_OUTFITS.map((o) => o.id));
     const validModelIds = new Set(CHARACTER_MODELS.map((m) => m.id));
+    const mapModelId = (id) => (id === 'hawaiian_resort_model' ? 'hawaiian_set' : id);
     const normalizeTarget = (entry) => {
       const ownedSet = new Set(
         (Array.isArray(entry?.owned) ? entry.owned : []).filter((id) => validFitIds.has(id))
@@ -144,10 +93,13 @@ export function loadSavedOutfitState() {
       const eq = ownedSet.has(entry?.equipped) ? entry.equipped : 'original_fit';
 
       const ownedModelSet = new Set(
-        (Array.isArray(entry?.ownedModels) ? entry.ownedModels : []).filter((id) => validModelIds.has(id))
+        (Array.isArray(entry?.ownedModels) ? entry.ownedModels : [])
+          .map(mapModelId)
+          .filter((id) => validModelIds.has(id))
       );
       ownedModelSet.add('default_avatar');
-      const eqModel = ownedModelSet.has(entry?.equippedModel) ? entry.equippedModel : 'default_avatar';
+      const mappedEqModel = mapModelId(entry?.equippedModel);
+      const eqModel = ownedModelSet.has(mappedEqModel) ? mappedEqModel : 'default_avatar';
 
       return {
         owned: Array.from(ownedSet),
