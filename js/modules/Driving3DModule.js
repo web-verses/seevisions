@@ -168,6 +168,7 @@ import {
   getQualityMode,
   setQualityMode,
   getQualityProfile,
+  probeWebGlGpuInfo,
   optimizeLoadedObject3D,
   runConcurrencyQueue,
   driveDiagnostics
@@ -1636,7 +1637,10 @@ export class Driving3DModule {
     this.activeConfig = config;
     this.isActive = true;
     const mobileDevice = isMobileDevice();
-    this._qualityProfile = getQualityProfile();
+    const gpuProbe = probeWebGlGpuInfo();
+    this._qualityProfile = getQualityProfile(null, { gpuRenderer: gpuProbe.renderer });
+    this._driveLaunchAt = performance.now();
+    this._perfRecoverTimer = 0;
     driveDiagnostics.startSession(this._qualityProfile);
     driveDiagnostics.markStep('start_drive');
     this.hudCollapsed = mobileDevice;
@@ -2850,7 +2854,7 @@ export class Driving3DModule {
                 <select id="select-drive-quality" class="driving-select">
                   <option value="auto" ${getQualityMode() === 'auto' ? 'selected' : ''}>Auto (Smart)</option>
                   <option value="performance" ${getQualityMode() === 'performance' ? 'selected' : ''}>Fast / Low-VRAM</option>
-                  <option value="quality" ${getQualityMode() === 'quality' ? 'selected' : ''}>High Desktop</option>
+                  <option value="quality" ${getQualityMode() === 'quality' ? 'selected' : ''}>High / Sharp</option>
                 </select>
               </label>
               <button type="button" class="driving-btn driving-btn-sm" id="btn-drive-diagnostics" title="Inspect FPS, VRAM, slowest systems &amp; crash report (F8)">
@@ -3396,7 +3400,7 @@ export class Driving3DModule {
             <select id="select-diag-quality" class="driving-select" aria-label="Graphics Quality Mode">
               <option value="auto" ${getQualityMode() === 'auto' ? 'selected' : ''}>Quality: Auto</option>
               <option value="performance" ${getQualityMode() === 'performance' ? 'selected' : ''}>Quality: Fast / Low-VRAM</option>
-              <option value="quality" ${getQualityMode() === 'quality' ? 'selected' : ''}>Quality: High Desktop</option>
+              <option value="quality" ${getQualityMode() === 'quality' ? 'selected' : ''}>Quality: High / Sharp</option>
             </select>
             <button type="button" class="driving-btn driving-btn-sm" id="btn-diag-copy">Copy Report</button>
             <button type="button" class="driving-btn driving-btn-sm" id="btn-diag-close">Close</button>
@@ -5526,31 +5530,19 @@ export class Driving3DModule {
     const width = Math.max(320, this.canvasWrapEl.clientWidth || window.innerWidth);
     const height = Math.max(240, this.canvasWrapEl.clientHeight || window.innerHeight);
 
-    let detectedSoftware = false;
-    let unmaskedRendererName = '';
-    try {
-      const probeCanvas = document.createElement('canvas');
-      const probeGl = probeCanvas.getContext('webgl2') || probeCanvas.getContext('webgl');
-      if (probeGl) {
-        const dbg = probeGl.getExtension('WEBGL_debug_renderer_info');
-        const unmasked = dbg ? String(probeGl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || '') : '';
-        unmaskedRendererName = unmasked;
-        detectedSoftware = /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(unmasked);
-        probeGl.getExtension('WEBGL_lose_context')?.loseContext();
-      }
-    } catch (_err) {
-      detectedSoftware = false;
-    }
+    const gpuProbe = probeWebGlGpuInfo();
+    const detectedSoftware = gpuProbe.isSoftware;
+    const unmaskedRendererName = gpuProbe.renderer;
     this.isSoftwareGl = detectedSoftware;
     driveDiagnostics.setGpuRenderer(unmaskedRendererName || (detectedSoftware ? 'Software WebGL' : 'Hardware WebGL'));
 
-    const qp = this._qualityProfile || getQualityProfile();
+    const qp = this._qualityProfile || getQualityProfile(null, { gpuRenderer: unmaskedRendererName });
     this._qualityProfile = qp;
     const mobileGpu = qp.mobile;
     let renderer;
     try {
       renderer = new THREE.WebGLRenderer({
-        antialias: !this.isSoftwareGl && !mobileGpu && qp.mode !== 'performance',
+        antialias: Boolean(qp.antialias) && !this.isSoftwareGl,
         powerPreference: mobileGpu ? 'default' : 'high-performance',
         alpha: false
       });
@@ -17540,10 +17532,15 @@ export class Driving3DModule {
       }
     }
     if (this.composer && !this.isSoftwareGl && this._qualityProfile?.enablePostProcessing !== false) {
+      const prevAutoReset = this.renderer.info.autoReset;
       try {
+        this.renderer.info.autoReset = false;
+        this.renderer.info.reset();
         this.composer.render();
+        this.renderer.info.autoReset = prevAutoReset;
         return;
       } catch (err) {
+        this.renderer.info.autoReset = prevAutoReset;
         console.warn('Composer render failed, falling back to direct render:', err);
         this.composer = null;
         this.dofPass = null;
@@ -17571,33 +17568,55 @@ export class Driving3DModule {
       const dt = Math.min(0.1, Math.max(0.001, (timestamp - this.lastTime) / 1000));
       this.lastTime = timestamp;
 
-      // Adaptive FPS guard (mobile + desktop): quietly shed DoF, add shadow stride, and trim DPR/streaming if strained
+      // Adaptive FPS guard (mobile + Chromebook/desktop): sheds heavy passes/DPR under sustained load & recovers when headroom returns
       if (!this.isSoftwareGl) {
         const qp = this._qualityProfile || getQualityProfile();
-        this._perfSampleTimer += dt;
-        this._perfSampleFrames += 1;
-        if (this._perfSampleTimer >= 2.2) {
-          const avgFps = this._perfSampleFrames / this._perfSampleTimer;
-          const tier1Fps = qp.mobile ? 26 : 36;
-          const tier2Fps = qp.mobile ? 19 : 25;
-          if (avgFps < tier1Fps && this._perfTier < 1) {
-            this._perfTier = 1;
-            if (this.dofPass) this.dofPass.enabled = false;
-            if (this.renderer.shadowMap.enabled) {
-              this.renderer.shadowMap.autoUpdate = false;
+        const pastWarmup = (tFrameStart - (this._driveLaunchAt || 0)) > 3600;
+        if (pastWarmup && dt < 0.085) {
+          this._perfSampleTimer += dt;
+          this._perfSampleFrames += 1;
+          if (this._perfSampleTimer >= 2.4) {
+            const avgFps = this._perfSampleFrames / this._perfSampleTimer;
+            const tier1Fps = qp.mobile ? 42 : (qp.chromebook || qp.lowPowerGpu ? 34 : 36);
+            const tier2Fps = qp.mobile ? 28 : (qp.chromebook || qp.lowPowerGpu ? 27 : 24);
+            if (avgFps < tier1Fps && this._perfTier < 1) {
+              this._perfTier = 1;
+              this._perfRecoverTimer = 0;
+              if (this.dofPass) this.dofPass.enabled = false;
+              if (this.renderer.shadowMap.enabled) {
+                this.renderer.shadowMap.autoUpdate = false;
+              }
             }
-          }
-          if (avgFps < tier2Fps && this._perfTier < 2) {
-            this._perfTier = 2;
-            const lowDpr = qp.mobile ? 0.8 : 1.0;
-            if (this.renderer.getPixelRatio() > lowDpr) {
-              this.renderer.setPixelRatio(lowDpr);
-              this.handleResize();
+            if (avgFps < tier2Fps && this._perfTier < 2) {
+              this._perfTier = 2;
+              this._perfRecoverTimer = 0;
+              const lowDpr = qp.mobile
+                ? (qp.mode === 'performance' ? 0.95 : 1.15)
+                : ((qp.chromebook || qp.lowPowerGpu) ? 0.74 : 0.9);
+              if (this.renderer.getPixelRatio() > lowDpr) {
+                this.renderer.setPixelRatio(lowDpr);
+                this.handleResize();
+              }
+              this.updateWorldStreaming(true);
+            } else if (this._perfTier > 0 && avgFps >= 52) {
+              this._perfRecoverTimer = (this._perfRecoverTimer || 0) + this._perfSampleTimer;
+              if (this._perfRecoverTimer >= 4.0) {
+                this._perfTier = 0;
+                this._perfRecoverTimer = 0;
+                const targetDpr = Math.min(window.devicePixelRatio || 1, qp.maxDpr);
+                if (Math.abs(this.renderer.getPixelRatio() - targetDpr) > 0.05) {
+                  this.renderer.setPixelRatio(targetDpr);
+                  this.handleResize();
+                }
+                if (this.dofPass) this.dofPass.enabled = Boolean(qp.enableDof);
+                this.updateWorldStreaming(true);
+              }
+            } else {
+              this._perfRecoverTimer = 0;
             }
-            this.updateWorldStreaming(true);
+            this._perfSampleTimer = 0;
+            this._perfSampleFrames = 0;
           }
-          this._perfSampleTimer = 0;
-          this._perfSampleFrames = 0;
         }
       }
 
@@ -23546,6 +23565,8 @@ export class Driving3DModule {
     const qp = getQualityProfile(cleanMode);
     this._qualityProfile = qp;
     this._perfTier = 0;
+    this._perfRecoverTimer = 0;
+    driveDiagnostics.refreshDeviceSummary(qp);
 
     if (this.renderer) {
       const maxDpr = this.isSoftwareGl ? 1 : qp.maxDpr;
@@ -23589,7 +23610,7 @@ export class Driving3DModule {
     this.updateWorldStreaming(true);
 
     if (this.statusBadgeEl) {
-      const label = cleanMode === 'performance' ? 'Fast / Low-VRAM' : (cleanMode === 'quality' ? 'High Desktop' : 'Auto');
+      const label = cleanMode === 'performance' ? 'Fast / Low-VRAM' : (cleanMode === 'quality' ? 'High / Sharp' : 'Auto');
       this.statusBadgeEl.textContent = `Quality set to ${label}. Reload drive anytime for full texture downscaling.`;
     }
   }
