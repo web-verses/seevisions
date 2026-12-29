@@ -13,11 +13,53 @@
 import { applyOutfitToCharacterRig, getAvatarModelSpec, getOutfitSpec, resolveAvatarModelUrl } from './DriveOutfits.js?v=2';
 import { getQualityProfile, loadGltfCached, loadFbxCached } from './DrivePerfOptimizer.js?v=1';
 
-const DEFAULT_CHARACTER_URL = 'assets/character___rigged.glb';
+const DEFAULT_CHARACTER_URL = 'assets/ntaleel.glb';
 const DEFAULT_IDLE_FBX_URL = 'assets/Breathing Idle.fbx';
 const DEFAULT_WALK_FBX_URL = 'assets/Walking.fbx';
 const DEFAULT_RUN_FBX_URL = 'assets/Fast Run.fbx';
-const DEFAULT_IRIS_URL = 'assets/fashioncharacter___rigged.glb';
+const DEFAULT_IRIS_URL = 'assets/niris.glb';
+
+const CANONICAL_HUMANOID_BONES = new Set([
+  'Hips', 'Spine', 'Spine1', 'Spine2', 'Neck', 'Head', 'HeadTop_End',
+  'LeftShoulder', 'LeftArm', 'LeftForeArm', 'LeftHand',
+  'LeftHandThumb1', 'LeftHandThumb2', 'LeftHandThumb3', 'LeftHandThumb4',
+  'LeftHandIndex1', 'LeftHandIndex2', 'LeftHandIndex3', 'LeftHandIndex4',
+  'LeftHandMiddle1', 'LeftHandMiddle2', 'LeftHandMiddle3', 'LeftHandMiddle4',
+  'LeftHandRing1', 'LeftHandRing2', 'LeftHandRing3', 'LeftHandRing4',
+  'LeftHandPinky1', 'LeftHandPinky2', 'LeftHandPinky3', 'LeftHandPinky4',
+  'RightShoulder', 'RightArm', 'RightForeArm', 'RightHand',
+  'RightHandThumb1', 'RightHandThumb2', 'RightHandThumb3', 'RightHandThumb4',
+  'RightHandIndex1', 'RightHandIndex2', 'RightHandIndex3', 'RightHandIndex4',
+  'RightHandMiddle1', 'RightHandMiddle2', 'RightHandMiddle3', 'RightHandMiddle4',
+  'RightHandRing1', 'RightHandRing2', 'RightHandRing3', 'RightHandRing4',
+  'RightHandPinky1', 'RightHandPinky2', 'RightHandPinky3', 'RightHandPinky4',
+  'LeftUpLeg', 'LeftLeg', 'LeftFoot', 'LeftToeBase', 'LeftToe_End',
+  'RightUpLeg', 'RightLeg', 'RightFoot', 'RightToeBase', 'RightToe_End'
+]);
+
+const DRIVEN_FACIAL_MORPHS = [
+  'eyeBlinkLeft',
+  'eyeBlinkRight',
+  'eyeSquintLeft',
+  'eyeSquintRight',
+  'jawOpen',
+  'mouthClose',
+  'mouthFunnel',
+  'mouthPucker',
+  'mouthLowerDownLeft',
+  'mouthLowerDownRight',
+  'mouthUpperUpLeft',
+  'mouthUpperUpRight',
+  'mouthStretchLeft',
+  'mouthStretchRight',
+  'mouthSmileLeft',
+  'mouthSmileRight',
+  'cheekSquintLeft',
+  'cheekSquintRight',
+  'browInnerUp',
+  'browOuterUpLeft',
+  'browOuterUpRight'
+];
 
 function dampAlpha(rate, dt) {
   return 1 - Math.exp(-Math.max(0.001, rate) * Math.min(0.1, Math.max(0.001, dt)));
@@ -50,6 +92,22 @@ export class DriveFirstPersonArms {
 
     this.modelRoot = null;
     this.skinnedMeshes = [];
+    this.morphTargets = [];
+    this.hasFacialMorphs = false;
+    this._morphValues = new Map();
+    this._morphZeroed = true;
+    this._isHeadHidden = false;
+    this.blinkTimer = 1.1 + Math.random() * 2.2;
+    this.blinkPhase = 0;
+    this.blinkDoubleQueued = false;
+    this.blinkDoubleDelay = 0;
+    this.talkTimer = 0;
+    this.talkContinuous = false;
+    this.talkIntensity = 1.0;
+    this.talkPhase = Math.random() * 6.28;
+    this.talkBlend = 0;
+    this.smileTimer = 0;
+    this.smileBlend = 0;
     this.bones = {};
     this.restLocalQuats = new Map();
     this.restLocalPositions = new Map();
@@ -304,11 +362,20 @@ export class DriveFirstPersonArms {
   }
 
   _normalizeBoneKey(name) {
-    return String(name || '').replace(/^mixamorig\d*:?/i, 'mixamorig');
+    const raw = String(name || '');
+    const stripped = raw.replace(/^mixamorig\d*:?/i, '');
+    if (raw !== stripped || CANONICAL_HUMANOID_BONES.has(stripped)) {
+      return `mixamorig${stripped}`;
+    }
+    return raw;
   }
 
   _setupModel(rawScene, scene) {
     const THREE = this.THREE;
+    this.morphTargets = [];
+    this.hasFacialMorphs = false;
+    this._morphValues.clear();
+    this._morphZeroed = true;
 
     const toRemove = [];
     rawScene.traverse((obj) => {
@@ -341,20 +408,48 @@ export class DriveFirstPersonArms {
         const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
         mats.forEach((mat) => {
           if (!mat) return;
-          mat.side = THREE.FrontSide;
-          if (typeof mat.roughness === 'number') {
-            mat.roughness = Math.max(0.54, Math.min(0.88, mat.roughness));
+          const matName = String(mat.name || obj.name || '');
+          const isCornea = /cornea/i.test(matName);
+          const isHairOrLash = /hair|lash/i.test(matName);
+          if (!isHairOrLash) {
+            mat.side = THREE.FrontSide;
           }
-          if (typeof mat.envMapIntensity === 'number') {
-            mat.envMapIntensity = 0.9;
+          if (isCornea || mat.transparent) {
+            mat.depthWrite = false;
+            if (isCornea) {
+              mat.roughness = Math.min(0.22, typeof mat.roughness === 'number' ? mat.roughness : 0.14);
+              mat.envMapIntensity = 1.35;
+              obj.castShadow = false;
+            }
+          } else {
+            if (typeof mat.roughness === 'number') {
+              mat.roughness = Math.max(0.54, Math.min(0.88, mat.roughness));
+            }
+            if (typeof mat.envMapIntensity === 'number') {
+              mat.envMapIntensity = 0.9;
+            }
           }
           mat.needsUpdate = true;
         });
+        if (obj.geometry?.morphAttributes && Object.keys(obj.geometry.morphAttributes).length > 0) {
+          if (!obj.morphTargetDictionary || !obj.morphTargetInfluences) {
+            obj.updateMorphTargets?.();
+          }
+          if (obj.morphTargetDictionary && Array.isArray(obj.morphTargetInfluences)) {
+            obj.morphTargetInfluences = obj.morphTargetInfluences.slice();
+            this.morphTargets.push({
+              mesh: obj,
+              dict: obj.morphTargetDictionary,
+              influences: obj.morphTargetInfluences
+            });
+          }
+        }
         if (obj.isSkinnedMesh) {
           this.skinnedMeshes.push(obj);
         }
       }
     });
+    this.hasFacialMorphs = this.morphTargets.length > 0;
 
     // Character faces +Z at 1.75m height in raw GLB -> rotate Y=PI to face -Z (forward)
     rawScene.rotation.set(0, Math.PI, 0);
@@ -644,6 +739,7 @@ export class DriveFirstPersonArms {
   }
 
   _setHeadHidden(hidden) {
+    this._isHeadHidden = Boolean(hidden);
     const scaleVal = hidden ? 0.0001 : 1.0;
     if (this.bones.mixamorigHead) {
       this.bones.mixamorigHead.scale.setScalar(scaleVal);
@@ -696,6 +792,10 @@ export class DriveFirstPersonArms {
       if (this.modelRoot?.parent) this.modelRoot.parent.remove(this.modelRoot);
       this.modelRoot = null;
       this.skinnedMeshes = [];
+      this.morphTargets = [];
+      this.hasFacialMorphs = false;
+      this._morphValues.clear();
+      this._morphZeroed = true;
       this.bones = {};
       this.restLocalQuats.clear();
       this.restLocalPositions.clear();
@@ -892,6 +992,190 @@ export class DriveFirstPersonArms {
     return true;
   }
 
+  triggerTalk(durationSec = 2.4, intensity = 1.0) {
+    const dur = Math.max(0.25, Number(durationSec) || 2.4);
+    this.talkTimer = Math.max(this.talkTimer, dur);
+    this.talkIntensity = Math.max(0.2, Math.min(1.25, Number(intensity) || 1.0));
+    return true;
+  }
+
+  setTalking(active, intensity = 1.0) {
+    this.talkContinuous = Boolean(active);
+    if (active) {
+      this.talkIntensity = Math.max(0.2, Math.min(1.25, Number(intensity) || 1.0));
+    }
+  }
+
+  triggerExpression(kind = 'smile', durationSec = 2.4) {
+    if (kind === 'smile' || kind === 'happy') {
+      this.smileTimer = Math.max(this.smileTimer, Math.max(0.4, Number(durationSec) || 2.4));
+    }
+  }
+
+  triggerBlink(doubleBlink = false) {
+    this.blinkPhase = 0.0001;
+    if (doubleBlink) {
+      this.blinkDoubleQueued = true;
+      this.blinkDoubleDelay = 0.14;
+    }
+  }
+
+  _applyFacialMorphValues(valuesMap) {
+    for (let i = 0; i < this.morphTargets.length; i += 1) {
+      const entry = this.morphTargets[i];
+      const dict = entry.dict;
+      const inf = entry.influences;
+      if (!dict || !inf) continue;
+      for (let m = 0; m < DRIVEN_FACIAL_MORPHS.length; m += 1) {
+        const key = DRIVEN_FACIAL_MORPHS[m];
+        const idx = dict[key];
+        if (idx !== undefined) {
+          inf[idx] = valuesMap ? (valuesMap.get(key) || 0) : 0;
+        }
+      }
+    }
+  }
+
+  _updateFacialBlendShapes(dt, isHeadVisible = true) {
+    if (!this.hasFacialMorphs) return;
+    if (!isHeadVisible) {
+      if (!this._morphZeroed) {
+        this._applyFacialMorphValues(null);
+        this._morphZeroed = true;
+      }
+      return;
+    }
+
+    const stepDt = Math.min(0.08, Math.max(0.001, dt || 0.016));
+    this._morphZeroed = false;
+
+    // 1. Natural involuntary blinking + occasional double-blink
+    if (this.blinkPhase > 0) {
+      this.blinkPhase += stepDt;
+      const blinkDur = 0.185;
+      if (this.blinkPhase >= blinkDur) {
+        this.blinkPhase = 0;
+        if (this.blinkDoubleQueued) {
+          this.blinkDoubleQueued = false;
+          this.blinkDoubleDelay = 0.13 + Math.random() * 0.08;
+        } else {
+          this.blinkTimer = 2.2 + Math.random() * 3.1;
+        }
+      }
+    } else if (this.blinkDoubleDelay > 0) {
+      this.blinkDoubleDelay -= stepDt;
+      if (this.blinkDoubleDelay <= 0) {
+        this.blinkDoubleDelay = 0;
+        this.blinkPhase = 0.0001;
+      }
+    } else {
+      this.blinkTimer -= stepDt;
+      if (this.blinkTimer <= 0) {
+        this.blinkPhase = 0.0001;
+        this.blinkDoubleQueued = Math.random() < 0.19;
+      }
+    }
+
+    let blinkAmt = 0;
+    if (this.blinkPhase > 0) {
+      const p = this.blinkPhase;
+      if (p < 0.062) {
+        blinkAmt = p / 0.062;
+      } else if (p < 0.092) {
+        blinkAmt = 1;
+      } else {
+        blinkAmt = Math.max(0, 1 - (p - 0.092) / 0.093);
+      }
+      // Smoothstep easing for natural eyelid speed
+      blinkAmt = blinkAmt * blinkAmt * (3 - 2 * blinkAmt);
+    }
+
+    // 2. Talking lip-sync + chewing + warm smile expressions
+    if (this.talkTimer > 0) {
+      this.talkTimer = Math.max(0, this.talkTimer - stepDt);
+    }
+    if (this.smileTimer > 0) {
+      this.smileTimer = Math.max(0, this.smileTimer - stepDt);
+    }
+
+    const talkingActive = Boolean(this.talkContinuous || this.talkTimer > 0);
+    this.talkBlend += ((talkingActive ? 1 : 0) - this.talkBlend) * dampAlpha(talkingActive ? 16 : 12, stepDt);
+    if (this.talkBlend < 0.003 && !talkingActive) this.talkBlend = 0;
+
+    const smilingActive = Boolean(this.smileTimer > 0 || this.eatBlend > 0.2);
+    this.smileBlend += ((smilingActive ? 1 : 0) - this.smileBlend) * dampAlpha(7.5, stepDt);
+    if (this.smileBlend < 0.003 && !smilingActive) this.smileBlend = 0;
+
+    let jawOpen = 0;
+    let mouthClose = 0;
+    let mouthFunnel = 0;
+    let mouthPucker = 0;
+    let mouthLowerDown = 0;
+    let mouthUpperUp = 0;
+    let mouthStretch = 0;
+    let browInner = 0;
+    let browOuter = 0;
+
+    if (this.talkBlend > 0.004) {
+      this.talkPhase = (this.talkPhase + stepDt) % 600;
+      const t = this.talkPhase;
+      const amp = this.talkBlend * this.talkIntensity;
+      const s1 = 0.5 + 0.5 * Math.sin(t * 14.2);
+      const s2 = 0.5 + 0.5 * Math.sin(t * 22.7 + 1.15);
+      const phrase = 0.45 + 0.55 * (0.5 + 0.5 * Math.sin(t * 5.6 + 0.4));
+      const syllable = Math.max(0, (s1 * 0.65 + s2 * 0.35) * phrase);
+      const vowelCycle = Math.sin(t * 8.4 + 0.7);
+      const vowelO = Math.max(0, vowelCycle);
+      const vowelWide = Math.max(0, -vowelCycle);
+      const consonantClose = Math.max(0, 1 - syllable * 2.2);
+
+      jawOpen = Math.min(0.68, amp * (0.07 + syllable * 0.44));
+      mouthFunnel = Math.min(0.45, amp * vowelO * (0.22 + syllable * 0.24));
+      mouthPucker = Math.min(0.38, amp * Math.max(0, vowelO - 0.32) * 0.48);
+      mouthClose = Math.min(0.28, amp * consonantClose * 0.24);
+      mouthLowerDown = Math.min(0.36, amp * syllable * 0.28);
+      mouthUpperUp = Math.min(0.26, amp * vowelWide * 0.22);
+      mouthStretch = Math.min(0.32, amp * vowelWide * 0.26);
+      const browPulse = 0.5 + 0.5 * Math.sin(t * 3.8);
+      browInner = amp * (0.05 + browPulse * 0.16);
+      browOuter = amp * (0.04 + browPulse * 0.12);
+    }
+
+    if (this.eatActive && this.eatBlend > 0.1) {
+      const chew = Math.max(0, Math.sin(this.eatTimer * 10.2));
+      jawOpen = Math.max(jawOpen, this.eatBlend * (0.08 + chew * 0.26));
+      mouthPucker = Math.max(mouthPucker, this.eatBlend * (1 - chew) * 0.18);
+    }
+
+    const smileAmt = 0.06 + this.smileBlend * 0.38 + this.talkBlend * 0.07;
+    const squintAmt = blinkAmt * 0.16 + this.smileBlend * 0.18;
+
+    const m = this._morphValues;
+    m.set('eyeBlinkLeft', blinkAmt);
+    m.set('eyeBlinkRight', blinkAmt);
+    m.set('eyeSquintLeft', squintAmt);
+    m.set('eyeSquintRight', squintAmt);
+    m.set('jawOpen', jawOpen);
+    m.set('mouthClose', mouthClose);
+    m.set('mouthFunnel', mouthFunnel);
+    m.set('mouthPucker', mouthPucker);
+    m.set('mouthLowerDownLeft', mouthLowerDown);
+    m.set('mouthLowerDownRight', mouthLowerDown);
+    m.set('mouthUpperUpLeft', mouthUpperUp);
+    m.set('mouthUpperUpRight', mouthUpperUp);
+    m.set('mouthStretchLeft', mouthStretch);
+    m.set('mouthStretchRight', mouthStretch);
+    m.set('mouthSmileLeft', smileAmt);
+    m.set('mouthSmileRight', smileAmt);
+    m.set('cheekSquintLeft', this.smileBlend * 0.16);
+    m.set('cheekSquintRight', this.smileBlend * 0.16);
+    m.set('browInnerUp', browInner);
+    m.set('browOuterUpLeft', browOuter);
+    m.set('browOuterUpRight', browOuter);
+
+    this._applyFacialMorphValues(m);
+  }
+
   setPhoneGroup(phoneGroup) {
     this.phoneGroup = phoneGroup || null;
   }
@@ -1019,6 +1303,7 @@ export class DriveFirstPersonArms {
       this._syncPhoneAttachment();
       this._syncFoodAttachment();
       this._syncWeaponAttachment();
+      this._updateFacialBlendShapes(dt, true);
       return;
     }
 
@@ -1071,6 +1356,7 @@ export class DriveFirstPersonArms {
     this._syncPhoneAttachment();
     this._syncFoodAttachment();
     this._syncWeaponAttachment();
+    this._updateFacialBlendShapes(dt, !this._isHeadHidden);
   }
 
   _syncWeaponAttachment() {
@@ -2092,6 +2378,9 @@ export class DriveFirstPersonArms {
       this.rigRoot.parent.remove(this.rigRoot);
     }
     this.skinnedMeshes = [];
+    this.morphTargets = [];
+    this.hasFacialMorphs = false;
+    this._morphValues.clear();
     this.bones = {};
     this.restLocalQuats.clear();
     this.restLocalPositions.clear();
@@ -2210,6 +2499,7 @@ export class DriveIrisPassenger extends DriveFirstPersonArms {
       }
       this.rigRoot.updateMatrixWorld(true);
       this._hideAllHeldWeapons?.();
+      this._updateFacialBlendShapes(dt, true);
       return;
     }
 
@@ -2247,6 +2537,7 @@ export class DriveIrisPassenger extends DriveFirstPersonArms {
       });
       this.wasOnFoot = true;
       this._syncFoodAttachment();
+      this._updateFacialBlendShapes(dt, true);
       return;
     }
 
@@ -2368,6 +2659,7 @@ export class DriveIrisPassenger extends DriveFirstPersonArms {
 
     this.rigRoot.updateMatrixWorld(true);
     this._syncFoodAttachment();
+    this._updateFacialBlendShapes(dt, true);
   }
 
   _updateOnFootCompanion(dt, opts) {

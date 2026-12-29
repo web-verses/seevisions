@@ -602,6 +602,8 @@ export class Driving3DModule {
     this.boutiqueStandTarget = 'taleel';
     this.boutiquePreviewOutfitId = null;
     this.boutiquePreviewModelId = null;
+    this._companionBanterTimer = 4.5;
+    this._companionBanterNextIris = true;
     this.selectedGunWallId = 'glock_18c';
     this.isAiming = false;
     this.isTriggerHeld = false;
@@ -2017,8 +2019,8 @@ export class Driving3DModule {
       const irisEntry = this.outfitState?.iris || {};
       const taleelModelSpec = getAvatarModelSpec(taleelEntry.equippedModel);
       const irisModelSpec = getAvatarModelSpec(irisEntry.equippedModel);
-      const taleelUrl = resolveAvatarModelUrl(taleelModelSpec, false) || 'assets/character___rigged.glb';
-      const irisUrl = resolveAvatarModelUrl(irisModelSpec, true) || 'assets/fashioncharacter___rigged.glb';
+      const taleelUrl = resolveAvatarModelUrl(taleelModelSpec, false) || 'assets/ntaleel.glb';
+      const irisUrl = resolveAvatarModelUrl(irisModelSpec, true) || 'assets/niris.glb';
 
       const loadTasks = [
         arms.load(
@@ -2211,6 +2213,9 @@ export class Driving3DModule {
       });
     }
 
+    const onPhoneCall = Boolean(this.isPhoneOpen && this.phoneSystem?.screen === 'call');
+    this.firstPersonArms?.setTalking?.(onPhoneCall, 0.92);
+
     if (this.irisPassenger) {
       this.irisPassenger.update(dt, {
         isCompanionActive: this.isStoryInstance(),
@@ -2236,6 +2241,32 @@ export class Driving3DModule {
         boutiqueStandPos: boutiquePos,
         boutiqueStandYaw: boutiqueYaw
       });
+    }
+
+    // Natural ambient conversation & expressions when Taleel and Iris are riding or walking together
+    if (
+      this.isStoryInstance() &&
+      !onPhoneCall &&
+      !this.isInsideBuilding &&
+      !this.isInCustomsGarage &&
+      (!this.activeShopMode || this.activeShopMode === 'boutique')
+    ) {
+      this._companionBanterTimer -= Math.min(0.1, dt || 0.016);
+      if (this._companionBanterTimer <= 0) {
+        const irisFirst = Boolean(this._companionBanterNextIris);
+        this._companionBanterNextIris = !irisFirst;
+        const talkDur = 1.9 + Math.random() * 1.4;
+        if (irisFirst) {
+          this.irisPassenger?.triggerTalk?.(talkDur, 0.85);
+          this.irisPassenger?.triggerExpression?.('smile', talkDur + 0.6);
+        } else {
+          this.firstPersonArms?.triggerTalk?.(talkDur, 0.85);
+          this.firstPersonArms?.triggerExpression?.('smile', talkDur + 0.6);
+        }
+        this._companionBanterTimer = this.activeShopMode === 'boutique'
+          ? (4.8 + Math.random() * 2.5)
+          : (9.5 + Math.random() * 7.0);
+      }
     }
   }
 
@@ -13151,6 +13182,10 @@ export class Driving3DModule {
           'nissan_silvia_s14.glb',
           'character___rigged.glb',
           'fashioncharacter___rigged.glb',
+          'ntaleel.glb',
+          'niris.glb',
+          'taleelhawaian.glb',
+          'irishawaian.glb',
           'rigged_arms.glb'
         ]);
         const discovered = [];
@@ -14927,6 +14962,15 @@ export class Driving3DModule {
     this._gpMenuIndex = 0;
     this.renderBoutiqueStandShop();
     this.boutiqueStandPanelEl?.classList.remove('is-hidden');
+    if (target === 'iris') {
+      this.irisPassenger?.triggerBlink?.(true);
+      this.irisPassenger?.triggerTalk?.(1.6, 0.78);
+      this.irisPassenger?.triggerExpression?.('smile', 2.4);
+    } else {
+      this.firstPersonArms?.triggerBlink?.(true);
+      this.firstPersonArms?.triggerTalk?.(1.6, 0.78);
+      this.firstPersonArms?.triggerExpression?.('smile', 2.4);
+    }
     this.syncFootModeUI();
     this.updateFuelAndStatusUI();
   }
@@ -14980,8 +15024,12 @@ export class Driving3DModule {
     this.boutiquePreviewModelId = modelSpec.id;
     if (target === 'iris') {
       await this.irisPassenger?.applyOutfit?.(fitSpec, modelSpec);
+      this.irisPassenger?.triggerExpression?.('smile', 2.2);
+      this.irisPassenger?.triggerTalk?.(1.3, 0.72);
     } else {
       await this.firstPersonArms?.applyOutfit?.(fitSpec, modelSpec);
+      this.firstPersonArms?.triggerExpression?.('smile', 2.2);
+      this.firstPersonArms?.triggerTalk?.(1.3, 0.72);
     }
     this.showPickupToast(`Trying on ${target === 'iris' ? modelSpec.irisLabel : modelSpec.taleelLabel}`, 'info');
     this.renderBoutiqueStandShop();
@@ -15020,8 +15068,12 @@ export class Driving3DModule {
     const fitSpec = getOutfitSpec(entry.equipped || 'original_fit');
     if (target === 'taleel') {
       await this.firstPersonArms?.applyOutfit?.(fitSpec, modelSpec);
+      this.firstPersonArms?.triggerExpression?.('smile', 2.6);
+      this.firstPersonArms?.triggerTalk?.(1.7, 0.85);
     } else {
       await this.irisPassenger?.applyOutfit?.(fitSpec, modelSpec);
+      this.irisPassenger?.triggerExpression?.('smile', 2.8);
+      this.irisPassenger?.triggerTalk?.(1.7, 0.85);
       this.showHeartPopup('Iris ♥');
     }
     this.context?.engine?.moduleManager?.getModule?.('audio')?.playSfx?.('choice');
@@ -15482,6 +15534,7 @@ export class Driving3DModule {
       this.syncStreetMissionWaypoint();
       this.showPickupToast('GPS pinned: Cotton Club Night Club — meet Mickey in VIP!', 'mission');
     }
+    this.firstPersonArms?.triggerTalk?.(1.6, 0.78);
     this.updateMissionAndGpsUI(true);
   }
 
@@ -15490,6 +15543,7 @@ export class Driving3DModule {
     this.streetMission.stage = 'meet_zack';
     this.streetMission.coffeePickedUp = true;
     this.firstPersonArms?.setHeldFood?.({ id: 'zack_coffee', name: "Zack's Coffee" });
+    this.firstPersonArms?.triggerTalk?.(1.5, 0.75);
     this.showPickupToast('Picked up Zack\'s "coffee" — walk over & deliver it [E]', 'mission');
     this.syncStreetMissionWaypoint();
     this.updateMissionAndGpsUI(true);
@@ -15497,6 +15551,7 @@ export class Driving3DModule {
 
   handleTalkZack() {
     const st = this.streetMission?.stage;
+    this.firstPersonArms?.triggerTalk?.(2.4, 0.9);
     if (st === 'text_zack' || st === 'get_coffee') {
       this.showPickupToast('Zack: "Yo, grab my coffee off the counter first, man."', 'info');
       return;
@@ -15517,6 +15572,7 @@ export class Driving3DModule {
 
   handleTalkMickey() {
     const st = this.streetMission?.stage;
+    this.firstPersonArms?.triggerTalk?.(2.5, 0.92);
     if (st === 'meet_mickey') {
       this.streetMission.stage = 'complete';
       this.adjustCash(450, 'Cotton Club VIP Drop (Mickey)');
@@ -15852,8 +15908,12 @@ export class Driving3DModule {
     }
 
     this.irisPassenger.receiveAndEatFood(food, () => {
+      this.irisPassenger?.triggerExpression?.('smile', 2.6);
+      this.irisPassenger?.triggerTalk?.(1.6, 0.8);
       this.syncHeldFoodUI();
     });
+    this.irisPassenger?.triggerExpression?.('smile', 2.4);
+    this.firstPersonArms?.triggerTalk?.(1.4, 0.75);
     this.showHeartPopup('Iris ♥');
 
     const audio = this.context?.engine?.moduleManager?.getModule?.('audio');

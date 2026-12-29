@@ -16,10 +16,10 @@ export const CHARACTER_MODELS = [
     price: 0,
     tagline: 'Original default character look',
     swatch: ['#2d354d', '#52ecff'],
-    taleelUrl: 'assets/character___rigged.glb',
-    irisUrl: 'assets/fashioncharacter___rigged.glb',
-    taleelLabel: 'Taleel (Default)',
-    irisLabel: 'Iris (Default)'
+    taleelUrl: 'assets/ntaleel.glb',
+    irisUrl: 'assets/niris.glb',
+    taleelLabel: 'Taleel · ntaleel (Default)',
+    irisLabel: 'Iris · niris (Default)'
   },
   {
     id: 'hawaiian_set',
