@@ -16355,6 +16355,10 @@ export class Driving3DModule {
     return true;
   }
 
+  isSoundEnabled() {
+    return this.context?.engine?.settingsManager?.getAll?.()?.soundEnabled !== false;
+  }
+
   _getSharedVoiceAudioContext(createIfMissing = false) {
     let ctx = this.driveAudio?.ctx || this.driveRadio?.ctx || null;
     if (!ctx) {
