@@ -1,3 +1,5 @@
+import { getQualityProfile, loadGltfCached } from './DrivePerfOptimizer.js?v=1';
+
 export const WEAPON_STORAGE_KEY = 'corelite_weapons_v1';
 
 export const WEAPON_CATALOG = {
@@ -379,39 +381,58 @@ export class DriveWeaponsSystem {
     return null;
   }
 
-  async ensureLoaded() {
-    if (this._loadingPromise) return this._loadingPromise;
+  async ensureLoaded({ onlyOwned = false } = {}) {
+    if (this._loadingAllPromise) return this._loadingAllPromise;
     const THREE = this.THREE;
-    this._loadingPromise = (async () => {
+    const allIds = Object.keys(WEAPON_CATALOG);
+    const neededIds = onlyOwned
+      ? allIds.filter((id) => Boolean(this.state.equippedWeaponId === id || this.state.weapons[id]?.owned))
+      : allIds;
+    if (neededIds.length === 0) return true;
+
+    const pendingIds = neededIds.filter((id) => !this._templates[id]);
+    if (pendingIds.length === 0) {
+      this.syncAllInstances();
+      return true;
+    }
+
+    const loadBatch = (async () => {
       const gltfLoader = await this._getGltfLoader().catch(() => null);
-      const entries = Object.values(WEAPON_CATALOG);
-      await Promise.all(
-        entries.map(async (spec) => {
-          try {
-            if (!gltfLoader) throw new Error('GLTFLoader unavailable');
-            const gltf = await new Promise((resolve, reject) => {
-              gltfLoader.load(spec.url, resolve, undefined, reject);
-            });
-            this._templates[spec.id] = normalizePistolGeometryRoot(THREE, gltf.scene);
-          } catch (err) {
-            console.warn('[DriveWeaponsSystem] Failed loading weapon GLB:', spec.url, err);
-            // Procedural fallback if asset missing
-            const fallback = new THREE.Group();
-            const mat = new THREE.MeshStandardMaterial({ color: 0x232730, metalness: 0.7, roughness: 0.35 });
-            const slide = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.036, 0.21), mat);
-            slide.position.set(0, 0.036, -0.02);
-            const grip = new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.11, 0.044), mat);
-            grip.rotation.x = 0.24;
-            grip.position.set(0, -0.03, 0.045);
-            fallback.add(slide, grip);
-            this._templates[spec.id] = { container: fallback, slideMeshes: [] };
-          }
-        })
-      );
+      const profile = getQualityProfile();
+      for (const id of pendingIds) {
+        if (this._templates[id]) continue;
+        const spec = WEAPON_CATALOG[id];
+        if (!spec) continue;
+        try {
+          if (!gltfLoader) throw new Error('GLTFLoader unavailable');
+          const gltf = await loadGltfCached(THREE, gltfLoader, spec.url, {
+            clone: true,
+            maxTexSize: profile.maxTexSize,
+            maxAnisotropy: profile.maxAnisotropy,
+            label: spec.name
+          });
+          this._templates[spec.id] = normalizePistolGeometryRoot(THREE, gltf.scene);
+        } catch (err) {
+          console.warn('[DriveWeaponsSystem] Failed loading weapon GLB:', spec.url, err);
+          const fallback = new THREE.Group();
+          const mat = new THREE.MeshStandardMaterial({ color: 0x232730, metalness: 0.7, roughness: 0.35 });
+          const slide = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.036, 0.21), mat);
+          slide.position.set(0, 0.036, -0.02);
+          const grip = new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.11, 0.044), mat);
+          grip.rotation.x = 0.24;
+          grip.position.set(0, -0.03, 0.045);
+          fallback.add(slide, grip);
+          this._templates[spec.id] = { container: fallback, slideMeshes: [] };
+        }
+      }
       this.syncAllInstances();
       return true;
     })();
-    return this._loadingPromise;
+
+    if (!onlyOwned) {
+      this._loadingAllPromise = loadBatch;
+    }
+    return loadBatch;
   }
 
   _createWeaponInstance(specId, { isWallDisplay = false } = {}) {

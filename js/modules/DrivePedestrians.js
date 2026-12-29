@@ -9,6 +9,8 @@
      off-distance mixers for minimal CPU/GPU overhead with zero visual change.
    ========================================================================== */
 
+import { getQualityProfile, loadGltfCached, loadFbxCached } from './DrivePerfOptimizer.js?v=1';
+
 const PED_MALE_URL = 'assets/character___rigged.glb';
 const PED_FEMALE_URL = 'assets/fashioncharacter___rigged.glb';
 const PED_IDLE_FBX_URL = 'assets/Breathing Idle.fbx';
@@ -321,18 +323,25 @@ export class DrivePedestrianSpawner {
     scene.add(this.rootGroup);
 
     const THREE = this.THREE;
-    const loadGltf = (url) => new Promise((res, rej) => gltfLoader.load(url, res, undefined, rej));
-    const loadFbx = (url) => (fbxLoader
-      ? new Promise((res, rej) => fbxLoader.load(encodeURI(url), res, undefined, rej))
+    const profile = getQualityProfile();
+    const loadGltf = (url, label) => loadGltfCached(THREE, gltfLoader, url, {
+      skeletonUtils: skeletonUtilsMod,
+      clone: true,
+      maxTexSize: profile.maxTexSize,
+      maxAnisotropy: profile.maxAnisotropy,
+      label
+    });
+    const loadFbx = (url, label) => (fbxLoader
+      ? loadFbxCached(fbxLoader, url, label)
       : Promise.resolve(null));
 
     try {
       const [maleGltf, femaleGltf, idleFbx, walkFbx, runFbx] = await Promise.all([
-        loadGltf(PED_MALE_URL),
-        loadGltf(PED_FEMALE_URL).catch(() => null),
-        loadFbx(PED_IDLE_FBX_URL).catch(() => null),
-        loadFbx(PED_WALK_FBX_URL).catch(() => null),
-        loadFbx(PED_RUN_FBX_URL).catch(() => null)
+        loadGltf(PED_MALE_URL, 'Pedestrian Male Rig'),
+        loadGltf(PED_FEMALE_URL, 'Pedestrian Female Rig').catch(() => null),
+        loadFbx(PED_IDLE_FBX_URL, 'Breathing Idle.fbx').catch(() => null),
+        loadFbx(PED_WALK_FBX_URL, 'Walking.fbx').catch(() => null),
+        loadFbx(PED_RUN_FBX_URL, 'Fast Run.fbx').catch(() => null)
       ]);
       if (this.disposed) return false;
 
@@ -377,8 +386,8 @@ export class DrivePedestrianSpawner {
         return cached;
       };
 
-      // Spawn 18 pedestrians distributed staggered across city block sidewalks
-      const TOTAL_PEDS = 18;
+      // Spawn pedestrians distributed staggered across city block sidewalks (scaled for mobile & desktop profiles)
+      const TOTAL_PEDS = Math.max(4, profile.pedestrianCount || 18);
       for (let i = 0; i < TOTAL_PEDS; i += 1) {
         const tplIdx = i % templates.length;
         const tpl = templates[tplIdx];
@@ -504,8 +513,9 @@ export class DrivePedestrianSpawner {
     this.rootGroup.visible = !hideAll;
     if (hideAll) return;
 
-    const maxVisDistSq = 105 * 105;
-    const fullRateDistSq = 45 * 45;
+    const pedVisR = host?._qualityProfile?.pedestrianVisRadius || 105;
+    const maxVisDistSq = pedVisR * pedVisR;
+    const fullRateDistSq = host?._qualityProfile?.mobile ? (30 * 30) : (45 * 45);
     const carSpeed = Math.abs(host?.speed || 0);
     const carX = host?.carX || 0;
     const carZ = host?.carZ || 0;

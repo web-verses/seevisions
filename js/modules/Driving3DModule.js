@@ -164,6 +164,14 @@ import {
   onFullscreenLockChange,
   syncMobileViewport
 } from '../platform/mobileViewport.js?v=1';
+import {
+  getQualityMode,
+  setQualityMode,
+  getQualityProfile,
+  optimizeLoadedObject3D,
+  runConcurrencyQueue,
+  driveDiagnostics
+} from './DrivePerfOptimizer.js?v=1';
 
 const THREE_JSDELIVR_BASE = 'https://cdn.jsdelivr.net/npm/three@0.188.0';
 const THREE_ESMSH_BASE = 'https://esm.sh/three@0.188.0';
@@ -1634,6 +1642,9 @@ export class Driving3DModule {
     this.activeConfig = config;
     this.isActive = true;
     const mobileDevice = isMobileDevice();
+    this._qualityProfile = getQualityProfile();
+    driveDiagnostics.startSession(this._qualityProfile);
+    driveDiagnostics.markStep('start_drive');
     this.hudCollapsed = mobileDevice;
     this.isContextLost = false;
     this.isFullscreen = mobileDevice || isFullscreenLocked();
@@ -1876,9 +1887,11 @@ export class Driving3DModule {
     }
 
     try {
+      driveDiagnostics.markStep('loading_three_core');
       await this.ensureThreeCore();
       if (!this.isActive || this.launchToken !== myToken) return;
 
+      driveDiagnostics.markStep('init_three_scene');
       await this.initThreeScene();
       if (!this.isActive || this.launchToken !== myToken) {
         this.disposeThreeScene();
@@ -1888,6 +1901,7 @@ export class Driving3DModule {
       if (this.fadeLabelEl) {
         this.fadeLabelEl.textContent = 'Loading 3D vehicles & world...';
       }
+      driveDiagnostics.markStep('loading_models_and_world');
       await this.restoreSavedAndConfiguredModels(config, myToken);
       if (!this.isActive || this.launchToken !== myToken) {
         this.disposeThreeScene();
@@ -1895,6 +1909,7 @@ export class Driving3DModule {
       }
 
       if (this.worldBuilder) {
+        driveDiagnostics.markStep('loading_world_layout');
         await this.worldBuilder.loadInitialLayout();
         if (!this.isActive || this.launchToken !== myToken) {
           this.disposeThreeScene();
@@ -1902,6 +1917,7 @@ export class Driving3DModule {
         }
       }
     } catch (err) {
+      driveDiagnostics.recordError('launch', err?.message || '3D Drive init failed');
       console.error('3D Drive init failed:', err);
       const reason = err instanceof Error && err.message ? err.message.slice(0, 120) : 'WebGL unavailable';
       if (this.statusBadgeEl) {
@@ -1928,6 +1944,7 @@ export class Driving3DModule {
       audio.playSfx('choice');
     }
 
+    driveDiagnostics.markStep('running_live');
     this.lastTime = performance.now();
     this.handleResize();
     this.updatePhysics(0.016);
@@ -1942,6 +1959,12 @@ export class Driving3DModule {
       requestAnimationFrame(() => {
         if (this.isActive && this.launchToken === myToken) {
           this.revealDriveCurtain();
+          const urlDiag = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('diag') === '1';
+          if (urlDiag) {
+            this.openDiagnosticsModal();
+          } else if (driveDiagnostics.previousInterrupted) {
+            this.showPickupToast('Last session closed early — check Perf & Crash in 3D Studio (or F8) for details.', 'warning');
+          }
         }
       });
     });
@@ -1975,9 +1998,10 @@ export class Driving3DModule {
     this.irisPassenger = iris;
 
     try {
-      const [loader, fbxLoader] = await Promise.all([
+      const [loader, fbxLoader, skeletonUtils] = await Promise.all([
         this.ensureConfiguredGltfLoader(),
-        this.ensureFbxLoader().catch(() => null)
+        this.ensureFbxLoader().catch(() => null),
+        this.importAddon('utils/SkeletonUtils.js').catch(() => null)
       ]);
       if (!this.isActive || this.launchToken !== token || this.firstPersonArms !== arms) {
         arms.dispose();
@@ -2000,7 +2024,8 @@ export class Driving3DModule {
           fbxLoader,
           'assets/Breathing Idle.fbx',
           'assets/Walking.fbx',
-          'assets/Fast Run.fbx'
+          'assets/Fast Run.fbx',
+          { skeletonUtils }
         )
       ];
       loadTasks.push(
@@ -2011,7 +2036,8 @@ export class Driving3DModule {
           fbxLoader,
           'assets/Breathing Idle.fbx',
           'assets/Walking.fbx',
-          'assets/Fast Run.fbx'
+          'assets/Fast Run.fbx',
+          { skeletonUtils }
         ).catch((err) => {
           console.warn('Iris character rig load failed:', err);
           return false;
@@ -2029,7 +2055,7 @@ export class Driving3DModule {
       }
       if (this.weaponsSystem) {
         arms.setWeaponsSystem(this.weaponsSystem);
-        this.weaponsSystem.ensureLoaded?.();
+        this.weaponsSystem.ensureLoaded?.({ onlyOwned: true });
       }
       // Apply saved clothing outfits to player (Taleel) and partner (Iris) while keeping active avatar model
       await Promise.all([
@@ -2249,6 +2275,7 @@ export class Driving3DModule {
     let bundledCount = 0;
     for (const slot of ['car', 'road']) {
       if (!this.isActive || this.launchToken !== token) return;
+      driveDiagnostics.markStep(`loading_slot:${slot}`);
       const savedEntry = savedModels[slot];
       if (savedEntry && savedEntry.bytes) {
         await this.loadSlotFromBytes(slot, savedEntry.bytes, {
@@ -2269,12 +2296,14 @@ export class Driving3DModule {
       }
     }
 
+    driveDiagnostics.markStep('loading_city_buildings');
     const buildingCounts = await this.restoreCityBuildingsCatalog(savedModels.buildings, token);
     if (!this.isActive || this.launchToken !== token) return;
     restoredCount += buildingCounts.restored;
     bundledCount += buildingCounts.bundled;
 
     // Load Multi-Model Traffic Fleet (persisted user pool + default Silvia unless hidden)
+    driveDiagnostics.markStep('loading_traffic_fleet');
     let trafficDefaultHidden = false;
     let defaultTrafficXform = null;
     try {
@@ -2353,9 +2382,12 @@ export class Driving3DModule {
 
     this.refreshSwapUI();
     this.updateWorldStreaming(true);
+    driveDiagnostics.markStep('loading_character_rigs');
     await armsLoadPromise;
     if (!this.isActive || this.launchToken !== token) return;
-    if (!this.isSoftwareGl && this.renderer && this.scene && this.camera) {
+    const skipCompile = Boolean(this._qualityProfile?.skipBlockingCompileOnLaunch);
+    if (!this.isSoftwareGl && !skipCompile && this.renderer && this.scene && this.camera) {
+      driveDiagnostics.markStep('shader_prewarm');
       try {
         const prewarmTargets = [
           this.firstPersonArms?.rigRoot,
@@ -2372,7 +2404,11 @@ export class Driving3DModule {
         for (let i = 0; i < prewarmTargets.length; i += 1) {
           if (prewarmTargets[i]) prewarmTargets[i].visible = true;
         }
-        this.renderer.compile(this.scene, this.camera);
+        if (typeof this.renderer.compileAsync === 'function') {
+          await this.renderer.compileAsync(this.scene, this.camera);
+        } else {
+          this.renderer.compile(this.scene, this.camera);
+        }
         for (let i = 0; i < prewarmTargets.length; i += 1) {
           if (prewarmTargets[i] && prevVis[i] !== null) {
             prewarmTargets[i].visible = prevVis[i];
@@ -2392,6 +2428,9 @@ export class Driving3DModule {
   }
 
   stopDrive({ navigateNext = false, nextSceneOverride = null } = {}) {
+    driveDiagnostics.endSessionCleanly();
+    clearTimeout(this._diagRefreshTimer);
+    this._diagRefreshTimer = null;
     this.saveWalletCash(this.cash, true);
     this.saveFuelLevel(this.fuel, true);
     this.saveVitals({ hunger: this.hunger, thirst: this.thirst }, true);
@@ -2801,8 +2840,19 @@ export class Driving3DModule {
           </div>
 
           <div class="driving-preset-row">
-            <span class="driving-preset-label">World Preset</span>
+            <span class="driving-preset-label">World &amp; Performance</span>
             <div class="driving-slot-btns">
+              <label class="driving-inline-label" title="Graphics &amp; Memory profile for Mobile and Desktop">
+                <span>Quality</span>
+                <select id="select-drive-quality" class="driving-select">
+                  <option value="auto" ${getQualityMode() === 'auto' ? 'selected' : ''}>Auto (Smart)</option>
+                  <option value="performance" ${getQualityMode() === 'performance' ? 'selected' : ''}>Fast / Low-VRAM</option>
+                  <option value="quality" ${getQualityMode() === 'quality' ? 'selected' : ''}>High Desktop</option>
+                </select>
+              </label>
+              <button type="button" class="driving-btn driving-btn-sm" id="btn-drive-diagnostics" title="Inspect FPS, VRAM, slowest systems &amp; crash report (F8)">
+                Perf &amp; Crash
+              </button>
               <button type="button" class="driving-btn driving-btn-sm" id="btn-preset-export" title="Download full car + textures + sky + world setup as a single preset file">
                 Download Preset
               </button>
@@ -3331,6 +3381,25 @@ export class Driving3DModule {
           <div class="wheel-raw-axes" id="wheel-raw-axes">Waiting for wheel / controller input...</div>
           <div class="wheel-hid-diag" id="wheel-hid-diag">WebHID Diagnostics: Not connected</div>
         </div>
+      </section>
+
+      <section class="driving-diag-panel is-hidden" id="driving-diag-panel" role="dialog" aria-modal="true" aria-label="Performance and Crash Diagnostics">
+        <div class="diag-panel-header">
+          <div>
+            <span class="diag-panel-kicker">Device &middot; GPU &middot; Memory &middot; Crash Breadcrumbs</span>
+            <h2 class="diag-panel-title">Performance &amp; Crash Diagnostics</h2>
+          </div>
+          <div class="diag-header-actions">
+            <select id="select-diag-quality" class="driving-select" aria-label="Graphics Quality Mode">
+              <option value="auto" ${getQualityMode() === 'auto' ? 'selected' : ''}>Quality: Auto</option>
+              <option value="performance" ${getQualityMode() === 'performance' ? 'selected' : ''}>Quality: Fast / Low-VRAM</option>
+              <option value="quality" ${getQualityMode() === 'quality' ? 'selected' : ''}>Quality: High Desktop</option>
+            </select>
+            <button type="button" class="driving-btn driving-btn-sm" id="btn-diag-copy">Copy Report</button>
+            <button type="button" class="driving-btn driving-btn-sm" id="btn-diag-close">Close</button>
+          </div>
+        </div>
+        <div class="diag-panel-body" id="driving-diag-body"></div>
       </section>
     `;
 
@@ -3931,6 +4000,50 @@ export class Driving3DModule {
       resetAllBtn.addEventListener('click', () => {
         this.resetAllSlotsToBuiltIn();
         resetAllBtn.blur();
+      });
+    }
+
+    this.diagPanelEl = document.getElementById('driving-diag-panel');
+    this.diagBodyEl = document.getElementById('driving-diag-body');
+    const studioQualitySel = document.getElementById('select-drive-quality');
+    const diagQualitySel = document.getElementById('select-diag-quality');
+    const openDiagBtn = document.getElementById('btn-drive-diagnostics');
+    const closeDiagBtn = document.getElementById('btn-diag-close');
+    const copyDiagBtn = document.getElementById('btn-diag-copy');
+
+    const handleQualityChange = (val) => {
+      this.applyQualityMode(val);
+      if (studioQualitySel) studioQualitySel.value = val;
+      if (diagQualitySel) diagQualitySel.value = val;
+      if (this.diagPanelOpen) this.renderDiagnosticsModal();
+    };
+    if (studioQualitySel) {
+      studioQualitySel.addEventListener('change', (e) => {
+        handleQualityChange(e.target.value);
+        studioQualitySel.blur();
+      });
+    }
+    if (diagQualitySel) {
+      diagQualitySel.addEventListener('change', (e) => {
+        handleQualityChange(e.target.value);
+        diagQualitySel.blur();
+      });
+    }
+    if (openDiagBtn) {
+      openDiagBtn.addEventListener('click', () => {
+        this.openDiagnosticsModal();
+        openDiagBtn.blur();
+      });
+    }
+    if (closeDiagBtn) {
+      closeDiagBtn.addEventListener('click', () => {
+        this.closeDiagnosticsModal();
+        closeDiagBtn.blur();
+      });
+    }
+    if (copyDiagBtn) {
+      copyDiagBtn.addEventListener('click', () => {
+        this.copyDiagnosticsReport(copyDiagBtn);
       });
     }
     if (slotRotateBtn) {
@@ -5411,12 +5524,14 @@ export class Driving3DModule {
     const height = Math.max(240, this.canvasWrapEl.clientHeight || window.innerHeight);
 
     let detectedSoftware = false;
+    let unmaskedRendererName = '';
     try {
       const probeCanvas = document.createElement('canvas');
       const probeGl = probeCanvas.getContext('webgl2') || probeCanvas.getContext('webgl');
       if (probeGl) {
         const dbg = probeGl.getExtension('WEBGL_debug_renderer_info');
         const unmasked = dbg ? String(probeGl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || '') : '';
+        unmaskedRendererName = unmasked;
         detectedSoftware = /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(unmasked);
         probeGl.getExtension('WEBGL_lose_context')?.loseContext();
       }
@@ -5424,12 +5539,15 @@ export class Driving3DModule {
       detectedSoftware = false;
     }
     this.isSoftwareGl = detectedSoftware;
+    driveDiagnostics.setGpuRenderer(unmaskedRendererName || (detectedSoftware ? 'Software WebGL' : 'Hardware WebGL'));
 
-    const mobileGpu = isMobileDevice();
+    const qp = this._qualityProfile || getQualityProfile();
+    this._qualityProfile = qp;
+    const mobileGpu = qp.mobile;
     let renderer;
     try {
       renderer = new THREE.WebGLRenderer({
-        antialias: !this.isSoftwareGl && !mobileGpu,
+        antialias: !this.isSoftwareGl && !mobileGpu && qp.mode !== 'performance',
         powerPreference: mobileGpu ? 'default' : 'high-performance',
         alpha: false
       });
@@ -5441,7 +5559,7 @@ export class Driving3DModule {
         failIfMajorPerformanceCaveat: false
       });
     }
-    const maxDpr = this.isSoftwareGl ? 1 : (mobileGpu ? 1.0 : 1.35);
+    const maxDpr = this.isSoftwareGl ? 1 : qp.maxDpr;
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
     renderer.setSize(width, height);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -5449,7 +5567,7 @@ export class Driving3DModule {
     renderer.toneMappingExposure = mobileGpu ? 0.90 : 0.84;
     renderer.shadowMap.enabled = !this.isSoftwareGl;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    if (renderer.shadowMap.enabled && mobileGpu) {
+    if (renderer.shadowMap.enabled && qp.shadowUpdateStride > 1) {
       renderer.shadowMap.autoUpdate = false;
       renderer.shadowMap.needsUpdate = true;
     }
@@ -5457,6 +5575,7 @@ export class Driving3DModule {
     this._onWebglContextLost = (e) => {
       e.preventDefault();
       this.isContextLost = true;
+      driveDiagnostics.recordContextLost();
     };
     this._onWebglContextRestored = () => {
       this.isContextLost = false;
@@ -5492,7 +5611,7 @@ export class Driving3DModule {
       console.warn('PMREMGenerator unavailable:', envErr);
     }
 
-    const maxAnisotropy = Math.min(mobileGpu ? 2 : 8, renderer.capabilities.getMaxAnisotropy() || 1);
+    const maxAnisotropy = Math.min(qp.maxAnisotropy, renderer.capabilities.getMaxAnisotropy() || 1);
     this.maxAnisotropy = maxAnisotropy;
     this.roadTexture = this.createRoadAsphaltTexture(maxAnisotropy);
     this.intersectionRoadTex = this.createIntersectionAsphaltTexture(maxAnisotropy);
@@ -5512,7 +5631,7 @@ export class Driving3DModule {
     this.smokeTex = this.createTireSmokeTexture();
 
     this.weaponsSystem = new DriveWeaponsSystem(this);
-    this.weaponsSystem.ensureLoaded();
+    this.weaponsSystem.ensureLoaded({ onlyOwned: true });
     this.interiorsController = new DriveInteriorsController(this);
     if (this.firstPersonArms) {
       this.firstPersonArms.setWeaponsSystem(this.weaponsSystem);
@@ -5610,7 +5729,7 @@ export class Driving3DModule {
       (this.gl.getExtension('EXT_color_buffer_float') || this.gl.getExtension('EXT_color_buffer_half_float'))
     );
 
-    if (supportsFloatTarget) {
+    if (supportsFloatTarget && qp.enablePostProcessing) {
       try {
         const pp = await this.ensurePostProcessing();
         if (!this.isActive || this.renderer !== renderer) return;
@@ -5723,7 +5842,7 @@ export class Driving3DModule {
         };
 
         const dofPass = new pp.ShaderPass(DofFarBlurShader);
-        dofPass.enabled = !isMobileDevice();
+        dofPass.enabled = Boolean(qp.enableDof);
         const origDofRender = dofPass.render.bind(dofPass);
         dofPass.render = (rend, writeBuf, readBuf, delta, mask) => {
           dofPass.uniforms.tDepth.value = readBuf?.depthTexture || null;
@@ -5834,7 +5953,7 @@ export class Driving3DModule {
     moonKey.target.position.set(this.carX, 0, this.carZ);
     this.scene.add(moonKey.target);
     if (!this.isSoftwareGl) {
-      const shadowRes = isMobileDevice() ? 512 : 1024;
+      const shadowRes = this._qualityProfile?.shadowRes || (isMobileDevice() ? 512 : 1024);
       moonKey.castShadow = true;
       moonKey.shadow.mapSize.set(shadowRes, shadowRes);
       moonKey.shadow.camera.near = 2;
@@ -7109,8 +7228,10 @@ export class Driving3DModule {
       const dx = fx - ch.cx;
       const dz = fz - ch.cz;
       const dSq = dx * dx + dz * dz;
+      const radScale = (this._qualityProfile?.streamRadiusScale || 1.0) * (this._perfTier >= 2 ? 0.8 : 1.0);
+      const effRSq = ch.rSq * radScale * radScale;
       // Slight hysteresis band prevents edge pop
-      const showLimit = ch.obj.visible ? ch.rSq * 1.48 : ch.rSq * 1.28;
+      const showLimit = ch.obj.visible ? effRSq * 1.48 : effRSq * 1.28;
       ch.obj.visible = dSq <= showLimit;
     }
 
@@ -12236,6 +12357,8 @@ export class Driving3DModule {
         ? bytes.buffer.slice(bytes.byteOffset || 0, (bytes.byteOffset || 0) + (bytes.byteLength || bytes.buffer.byteLength))
         : bytes;
 
+    const qp = this._qualityProfile || getQualityProfile();
+    const tStart = performance.now();
     const token = this.launchToken;
     return new Promise((resolve) => {
       loader.parse(
@@ -12247,6 +12370,21 @@ export class Driving3DModule {
             resolve(null);
             return;
           }
+          const stats = optimizeLoadedObject3D(this.THREE, gltf.scene, {
+            maxTexSize: qp.maxTexSize,
+            maxAnisotropy: qp.maxAnisotropy,
+            cullSmallShadows: true
+          });
+          driveDiagnostics.recordAssetLoad({
+            url: name,
+            label: name,
+            kind: 'GLB (Traffic)',
+            loadMs: Math.round(performance.now() - tStart),
+            textures: stats.textures,
+            downscaled: stats.downscaledTextures,
+            estVramMB: Number((stats.estVramBytes / (1024 * 1024)).toFixed(2)),
+            triangles: stats.triangles
+          });
           const { template, size } = this.normalizeGltfTemplate('traffic', gltf.scene);
           let storedId = id;
           if (persist) {
@@ -12290,6 +12428,8 @@ export class Driving3DModule {
       return null;
     }
 
+    const qp = this._qualityProfile || getQualityProfile();
+    const tStart = performance.now();
     const token = this.launchToken;
     return new Promise((resolve) => {
       loader.load(
@@ -12300,6 +12440,21 @@ export class Driving3DModule {
             resolve(null);
             return;
           }
+          const stats = optimizeLoadedObject3D(this.THREE, gltf.scene, {
+            maxTexSize: qp.maxTexSize,
+            maxAnisotropy: qp.maxAnisotropy,
+            cullSmallShadows: true
+          });
+          driveDiagnostics.recordAssetLoad({
+            url,
+            label: name || url.split('/').pop(),
+            kind: 'GLB (Traffic)',
+            loadMs: Math.round(performance.now() - tStart),
+            textures: stats.textures,
+            downscaled: stats.downscaledTextures,
+            estVramMB: Number((stats.estVramBytes / (1024 * 1024)).toFixed(2)),
+            triangles: stats.triangles
+          });
           const { template, size } = this.normalizeGltfTemplate('traffic', gltf.scene);
           const item = {
             id,
@@ -12376,6 +12531,8 @@ export class Driving3DModule {
         ? bytes.buffer.slice(bytes.byteOffset || 0, (bytes.byteOffset || 0) + (bytes.byteLength || bytes.buffer.byteLength))
         : bytes;
 
+    const qp = this._qualityProfile || getQualityProfile();
+    const tStart = performance.now();
     const token = this.launchToken;
     return new Promise((resolve) => {
       loader.parse(
@@ -12387,6 +12544,21 @@ export class Driving3DModule {
             resolve(false);
             return;
           }
+          const stats = optimizeLoadedObject3D(this.THREE, gltf.scene, {
+            maxTexSize: slot === 'car' ? qp.heroTexSize : qp.maxTexSize,
+            maxAnisotropy: qp.maxAnisotropy,
+            cullSmallShadows: true
+          });
+          driveDiagnostics.recordAssetLoad({
+            url: name || `${slot}.glb`,
+            label: name || `${SLOT_META[slot]?.label || slot}.glb`,
+            kind: `GLB (${slot})`,
+            loadMs: Math.round(performance.now() - tStart),
+            textures: stats.textures,
+            downscaled: stats.downscaledTextures,
+            estVramMB: Number((stats.estVramBytes / (1024 * 1024)).toFixed(2)),
+            triangles: stats.triangles
+          });
           this.applyParsedGltfToSlot(slot, gltf.scene, {
             name: name || `${SLOT_META[slot].label}.glb`,
             rotY,
@@ -12438,6 +12610,8 @@ export class Driving3DModule {
       return false;
     }
 
+    const qp = this._qualityProfile || getQualityProfile();
+    const tStart = performance.now();
     const token = this.launchToken;
     return new Promise((resolve) => {
       loader.load(
@@ -12448,6 +12622,21 @@ export class Driving3DModule {
             resolve(false);
             return;
           }
+          const stats = optimizeLoadedObject3D(this.THREE, gltf.scene, {
+            maxTexSize: slot === 'car' ? qp.heroTexSize : qp.maxTexSize,
+            maxAnisotropy: qp.maxAnisotropy,
+            cullSmallShadows: true
+          });
+          driveDiagnostics.recordAssetLoad({
+            url,
+            label,
+            kind: `GLB (${slot})`,
+            loadMs: Math.round(performance.now() - tStart),
+            textures: stats.textures,
+            downscaled: stats.downscaledTextures,
+            estVramMB: Number((stats.estVramBytes / (1024 * 1024)).toFixed(2)),
+            triangles: stats.triangles
+          });
           this.applyParsedGltfToSlot(slot, gltf.scene, { name: label, rotY, scaleMul });
           resolve(true);
         },
@@ -12921,13 +13110,18 @@ export class Driving3DModule {
     const xformMap = this.loadCityBuildingXformMap();
     const existingIds = new Set(this.cityBuildingCatalog.map((b) => b.id));
     const missingSpecs = specs.filter((spec) => spec?.id && !existingIds.has(spec.id));
-    const loadedItems = await Promise.all(
-      missingSpecs.map((spec) => this.loadCityBuildingFromUrl(spec, xformMap))
+    const qp = this._qualityProfile || getQualityProfile();
+    const loadedItems = await runConcurrencyQueue(
+      missingSpecs,
+      (spec) => this.loadCityBuildingFromUrl(spec, xformMap),
+      qp.loadConcurrency,
+      qp.parseYieldMs
     );
     const added = loadedItems.filter(Boolean).length;
     if (added > 0) {
       this.discoverCityBuildingTargets();
       this.rebuildCityBuildings();
+      this.updateWorldStreaming(true);
     }
     this.worldBuilder?.refreshDiscoveredAssets({ silent: true });
     this.syncCityBuildingsUI();
@@ -12941,6 +13135,7 @@ export class Driving3DModule {
 
   async loadCityBuildingFromUrl(spec, xformMap = {}) {
     if (!this.isActive || !this.THREE || !spec?.url) return null;
+    if (this.cityBuildingCatalog.some((b) => b.id === spec.id)) return null;
     let loader;
     try {
       loader = await this.ensureConfiguredGltfLoader();
@@ -12949,6 +13144,8 @@ export class Driving3DModule {
       return null;
     }
 
+    const qp = this._qualityProfile || getQualityProfile();
+    const tStart = performance.now();
     const savedXf = xformMap[spec.id] || {};
     const token = this.launchToken;
     return new Promise((resolve) => {
@@ -12960,6 +13157,26 @@ export class Driving3DModule {
             resolve(null);
             return;
           }
+          if (this.cityBuildingCatalog.some((b) => b.id === spec.id)) {
+            this.disposeObject3D(gltf.scene, false);
+            resolve(null);
+            return;
+          }
+          const stats = optimizeLoadedObject3D(this.THREE, gltf.scene, {
+            maxTexSize: qp.maxTexSize,
+            maxAnisotropy: qp.maxAnisotropy,
+            cullSmallShadows: true
+          });
+          driveDiagnostics.recordAssetLoad({
+            url: spec.url,
+            label: spec.label || spec.fileName || spec.id,
+            kind: 'GLB (Building)',
+            loadMs: Math.round(performance.now() - tStart),
+            textures: stats.textures,
+            downscaled: stats.downscaledTextures,
+            estVramMB: Number((stats.estVramBytes / (1024 * 1024)).toFixed(2)),
+            triangles: stats.triangles
+          });
           const { template, size } = this.normalizeGltfTemplate('buildings', gltf.scene);
           const item = {
             id: spec.id,
@@ -13003,6 +13220,8 @@ export class Driving3DModule {
         ? bytes.buffer.slice(bytes.byteOffset || 0, (bytes.byteOffset || 0) + (bytes.byteLength || bytes.buffer.byteLength))
         : bytes;
 
+    const qp = this._qualityProfile || getQualityProfile();
+    const tStart = performance.now();
     const token = this.launchToken;
     return new Promise((resolve) => {
       loader.parse(
@@ -13014,6 +13233,21 @@ export class Driving3DModule {
             resolve(null);
             return;
           }
+          const stats = optimizeLoadedObject3D(this.THREE, gltf.scene, {
+            maxTexSize: qp.maxTexSize,
+            maxAnisotropy: qp.maxAnisotropy,
+            cullSmallShadows: true
+          });
+          driveDiagnostics.recordAssetLoad({
+            url: name,
+            label: label || name,
+            kind: 'GLB (Building)',
+            loadMs: Math.round(performance.now() - tStart),
+            textures: stats.textures,
+            downscaled: stats.downscaledTextures,
+            estVramMB: Number((stats.estVramBytes / (1024 * 1024)).toFixed(2)),
+            triangles: stats.triangles
+          });
           const { template, size } = this.normalizeGltfTemplate('buildings', gltf.scene);
           let storedId = id;
           if (persist) {
@@ -13054,6 +13288,28 @@ export class Driving3DModule {
     });
   }
 
+  async _loadDeferredCityBuildings(deferredSpecs, xformMap, token) {
+    if (!Array.isArray(deferredSpecs) || deferredSpecs.length === 0) return;
+    const qp = this._qualityProfile || getQualityProfile();
+    const items = await runConcurrencyQueue(
+      deferredSpecs,
+      async (spec) => {
+        if (!this.isActive || this.launchToken !== token) return null;
+        return this.loadCityBuildingFromUrl(spec, xformMap);
+      },
+      1,
+      Math.max(36, qp.parseYieldMs || 16)
+    );
+    if (!this.isActive || this.launchToken !== token) return;
+    if (items.some(Boolean)) {
+      this.discoverCityBuildingTargets();
+      this.rebuildCityBuildings();
+      this.syncCityBuildingsUI();
+      this.refreshSwapUI();
+      this.updateWorldStreaming(true);
+    }
+  }
+
   async restoreCityBuildingsCatalog(legacyBuildingsModel, token) {
     let restored = 0;
     let bundled = 0;
@@ -13069,8 +13325,19 @@ export class Driving3DModule {
     }
 
     const xformMap = this.loadCityBuildingXformMap();
-    const loadedRepoItems = await Promise.all(
-      specs.map((spec) => this.loadCityBuildingFromUrl(spec, xformMap))
+    const qp = this._qualityProfile || getQualityProfile();
+    const deferSecondary = Boolean(qp.deferSecondaryBuildings && specs.length > 2);
+    const initialSpecs = deferSecondary ? specs.slice(0, 2) : specs;
+    const deferredSpecs = deferSecondary ? specs.slice(2) : [];
+
+    const loadedRepoItems = await runConcurrencyQueue(
+      initialSpecs,
+      async (spec) => {
+        if (!this.isActive || this.launchToken !== token) return null;
+        return this.loadCityBuildingFromUrl(spec, xformMap);
+      },
+      qp.loadConcurrency,
+      qp.parseYieldMs
     );
     if (!this.isActive || this.launchToken !== token) {
       return { restored: 0, bundled: 0 };
@@ -13111,6 +13378,15 @@ export class Driving3DModule {
       this.rebuildCityBuildings();
       this.syncCityBuildingsUI();
     }
+
+    if (deferredSpecs.length > 0) {
+      setTimeout(() => {
+        if (this.isActive && this.launchToken === token) {
+          this._loadDeferredCityBuildings(deferredSpecs, xformMap, token);
+        }
+      }, 1200);
+    }
+
     return { restored, bundled };
   }
 
@@ -14880,7 +15156,8 @@ export class Driving3DModule {
     }
     this.activeShopMode = 'gunstore';
     this._gpMenuIndex = 0;
-    this.weaponsSystem?.ensureLoaded?.();
+    this.interiorsController?.ensureGunWallAttached?.();
+    this.weaponsSystem?.ensureLoaded?.({ onlyOwned: false });
     this.renderGunWallShop();
     this.gunWallPanelEl?.classList.remove('is-hidden');
     this.syncFootModeUI();
@@ -16150,6 +16427,11 @@ export class Driving3DModule {
       }
       return;
     }
+    if (this.diagPanelOpen && e.code === 'Escape') {
+      e.preventDefault();
+      this.closeDiagnosticsModal();
+      return;
+    }
     if (this.wheelPanelOpen && e.code === 'Escape') {
       e.preventDefault();
       this.toggleWheelPanel(false);
@@ -16196,6 +16478,15 @@ export class Driving3DModule {
       if (e.code === 'KeyE' || e.code === 'Escape') {
         e.preventDefault();
         this.closeStoreInterior();
+      }
+      return;
+    }
+
+    if (e.code === 'F8') {
+      e.preventDefault();
+      if (!e.repeat) {
+        if (this.diagPanelOpen) this.closeDiagnosticsModal();
+        else this.openDiagnosticsModal();
       }
       return;
     }
@@ -17219,7 +17510,11 @@ export class Driving3DModule {
   renderFrame() {
     if (!this.renderer || !this.scene || !this.camera || this.isContextLost) return;
     if (this.renderer.shadowMap.enabled && !this.renderer.shadowMap.autoUpdate) {
-      if ((this._worldFrame & 1) === 0 || this.isInCustomsGarage) {
+      const shadowStride = Math.max(
+        this._perfTier >= 1 ? 2 : 1,
+        this._qualityProfile?.shadowUpdateStride || 1
+      );
+      if (shadowStride <= 1 || (this._worldFrame % shadowStride) === 0 || this.isInCustomsGarage) {
         this.renderer.shadowMap.needsUpdate = true;
       }
     }
@@ -17251,25 +17546,34 @@ export class Driving3DModule {
     if (!this.isActive || !this.renderer || !this.scene || !this.camera) return;
 
     try {
+      const tFrameStart = performance.now();
       const dt = Math.min(0.1, Math.max(0.001, (timestamp - this.lastTime) / 1000));
       this.lastTime = timestamp;
 
-      // Adaptive FPS guard: quietly shed heavy screen-space DoF / excess DPR on strained GPUs
+      // Adaptive FPS guard (mobile + desktop): quietly shed DoF, add shadow stride, and trim DPR/streaming if strained
       if (!this.isSoftwareGl) {
+        const qp = this._qualityProfile || getQualityProfile();
         this._perfSampleTimer += dt;
         this._perfSampleFrames += 1;
         if (this._perfSampleTimer >= 2.2) {
           const avgFps = this._perfSampleFrames / this._perfSampleTimer;
-          if (avgFps < 32 && this._perfTier < 1) {
+          const tier1Fps = qp.mobile ? 26 : 36;
+          const tier2Fps = qp.mobile ? 19 : 25;
+          if (avgFps < tier1Fps && this._perfTier < 1) {
             this._perfTier = 1;
             if (this.dofPass) this.dofPass.enabled = false;
+            if (this.renderer.shadowMap.enabled) {
+              this.renderer.shadowMap.autoUpdate = false;
+            }
           }
-          if (avgFps < 23 && this._perfTier < 2) {
+          if (avgFps < tier2Fps && this._perfTier < 2) {
             this._perfTier = 2;
-            if (this.renderer.getPixelRatio() > 1.0) {
-              this.renderer.setPixelRatio(1.0);
+            const lowDpr = qp.mobile ? 0.8 : 1.0;
+            if (this.renderer.getPixelRatio() > lowDpr) {
+              this.renderer.setPixelRatio(lowDpr);
               this.handleResize();
             }
+            this.updateWorldStreaming(true);
           }
           this._perfSampleTimer = 0;
           this._perfSampleFrames = 0;
@@ -17278,9 +17582,14 @@ export class Driving3DModule {
 
       this.pollGamepad(dt);
       this.updateRaceMode(dt);
+      const tPhys0 = performance.now();
       this.updatePhysics(dt);
+      const physicsMs = performance.now() - tPhys0;
       this.updateRemotePlayers(dt);
+      const tWorld0 = performance.now();
       this.updateWorld(dt);
+      const worldMs = performance.now() - tWorld0;
+      const tArms0 = performance.now();
       if (this.isPhoneOpen || this.phoneCamBlend > 0.002) {
         // Update arms & 3D phone transform BEFORE camera zoom so zero 1-frame screen jitter occurs
         this.updateFirstPersonArms(dt);
@@ -17289,6 +17598,8 @@ export class Driving3DModule {
         this.updateCamera(dt);
         this.updateFirstPersonArms(dt);
       }
+      const armsMs = performance.now() - tArms0;
+      this._tickTiming = { tFrameStart, physicsMs, worldMs, armsMs };
 
       if (this.phoneSystem) {
         this.phoneSystem.update(timestamp);
@@ -17387,9 +17698,20 @@ export class Driving3DModule {
       }
 
       this.updatePoliceVisualPulse(timestamp);
+      const tRen0 = performance.now();
       this.renderFrame();
+      const renderMs = performance.now() - tRen0;
+      const tt = this._tickTiming;
+      if (tt) {
+        driveDiagnostics.recordFrame(
+          performance.now() - tt.tFrameStart,
+          { physicsMs: tt.physicsMs, worldMs: tt.worldMs, armsMs: tt.armsMs, renderMs },
+          this.renderer
+        );
+      }
     } catch (err) {
       console.error('Driving3DModule tick error:', err);
+      driveDiagnostics.recordError('tick', err?.message || String(err));
     } finally {
       this.scheduleNextFrame();
     }
@@ -18972,6 +19294,8 @@ export class Driving3DModule {
     const carVelX = carFwdX * this.forwardSpeed + carRightX * this.lateralSpeed;
     const carVelZ = carFwdZ * this.forwardSpeed + carRightZ * this.lateralSpeed;
     const CROSS_NODES = [-100, 0, 100];
+    const trafficVisRad = (this._qualityProfile?.trafficVisRadius || 220) * (this._perfTier >= 2 ? 0.82 : 1.0);
+    const trafficVisSq = trafficVisRad * trafficVisRad;
 
     for (let i = 0; i < this.trafficCars.length; i += 1) {
       const tc = this.trafficCars[i];
@@ -18992,10 +19316,19 @@ export class Driving3DModule {
       const preDx = tc.x - focusX;
       const preDz = tc.z - focusZ;
       const preDistSq = preDx * preDx + preDz * preDz;
+      const inVisRange = preDistSq <= trafficVisSq;
+      if (!this._raceTrafficHidden && tc.mesh.visible !== inVisRange) {
+        tc.mesh.visible = inVisRange;
+      }
 
-      const stepDt = dt;
+      if (preDistSq > 16900) {
+        tc._hiddenDt = (tc._hiddenDt || 0) + dt;
+        if (((this._worldFrame + i) % 3) !== 0) {
+          continue;
+        }
+      }
+      const stepDt = dt + (tc._hiddenDt || 0);
       tc._hiddenDt = 0;
-      if (!tc.mesh.visible && !this._raceTrafficHidden) tc.mesh.visible = true;
 
       let targetSpeed = tc.hitTimer > 0.35 ? 0 : tc.cruiseSpeed;
       let stoppedBySignal = false;
@@ -19251,7 +19584,7 @@ export class Driving3DModule {
       tc.mesh.rotation.y = tc.yaw + (tc.avoidYaw || 0) + (tc.extraRotY || 0);
       tc.mesh.rotation.x = tc.pitch || 0;
 
-      if (tc.tailMeshes && tc.tailIdleMat && tc.tailBrakeMat) {
+      if (inVisRange && tc.tailMeshes && tc.tailIdleMat && tc.tailBrakeMat) {
         const braking = targetSpeed < tc.currentSpeed - 0.5 || tc.currentSpeed < 1.5;
         if (braking !== tc.isBraking) {
           tc.isBraking = braking;
@@ -23182,6 +23515,229 @@ export class Driving3DModule {
   }
 
   /* ========================================================================
+     GRAPHICS QUALITY PRESETS & PERFORMANCE / CRASH DIAGNOSTICS
+     ======================================================================== */
+
+  applyQualityMode(mode) {
+    const cleanMode = setQualityMode(mode);
+    const prevScale = this._qualityProfile?.minimapScale || 1;
+    const qp = getQualityProfile(cleanMode);
+    this._qualityProfile = qp;
+    this._perfTier = 0;
+
+    if (this.renderer) {
+      const maxDpr = this.isSoftwareGl ? 1 : qp.maxDpr;
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
+      this.handleResize();
+      if (this.renderer.shadowMap.enabled) {
+        this.renderer.shadowMap.autoUpdate = qp.shadowUpdateStride <= 1;
+        this.renderer.shadowMap.needsUpdate = true;
+      }
+    }
+
+    if (this.lightingRefs?.moonKey?.shadow) {
+      const shadow = this.lightingRefs.moonKey.shadow;
+      if (shadow.mapSize.x !== qp.shadowRes) {
+        shadow.mapSize.set(qp.shadowRes, qp.shadowRes);
+        if (shadow.map) {
+          shadow.map.dispose();
+          shadow.map = null;
+        }
+        if (this.renderer?.shadowMap) {
+          this.renderer.shadowMap.needsUpdate = true;
+        }
+      }
+    }
+
+    if (this.dofPass) {
+      this.dofPass.enabled = Boolean(qp.enableDof);
+    }
+
+    if (qp.minimapScale !== prevScale) {
+      this.buildMinimapStaticLayer();
+    }
+
+    this.updateWorldStreaming(true);
+
+    if (this.statusBadgeEl) {
+      const label = cleanMode === 'performance' ? 'Fast / Low-VRAM' : (cleanMode === 'quality' ? 'High Desktop' : 'Auto');
+      this.statusBadgeEl.textContent = `Quality set to ${label}. Reload drive anytime for full texture downscaling.`;
+    }
+  }
+
+  openDiagnosticsModal() {
+    if (!this.diagPanelEl) return;
+    this.diagPanelOpen = true;
+    const mode = getQualityMode();
+    const studioSel = document.getElementById('select-drive-quality');
+    const diagSel = document.getElementById('select-diag-quality');
+    if (studioSel) studioSel.value = mode;
+    if (diagSel) diagSel.value = mode;
+    this.renderDiagnosticsModal();
+    this.diagPanelEl.classList.remove('is-hidden');
+    clearInterval(this._diagRefreshTimer);
+    this._diagRefreshTimer = setInterval(() => {
+      if (this.isActive && this.diagPanelOpen) {
+        this.renderDiagnosticsModal();
+      }
+    }, 900);
+  }
+
+  closeDiagnosticsModal() {
+    this.diagPanelOpen = false;
+    clearInterval(this._diagRefreshTimer);
+    this._diagRefreshTimer = null;
+    this.diagPanelEl?.classList.add('is-hidden');
+  }
+
+  renderDiagnosticsModal() {
+    if (!this.diagBodyEl) return;
+    const esc = (v) => String(v ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+
+    const s = driveDiagnostics.getSummary();
+    const qp = this._qualityProfile || getQualityProfile();
+    const bd = s.avgBreakdown || {};
+    const totalStepMs = Math.max(0.1, (bd.physicsMs || 0) + (bd.worldMs || 0) + (bd.armsMs || 0) + (bd.renderMs || 0));
+    const breakdownRows = [
+      { label: 'GPU Render / Shaders', ms: bd.renderMs || 0 },
+      { label: 'World / Traffic / NPCs', ms: bd.worldMs || 0 },
+      { label: 'Vehicle & Foot Physics', ms: bd.physicsMs || 0 },
+      { label: 'Character / IK / Camera', ms: bd.armsMs || 0 }
+    ];
+
+    this.diagBodyEl.innerHTML = `
+      <div class="diag-alerts">
+        ${s.warnings.map((w) => `
+          <div class="diag-alert is-${esc(w.level)}">
+            <span>${esc(w.text)}</span>
+            ${w.level === 'critical' && s.previousInterrupted ? '<button type="button" class="driving-btn driving-btn-sm" id="btn-diag-clear-crash">Dismiss</button>' : ''}
+          </div>
+        `).join('')}
+      </div>
+
+      <div class="diag-grid">
+        <div class="diag-card">
+          <span class="diag-card-label">Frame Rate &amp; Pacing</span>
+          <strong class="diag-card-val">${s.fps} FPS</strong>
+          <span class="diag-card-sub">Avg ${s.avgFrameMs} ms &middot; p95 ${s.p95FrameMs} ms &middot; Worst ${s.worstFrameMs} ms</span>
+        </div>
+        <div class="diag-card">
+          <span class="diag-card-label">Draw Calls &amp; Geometry</span>
+          <strong class="diag-card-val">${s.rendererStats.calls} calls</strong>
+          <span class="diag-card-sub">${(s.rendererStats.triangles || 0).toLocaleString()} tris &middot; ${s.rendererStats.geometries} geos</span>
+        </div>
+        <div class="diag-card">
+          <span class="diag-card-label">Textures &amp; Memory</span>
+          <strong class="diag-card-val">~${s.totalEstVramMB} MB VRAM</strong>
+          <span class="diag-card-sub">${s.rendererStats.textures} GPU tex${s.jsHeapMB != null ? ` &middot; ${s.jsHeapMB} MB JS heap` : ''}</span>
+        </div>
+        <div class="diag-card">
+          <span class="diag-card-label">Render Target &amp; Profile</span>
+          <strong class="diag-card-val">${s.rendererStats.width}&times;${s.rendererStats.height}</strong>
+          <span class="diag-card-sub">DPR ${s.rendererStats.dpr} &middot; Tex Cap ${qp.maxTexSize}px &middot; Tier ${this._perfTier || 0}</span>
+        </div>
+      </div>
+
+      <div class="diag-section">
+        <div class="diag-section-head">
+          <span>Frame Time Breakdown (Rolling Average)</span>
+          <span class="diag-muted">Worst spike: ${esc(s.worstFrameStep || 'None yet')}</span>
+        </div>
+        <div class="diag-breakdown">
+          ${breakdownRows.map((row) => {
+            const pct = Math.min(100, Math.round((row.ms / totalStepMs) * 100));
+            return `
+              <div class="diag-breakdown-row">
+                <div class="diag-breakdown-meta">
+                  <span>${esc(row.label)}</span>
+                  <strong>${row.ms.toFixed(2)} ms (${pct}%)</strong>
+                </div>
+                <div class="diag-bar-track"><div class="diag-bar-fill" style="width:${pct}%"></div></div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      </div>
+
+      <div class="diag-section">
+        <div class="diag-section-head">
+          <span>Hardware, GPU &amp; Crash Breadcrumb</span>
+          <span class="diag-muted">Last step: ${esc(s.lastStep)}</span>
+        </div>
+        <div class="diag-meta-line">${esc(s.deviceSummary)}</div>
+        <div class="diag-meta-line">GPU: ${esc(s.gpuRenderer)}</div>
+      </div>
+
+      <div class="diag-section">
+        <div class="diag-section-head">
+          <span>Heaviest 3D Assets (${s.topAssets.length} tracked)</span>
+          <span class="diag-muted">Downscaled to save VRAM</span>
+        </div>
+        <div class="diag-asset-list">
+          ${s.topAssets.length ? s.topAssets.map((a) => `
+            <div class="diag-asset-row">
+              <div class="diag-asset-name">${esc(a.label || a.url)}</div>
+              <div class="diag-asset-meta">${esc(a.kind)} &middot; ${a.loadMs}ms &middot; ${a.textures} tex (${a.downscaled} shrunk) &middot; ~${a.estVramMB}MB</div>
+            </div>
+          `).join('') : '<div class="diag-muted">No heavy 3D assets recorded yet.</div>'}
+        </div>
+      </div>
+
+      ${s.errors.length ? `
+        <div class="diag-section">
+          <div class="diag-section-head">
+            <span>Recent Errors (${s.errors.length})</span>
+          </div>
+          <div class="diag-asset-list">
+            ${s.errors.map((e) => `
+              <div class="diag-asset-row is-error">
+                <div class="diag-asset-name">[${esc(e.kind)} @ ${esc(e.step)}] ${esc(e.msg)}</div>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+      ` : ''}
+    `;
+
+    const clearBtn = document.getElementById('btn-diag-clear-crash');
+    if (clearBtn) {
+      clearBtn.addEventListener('click', () => {
+        driveDiagnostics.clearPreviousCrashNotice();
+        this.renderDiagnosticsModal();
+      });
+    }
+  }
+
+  async copyDiagnosticsReport(btn) {
+    const payload = {
+      capturedAt: new Date().toISOString(),
+      qualityMode: getQualityMode(),
+      qualityProfile: this._qualityProfile,
+      perfTier: this._perfTier || 0,
+      ...driveDiagnostics.getSummary()
+    };
+    try {
+      await navigator.clipboard?.writeText(JSON.stringify(payload, null, 2));
+      if (btn) {
+        const orig = btn.textContent;
+        btn.textContent = 'Copied!';
+        setTimeout(() => {
+          if (btn) btn.textContent = orig;
+        }, 1400);
+      }
+    } catch (_err) {
+      console.log('Diagnostics Report:', payload);
+      if (this.statusBadgeEl) {
+        this.statusBadgeEl.textContent = 'Diagnostics report logged to browser console.';
+      }
+    }
+  }
+
+  /* ========================================================================
      THRUSTMASTER T300 RS WHEEL, PEDALS & WEB-HID FORCE FEEDBACK STUDIO
      ======================================================================== */
 
@@ -24869,14 +25425,18 @@ export class Driving3DModule {
   buildMinimapStaticLayer() {
     const mapW = 2000; // World [-1090..910] x [-470..470] mapped 1m = 1px
     const mapH = 940;
+    const mmScale = this._qualityProfile?.minimapScale || (isMobileDevice() ? 0.5 : 1.0);
     const ox = 1090;
     const oz = 470;
     this.minimapMapOriginX = ox;
     this.minimapMapOriginZ = oz;
     const c = document.createElement('canvas');
-    c.width = mapW;
-    c.height = mapH;
+    c.width = Math.round(mapW * mmScale);
+    c.height = Math.round(mapH * mmScale);
     const ctx = c.getContext('2d');
+    if (mmScale !== 1) {
+      ctx.scale(mmScale, mmScale);
+    }
 
     ctx.fillStyle = '#090d18';
     ctx.fillRect(0, 0, mapW, mapH);
@@ -25409,7 +25969,7 @@ export class Driving3DModule {
       const cy = H * 0.5;
       ctx.translate(cx, cy);
       ctx.scale(scale, scale);
-      ctx.drawImage(this.minimapStaticCanvas, -ox, -oz);
+      ctx.drawImage(this.minimapStaticCanvas, -ox, -oz, 2000, 940);
 
       if (this.gpsRoute && this.gpsRoute.length >= 2) {
         ctx.beginPath();
@@ -25519,7 +26079,7 @@ export class Driving3DModule {
       ctx.scale(zoom, zoom);
       ctx.translate(-activeX, -activeZ);
 
-      ctx.drawImage(this.minimapStaticCanvas, -ox, -oz);
+      ctx.drawImage(this.minimapStaticCanvas, -ox, -oz, 2000, 940);
 
       if (this.gpsRoute && this.gpsRoute.length >= 2) {
         ctx.beginPath();

@@ -11,6 +11,7 @@
    ========================================================================== */
 
 import { applyOutfitToCharacterRig, getAvatarModelSpec, getOutfitSpec, resolveAvatarModelUrl } from './DriveOutfits.js?v=2';
+import { getQualityProfile, loadGltfCached, loadFbxCached } from './DrivePerfOptimizer.js?v=1';
 
 const DEFAULT_CHARACTER_URL = 'assets/character___rigged.glb';
 const DEFAULT_IDLE_FBX_URL = 'assets/Breathing Idle.fbx';
@@ -209,9 +210,16 @@ export class DriveFirstPersonArms {
     this.activeModelUrl = url;
     this._fbxUrls = { idle: idleUrl, walk: walkUrl, run: runUrl };
 
+    this._skeletonUtilsRef = arguments[7]?.skeletonUtils || this._skeletonUtilsRef || null;
+
     try {
-      const gltf = await new Promise((resolve, reject) => {
-        gltfLoader.load(url, resolve, undefined, reject);
+      const profile = getQualityProfile();
+      const gltf = await loadGltfCached(this.THREE, gltfLoader, url, {
+        skeletonUtils: this._skeletonUtilsRef,
+        clone: true,
+        maxTexSize: profile.heroTexSize,
+        maxAnisotropy: profile.maxAnisotropy,
+        label: this.isIris ? 'Iris Character Rig' : 'Taleel Character Rig'
       });
       if (this.disposed || !gltf?.scene) {
         this.loading = false;
@@ -225,17 +233,15 @@ export class DriveFirstPersonArms {
 
       // Load and bake Breathing Idle, Walking, and Fast Run FBX clips onto Taleel's Mixamo skeleton
       if (fbxLoader && this.ready && !this.disposed) {
-        const loadFbx = (fbxUrl) => {
+        const loadFbx = (fbxUrl, label) => {
           if (!fbxUrl) return Promise.resolve(null);
-          return new Promise((resolve, reject) => {
-            fbxLoader.load(encodeURI(fbxUrl), resolve, undefined, reject);
-          });
+          return loadFbxCached(fbxLoader, fbxUrl, label);
         };
 
         const [idleRes, walkRes, runRes] = await Promise.allSettled([
-          loadFbx(idleUrl),
-          loadFbx(walkUrl),
-          loadFbx(runUrl)
+          loadFbx(idleUrl, 'Breathing Idle.fbx'),
+          loadFbx(walkUrl, 'Walking.fbx'),
+          loadFbx(runUrl, 'Fast Run.fbx')
         ]);
 
         if (!this.disposed) {
@@ -2114,9 +2120,10 @@ export class DriveIrisPassenger extends DriveFirstPersonArms {
     fbxLoader = null,
     idleUrl = DEFAULT_IDLE_FBX_URL,
     walkUrl = DEFAULT_WALK_FBX_URL,
-    runUrl = DEFAULT_RUN_FBX_URL
+    runUrl = DEFAULT_RUN_FBX_URL,
+    extraOpts = {}
   ) {
-    return super.load(gltfLoader, scene, url, fbxLoader, idleUrl, walkUrl, runUrl);
+    return super.load(gltfLoader, scene, url, fbxLoader, idleUrl, walkUrl, runUrl, extraOpts);
   }
 
   receiveAndEatFood(foodItem, onEatComplete = null) {

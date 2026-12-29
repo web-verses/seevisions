@@ -8563,3 +8563,266 @@ html.is-mobile-device .driving-heat-star svg {
   font-size: 0.56rem;
   color: #f2b950;
 }
+
+/* --------------------------------------------------------------------------
+   3D Drive Quality Selector & Performance / Crash Diagnostics Modal
+   -------------------------------------------------------------------------- */
+.driving-select {
+  appearance: none;
+  background: rgba(12, 18, 34, 0.92);
+  color: #eef4ff;
+  border: 1px solid rgba(82, 236, 255, 0.35);
+  border-radius: 10px;
+  padding: 0.38rem 0.65rem;
+  font-size: 0.72rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.driving-diag-panel {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: min(94vw, 760px);
+  max-height: min(88dvh, 740px);
+  z-index: 48;
+  background: rgba(9, 13, 24, 0.97);
+  border: 1px solid rgba(82, 236, 255, 0.42);
+  border-radius: 18px;
+  padding: 1rem 1.15rem;
+  box-shadow: 0 26px 70px rgba(0, 0, 0, 0.82);
+  backdrop-filter: blur(16px);
+  color: #eef4ff;
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+.driving-diag-panel.is-hidden {
+  display: none;
+}
+
+.diag-panel-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  padding-bottom: 0.65rem;
+}
+
+.diag-panel-kicker {
+  display: block;
+  font-size: 0.64rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #52ecff;
+}
+
+.diag-panel-title {
+  margin: 0.12rem 0 0;
+  font-size: 1.12rem;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.diag-header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.diag-panel-body {
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.78rem;
+  padding-right: 0.2rem;
+}
+
+.diag-alerts {
+  display: flex;
+  flex-direction: column;
+  gap: 0.42rem;
+}
+
+.diag-alert {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  padding: 0.56rem 0.75rem;
+  border-radius: 10px;
+  font-size: 0.76rem;
+  line-height: 1.35;
+}
+
+.diag-alert.is-critical {
+  background: rgba(255, 58, 92, 0.16);
+  border: 1px solid rgba(255, 86, 114, 0.48);
+  color: #ffd5dc;
+}
+
+.diag-alert.is-warn {
+  background: rgba(242, 185, 80, 0.14);
+  border: 1px solid rgba(242, 185, 80, 0.45);
+  color: #ffe8b8;
+}
+
+.diag-alert.is-ok {
+  background: rgba(74, 240, 168, 0.12);
+  border: 1px solid rgba(74, 240, 168, 0.36);
+  color: #cbffea;
+}
+
+.diag-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(156px, 1fr));
+  gap: 0.55rem;
+}
+
+.diag-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  padding: 0.62rem 0.75rem;
+  border-radius: 12px;
+  background: rgba(16, 23, 40, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+.diag-card-label {
+  font-size: 0.65rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: rgba(196, 214, 242, 0.75);
+}
+
+.diag-card-val {
+  font-size: 1.02rem;
+  font-weight: 700;
+  color: #ffffff;
+  font-variant-numeric: tabular-nums;
+}
+
+.diag-card-sub {
+  font-size: 0.68rem;
+  color: rgba(196, 214, 242, 0.78);
+  font-variant-numeric: tabular-nums;
+}
+
+.diag-section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.42rem;
+  padding: 0.68rem 0.78rem;
+  border-radius: 12px;
+  background: rgba(14, 20, 35, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.diag-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: #a6f6ff;
+}
+
+.diag-muted {
+  font-size: 0.68rem;
+  font-weight: 500;
+  color: rgba(198, 214, 240, 0.72);
+}
+
+.diag-meta-line {
+  font-size: 0.72rem;
+  color: #dce9ff;
+  word-break: break-word;
+}
+
+.diag-breakdown {
+  display: flex;
+  flex-direction: column;
+  gap: 0.42rem;
+}
+
+.diag-breakdown-row {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.diag-breakdown-meta {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.71rem;
+  color: #e4eeff;
+  font-variant-numeric: tabular-nums;
+}
+
+.diag-bar-track {
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.09);
+  overflow: hidden;
+}
+
+.diag-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #52ecff, #9b6dff);
+}
+
+.diag-asset-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.32rem;
+}
+
+.diag-asset-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.35rem;
+  padding: 0.38rem 0.52rem;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.03);
+  font-size: 0.71rem;
+}
+
+.diag-asset-row.is-error {
+  background: rgba(255, 58, 92, 0.14);
+  color: #ffd0d8;
+}
+
+.diag-asset-name {
+  font-weight: 600;
+  color: #ffffff;
+}
+
+.diag-asset-meta {
+  font-size: 0.67rem;
+  color: rgba(196, 214, 242, 0.78);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 640px) {
+  .driving-diag-panel {
+    padding: 0.85rem;
+    max-height: 90dvh;
+  }
+  .diag-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+

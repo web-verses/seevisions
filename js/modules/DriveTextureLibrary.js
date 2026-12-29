@@ -6,6 +6,10 @@
    clouds, starfield, Milky Way band, and optional Aurora curtains.
    ========================================================================== */
 
+import { getQualityProfile } from './DrivePerfOptimizer.js?v=1';
+
+const pbrTextureCache = new Map();
+
 export const SURFACE_TARGETS_BY_SLOT = {
   car: [
     { id: 'body', label: 'Hero Car Body', defaultColor: '#1b2f63', defaultRoughness: 0.18, defaultMetalness: 0.78 },
@@ -235,8 +239,15 @@ function drawNoiseDots(ctx, size, count, lightColor, darkColor, dotSize = 2) {
 }
 
 export function generateProceduralPbrSet(THREE, patternId, { maxAnisotropy = 4, repeatX = 1, repeatY = 1 } = {}) {
-  const size = 512;
-  const dataSize = 256;
+  const profile = getQualityProfile();
+  const size = profile.pbrSize || 512;
+  const dataSize = profile.pbrDataSize || 256;
+  const effAniso = Math.min(maxAnisotropy || 4, profile.maxAnisotropy || 4);
+  const cacheKey = `${patternId}|${size}|${dataSize}|${repeatX}|${repeatY}|${effAniso}`;
+  const cached = pbrTextureCache.get(cacheKey);
+  if (cached) {
+    return cached;
+  }
 
   const albedo = createCanvas(size);
   const aCtx = albedo.getContext('2d');
@@ -500,14 +511,21 @@ export function generateProceduralPbrSet(THREE, patternId, { maxAnisotropy = 4, 
   bumpMap.wrapS = THREE.RepeatWrapping;
   bumpMap.wrapT = THREE.RepeatWrapping;
   bumpMap.repeat.set(repeatX, repeatY);
-  bumpMap.anisotropy = maxAnisotropy;
+  bumpMap.anisotropy = effAniso;
 
-  return { map, roughnessMap, bumpMap };
+  const result = { map, roughnessMap, bumpMap };
+  pbrTextureCache.set(cacheKey, result);
+  return result;
 }
 
 export function createMiamiSidewalkPaverSet(THREE, maxAnisotropy = 4) {
-  const size = 512;
-  const dataSize = 256;
+  const profile = getQualityProfile();
+  const size = profile.pbrSize || 512;
+  const dataSize = profile.pbrDataSize || 256;
+  const effAniso = Math.min(maxAnisotropy || 4, profile.maxAnisotropy || 4);
+  const cacheKey = `miami_sidewalk|${size}|${dataSize}|${effAniso}`;
+  const cached = pbrTextureCache.get(cacheKey);
+  if (cached) return cached;
 
   const albedo = createCanvas(size);
   const aCtx = albedo.getContext('2d');
@@ -583,9 +601,11 @@ export function createMiamiSidewalkPaverSet(THREE, maxAnisotropy = 4) {
   const bumpMap = new THREE.CanvasTexture(bump);
   bumpMap.wrapS = THREE.RepeatWrapping;
   bumpMap.wrapT = THREE.RepeatWrapping;
-  bumpMap.anisotropy = maxAnisotropy;
+  bumpMap.anisotropy = effAniso;
 
-  return { map, roughnessMap, bumpMap };
+  const result = { map, roughnessMap, bumpMap };
+  pbrTextureCache.set(cacheKey, result);
+  return result;
 }
 
 export function loadTextureFromDataUrl(THREE, dataUrl, { maxAnisotropy = 4, repeatX = 1, repeatY = 1, isEquirect = false } = {}) {

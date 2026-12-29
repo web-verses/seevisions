@@ -1,4 +1,5 @@
 import { WEAPON_CATALOG } from './DriveWeaponsSystem.js?v=2';
+import { getQualityProfile, loadGltfCached, loadFbxCached } from './DrivePerfOptimizer.js?v=1';
 
 function createSignCanvasTexture(THREE, title, subtitle, primary = '#ff4ad8', secondary = '#52ecff', bg = '#120d22') {
   const c = document.createElement('canvas');
@@ -542,20 +543,27 @@ export class DriveInteriorsController {
       slot.mount = mount;
     });
 
-    // Attach 3D weapons onto wall once DriveWeaponsSystem loads
-    const attachWallGuns = async () => {
-      const ws = this.moduleRef.weaponsSystem;
-      if (!ws) return;
-      await ws.ensureLoaded();
-      Object.entries(this.gunWallSlots).forEach(([weaponId, slot]) => {
-        if (!slot.mount || slot.mount.children.length > 0) return;
-        const inst = ws.getOrCreateWallInstance(weaponId);
-        if (inst?.root) {
-          slot.mount.add(inst.root);
-        }
-      });
+    // Attach 3D weapons onto wall lazily when near/entering Gun Store (or for already-owned guns)
+    this._wallGunsAttached = false;
+    this.ensureGunWallAttached = async () => {
+      if (this._wallGunsAttached || this._wallGunsLoading) return;
+      this._wallGunsLoading = true;
+      try {
+        const ws = this.moduleRef.weaponsSystem;
+        if (!ws) return;
+        await ws.ensureLoaded();
+        Object.entries(this.gunWallSlots).forEach(([weaponId, slot]) => {
+          if (!slot.mount || slot.mount.children.length > 0) return;
+          const inst = ws.getOrCreateWallInstance(weaponId);
+          if (inst?.root) {
+            slot.mount.add(inst.root);
+          }
+        });
+        this._wallGunsAttached = true;
+      } finally {
+        this._wallGunsLoading = false;
+      }
     };
-    attachWallGuns();
 
     if (!this.moduleRef.isSoftwareGl) {
       const gLight = new THREE.PointLight(0xffbe66, 9.5, 22, 1.35);
@@ -951,24 +959,25 @@ export class DriveInteriorsController {
     signMesh.position.set(-112.8, 5.2, cz);
     grp.add(signMesh);
 
-    // Load uploaded cotton_club.glb as iconic architectural rooftop marquee crown!
+    // Load uploaded cotton_club.glb via shared cache & texture clamping
     this._getGltfLoader()
       .then((gltfLoader) => {
-        if (!gltfLoader) return;
-        gltfLoader.load(
-          './assets/cotton_club.glb',
-          (gltf) => {
-            if (!gltf?.scene || this.moduleRef.disposed) return;
-            const model = gltf.scene;
-            model.scale.setScalar(0.0052);
-            // Position visibly as an authentic Cotton Club architectural rooftop sign/facade centerpiece!
-            model.position.set(-113.6, 5.75, cz - 2.6);
-            model.rotation.y = Math.PI * 0.5;
-            grp.add(model);
-          },
-          undefined,
-          () => {}
-        );
+        if (!gltfLoader) return null;
+        const profile = getQualityProfile();
+        return loadGltfCached(THREE, gltfLoader, './assets/cotton_club.glb', {
+          clone: true,
+          maxTexSize: profile.maxTexSize,
+          maxAnisotropy: profile.maxAnisotropy,
+          label: 'Cotton Club Facade'
+        });
+      })
+      .then((gltf) => {
+        if (!gltf?.scene || this.moduleRef.disposed) return;
+        const model = gltf.scene;
+        model.scale.setScalar(0.0052);
+        model.position.set(-113.6, 5.75, cz - 2.6);
+        model.rotation.y = Math.PI * 0.5;
+        grp.add(model);
       })
       .catch(() => {});
 
@@ -1042,9 +1051,7 @@ export class DriveInteriorsController {
     try {
       const fbxLoader = await this._getFbxLoader().catch(() => null);
       if (fbxLoader) {
-        const fbxObj = await new Promise((resolve, reject) => {
-          fbxLoader.load(encodeURI('./assets/Breathing Idle.fbx'), resolve, undefined, reject);
-        });
+        const fbxObj = await loadFbxCached(fbxLoader, './assets/Breathing Idle.fbx', 'Breathing Idle.fbx').catch(() => null);
         if (fbxObj?.animations?.length) {
           this._idleFbxClipRaw = { fbxObj, anim: fbxObj.animations[0] };
           fbxClip = this._idleFbxClipRaw;
@@ -1054,34 +1061,40 @@ export class DriveInteriorsController {
       // Fallback breathing motion will be used
     }
 
-    await Promise.all([
-      this._spawnNpc({
-        id: 'zack',
-        name: 'Zack',
-        url: './assets/zack.glb',
-        pos: this.zackPos,
-        yaw: -Math.PI * 0.32,
-        fbxData: fbxClip
-      }),
-      this._spawnNpc({
-        id: 'mickey',
-        name: 'Mickey',
-        url: './assets/zack.glb',
-        pos: this.mickeyPos,
-        yaw: Math.PI * 0.65,
-        fbxData: fbxClip,
-        tintJacket: 0x3b1f4a
-      })
-    ]);
+    const skelMod = await this.moduleRef?.importAddon?.('utils/SkeletonUtils.js').catch(() => null);
+    await this._spawnNpc({
+      id: 'zack',
+      name: 'Zack',
+      url: './assets/zack.glb',
+      pos: this.zackPos,
+      yaw: -Math.PI * 0.32,
+      fbxData: fbxClip,
+      skeletonUtils: skelMod
+    });
+    await this._spawnNpc({
+      id: 'mickey',
+      name: 'Mickey',
+      url: './assets/zack.glb',
+      pos: this.mickeyPos,
+      yaw: Math.PI * 0.65,
+      fbxData: fbxClip,
+      tintJacket: 0x3b1f4a,
+      skeletonUtils: skelMod
+    });
   }
 
-  async _spawnNpc({ id, name, url, pos, yaw, fbxData, tintJacket = null }) {
+  async _spawnNpc({ id, name, url, pos, yaw, fbxData, tintJacket = null, skeletonUtils = null }) {
     const THREE = this.THREE;
     try {
       const gltfLoader = await this._getGltfLoader();
       if (!gltfLoader) return;
-      const gltf = await new Promise((resolve, reject) => {
-        gltfLoader.load(url, resolve, undefined, reject);
+      const profile = getQualityProfile();
+      const gltf = await loadGltfCached(THREE, gltfLoader, url, {
+        skeletonUtils,
+        clone: true,
+        maxTexSize: profile.maxTexSize,
+        maxAnisotropy: profile.maxAnisotropy,
+        label: `NPC ${name}`
       });
       if (!gltf?.scene || this.moduleRef.disposed) return;
 
@@ -1502,9 +1515,20 @@ export class DriveInteriorsController {
       this._clubLights[1].intensity = 8 + Math.cos(this._neonElapsed * 4.3) * 3.5;
     }
 
-    // 5. Update NPCs (Zack & Mickey)
+    // Lazy-attach gun store display wall only when player approaches CoreLite Armory
+    const pPos = playerState?.position;
+    if (!this._wallGunsAttached && !this._wallGunsLoading && pPos) {
+      const dArmory = Math.hypot(pPos.x - -30, pPos.z - 57);
+      if (dArmory < 34) {
+        this.ensureGunWallAttached?.();
+      }
+    }
+
+    // 5. Update NPCs (Zack & Mickey) only when player is near their building
     for (let i = 0; i < this.npcs.length; i += 1) {
       const npc = this.npcs[i];
+      const nearNpc = !pPos || (Math.hypot(pPos.x - npc.root.position.x, pPos.z - npc.root.position.z) < 42);
+      if (!nearNpc) continue;
       if (npc.mixer) {
         npc.mixer.update(dt);
       } else if (npc.root) {
