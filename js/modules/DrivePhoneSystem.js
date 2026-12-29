@@ -2718,6 +2718,22 @@ export class DrivePhoneSystem {
       ctx.fillText('Online drivers & multiplayer are', 52, 322);
       ctx.fillText('isolated from Story chapters.', 52, 348);
       ctx.fillText('Enter Free Night Drive to join crew.', 52, 382);
+
+      this._roundRect(ctx, 28, 434, CANVAS_W - 56, 78, 20);
+      ctx.fillStyle = '#0e7490';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(94, 255, 178, 0.55)';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '700 22px Inter, system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('Enter Free Night Drive (Online)', CANVAS_W * 0.5, 474);
+      this._drawFocusOutline(ctx, 'crew_freedrive', 28, 434, CANVAS_W - 56, 78, 20, '#5effb2');
+      this._registerHitbox('crew_freedrive', 28, 434, CANVAS_W - 56, 78, () => {
+        this.onMultiplayerCommand('freedrive');
+        this.onClosePhone();
+      });
       ctx.restore();
       return;
     }

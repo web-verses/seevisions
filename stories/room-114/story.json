@@ -161,6 +161,10 @@
         {
           "label": "Get in the car and drive with Iris to the restaurant",
           "nextScene": "restaurant_drive_mission"
+        },
+        {
+          "label": "Jump straight to Free Night Drive (Online Multiplayer)",
+          "nextScene": "free_night_drive"
         }
       ]
     },

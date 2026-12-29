@@ -20809,8 +20809,30 @@ export class Driving3DModule {
       this.phoneSystem?.markDirty();
       return;
     }
+    if (cmd === 'freedrive') {
+      if (this.context?.engine?.story?.scenes?.free_night_drive) {
+        this.toggleCrewPanel(false);
+        this.stopDrive({ nextSceneOverride: 'free_night_drive' });
+      } else if (this.statusBadgeEl) {
+        this.statusBadgeEl.textContent = 'Free Night Drive is available after completing the current story chapter.';
+      }
+      return;
+    }
     if (cmd === 'retry') {
-      MultiplayerService.retryCloud();
+      if (this.isStoryInstance()) {
+        if (this.context?.engine?.story?.scenes?.free_night_drive) {
+          this.toggleCrewPanel(false);
+          this.stopDrive({ nextSceneOverride: 'free_night_drive' });
+        } else {
+          this.renderCrewPanel();
+        }
+        return;
+      }
+      if (MultiplayerService.activeDriveSession) {
+        MultiplayerService.retryCloud();
+      } else {
+        this.initDriveMultiplayer(this.activeConfig || {}, this.launchToken);
+      }
       this.renderCrewPanel();
       return;
     }
@@ -20862,16 +20884,24 @@ export class Driving3DModule {
     const modeEl = document.getElementById('crew-status-mode');
     const subEl = document.getElementById('crew-status-sub');
     const signInBtn = document.getElementById('btn-crew-signin');
+    const retryBtn = document.getElementById('btn-crew-retry');
     const driversCountEl = document.getElementById('crew-drivers-count');
     const listEl = document.getElementById('crew-drivers-list');
+    const hasFreeDriveScene = Boolean(this.context?.engine?.story?.scenes?.free_night_drive);
 
     if (modeEl) {
-      modeEl.textContent = st.connected
-        ? `Connected · ${st.modeLabel}`
-        : (st.connecting ? 'Connecting to Global Server...' : (st.modeLabel || 'Offline'));
+      modeEl.textContent = st.storyInstance
+        ? 'Story Mode · Solo'
+        : st.connected
+          ? `Connected · ${st.modeLabel}`
+          : (st.connecting ? 'Connecting to Global Server...' : (st.modeLabel || 'Offline'));
     }
     if (subEl) {
-      if (st.connecting) {
+      if (st.storyInstance) {
+        subEl.textContent = hasFreeDriveScene
+          ? 'Online multiplayer is isolated from Story missions. Enter Free Night Drive to join the Global Server.'
+          : 'Online multiplayer is isolated from Story missions until you enter Free Night Drive.';
+      } else if (st.connecting) {
         subEl.textContent = 'Joining the shared global server automatically...';
       } else if (st.cloudRulesPending) {
         subEl.textContent = st.cloudError || 'Firestore rules for /driveRooms are pending deploy — running on Server Relay.';
@@ -20890,12 +20920,21 @@ export class Driving3DModule {
       }
     }
     if (signInBtn) {
-      signInBtn.classList.toggle('is-hidden', !st.needsSignIn);
+      signInBtn.classList.toggle('is-hidden', Boolean(st.storyInstance) || !st.needsSignIn);
+    }
+    if (retryBtn) {
+      if (st.storyInstance) {
+        retryBtn.classList.toggle('is-hidden', !hasFreeDriveScene);
+        retryBtn.textContent = 'Enter Free Night Drive';
+      } else {
+        retryBtn.classList.remove('is-hidden');
+        retryBtn.textContent = 'Reconnect';
+      }
     }
 
     const total = 1 + (st.peers?.length || 0);
     if (driversCountEl) {
-      driversCountEl.textContent = `${total} driver${total === 1 ? '' : 's'} online`;
+      driversCountEl.textContent = st.storyInstance ? 'Solo story instance' : `${total} driver${total === 1 ? '' : 's'} online`;
     }
     if (!listEl) return;
 
@@ -20906,7 +20945,7 @@ export class Driving3DModule {
           <div class="crew-driver-name">${myName} (You)</div>
           <div class="crew-driver-meta">${this.isOnFoot ? 'Walking on foot' : 'Driving'} · ${st.modeLabel}</div>
         </div>
-        <span class="crew-driver-tag">Host/Peer</span>
+        <span class="crew-driver-tag">${st.storyInstance ? 'Story Solo' : 'Host/Peer'}</span>
       </div>`
     ];
 
