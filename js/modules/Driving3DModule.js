@@ -483,6 +483,7 @@ export class Driving3DModule {
     this._surfacePersistTimer = null;
     this._skyPersistTimer = null;
     this.taillightGlowLight = null;
+    this.heroHeadlightSpot = null;
     this.pooledWorldLights = [];
     this.streamChunks = [];
     this.streamLights = [];
@@ -5796,27 +5797,59 @@ export class Driving3DModule {
         const composer = new pp.EffectComposer(renderer, composerRt);
         composer.addPass(new pp.RenderPass(scene, camera));
 
-        const DofFarBlurShader = {
+        const effQWidth = Math.max(160, Math.floor(effW * 0.25));
+        const effQHeight = Math.max(90, Math.floor(effH * 0.25));
+
+        const createDofHalfFloatRt = (w, h) => new THREE.WebGLRenderTarget(w, h, {
+          type: THREE.HalfFloatType,
+          minFilter: THREE.LinearFilter,
+          magFilter: THREE.LinearFilter,
+          depthBuffer: false,
+          stencilBuffer: false
+        });
+
+        const dofCocRt = createDofHalfFloatRt(effQWidth, effQHeight);
+        const dofBlurRt = createDofHalfFloatRt(effQWidth, effQHeight);
+
+        const sharedDofUniforms = {
+          uTexelSize: { value: new THREE.Vector2(1 / effW, 1 / effH) },
+          uQuarterTexelSize: { value: new THREE.Vector2(1 / effQWidth, 1 / effQHeight) },
+          uNear: { value: camera.near },
+          uFar: { value: camera.far },
+          uFocusDist: { value: 7.0 },
+          uFarStart: { value: 44.0 },
+          uFarEnd: { value: 165.0 },
+          uNearBlurScale: { value: 0.04 },
+          uMaxBlur: { value: 13.5 },
+          uHighlightBoost: { value: 1.25 },
+          uDofEnabled: { value: 1.0 }
+        };
+
+        const dofVertexShader = /* glsl */`
+          varying vec2 vUv;
+          void main() {
+            vUv = uv;
+            gl_Position = vec4(position.xy, 0.0, 1.0);
+          }
+        `;
+
+        const cocMat = new THREE.ShaderMaterial({
+          depthTest: false,
+          depthWrite: false,
+          blending: THREE.NoBlending,
           uniforms: {
             tDiffuse: { value: null },
             tDepth: { value: null },
-            uTexelSize: { value: new THREE.Vector2(1 / effW, 1 / effH) },
-            uNear: { value: camera.near },
-            uFar: { value: camera.far },
-            uFocusDist: { value: 8.0 },
-            uFarStart: { value: 85.0 },
-            uFarEnd: { value: 280.0 },
-            uNearBlurScale: { value: 0.04 },
-            uMaxBlur: { value: 1.65 },
-            uDofEnabled: { value: 1.0 }
+            uTexelSize: sharedDofUniforms.uTexelSize,
+            uNear: sharedDofUniforms.uNear,
+            uFar: sharedDofUniforms.uFar,
+            uFocusDist: sharedDofUniforms.uFocusDist,
+            uFarStart: sharedDofUniforms.uFarStart,
+            uFarEnd: sharedDofUniforms.uFarEnd,
+            uNearBlurScale: sharedDofUniforms.uNearBlurScale,
+            uHighlightBoost: sharedDofUniforms.uHighlightBoost
           },
-          vertexShader: /* glsl */`
-            varying vec2 vUv;
-            void main() {
-              vUv = uv;
-              gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-            }
-          `,
+          vertexShader: dofVertexShader,
           fragmentShader: /* glsl */`
             uniform sampler2D tDiffuse;
             uniform sampler2D tDepth;
@@ -5827,7 +5860,135 @@ export class Driving3DModule {
             uniform float uFarStart;
             uniform float uFarEnd;
             uniform float uNearBlurScale;
+            uniform float uHighlightBoost;
+            varying vec2 vUv;
+
+            float getViewDist(vec2 uv) {
+              float d = texture2D(tDepth, clamp(uv, vec2(0.001), vec2(0.999))).x;
+              float z = d * 2.0 - 1.0;
+              return (2.0 * uNear * uFar) / max(0.0001, (uFar + uNear - z * (uFar - uNear)));
+            }
+
+            float calcCoc(float dist) {
+              float farCoc = smoothstep(uFarStart, uFarEnd, dist);
+              float nearCoc = smoothstep(uFocusDist * 0.55, 0.35, dist) * uNearBlurScale;
+              return clamp(max(farCoc, nearCoc), 0.0, 1.0);
+            }
+
+            void main() {
+              vec2 h = uTexelSize * 0.75;
+              vec2 uvs[4];
+              uvs[0] = clamp(vUv + vec2(-h.x, -h.y), vec2(0.001), vec2(0.999));
+              uvs[1] = clamp(vUv + vec2( h.x, -h.y), vec2(0.001), vec2(0.999));
+              uvs[2] = clamp(vUv + vec2(-h.x,  h.y), vec2(0.001), vec2(0.999));
+              uvs[3] = clamp(vUv + vec2( h.x,  h.y), vec2(0.001), vec2(0.999));
+
+              vec3 rgbAccum = vec3(0.0);
+              float wAccum = 0.0;
+              float cocAccum = 0.0;
+
+              for (int i = 0; i < 4; i++) {
+                float d = getViewDist(uvs[i]);
+                float c = calcCoc(d);
+                vec3 col = max(texture2D(tDiffuse, uvs[i]).rgb, vec3(0.0));
+                float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
+                float specBoost = 1.0 + smoothstep(0.68, 2.4, luma) * uHighlightBoost * c;
+                float w = mix(0.04, 1.0, smoothstep(0.015, 0.24, c));
+                rgbAccum += col * specBoost * w;
+                cocAccum += c * w;
+                wAccum += w;
+              }
+
+              vec3 outRgb = rgbAccum / max(wAccum, 0.0001);
+              float outCoc = cocAccum / max(wAccum, 0.0001);
+              gl_FragColor = vec4(outRgb, clamp(outCoc, 0.0, 1.0));
+            }
+          `
+        });
+
+        const bokehMat = new THREE.ShaderMaterial({
+          depthTest: false,
+          depthWrite: false,
+          blending: THREE.NoBlending,
+          uniforms: {
+            tCocTex: { value: dofCocRt.texture },
+            uQuarterTexelSize: sharedDofUniforms.uQuarterTexelSize,
+            uMaxBlur: sharedDofUniforms.uMaxBlur
+          },
+          vertexShader: dofVertexShader,
+          fragmentShader: /* glsl */`
+            uniform sampler2D tCocTex;
+            uniform vec2 uQuarterTexelSize;
             uniform float uMaxBlur;
+            varying vec2 vUv;
+
+            void main() {
+              vec4 center = texture2D(tCocTex, vUv);
+              if (center.a < 0.012) {
+                gl_FragColor = center;
+                return;
+              }
+
+              // Quarter-resolution 12-tap Golden-Angle Poisson bokeh disk (1/16th pixel cost)
+              vec2 rad = uQuarterTexelSize * (uMaxBlur * 0.25 * (0.30 + 0.70 * center.a));
+              vec2 disk[12];
+              disk[0]  = vec2( 0.289,  0.000);
+              disk[1]  = vec2(-0.301,  0.277);
+              disk[2]  = vec2( 0.044, -0.498);
+              disk[3]  = vec2( 0.386,  0.443);
+              disk[4]  = vec2(-0.659, -0.106);
+              disk[5]  = vec2( 0.447, -0.585);
+              disk[6]  = vec2(-0.117,  0.791);
+              disk[7]  = vec2(-0.618, -0.580);
+              disk[8]  = vec2( 0.892,  0.068);
+              disk[9]  = vec2(-0.460,  0.805);
+              disk[10] = vec2(-0.168, -0.946);
+              disk[11] = vec2( 0.728, -0.655);
+
+              float centerW = mix(0.06, 1.0, smoothstep(0.015, 0.24, center.a));
+              vec3 accum = center.rgb * centerW;
+              float totalW = centerW;
+
+              for (int i = 0; i < 12; i++) {
+                vec2 tapUv = clamp(vUv + disk[i] * rad, vec2(0.002), vec2(0.998));
+                vec4 tap = texture2D(tCocTex, tapUv);
+                float w = mix(0.03, 1.0, smoothstep(0.015, 0.22, tap.a));
+                accum += tap.rgb * w;
+                totalW += w;
+              }
+
+              gl_FragColor = vec4(max(accum / max(totalW, 0.0001), vec3(0.0)), center.a);
+            }
+          `
+        });
+
+        const compositeMat = new THREE.ShaderMaterial({
+          depthTest: false,
+          depthWrite: false,
+          blending: THREE.NoBlending,
+          uniforms: {
+            tDiffuse: { value: null },
+            tDepth: { value: null },
+            tBokeh: { value: dofBlurRt.texture },
+            uNear: sharedDofUniforms.uNear,
+            uFar: sharedDofUniforms.uFar,
+            uFocusDist: sharedDofUniforms.uFocusDist,
+            uFarStart: sharedDofUniforms.uFarStart,
+            uFarEnd: sharedDofUniforms.uFarEnd,
+            uNearBlurScale: sharedDofUniforms.uNearBlurScale,
+            uDofEnabled: sharedDofUniforms.uDofEnabled
+          },
+          vertexShader: dofVertexShader,
+          fragmentShader: /* glsl */`
+            uniform sampler2D tDiffuse;
+            uniform sampler2D tDepth;
+            uniform sampler2D tBokeh;
+            uniform float uNear;
+            uniform float uFar;
+            uniform float uFocusDist;
+            uniform float uFarStart;
+            uniform float uFarEnd;
+            uniform float uNearBlurScale;
             uniform float uDofEnabled;
             varying vec2 vUv;
 
@@ -5839,61 +6000,97 @@ export class Driving3DModule {
 
             float calcCoc(float dist) {
               float farCoc = smoothstep(uFarStart, uFarEnd, dist);
-              float nearCoc = smoothstep(uFocusDist * 0.65, 0.4, dist) * uNearBlurScale;
+              float nearCoc = smoothstep(uFocusDist * 0.55, 0.35, dist) * uNearBlurScale;
               return clamp(max(farCoc, nearCoc), 0.0, 1.0);
             }
 
             void main() {
-              vec4 centerCol = texture2D(tDiffuse, vUv);
+              vec4 sharpCol = texture2D(tDiffuse, vUv);
               if (uDofEnabled < 0.5) {
-                gl_FragColor = centerCol;
+                gl_FragColor = sharpCol;
                 return;
               }
               float centerDist = getViewDist(vUv);
               float centerCoc = calcCoc(centerDist);
-              if (centerCoc < 0.03) {
-                gl_FragColor = centerCol;
+              if (centerCoc < 0.015) {
+                gl_FragColor = sharpCol;
                 return;
               }
-
-              vec2 radius = uTexelSize * (centerCoc * uMaxBlur);
-              vec3 accum = centerCol.rgb;
-              float totalW = 1.0;
-
-              // 6-tap Vogel disk bokeh kernel with depth-aware foreground protection
-              vec2 offsets[6];
-              offsets[0] = vec2( 0.354,  0.000);
-              offsets[1] = vec2(-0.371,  0.341);
-              offsets[2] = vec2( 0.068, -0.682);
-              offsets[3] = vec2( 0.562,  0.618);
-              offsets[4] = vec2(-0.858, -0.132);
-              offsets[5] = vec2( 0.244, -0.922);
-
-              for (int i = 0; i < 6; i++) {
-                vec2 tapUv = clamp(vUv + offsets[i] * radius, vec2(0.001), vec2(0.999));
-                float tapDist = getViewDist(tapUv);
-                float tapCoc = calcCoc(tapDist);
-                float w = tapDist >= (centerDist - 1.5) ? 1.0 : clamp(tapCoc * 1.4, 0.06, 1.0);
-                accum += texture2D(tDiffuse, tapUv).rgb * w;
-                totalW += w;
-              }
-
-              vec3 blurred = accum / totalW;
-              // Very gentle atmospheric depth softening on distant skyline horizon
-              float farMix = smoothstep(uFarStart * 1.4, uFarEnd * 1.15, centerDist) * 0.06;
-              blurred = mix(blurred, blurred * vec3(0.96, 0.98, 1.02), farMix);
-
-              gl_FragColor = vec4(max(blurred, vec3(0.0)), centerCol.a);
+              vec3 bokehCol = texture2D(tBokeh, vUv).rgb;
+              float blendAmt = smoothstep(0.015, 0.38, centerCoc);
+              vec3 outRgb = mix(max(sharpCol.rgb, vec3(0.0)), bokehCol, blendAmt);
+              float farPolish = smoothstep(uFarStart * 1.35, uFarEnd * 1.05, centerDist) * 0.06;
+              outRgb = mix(outRgb, outRgb * vec3(0.97, 0.985, 1.03), farPolish);
+              gl_FragColor = vec4(max(outRgb, vec3(0.0)), sharpCol.a);
             }
           `
-        };
+        });
 
-        const dofPass = new pp.ShaderPass(DofFarBlurShader);
-        dofPass.enabled = Boolean(qp.enableDof);
-        const origDofRender = dofPass.render.bind(dofPass);
-        dofPass.render = (rend, writeBuf, readBuf, delta, mask) => {
-          dofPass.uniforms.tDepth.value = readBuf?.depthTexture || null;
-          origDofRender(rend, writeBuf, readBuf, delta, mask);
+        const quadGeo = new THREE.PlaneGeometry(2, 2);
+        const quadCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+        const cocScene = new THREE.Scene();
+        const cocQuad = new THREE.Mesh(quadGeo, cocMat);
+        cocQuad.frustumCulled = false;
+        cocScene.add(cocQuad);
+
+        const bokehScene = new THREE.Scene();
+        const bokehQuad = new THREE.Mesh(quadGeo, bokehMat);
+        bokehQuad.frustumCulled = false;
+        bokehScene.add(bokehQuad);
+
+        const compositeScene = new THREE.Scene();
+        const compositeQuad = new THREE.Mesh(quadGeo, compositeMat);
+        compositeQuad.frustumCulled = false;
+        compositeScene.add(compositeQuad);
+
+        const dofPass = {
+          enabled: Boolean(qp.enableDof),
+          needsSwap: true,
+          clear: false,
+          renderToScreen: false,
+          uniforms: sharedDofUniforms,
+          setSize(w, h) {
+            const curDpr = renderer.getPixelRatio() || 1;
+            const fullW = Math.max(1, Math.round(w * curDpr));
+            const fullH = Math.max(1, Math.round(h * curDpr));
+            const qW = Math.max(160, Math.floor(fullW * 0.25));
+            const qH = Math.max(90, Math.floor(fullH * 0.25));
+            dofCocRt.setSize(qW, qH);
+            dofBlurRt.setSize(qW, qH);
+            sharedDofUniforms.uTexelSize.value.set(1 / fullW, 1 / fullH);
+            sharedDofUniforms.uQuarterTexelSize.value.set(1 / qW, 1 / qH);
+          },
+          render(rend, writeBuf, readBuf) {
+            if (!readBuf?.texture) return;
+            const prevAutoClear = rend.autoClear;
+            rend.autoClear = false;
+            try {
+              cocMat.uniforms.tDiffuse.value = readBuf.texture;
+              cocMat.uniforms.tDepth.value = readBuf.depthTexture || null;
+              rend.setRenderTarget(dofCocRt);
+              rend.render(cocScene, quadCam);
+
+              bokehMat.uniforms.tCocTex.value = dofCocRt.texture;
+              rend.setRenderTarget(dofBlurRt);
+              rend.render(bokehScene, quadCam);
+
+              compositeMat.uniforms.tDiffuse.value = readBuf.texture;
+              compositeMat.uniforms.tDepth.value = readBuf.depthTexture || null;
+              compositeMat.uniforms.tBokeh.value = dofBlurRt.texture;
+              rend.setRenderTarget(this.renderToScreen ? null : writeBuf);
+              rend.render(compositeScene, quadCam);
+            } finally {
+              rend.autoClear = prevAutoClear;
+            }
+          },
+          dispose() {
+            dofCocRt.dispose();
+            dofBlurRt.dispose();
+            quadGeo.dispose();
+            cocMat.dispose();
+            bokehMat.dispose();
+            compositeMat.dispose();
+          }
         };
         composer.addPass(dofPass);
 
@@ -5905,6 +6102,7 @@ export class Driving3DModule {
           0.42,
           0.86
         );
+        bloomPass.enabled = Boolean(qp.enableBloom);
         composer.addPass(bloomPass);
 
         const CinematicGradeShader = {
@@ -5971,6 +6169,7 @@ export class Driving3DModule {
         };
 
         const cinematicPass = new pp.ShaderPass(CinematicGradeShader);
+        cinematicPass.enabled = Boolean(qp.enableCinematicGrade);
         composer.addPass(cinematicPass);
         composer.addPass(new pp.OutputPass());
 
@@ -6025,11 +6224,12 @@ export class Driving3DModule {
     cyanRim.position.set(-16, 8, 14);
     this.scene.add(cyanRim);
 
-    // Fixed 4-slot pooled PointLight rig for all world street/landmark/garage lights
+    // Pooled PointLight rig for world street/landmark/garage lights (2 slots on constrained GPUs, 4 on desktop)
     // Eliminates ~20 redundant per-pixel PointLight evaluations & avoids shader recompiles.
     this.pooledWorldLights = [];
+    const worldPoolCount = this._qualityProfile?.maxWorldPointLights || 4;
     if (!this.isSoftwareGl) {
-      for (let i = 0; i < 4; i += 1) {
+      for (let i = 0; i < worldPoolCount; i += 1) {
         const pl = new THREE.PointLight(0xffffff, 0, 75, 1.35);
         pl.position.set(0, -120, 0);
         this.scene.add(pl);
@@ -7350,11 +7550,15 @@ export class Driving3DModule {
     const pool = this.pooledWorldLights;
     if (!pool || pool.length === 0 || this.isSoftwareGl) return;
 
-    // Pick top 4 nearest active world lights into pooled PointLights (zero shader recompiles)
+    // Pick top nearest active world lights into pooled PointLights (zero shader recompiles)
+    const poolCount = Math.min(pool.length, 4);
     const topIdx = this._streamTopIdx;
     const topDist = this._streamTopDist;
-    topIdx[0] = topIdx[1] = topIdx[2] = topIdx[3] = -1;
-    topDist[0] = topDist[1] = topDist[2] = topDist[3] = Infinity;
+    for (let p = 0; p < poolCount; p += 1) {
+      topIdx[p] = -1;
+      topDist[p] = Infinity;
+    }
+    const lastSlot = poolCount - 1;
     for (let i = 0; i < this.streamLights.length; i += 1) {
       const entry = this.streamLights[i];
       const src = entry?.light;
@@ -7365,8 +7569,8 @@ export class Driving3DModule {
       if (dSq > entry.rSq) continue;
       // Prioritize customs bay lights while inside/right outside customs showroom
       const prioritySq = (this.isInCustomsGarage && entry.meta?.isCustomsBay) ? (dSq * 0.1) : dSq;
-      if (prioritySq < topDist[3]) {
-        let slot = 3;
+      if (prioritySq < topDist[lastSlot]) {
+        let slot = lastSlot;
         while (slot > 0 && prioritySq < topDist[slot - 1]) {
           topDist[slot] = topDist[slot - 1];
           topIdx[slot] = topIdx[slot - 1];
@@ -7377,7 +7581,7 @@ export class Driving3DModule {
       }
     }
 
-    for (let p = 0; p < pool.length; p += 1) {
+    for (let p = 0; p < poolCount; p += 1) {
       const pl = pool[p];
       const idx = topIdx[p];
       if (idx < 0) {
@@ -7422,6 +7626,7 @@ export class Driving3DModule {
       const pos = geo?.attributes?.position;
       if (!pos || pos.isInterleavedBufferAttribute || pos.itemSize !== 3) return false;
       if (geo.attributes.color) return false;
+      if (geo.attributes.uv1) return false;
       const uv = geo.attributes.uv;
       if (uv && (uv.isInterleavedBufferAttribute || uv.itemSize !== 2)) return false;
       relMat.multiplyMatrices(invRoot, mesh.matrixWorld);
@@ -10299,15 +10504,17 @@ export class Driving3DModule {
       cone.rotation.x = -0.055;
       cone.renderOrder = 4;
       bodyGroup.add(cone);
-
-      const spot = new THREE.SpotLight(0xffe8c0, 62, 82, Math.PI * 0.26, 0.84, 1.28);
-      spot.position.set(hx, 0.64, -2.18);
-      spot.target.position.set(hx * 1.35, 0.0, -30);
-      bodyGroup.add(spot);
-      bodyGroup.add(spot.target);
     });
 
-    if (!this.isSoftwareGl) {
+    // Single wide centered SpotLight preserves dual-cone illumination at half the per-pixel shader cost
+    const headSpot = new THREE.SpotLight(0xffe8c0, 68, 86, Math.PI * 0.30, 0.85, 1.25);
+    headSpot.position.set(0, 0.66, -2.18);
+    headSpot.target.position.set(0, 0.0, -30);
+    bodyGroup.add(headSpot);
+    bodyGroup.add(headSpot.target);
+    this.heroHeadlightSpot = headSpot;
+
+    if (!this.isSoftwareGl && !this._qualityProfile?.constrained && this._qualityProfile?.mode !== 'performance') {
       const tailGlow = new THREE.PointLight(0xff2042, 0.7, 9.0, 1.75);
       tailGlow.position.set(0, 0.56, 2.55);
       bodyGroup.add(tailGlow);
@@ -10578,13 +10785,14 @@ export class Driving3DModule {
 
     const archGeo = new THREE.TorusGeometry(0.42, 0.085, 8, 16, Math.PI);
     archGeo.rotateY(Math.PI / 2);
+    const fastShadows = Boolean(this._qualityProfile?.fastShadows);
     [
       [-0.95, 0.36, -1.36], [0.95, 0.36, -1.36],
       [-0.97, 0.36, 1.32], [0.97, 0.36, 1.32]
     ].forEach(([ax, ay, az]) => {
       const arch = new THREE.Mesh(archGeo, paintMat);
       arch.position.set(ax, ay, az);
-      arch.castShadow = !this.isSoftwareGl;
+      arch.castShadow = !this.isSoftwareGl && !fastShadows;
       arch.receiveShadow = !this.isSoftwareGl;
       arch.userData = { editSlot: 'car', editTarget: 'body' };
       bmw.add(arch);
@@ -10594,6 +10802,7 @@ export class Driving3DModule {
     greenhouse.position.set(0, 1.13, 0.15);
     greenhouse.castShadow = !this.isSoftwareGl;
     greenhouse.receiveShadow = !this.isSoftwareGl;
+    greenhouse.userData = { noBatch: true };
     bmw.add(greenhouse);
     this.bmwGreenhouseMesh = greenhouse;
 
@@ -10611,7 +10820,7 @@ export class Driving3DModule {
 
     const splitter = new THREE.Mesh(new THREE.BoxGeometry(1.98, 0.07, 0.45), carbonMat);
     splitter.position.set(0, 0.21, -2.22);
-    splitter.castShadow = !this.isSoftwareGl;
+    splitter.castShadow = !this.isSoftwareGl && !fastShadows;
     splitter.userData = { editSlot: 'car', editTarget: 'trim' };
     bmw.add(splitter);
 
@@ -10630,7 +10839,7 @@ export class Driving3DModule {
     const ducktail = new THREE.Mesh(new THREE.BoxGeometry(1.76, 0.08, 0.24), carbonMat);
     ducktail.position.set(0, 0.94, 2.15);
     ducktail.rotation.x = -0.25;
-    ducktail.castShadow = !this.isSoftwareGl;
+    ducktail.castShadow = !this.isSoftwareGl && !fastShadows;
     ducktail.userData = { editSlot: 'car', editTarget: 'trim' };
     bmw.add(ducktail);
 
@@ -10737,6 +10946,7 @@ export class Driving3DModule {
 
     wheelCoords.forEach((wc) => {
       const steerPivot = new THREE.Group();
+      steerPivot.userData = { noBatch: true };
       steerPivot.position.set(wc.x, wc.y, wc.z);
 
       const sideSign = Math.sign(wc.x);
@@ -10750,7 +10960,7 @@ export class Driving3DModule {
 
       const spinGroup = new THREE.Group();
       const tire = new THREE.Mesh(tireGeo, tireMat);
-      tire.castShadow = !this.isSoftwareGl;
+      tire.castShadow = !this.isSoftwareGl && !fastShadows;
       tire.userData = { editSlot: 'car', editTarget: 'wheels' };
       spinGroup.add(tire);
 
@@ -10776,6 +10986,7 @@ export class Driving3DModule {
       }
     });
 
+    this.batchStaticGroup(bmw);
     return bmw;
   }
 
@@ -10959,26 +11170,43 @@ export class Driving3DModule {
     this.trafficIsProcedural = true;
     this.clearSlotSurfaceEntries('traffic', true);
 
+    const useLiteTrafficMat = Boolean(this._qualityProfile?.constrained || this._qualityProfile?.mode === 'performance');
     const bodyColors = [0x3b223a, 0x1e3648, 0x323446, 0x453129, 0x25304d, 0x3a2634];
     if (!this._trafficSharedBodyMats || this._trafficSharedBodyMats.length !== bodyColors.length) {
       this._trafficSharedBodyMats?.forEach((m) => m?.dispose?.());
-      this._trafficSharedBodyMats = bodyColors.map((col) => new THREE.MeshPhysicalMaterial({
-        color: col,
-        roughness: 0.25,
-        metalness: 0.55,
-        clearcoat: 0.85,
-        envMapIntensity: 1.45
-      }));
+      this._trafficSharedBodyMats = bodyColors.map((col) => (
+        useLiteTrafficMat
+          ? new THREE.MeshStandardMaterial({
+              color: col,
+              roughness: 0.17,
+              metalness: 0.68,
+              envMapIntensity: 1.65
+            })
+          : new THREE.MeshPhysicalMaterial({
+              color: col,
+              roughness: 0.25,
+              metalness: 0.55,
+              clearcoat: 0.85,
+              envMapIntensity: 1.45
+            })
+      ));
     }
     const trafficMats = this._trafficSharedBodyMats;
 
-    const glassMat = new THREE.MeshPhysicalMaterial({
-      color: 0x0a0d18,
-      roughness: 0.08,
-      metalness: 0.2,
-      clearcoat: 1.0,
-      envMapIntensity: 1.55
-    });
+    const glassMat = useLiteTrafficMat
+      ? new THREE.MeshStandardMaterial({
+          color: 0x0a0d18,
+          roughness: 0.08,
+          metalness: 0.35,
+          envMapIntensity: 1.6
+        })
+      : new THREE.MeshPhysicalMaterial({
+          color: 0x0a0d18,
+          roughness: 0.08,
+          metalness: 0.2,
+          clearcoat: 1.0,
+          envMapIntensity: 1.55
+        });
     const headMat = new THREE.MeshStandardMaterial({
       color: 0xfff3d4,
       emissive: 0xffefc4,
@@ -13565,6 +13793,17 @@ export class Driving3DModule {
           this.applySurfaceEdit('buildings', edit.target, edit, { persist: false });
         }
       });
+
+      if (!bItem._batchedStatic) {
+        let hasSkinned = false;
+        bItem.template.traverse((o) => {
+          if (o.isSkinnedMesh) hasSkinned = true;
+        });
+        if (!hasSkinned) {
+          this.batchStaticGroup(bItem.template);
+        }
+        bItem._batchedStatic = true;
+      }
     });
   }
 
@@ -13698,7 +13937,8 @@ export class Driving3DModule {
           label: `${bItem.label || bItem.name || 'Tower'} (${spot.id})`,
           colliderTag: bTag
         });
-        this.registerStreamChunk(holder, spot.x, spot.z, 250, { isCityBuilding: true });
+        const isPrimaryBldg = bItem.id === 'builtin-build-1' || bItem.id === 'builtin-build-2';
+        this.registerStreamChunk(holder, spot.x, spot.z, isPrimaryBldg ? 240 : 195, { isCityBuilding: true });
       });
 
       bItem.spots = assignedSpots;
@@ -14243,6 +14483,9 @@ export class Driving3DModule {
       }
     }
     this.updateCityStreetLightsForSky(preset);
+    if (this.heroHeadlightSpot) {
+      this.heroHeadlightSpot.intensity = isDay ? 8 : 68;
+    }
     if (this.rainLines) {
       this.rainLines.visible = Boolean(preset.rain) && (this.carY || 0) > -1.8;
     }
@@ -17583,7 +17826,9 @@ export class Driving3DModule {
         }
       }
     });
-    if (this.dofPass?.uniforms?.uTexelSize) {
+    if (this.dofPass?.setSize) {
+      this.dofPass.setSize(width, height);
+    } else if (this.dofPass?.uniforms?.uTexelSize) {
       this.dofPass.uniforms.uTexelSize.value.set(1 / effW, 1 / effH);
     }
   }
@@ -17864,6 +18109,7 @@ export class Driving3DModule {
               this._perfTier = 1;
               this._perfRecoverTimer = 0;
               if (this.dofPass) this.dofPass.enabled = false;
+              if (this.bloomPass) this.bloomPass.enabled = false;
               if (this.renderer.shadowMap.enabled) {
                 this.renderer.shadowMap.autoUpdate = false;
               }
@@ -17890,6 +18136,7 @@ export class Driving3DModule {
                   this.handleResize();
                 }
                 if (this.dofPass) this.dofPass.enabled = Boolean(qp.enableDof);
+                if (this.bloomPass) this.bloomPass.enabled = Boolean(qp.enableBloom);
                 this.updateWorldStreaming(true);
               }
             } else {
@@ -17976,34 +18223,40 @@ export class Driving3DModule {
         u.uFar.value = this.camera.far;
         if (this.phoneCamBlend > 0.35 && !this.isInCustomsGarage && !this.isInsideBuilding) {
           u.uFocusDist.value = 0.25;
-          u.uFarStart.value = 0.85;
-          u.uFarEnd.value = 7.5;
+          u.uFarStart.value = 0.95;
+          u.uFarEnd.value = 6.8;
           u.uNearBlurScale.value = 0.0;
-          u.uMaxBlur.value = 1.9;
+          u.uMaxBlur.value = 14.5;
         } else if (this.isInCustomsGarage) {
           u.uFocusDist.value = Math.max(2.5, this.customsOrbitRadius || 5.4);
-          u.uFarStart.value = 18.0;
-          u.uFarEnd.value = 52.0;
-          u.uNearBlurScale.value = 0.10;
-          u.uMaxBlur.value = 2.0;
+          u.uFarStart.value = 14.0;
+          u.uFarEnd.value = 40.0;
+          u.uNearBlurScale.value = 0.08;
+          u.uMaxBlur.value = 14.0;
+        } else if (this.isOnFoot) {
+          u.uFocusDist.value = this.footThirdPerson ? 3.4 : 2.5;
+          u.uFarStart.value = this.isInsideBuilding ? 14.0 : 28.0;
+          u.uFarEnd.value = this.isInsideBuilding ? 42.0 : 120.0;
+          u.uNearBlurScale.value = 0.0;
+          u.uMaxBlur.value = this.isInsideBuilding ? 11.5 : 13.5;
         } else if (mode === 'interior') {
-          u.uFocusDist.value = 20.0;
-          u.uFarStart.value = 88.0;
-          u.uFarEnd.value = 290.0;
+          u.uFocusDist.value = 18.0;
+          u.uFarStart.value = 58.0;
+          u.uFarEnd.value = 210.0;
           u.uNearBlurScale.value = 0.0;
-          u.uMaxBlur.value = 1.5;
+          u.uMaxBlur.value = 11.0;
         } else if (mode === 'chase') {
-          u.uFocusDist.value = 8.0;
-          u.uFarStart.value = 85.0;
-          u.uFarEnd.value = 280.0;
+          u.uFocusDist.value = 6.8;
+          u.uFarStart.value = 44.0;
+          u.uFarEnd.value = 165.0;
           u.uNearBlurScale.value = 0.04;
-          u.uMaxBlur.value = 1.65;
+          u.uMaxBlur.value = 13.5;
         } else {
-          u.uFocusDist.value = 22.0;
-          u.uFarStart.value = 88.0;
-          u.uFarEnd.value = 290.0;
+          u.uFocusDist.value = 18.0;
+          u.uFarStart.value = 52.0;
+          u.uFarEnd.value = 195.0;
           u.uNearBlurScale.value = 0.0;
-          u.uMaxBlur.value = 1.55;
+          u.uMaxBlur.value = 12.5;
         }
       }
 
@@ -20793,6 +21046,9 @@ export class Driving3DModule {
     this.fbxLoader = null;
     this.rgbeLoader = null;
 
+    if (this.dofPass?.dispose) {
+      this.dofPass.dispose();
+    }
     if (this.composer) {
       this.composer.dispose();
       this.composer = null;
@@ -20801,6 +21057,7 @@ export class Driving3DModule {
       this.cinematicPass = null;
     }
     this.taillightGlowLight = null;
+    this.heroHeadlightSpot = null;
     this.ferrisWheelAnim = null;
     if (this.railSubwayController) {
       this.railSubwayController.dispose();
@@ -23968,6 +24225,12 @@ export class Driving3DModule {
 
     if (this.dofPass) {
       this.dofPass.enabled = Boolean(qp.enableDof);
+    }
+    if (this.bloomPass) {
+      this.bloomPass.enabled = Boolean(qp.enableBloom);
+    }
+    if (this.cinematicPass) {
+      this.cinematicPass.enabled = Boolean(qp.enableCinematicGrade);
     }
 
     if (qp.minimapScale !== prevScale) {

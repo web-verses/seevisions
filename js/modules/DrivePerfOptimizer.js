@@ -98,15 +98,23 @@ export function getQualityProfile(overrideMode = null, { gpuRenderer = null } = 
 
   const heroTexSize = mobile
     ? (effectivePerfMobile
-      ? 768
+      ? 640
       : mode === 'quality'
         ? (ios ? 1536 : 2048)
-        : (ios ? 1024 : 1536))
+        : (ios ? 1024 : 1280))
     : mode === 'quality'
       ? 2048
       : constrainedDesktop
-        ? 768
+        ? 512
         : 1536;
+
+  const dataTexSize = mobile
+    ? (effectivePerfMobile ? 256 : (mode === 'quality' ? 512 : 384))
+    : effectivePerfDesktop
+      ? 256
+      : mode === 'quality'
+        ? 768
+        : 384;
 
   const secondaryBuildingTexSize = mobile
     ? (effectivePerfMobile
@@ -151,6 +159,7 @@ export function getQualityProfile(overrideMode = null, { gpuRenderer = null } = 
     constrained,
     maxTexSize,
     heroTexSize,
+    dataTexSize,
     secondaryBuildingTexSize,
     maxRepoBuildings,
     maxAnisotropy: (effectivePerfDesktop || effectivePerfMobile) ? 2 : mode === 'quality' ? 8 : 4,
@@ -165,8 +174,11 @@ export function getQualityProfile(overrideMode = null, { gpuRenderer = null } = 
       : (effectivePerfDesktop ? 4 : (lowEndDesktop ? 2 : 1)),
     fastShadows: mobile ? (mode !== 'quality') : (constrainedDesktop || mode === 'performance'),
     treeCastShadows: !mobile && !constrainedDesktop && mode !== 'performance',
-    enablePostProcessing: !mobile && !constrainedDesktop && mode !== 'performance',
-    enableDof: !mobile && !constrainedDesktop && mode !== 'performance',
+    maxWorldPointLights: (mobile || constrainedDesktop || mode === 'performance') ? 2 : 4,
+    enablePostProcessing: !mobile && mode !== 'performance',
+    enableDof: !mobile && mode !== 'performance',
+    enableBloom: !mobile && !constrainedDesktop && mode !== 'performance',
+    enableCinematicGrade: !mobile && !constrainedDesktop && mode !== 'performance',
     loadConcurrency: mobile || constrainedDesktop ? 1 : (mode === 'performance' ? 1 : 2),
     parseYieldMs: mobile ? 36 : (constrainedDesktop ? 28 : 8),
     deferSecondaryBuildings: mobile || constrainedDesktop || mode === 'performance',
@@ -254,12 +266,15 @@ export function downscaleTextureIfNeeded(texture, maxDim = 512, maxAnisotropy = 
   };
 }
 
-const TEXTURE_SLOTS = [
+const COLOR_TEXTURE_SLOTS = [
   'map',
+  'emissiveMap'
+];
+
+const DATA_TEXTURE_SLOTS = [
   'normalMap',
   'roughnessMap',
   'metalnessMap',
-  'emissiveMap',
   'aoMap',
   'alphaMap',
   'bumpMap',
@@ -267,7 +282,11 @@ const TEXTURE_SLOTS = [
   'specularMap'
 ];
 
-export function optimizeLoadedObject3D(THREE, root, { maxTexSize = 512, maxAnisotropy = 2, cullSmallShadows = true } = {}) {
+export function optimizeLoadedObject3D(
+  THREE,
+  root,
+  { maxTexSize = 512, dataTexSize = null, maxAnisotropy = 2, cullSmallShadows = true } = {}
+) {
   const stats = {
     meshes: 0,
     skinnedMeshes: 0,
@@ -278,6 +297,7 @@ export function optimizeLoadedObject3D(THREE, root, { maxTexSize = 512, maxAniso
   };
   if (!root || typeof root.traverse !== 'function') return stats;
 
+  const effectiveDataCap = dataTexSize || Math.min(maxTexSize, maxTexSize <= 512 ? 256 : 384);
   const seenTex = new Set();
   root.traverse((obj) => {
     if (!obj.isMesh) return;
@@ -294,7 +314,7 @@ export function optimizeLoadedObject3D(THREE, root, { maxTexSize = 512, maxAniso
       } else if (geo.attributes?.position) {
         stats.triangles += Math.floor(geo.attributes.position.count / 3);
       }
-      if (cullSmallShadows && obj.castShadow && !obj.isSkinnedMesh && (geo.boundingSphere?.radius || 0) < 0.28) {
+      if (cullSmallShadows && obj.castShadow && !obj.isSkinnedMesh && (geo.boundingSphere?.radius || 0) < 0.35) {
         obj.castShadow = false;
       }
     }
@@ -303,12 +323,29 @@ export function optimizeLoadedObject3D(THREE, root, { maxTexSize = 512, maxAniso
     for (let mi = 0; mi < mats.length; mi += 1) {
       const mat = mats[mi];
       if (!mat) continue;
-      for (let ti = 0; ti < TEXTURE_SLOTS.length; ti += 1) {
-        const tex = mat[TEXTURE_SLOTS[ti]];
+      if (
+        cullSmallShadows &&
+        obj.castShadow &&
+        mat.transparent &&
+        ((typeof mat.opacity === 'number' && mat.opacity < 0.92) || /cornea|eye|lash/i.test(`${mat.name || ''} ${obj.name || ''}`))
+      ) {
+        obj.castShadow = false;
+      }
+      for (let ti = 0; ti < COLOR_TEXTURE_SLOTS.length; ti += 1) {
+        const tex = mat[COLOR_TEXTURE_SLOTS[ti]];
         if (!tex || !tex.isTexture || seenTex.has(tex)) continue;
         seenTex.add(tex);
         stats.textures += 1;
         const res = downscaleTextureIfNeeded(tex, maxTexSize, maxAnisotropy);
+        if (res.changed) stats.downscaledTextures += 1;
+        stats.estVramBytes += res.estBytes || 0;
+      }
+      for (let ti = 0; ti < DATA_TEXTURE_SLOTS.length; ti += 1) {
+        const tex = mat[DATA_TEXTURE_SLOTS[ti]];
+        if (!tex || !tex.isTexture || seenTex.has(tex)) continue;
+        seenTex.add(tex);
+        stats.textures += 1;
+        const res = downscaleTextureIfNeeded(tex, effectiveDataCap, maxAnisotropy);
         if (res.changed) stats.downscaledTextures += 1;
         stats.estVramBytes += res.estBytes || 0;
       }

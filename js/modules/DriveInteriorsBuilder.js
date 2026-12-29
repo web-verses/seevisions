@@ -439,6 +439,7 @@ export class DriveInteriorsController {
     }
 
     root.add(grp);
+    this.moduleRef.batchStaticGroup?.(grp);
     this.moduleRef.registerStreamChunk?.(grp, cx, cz, 160);
   }
 
@@ -583,6 +584,7 @@ export class DriveInteriorsController {
     }
 
     root.add(grp);
+    this.moduleRef.batchStaticGroup?.(grp);
     this.moduleRef.registerStreamChunk?.(grp, cx, cz, 160);
   }
 
@@ -680,6 +682,7 @@ export class DriveInteriorsController {
     });
 
     const cab = new THREE.Group();
+    cab.userData = { noBatch: true };
     cab.position.set((el.minX + el.maxX) * 0.5, el.floor1Y, (el.minZ + el.maxZ) * 0.5);
     const cabW = el.maxX - el.minX - 0.24;
     const cabD = el.maxZ - el.minZ - 0.24;
@@ -744,6 +747,7 @@ export class DriveInteriorsController {
         new THREE.BoxGeometry(0.12, doorH, doorW),
         new THREE.MeshStandardMaterial({ map: doorTex, roughness: 0.45, metalness: 0.55 })
       );
+      doorMesh.userData = { noBatch: true };
       const closedY = u.fy + doorH * 0.5;
       const openY = u.fy + doorH + 0.95;
       doorMesh.position.set(uMaxX, closedY, u.zCenter);
@@ -811,6 +815,7 @@ export class DriveInteriorsController {
     }
 
     root.add(grp);
+    this.moduleRef.batchStaticGroup?.(grp);
     this.moduleRef.registerStreamChunk?.(grp, cx, cz, 165);
   }
 
@@ -873,6 +878,7 @@ export class DriveInteriorsController {
 
     // Pickup Coffee Cup on Counter (for Zack's Mission!)
     const cupGroup = new THREE.Group();
+    cupGroup.userData = { noBatch: true };
     const cupBody = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.085, 0.24, 12), new THREE.MeshStandardMaterial({ color: 0xf6efe6, roughness: 0.4 }));
     const cupSleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.105, 0.095, 0.10, 12), woodMat);
     const cupLid = new THREE.Mesh(new THREE.CylinderGeometry(0.115, 0.115, 0.03, 12), new THREE.MeshStandardMaterial({ color: 0x1a1a1d }));
@@ -911,6 +917,7 @@ export class DriveInteriorsController {
     }
 
     root.add(grp);
+    this.moduleRef.batchStaticGroup?.(grp);
     this.moduleRef.registerStreamChunk?.(grp, cx, cz, 160);
   }
 
@@ -1008,6 +1015,7 @@ export class DriveInteriorsController {
         const tile = new THREE.Mesh(new THREE.PlaneGeometry(2.1, 2.1), tileMat);
         tile.rotation.x = -Math.PI * 0.5;
         tile.position.set(-127.0 + ix * 2.25, 0.16, -49.5 + iz * 2.25);
+        tile.userData = { noBatch: true };
         grp.add(tile);
         this._danceTiles.push({ mat: tileMat, phase: (ix + iz) * 0.85 });
       }
@@ -1055,6 +1063,7 @@ export class DriveInteriorsController {
     }
 
     root.add(grp);
+    this.moduleRef.batchStaticGroup?.(grp);
     this.moduleRef.registerStreamChunk?.(grp, cx, cz, 175);
   }
 
