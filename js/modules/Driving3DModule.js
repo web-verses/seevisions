@@ -178,6 +178,7 @@ import {
   getGraphicsSettings,
   saveGraphicsSettings,
   resetGraphicsSettings,
+  sanitizeGraphicsSettings,
   resolveEffectiveGraphics,
   probeWebGlGpuInfo,
   optimizeLoadedObject3D,
@@ -6587,22 +6588,27 @@ export class Driving3DModule {
               if (!isSky) {
                 vp = getViewPos(vUv, d);
                 viewDist = length(vp);
-                float dR = sampleDepth(vUv + vec2(uTexelSize.x, 0.0));
-                float dL = sampleDepth(vUv - vec2(uTexelSize.x, 0.0));
-                float dU = sampleDepth(vUv + vec2(0.0, uTexelSize.y));
-                float dD = sampleDepth(vUv - vec2(0.0, uTexelSize.y));
-                vec3 vpX = abs(dR - d) < abs(d - dL)
-                  ? (getViewPos(vUv + vec2(uTexelSize.x, 0.0), dR) - vp)
-                  : (vp - getViewPos(vUv - vec2(uTexelSize.x, 0.0), dL));
-                vec3 vpY = abs(dU - d) < abs(d - dD)
-                  ? (getViewPos(vUv + vec2(0.0, uTexelSize.y), dU) - vp)
-                  : (vp - getViewPos(vUv - vec2(0.0, uTexelSize.y), dD));
-                vec3 rawN = cross(vpX, vpY);
-                float nLen = length(rawN);
-                nView = nLen > 0.00001 ? (rawN / nLen) : vec3(0.0, 0.0, 1.0);
-                worldPos = (uInvView * vec4(vp, 1.0)).xyz;
-                vec3 wnRaw = (uInvView * vec4(nView, 0.0)).xyz;
-                worldNormal = dot(wnRaw, wnRaw) > 0.000001 ? normalize(wnRaw) : vec3(0.0, 1.0, 0.0);
+                bool needNormals = (uAoLevel > 0.5 && viewDist < 95.0) || (uSsrLevel > 0.5 && uWetness > 0.04 && viewDist < 120.0);
+                if (needNormals) {
+                  float dR = sampleDepth(vUv + vec2(uTexelSize.x, 0.0));
+                  float dL = sampleDepth(vUv - vec2(uTexelSize.x, 0.0));
+                  float dU = sampleDepth(vUv + vec2(0.0, uTexelSize.y));
+                  float dD = sampleDepth(vUv - vec2(0.0, uTexelSize.y));
+                  vec3 vpX = abs(dR - d) < abs(d - dL)
+                    ? (getViewPos(vUv + vec2(uTexelSize.x, 0.0), dR) - vp)
+                    : (vp - getViewPos(vUv - vec2(uTexelSize.x, 0.0), dL));
+                  vec3 vpY = abs(dU - d) < abs(d - dD)
+                    ? (getViewPos(vUv + vec2(0.0, uTexelSize.y), dU) - vp)
+                    : (vp - getViewPos(vUv - vec2(0.0, uTexelSize.y), dD));
+                  vec3 rawN = cross(vpX, vpY);
+                  float nLen = length(rawN);
+                  nView = nLen > 0.00001 ? (rawN / nLen) : vec3(0.0, 0.0, 1.0);
+                  worldPos = (uInvView * vec4(vp, 1.0)).xyz;
+                  vec3 wnRaw = (uInvView * vec4(nView, 0.0)).xyz;
+                  worldNormal = dot(wnRaw, wnRaw) > 0.000001 ? normalize(wnRaw) : vec3(0.0, 1.0, 0.0);
+                } else if (uVolumetricLevel > 0.5) {
+                  worldPos.y = dot(vec4(uInvView[0][1], uInvView[1][1], uInvView[2][1], uInvView[3][1]), vec4(vp, 1.0));
+                }
 
                 // 1. Ground-Truth Screen-Space Ambient Occlusion (GTAO with smooth IGN pattern)
                 if (uAoLevel > 0.5 && viewDist < 95.0) {
@@ -7248,6 +7254,7 @@ export class Driving3DModule {
         this.bloomPass = bloomPass;
         this.cinematicPass = cinematicPass;
         composer.setSize(width, height);
+        bloomPass.setSize(bloomW, bloomH);
         this._syncComposerDepthTextureSizes(width, height);
       } catch (ppErr) {
         console.warn('Cinematic post-processing skipped; falling back to direct render:', ppErr);
@@ -12191,7 +12198,7 @@ export class Driving3DModule {
     const THREE = this.THREE;
     if (!THREE || !this.renderer) return false;
     if (!this.frontBumperCam) {
-      this.frontBumperCam = new THREE.PerspectiveCamera(78, 2.0, 0.15, 240);
+      this.frontBumperCam = new THREE.PerspectiveCamera(78, 2.0, 0.15, 160);
       this.frontBumperCam.rotation.order = 'YXZ';
     }
     if (!this.frontCamRt) {
@@ -12245,10 +12252,8 @@ export class Driving3DModule {
       const invCarBody = new THREE.Matrix4().copy(this.carBodyGroup.matrixWorld).invert();
       const toCarSpace = new THREE.Matrix4();
       const normMat = new THREE.Matrix3();
-      const allVerts = [];
-      const allNorms = [];
-      let minY = Infinity;
-      let maxY = -Infinity;
+      const sub12Meshes = [];
+      const fallbackDisplayMeshes = [];
 
       st.template.traverse((obj) => {
         if (!obj.isMesh || !obj.geometry?.attributes?.position) return;
@@ -12256,9 +12261,24 @@ export class Driving3DModule {
         const matNames = Array.isArray(obj.material)
           ? obj.material.map((m) => m?.name || '').join(' ')
           : (obj.material?.name || '');
-        if (!/int_display/i.test(`${name} ${matNames}`)) return;
-        if (/dials|vetro/i.test(`${name} ${matNames}`)) return;
+        const label = `${name} ${matNames}`;
+        if (/polymsh259_sub12/i.test(label)) {
+          sub12Meshes.push(obj);
+          return;
+        }
+        if (/int_display|nav_screen|infotainment|idrive/i.test(label) && !/sub6|sub17|cambio|dials|lcd|vetro|roof|ceiling|visor/i.test(label)) {
+          fallbackDisplayMeshes.push(obj);
+        }
+      });
 
+      const targetMeshes = sub12Meshes.length > 0 ? sub12Meshes : fallbackDisplayMeshes;
+      const allVerts = [];
+      const allNorms = [];
+      let minY = Infinity;
+      let maxY = -Infinity;
+
+      for (let mi = 0; mi < targetMeshes.length; mi += 1) {
+        const obj = targetMeshes[mi];
         toCarSpace.multiplyMatrices(invCarBody, obj.matrixWorld);
         normMat.getNormalMatrix(toCarSpace);
         const posAttr = obj.geometry.attributes.position;
@@ -12268,14 +12288,14 @@ export class Driving3DModule {
           if (!Number.isFinite(v.x) || !Number.isFinite(v.y) || !Number.isFinite(v.z)) continue;
           if (v.y < minY) minY = v.y;
           if (v.y > maxY) maxY = v.y;
-          let n = new THREE.Vector3(0, 0, 1);
+          const n = new THREE.Vector3(0, 0, 1);
           if (normAttr) {
             n.fromBufferAttribute(normAttr, i).applyMatrix3(normMat).normalize();
           }
           allVerts.push(v);
           allNorms.push(n);
         }
-      });
+      }
 
       if (allVerts.length > 0) {
         const spanY = maxY - minY;
@@ -12336,9 +12356,9 @@ export class Driving3DModule {
           const rotMat = new THREE.Matrix4().makeBasis(rightAxis, upAxis, nAccum);
           quatLocal.setFromRotationMatrix(rotMat);
 
-          screenWidth = Math.max(0.16, Math.min(0.36, uMaxX - uMinX));
-          screenHeight = Math.max(0.072, Math.min(0.18, Math.hypot(uMaxY - uMinY, uMaxZ - uMinZ)));
-          posLocal.set((uMinX + uMaxX) * 0.5, midY, (uMinZ + uMaxZ) * 0.5).addScaledVector(nAccum, 0.0035);
+          screenWidth = Math.max(0.16, Math.min(0.36, (uMaxX - uMinX) * 0.985));
+          screenHeight = Math.max(0.072, Math.min(0.18, Math.hypot(uMaxY - uMinY, uMaxZ - uMinZ) * 0.985));
+          posLocal.set((uMinX + uMaxX) * 0.5, midY, (uMinZ + uMaxZ) * 0.5).addScaledVector(nAccum, 0.0045);
           attachParent = this.carBodyGroup;
         }
       }
@@ -12354,6 +12374,10 @@ export class Driving3DModule {
     }
 
     if (!attachParent) return;
+    if (this.frontCamEnabled) {
+      this.ensureFrontCamResources();
+      this._lastFrontCamRenderMs = 0;
+    }
 
     const dashGroup = new THREE.Group();
     dashGroup.name = 'bmw-3d-dash-display';
@@ -12361,12 +12385,16 @@ export class Driving3DModule {
     dashGroup.quaternion.copy(quatLocal);
     dashGroup.userData = { noBatch: true };
 
-    // Slim recessed satin-black bezel behind screen
+    const mountedOnCar = attachParent === this.carBodyGroup;
     const bezelMesh = new THREE.Mesh(
-      new THREE.BoxGeometry(screenWidth + 0.014, screenHeight + 0.012, 0.006),
+      new THREE.BoxGeometry(
+        screenWidth + (mountedOnCar ? 0.004 : 0.014),
+        screenHeight + (mountedOnCar ? 0.004 : 0.012),
+        mountedOnCar ? 0.002 : 0.006
+      ),
       new THREE.MeshStandardMaterial({ color: 0x0b0e15, roughness: 0.35, metalness: 0.45 })
     );
-    bezelMesh.position.set(0, 0, -0.0035);
+    bezelMesh.position.set(0, 0, mountedOnCar ? -0.0018 : -0.0035);
     dashGroup.add(bezelMesh);
 
     if (!this.dashUiCanvas) {
@@ -12385,10 +12413,13 @@ export class Driving3DModule {
     const bgMat = new THREE.MeshBasicMaterial({
       color: this.frontCamEnabled && this.frontCamRt ? 0xffffff : 0x070c16,
       map: this.frontCamEnabled && this.frontCamRt ? this.frontCamRt.texture : null,
-      toneMapped: true
+      toneMapped: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2
     });
     const bgMesh = new THREE.Mesh(new THREE.PlaneGeometry(screenWidth, screenHeight), bgMat);
-    bgMesh.position.set(0, 0, 0.0006);
+    bgMesh.position.set(0, 0, 0.0008);
     bgMesh.renderOrder = 2;
     dashGroup.add(bgMesh);
 
@@ -12396,10 +12427,13 @@ export class Driving3DModule {
       map: this.dashUiTexture,
       transparent: true,
       depthWrite: false,
-      toneMapped: false
+      toneMapped: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -3,
+      polygonOffsetUnits: -3
     });
     const uiMesh = new THREE.Mesh(new THREE.PlaneGeometry(screenWidth, screenHeight), uiMat);
-    uiMesh.position.set(0, 0, 0.0020);
+    uiMesh.position.set(0, 0, 0.0022);
     uiMesh.renderOrder = 3;
     dashGroup.add(uiMesh);
 
@@ -12565,10 +12599,27 @@ export class Driving3DModule {
     this.frontCamEnabled = !this.frontCamEnabled;
     if (this.frontCamEnabled) {
       this.ensureFrontCamResources();
+      this._lastFrontCamRenderMs = 0;
       if (this.dashScreenBgMat && this.frontCamRt) {
         this.dashScreenBgMat.map = this.frontCamRt.texture;
         this.dashScreenBgMat.color.setHex(0xffffff);
         this.dashScreenBgMat.needsUpdate = true;
+      }
+      const intIdx = CAMERA_MODES.indexOf('interior');
+      if (
+        intIdx >= 0 &&
+        !this.isOnFoot &&
+        !this.inBusRide &&
+        !this.isInsideBuilding &&
+        !this.isInCustomsGarage &&
+        this.cameraModeIndex !== intIdx
+      ) {
+        this.cameraModeIndex = intIdx;
+        this.carIdleTime = 0;
+        if (this.camBtnEl) {
+          this.camBtnEl.textContent = CAMERA_LABELS.interior;
+        }
+        this.syncInteriorCameraVisuals(true);
       }
     } else if (this.dashScreenBgMat) {
       this.dashScreenBgMat.map = null;
@@ -12578,7 +12629,9 @@ export class Driving3DModule {
     this.updateDashDisplayCanvas(true);
     this.playInteractionAudio?.('tap');
     if (this.statusBadgeEl) {
-      this.statusBadgeEl.textContent = `3D Dash Front Camera ${this.frontCamEnabled ? 'ON' : 'OFF'} · [T]`;
+      this.statusBadgeEl.textContent = this.frontCamEnabled
+        ? '3D Dash Screen Cam ON · Click Screen or [T] Off · [O] Lights · [I] Engine · [C] Cam'
+        : '3D Dash Screen Cam OFF · [T] Front Cam · [C] Change Camera';
     }
   }
 
@@ -15435,9 +15488,9 @@ export class Driving3DModule {
           Number.isFinite(this._center3.z)
         ) {
           this._interiorEyeOffset = {
-            x: Math.max(-0.42, Math.min(0.56, this._center3.x + 0.12)),
-            y: Math.max(1.02, Math.min(1.28, this._center3.y + 0.23)),
-            z: Math.max(-0.20, Math.min(0.14, this._center3.z + 0.25))
+            x: Math.max(-0.42, Math.min(0.56, this._center3.x + 0.14)),
+            y: Math.max(1.02, Math.min(1.28, this._center3.y + 0.22)),
+            z: Math.max(-0.20, Math.min(0.16, this._center3.z + 0.29))
           };
         }
       }
@@ -20953,15 +21006,21 @@ export class Driving3DModule {
 
   renderFrame() {
     if (!this.renderer || !this.scene || !this.camera || this.isContextLost) return;
+    const camModeNow = CAMERA_MODES[this.cameraModeIndex];
+    const dashVisibleNow = camModeNow === 'interior' || this.phoneCamBlend > 0.1;
+    const nowFrontMs = performance.now();
     if (
       this.frontCamEnabled &&
+      dashVisibleNow &&
       !this.isOnFoot &&
       !this.isInsideBuilding &&
       !this.isInCustomsGarage &&
       this.playerCar &&
       this.carBodyGroup &&
+      (nowFrontMs - (this._lastFrontCamRenderMs || 0) >= 32) &&
       this.ensureFrontCamResources()
     ) {
+      this._lastFrontCamRenderMs = nowFrontMs;
       this.carBodyGroup.updateMatrixWorld(true);
       this._frontCamWorldPos = this._frontCamWorldPos || new this.THREE.Vector3();
       this._frontCamWorldLook = this._frontCamWorldLook || new this.THREE.Vector3();
@@ -21529,16 +21588,16 @@ export class Driving3DModule {
         minFilter: THREE.LinearMipmapLinearFilter,
         type: THREE.HalfFloatType
       });
-      this.carCubeCamera = new THREE.CubeCamera(0.45, 220, this.carCubeRt);
+      this.carCubeCamera = new THREE.CubeCamera(0.45, 140, this.carCubeRt);
       this._carProbeNeedsRefresh = true;
+      this._carProbeInitialDone = false;
+      this._carProbeFaceIdx = 0;
     }
 
     this._carProbeTimer -= dt;
     if (this._carProbeTimer > 0 && !this._carProbeNeedsRefresh) {
       return;
     }
-    this._carProbeTimer = this.isInCustomsGarage ? 0.16 : 0.24;
-    this._carProbeNeedsRefresh = false;
 
     const prevCarVis = this.playerCar.visible;
     const prevArmsVis = this.firstPersonArms?.rigRoot?.visible;
@@ -21552,7 +21611,37 @@ export class Driving3DModule {
 
     try {
       this.carCubeCamera.position.set(this.carX, (this.carY || 0) + 0.95, this.carZ);
-      this.carCubeCamera.update(this.renderer, this.scene);
+      if (!this._carProbeInitialDone || this._carProbeNeedsRefresh) {
+        this._carProbeInitialDone = true;
+        this._carProbeNeedsRefresh = false;
+        this._carProbeTimer = this.isInCustomsGarage ? 0.16 : 0.24;
+        this.carCubeCamera.update(this.renderer, this.scene);
+      } else {
+        // Spread 6 cubemap face renders across frames to eliminate quarter-second stalls
+        if (this.carCubeCamera.parent === null) this.carCubeCamera.updateMatrixWorld();
+        if (this.carCubeCamera.coordinateSystem !== this.renderer.coordinateSystem) {
+          this.carCubeCamera.coordinateSystem = this.renderer.coordinateSystem;
+          this.carCubeCamera.updateCoordinateSystem();
+        }
+        const face = this._carProbeFaceIdx || 0;
+        const faceCam = this.carCubeCamera.children[face];
+        if (faceCam) {
+          const prevTarget = this.renderer.getRenderTarget();
+          const prevCubeFace = this.renderer.getActiveCubeFace?.() ?? 0;
+          const prevMip = this.renderer.getActiveMipmapLevel?.() ?? 0;
+          const prevMips = this.carCubeRt.texture.mipmapsAutoUpdate;
+          try {
+            this.carCubeRt.texture.mipmapsAutoUpdate = (face === 5);
+            this.renderer.setRenderTarget(this.carCubeRt, face, this.carCubeCamera.activeMipmapLevel || 0);
+            this.renderer.render(this.scene, faceCam);
+          } finally {
+            this.carCubeRt.texture.mipmapsAutoUpdate = prevMips;
+            this.renderer.setRenderTarget(prevTarget, prevCubeFace, prevMip);
+          }
+        }
+        this._carProbeFaceIdx = (face + 1) % 6;
+        this._carProbeTimer = this.isInCustomsGarage ? 0.04 : 0.055;
+      }
       this._applyHeroCarEnvMap(this.carCubeRt.texture);
     } catch (_probeErr) {
       // Ignore single-frame probe failures cleanly
@@ -24079,7 +24168,7 @@ export class Driving3DModule {
       const lookSin = Math.sin(this.camLookYawOffset);
       const lookCos = Math.cos(this.camLookYawOffset);
       const lookX = eye.x - lookSin * lookDist;
-      const lookY = eye.y - 0.08 + this.camLookPitchOffset * 8.0;
+      const lookY = eye.y - 0.85 + this.camLookPitchOffset * 8.0;
       const lookZ = eye.z - lookCos * lookDist;
       this._camLocalB.set(
         lookX,
