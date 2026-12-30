@@ -236,9 +236,9 @@ const DEFAULT_SLOT_MODELS = {
     scaleMul: 1
   },
   police: {
-    url: 'assets/dodge_charger_srt_police.glb',
-    name: 'Dodge Charger SRT Police',
-    rotY: Math.PI,
+    url: 'assets/police%20car1.glb',
+    name: 'Police Car 1',
+    rotY: 0,
     scaleMul: 1
   }
 };
@@ -831,7 +831,14 @@ export class Driving3DModule {
     this._policeChmslGeo = null;
     this._policeSirenHalfBarGeo = null;
     this._policeGrilleStrobeGeo = null;
+    this._policeTurnCornerGeo = null;
     this._policeSirenPoolGeo = null;
+    this._policeAtlasHeadOnMat = null;
+    this._policeAtlasHeadOffMat = null;
+    this._policeAtlasTailDayMat = null;
+    this._policeAtlasTailIdleMat = null;
+    this._policeAtlasTailBrakeMat = null;
+    this._clonedGlassMatsMap = null;
     this.isOnFoot = false;
     this.playerX = 3.5;
     this.playerY = 0;
@@ -15681,6 +15688,14 @@ export class Driving3DModule {
           tc.headMeshes[i].material = nextHead;
         }
       }
+      if (Array.isArray(tc.texturedHeadMeshes)) {
+        const nextTexHead = headlightsOn ? tc.texturedHeadOnMat : tc.texturedHeadOffMat;
+        if (nextTexHead) {
+          for (let i = 0; i < tc.texturedHeadMeshes.length; i += 1) {
+            tc.texturedHeadMeshes[i].material = nextTexHead;
+          }
+        }
+      }
     }
 
     const tailKey = braking ? 2 : (headlightsOn ? 1 : 0);
@@ -15696,6 +15711,16 @@ export class Driving3DModule {
           : (tailKey === 1 ? (tc.tailIdleMat || assets.tailIdleMat) : (tc.tailDayMat || assets.tailDayMat));
         for (let i = 0; i < tc.tailMeshes.length; i += 1) {
           tc.tailMeshes[i].material = nextTail;
+        }
+      }
+      if (Array.isArray(tc.texturedTailMeshes)) {
+        const nextTexTail = tailKey === 2
+          ? tc.texturedTailBrakeMat
+          : (tailKey === 1 ? tc.texturedTailIdleMat : tc.texturedTailDayMat);
+        if (nextTexTail) {
+          for (let i = 0; i < tc.texturedTailMeshes.length; i += 1) {
+            tc.texturedTailMeshes[i].material = nextTexTail;
+          }
         }
       }
     }
@@ -15834,12 +15859,19 @@ export class Driving3DModule {
       headOnMat: cfg.headOnMat || assets.headOnMat,
       headOffMat: cfg.headOffMat || assets.headOffMat,
       headMeshes: Array.isArray(cfg.headMeshes) ? cfg.headMeshes : null,
+      texturedHeadMeshes: Array.isArray(cfg.texturedHeadMeshes) ? cfg.texturedHeadMeshes : null,
+      texturedHeadOnMat: cfg.texturedHeadOnMat || null,
+      texturedHeadOffMat: cfg.texturedHeadOffMat || null,
       headBeamsGroup: cfg.headBeamsGroup || null,
       headHalosGroup: cfg.headHalosGroup || null,
       tailIdleMat: cfg.tailIdleMat || assets.tailIdleMat,
       tailDayMat: cfg.tailDayMat || assets.tailDayMat,
       tailBrakeMat: cfg.tailBrakeMat || assets.tailBrakeMat,
       tailMeshes: Array.isArray(cfg.tailMeshes) ? cfg.tailMeshes : null,
+      texturedTailMeshes: Array.isArray(cfg.texturedTailMeshes) ? cfg.texturedTailMeshes : null,
+      texturedTailDayMat: cfg.texturedTailDayMat || null,
+      texturedTailIdleMat: cfg.texturedTailIdleMat || null,
+      texturedTailBrakeMat: cfg.texturedTailBrakeMat || null,
       brakeHalosGroup: cfg.brakeHalosGroup || null,
       turnLeftMeshes: Array.isArray(cfg.turnLeftMeshes) ? cfg.turnLeftMeshes : null,
       turnRightMeshes: Array.isArray(cfg.turnRightMeshes) ? cfg.turnRightMeshes : null,
@@ -15957,7 +15989,7 @@ export class Driving3DModule {
     const sharedPoliceParts = {};
     [...this.getTrafficSpawnSpecs(), ...getPoliceTrafficSpawnSpecs()].forEach((sp, idx) => {
       if (sp.isPolice) {
-        const builtCop = this.buildDodgeChargerPoliceGroup({ isParked: false }) || buildPoliceCruiserGroup(THREE, {
+        const builtCop = this.buildPoliceModelGroup({ isParked: false }) || buildPoliceCruiserGroup(THREE, {
           chassisGeo: trafficBodyGeo,
           cabinGeo,
           headLampGeo,
@@ -15991,6 +16023,13 @@ export class Driving3DModule {
           policeBluePool: builtCop.policeBluePool || null,
           headHalosGroup: builtCop.headHalosGroup || null,
           brakeHalosGroup: builtCop.brakeHalosGroup || null,
+          texturedHeadMeshes: builtCop.texturedHeadMeshes || null,
+          texturedHeadOnMat: builtCop.texturedHeadOnMat || null,
+          texturedHeadOffMat: builtCop.texturedHeadOffMat || null,
+          texturedTailMeshes: builtCop.texturedTailMeshes || null,
+          texturedTailDayMat: builtCop.texturedTailDayMat || null,
+          texturedTailIdleMat: builtCop.texturedTailIdleMat || null,
+          texturedTailBrakeMat: builtCop.texturedTailBrakeMat || null,
           ...riggedLights,
           shadowMeshes: builtCop.shadowMeshes
         });
@@ -16068,13 +16107,13 @@ export class Driving3DModule {
     if (this._policeCruiserLoadPromise) return this._policeCruiserLoadPromise;
     if (!this.isActive || !this.THREE) return null;
 
-    const url = DEFAULT_SLOT_MODELS.police?.url || 'assets/dodge_charger_srt_police.glb';
+    const url = DEFAULT_SLOT_MODELS.police?.url || 'assets/police%20car1.glb';
     this._policeCruiserLoadPromise = (async () => {
       let loader;
       try {
         loader = await this.ensureConfiguredGltfLoader();
       } catch (err) {
-        console.warn('Failed preparing GLTF loader for Dodge Charger SRT Police:', err);
+        console.warn('Failed preparing GLTF loader for Police Car 1:', err);
         return null;
       }
       const qp = this._qualityProfile || getQualityProfile();
@@ -16099,7 +16138,7 @@ export class Driving3DModule {
             });
             driveDiagnostics.recordAssetLoad({
               url,
-              label: DEFAULT_SLOT_MODELS.police?.name || 'Dodge Charger SRT Police',
+              label: DEFAULT_SLOT_MODELS.police?.name || 'Police Car 1',
               kind: 'GLB (Police)',
               loadMs: Math.round(performance.now() - tStart),
               textures: stats.textures,
@@ -16109,10 +16148,10 @@ export class Driving3DModule {
             });
             const { template } = this.normalizeGltfTemplate('traffic', gltf.scene);
 
-            // Rotate normalized Charger so front (+Z in raw GLB) points down -Z (world forward)
+            // normalizeGltfTemplate rotates X-long police car1.glb by +PI/2 so front faces -Z; apply configured rotY cleanly
             const oriented = new THREE.Group();
             oriented.add(template);
-            template.rotation.y = DEFAULT_SLOT_MODELS.police?.rotY ?? Math.PI;
+            template.rotation.y = DEFAULT_SLOT_MODELS.police?.rotY ?? 0;
             oriented.updateMatrixWorld(true);
             const orientedBox = new THREE.Box3().setFromObject(oriented);
             const orientedCenter = orientedBox.getCenter(new THREE.Vector3());
@@ -16129,7 +16168,7 @@ export class Driving3DModule {
               const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
               const matNames = mats.map((m) => m?.name || '').join(' ');
               const combo = `${obj.name || ''} ${matNames}`;
-              if (/headlight|lights_dtr|lights_ind|brakelight|taillight|light_rear_tail|misc_a\.005|bumper_r_side_lights|bonnet\.00[456]|GLASS_POL|PART_1[13679]|bumper_f\.01[78]|light_front_glass|light_rear_glass|dtr_light_glass|glass_light_f|bumper_f_sides_light/i.test(combo)) {
+              if (/headlight|brakelight|taillight|lightbar|reverse|lights_and_glass|glass|windshield/i.test(combo)) {
                 obj.userData.noBatch = true;
               }
             });
@@ -16162,7 +16201,7 @@ export class Driving3DModule {
           },
           undefined,
           (err) => {
-            console.warn(`Failed loading Dodge Charger police GLB (${url}), falling back to procedural cruiser:`, err);
+            console.warn(`Failed loading Police Car 1 GLB (${url}), falling back to procedural cruiser:`, err);
             resolve(null);
           }
         );
@@ -16172,7 +16211,7 @@ export class Driving3DModule {
     return this._policeCruiserLoadPromise;
   }
 
-  buildDodgeChargerPoliceGroup({ isParked = false } = {}) {
+  buildPoliceModelGroup({ isParked = false } = {}) {
     const THREE = this.THREE;
     if (!THREE || !this.policeCruiserTemplate) return null;
 
@@ -16205,19 +16244,22 @@ export class Driving3DModule {
     });
 
     if (!this._policeHeadLensGeo) {
-      this._policeHeadLensGeo = new THREE.BoxGeometry(0.18, 0.055, 0.022);
+      this._policeHeadLensGeo = new THREE.BoxGeometry(0.24, 0.068, 0.024);
     }
     if (!this._policeTailStripGeo) {
-      this._policeTailStripGeo = new THREE.BoxGeometry(0.46, 0.042, 0.02);
+      this._policeTailStripGeo = new THREE.BoxGeometry(0.165, 0.132, 0.022);
     }
     if (!this._policeChmslGeo) {
-      this._policeChmslGeo = new THREE.BoxGeometry(0.24, 0.028, 0.02);
+      this._policeChmslGeo = new THREE.BoxGeometry(0.22, 0.026, 0.02);
     }
     if (!this._policeSirenHalfBarGeo) {
-      this._policeSirenHalfBarGeo = new THREE.BoxGeometry(0.43, 0.036, 0.17);
+      this._policeSirenHalfBarGeo = new THREE.BoxGeometry(0.29, 0.062, 0.098);
     }
     if (!this._policeGrilleStrobeGeo) {
-      this._policeGrilleStrobeGeo = new THREE.BoxGeometry(0.12, 0.028, 0.024);
+      this._policeGrilleStrobeGeo = new THREE.BoxGeometry(0.11, 0.03, 0.024);
+    }
+    if (!this._policeTurnCornerGeo) {
+      this._policeTurnCornerGeo = new THREE.BoxGeometry(0.065, 0.075, 0.032);
     }
     if (!this._policeSirenPoolGeo) {
       this._policeSirenPoolGeo = new THREE.PlaneGeometry(5.6, 5.6);
@@ -16225,6 +16267,8 @@ export class Driving3DModule {
 
     const headMeshes = [];
     const tailMeshes = [];
+    const texturedHeadMeshes = [];
+    const texturedTailMeshes = [];
     const turnLeftMeshes = [];
     const turnRightMeshes = [];
     const shadowMeshes = [];
@@ -16239,19 +16283,17 @@ export class Driving3DModule {
         shadowMeshes.push(obj);
       }
 
-      // Soften light housing glass so headlights, brake racetrack bar, and roof lightbar shine brightly
-      if (/light_front_glass|dtr_light_glass|glass_light_f|GLASS_POL|PART_19|PART_7|light_rear_glass/i.test(n)) {
+      // Keep translucent headlight/taillight/lightbar covers clear enough for emitters to shine through
+      if (/Headlights_Glass|Taillights_Glass|Lightbar_Glass/i.test(n)) {
         obj.userData.noBatch = true;
-        if (obj.material && !this._clonedGlassMatsMap) {
-          this._clonedGlassMatsMap = new WeakMap();
-        }
         if (obj.material) {
+          if (!this._clonedGlassMatsMap) this._clonedGlassMatsMap = new WeakMap();
           let glassClone = this._clonedGlassMatsMap.get(obj.material);
           if (!glassClone) {
             glassClone = obj.material.clone();
             glassClone.transparent = true;
             glassClone.depthWrite = false;
-            glassClone.opacity = /red_80/i.test(glassClone.name || '') ? 0.36 : 0.28;
+            glassClone.opacity = /Lightbar_Glass/i.test(n) ? 0.42 : 0.34;
             this._clonedGlassMatsMap.set(obj.material, glassClone);
             this._sharedPoliceTemplateMats.add(glassClone);
           }
@@ -16259,84 +16301,122 @@ export class Driving3DModule {
         }
       }
 
-      if (/^headlight_[lr]\.001|^lights_dtr\.001/i.test(n)) {
+      if (/Headlights001/i.test(n)) {
         obj.userData.noBatch = true;
-        obj.material = initialHeadMat;
-        headMeshes.push(obj);
-      } else if (/^lights_ind_l_f\.001/i.test(n)) {
+        if (obj.material && !this._policeAtlasHeadOnMat) {
+          const baseTex = obj.material.map || null;
+          this._policeAtlasHeadOffMat = obj.material.clone();
+          this._policeAtlasHeadOffMat.emissive?.setHex?.(0x000000);
+          this._policeAtlasHeadOffMat.emissiveIntensity = 0;
+
+          this._policeAtlasHeadOnMat = obj.material.clone();
+          if (baseTex) this._policeAtlasHeadOnMat.emissiveMap = baseTex;
+          this._policeAtlasHeadOnMat.emissive?.setHex?.(0xfff4d8);
+          this._policeAtlasHeadOnMat.emissiveIntensity = 2.3;
+
+          this._sharedPoliceTemplateMats.add(this._policeAtlasHeadOffMat);
+          this._sharedPoliceTemplateMats.add(this._policeAtlasHeadOnMat);
+        }
+        if (this._policeAtlasHeadOnMat && this._policeAtlasHeadOffMat) {
+          obj.material = isParked ? this._policeAtlasHeadOffMat : this._policeAtlasHeadOnMat;
+          texturedHeadMeshes.push(obj);
+        }
+      } else if (/Brakelights001/i.test(n)) {
         obj.userData.noBatch = true;
-        obj.material = lightAssets.signalOffMat;
-        turnLeftMeshes.push(obj);
-      } else if (/^lights_ind_r_f\.001/i.test(n)) {
-        obj.userData.noBatch = true;
-        obj.material = lightAssets.signalOffMat;
-        turnRightMeshes.push(obj);
-      } else if (/^taillight\.001|^light_rear_tail\.001|^brakelight_[lmr]\.001|^misc_a\.005|^bumper_r_side_lights\.001/i.test(n)) {
-        obj.userData.noBatch = true;
-        obj.material = initialTailMat;
-        tailMeshes.push(obj);
-      } else if (/^bonnet\.005|^PART_11|^PART_16|^bumper_f\.018/i.test(n)) {
-        obj.userData.noBatch = true;
-        obj.material = policeRedMat;
-      } else if (/^bonnet\.006|^PART_13|^PART_17|^bumper_f\.017/i.test(n)) {
-        obj.userData.noBatch = true;
-        obj.material = policeBlueMat;
-      } else if (/^bonnet\.004/i.test(n)) {
-        obj.userData.noBatch = true;
-        obj.material = policeRedMat;
+        if (obj.material && !this._policeAtlasTailBrakeMat) {
+          const baseTex = obj.material.map || null;
+          this._policeAtlasTailDayMat = obj.material.clone();
+          this._policeAtlasTailDayMat.emissive?.setHex?.(0x000000);
+          this._policeAtlasTailDayMat.emissiveIntensity = 0;
+
+          this._policeAtlasTailIdleMat = obj.material.clone();
+          if (baseTex) this._policeAtlasTailIdleMat.emissiveMap = baseTex;
+          this._policeAtlasTailIdleMat.emissive?.setHex?.(0xff2036);
+          this._policeAtlasTailIdleMat.emissiveIntensity = 1.25;
+
+          this._policeAtlasTailBrakeMat = obj.material.clone();
+          if (baseTex) this._policeAtlasTailBrakeMat.emissiveMap = baseTex;
+          this._policeAtlasTailBrakeMat.emissive?.setHex?.(0xff1428);
+          this._policeAtlasTailBrakeMat.emissiveIntensity = 3.2;
+
+          this._sharedPoliceTemplateMats.add(this._policeAtlasTailDayMat);
+          this._sharedPoliceTemplateMats.add(this._policeAtlasTailIdleMat);
+          this._sharedPoliceTemplateMats.add(this._policeAtlasTailBrakeMat);
+        }
+        if (this._policeAtlasTailDayMat && this._policeAtlasTailIdleMat) {
+          obj.material = isParked ? this._policeAtlasTailDayMat : this._policeAtlasTailIdleMat;
+          texturedTailMeshes.push(obj);
+        }
       }
     });
 
-    // Crisp external LED lens overlays aligned with Charger SRT headlight, brake racetrack, CHMSL & lightbars
-    [-0.608, 0.608].forEach((hx) => {
+    // Fitted front headlights aligned with Fairheaven LT80 housings (x = ±0.496, y = 0.576, z = -1.912)
+    [-0.496, 0.496].forEach((hx) => {
       const headPod = new THREE.Mesh(this._policeHeadLensGeo, initialHeadMat);
-      headPod.position.set(hx, 0.573, -1.858);
+      headPod.position.set(hx, 0.576, -1.912);
       headPod.userData.noBatch = true;
       grp.add(headPod);
       headMeshes.push(headPod);
     });
 
-    [-0.44, 0.44].forEach((tx) => {
+    // Fitted rear brake lights & CHMSL aligned with Fairheaven LT80 housings (x = ±0.551, y = 0.562, z = 2.038)
+    [-0.551, 0.551].forEach((tx) => {
       const tailStrip = new THREE.Mesh(this._policeTailStripGeo, initialTailMat);
-      tailStrip.position.set(tx, 0.70, 2.018);
+      tailStrip.position.set(tx, 0.562, 2.038);
       tailStrip.userData.noBatch = true;
       grp.add(tailStrip);
       tailMeshes.push(tailStrip);
     });
     const chmslMesh = new THREE.Mesh(this._policeChmslGeo, initialTailMat);
-    chmslMesh.position.set(0, 1.104, 0.922);
+    chmslMesh.position.set(0, 0.87, 1.24);
     chmslMesh.userData.noBatch = true;
     grp.add(chmslMesh);
     tailMeshes.push(chmslMesh);
 
-    // Split Red (left) / Blue (right) roof lightbar LED cores + front grille strobes + rear deck strobes
+    // Fitted front & rear corner turn blinkers
+    [-1, 1].forEach((side) => {
+      const frontTurn = new THREE.Mesh(this._policeTurnCornerGeo, lightAssets.signalOffMat);
+      frontTurn.position.set(side * 0.625, 0.565, -1.90);
+      frontTurn.userData.noBatch = true;
+      grp.add(frontTurn);
+
+      const rearTurn = new THREE.Mesh(this._policeTurnCornerGeo, lightAssets.signalOffMat);
+      rearTurn.position.set(side * 0.635, 0.562, 2.025);
+      rearTurn.userData.noBatch = true;
+      grp.add(rearTurn);
+
+      if (side < 0) turnLeftMeshes.push(frontTurn, rearTurn);
+      else turnRightMeshes.push(frontTurn, rearTurn);
+    });
+
+    // Split Red (left dome: x = -0.284) / Blue (right dome: x = +0.284) roof lightbar LED cores + bullbar & rear deck strobes
     const roofRedBar = new THREE.Mesh(this._policeSirenHalfBarGeo, policeRedMat);
-    roofRedBar.position.set(-0.24, 1.212, 0.228);
+    roofRedBar.position.set(-0.284, 1.22, 0.221);
     roofRedBar.userData.noBatch = true;
     grp.add(roofRedBar);
 
     const roofBlueBar = new THREE.Mesh(this._policeSirenHalfBarGeo, policeBlueMat);
-    roofBlueBar.position.set(0.24, 1.212, 0.228);
+    roofBlueBar.position.set(0.284, 1.22, 0.221);
     roofBlueBar.userData.noBatch = true;
     grp.add(roofBlueBar);
 
     const grilleRed = new THREE.Mesh(this._policeGrilleStrobeGeo, policeRedMat);
-    grilleRed.position.set(-0.21, 0.598, -2.016);
+    grilleRed.position.set(-0.18, 0.49, -2.02);
     grilleRed.userData.noBatch = true;
     grp.add(grilleRed);
 
     const grilleBlue = new THREE.Mesh(this._policeGrilleStrobeGeo, policeBlueMat);
-    grilleBlue.position.set(0.22, 0.598, -2.016);
+    grilleBlue.position.set(0.18, 0.49, -2.02);
     grilleBlue.userData.noBatch = true;
     grp.add(grilleBlue);
 
     const rearRed = new THREE.Mesh(this._policeGrilleStrobeGeo, policeRedMat);
-    rearRed.position.set(-0.24, 1.03, 1.22);
+    rearRed.position.set(-0.24, 0.90, 1.22);
     rearRed.userData.noBatch = true;
     grp.add(rearRed);
 
     const rearBlue = new THREE.Mesh(this._policeGrilleStrobeGeo, policeBlueMat);
-    rearBlue.position.set(0.24, 1.03, 1.22);
+    rearBlue.position.set(0.24, 0.90, 1.22);
     rearBlue.userData.noBatch = true;
     grp.add(rearBlue);
 
@@ -16367,9 +16447,9 @@ export class Driving3DModule {
         headHalosGroup = new THREE.Group();
         headHalosGroup.userData.noBatch = true;
         headHalosGroup.visible = this.isNotDaySky();
-        [-0.608, 0.608].forEach((hx) => {
-          const sp = makeHaloSprite(this.policeWhiteHaloTex, 0xfff4da, 0.68, 0.85);
-          sp.position.set(hx, 0.573, -1.89);
+        [-0.496, 0.496].forEach((hx) => {
+          const sp = makeHaloSprite(this.policeWhiteHaloTex, 0xfff4da, 0.72, 0.92);
+          sp.position.set(hx, 0.576, -1.945);
           headHalosGroup.add(sp);
         });
         grp.add(headHalosGroup);
@@ -16380,24 +16460,24 @@ export class Driving3DModule {
         brakeHalosGroup = new THREE.Group();
         brakeHalosGroup.userData.noBatch = true;
         brakeHalosGroup.visible = false;
-        [-0.54, 0.54].forEach((bx) => {
-          const sp = makeHaloSprite(this.policeRedHaloTex, 0xff2238, 0.85, 0.9);
-          sp.position.set(bx, 0.70, 2.04);
+        [-0.551, 0.551].forEach((bx) => {
+          const sp = makeHaloSprite(this.policeRedHaloTex, 0xff2238, 0.88, 0.95);
+          sp.position.set(bx, 0.562, 2.065);
           brakeHalosGroup.add(sp);
         });
         const chmslHalo = makeHaloSprite(this.policeRedHaloTex, 0xff2238, 0.75, 0.55);
-        chmslHalo.position.set(0, 1.104, 0.94);
+        chmslHalo.position.set(0, 0.87, 1.26);
         brakeHalosGroup.add(chmslHalo);
         grp.add(brakeHalosGroup);
 
-        // Red siren lightbar + grille + rear deck halos (toggled by DrivePoliceSystem)
+        // Red siren lightbar + bullbar + rear deck halos (toggled by DrivePoliceSystem)
         policeRedHalosGroup = new THREE.Group();
         policeRedHalosGroup.userData.noBatch = true;
         policeRedHalosGroup.visible = false;
         [
-          [-0.28, 1.27, 0.23, 1.55],
-          [-0.21, 0.60, -2.04, 0.85],
-          [-0.24, 1.04, 1.24, 0.85]
+          [-0.284, 1.265, 0.221, 1.55],
+          [-0.18, 0.49, -2.06, 0.85],
+          [-0.24, 0.91, 1.25, 0.85]
         ].forEach(([sx, sy, sz, sc]) => {
           const sp = makeHaloSprite(this.policeRedHaloTex, 0xff2036, 0.92, sc);
           sp.position.set(sx, sy, sz);
@@ -16424,15 +16504,15 @@ export class Driving3DModule {
         grp.add(policeRedPool);
       }
 
-      // Blue siren lightbar + grille + rear deck halos (toggled by DrivePoliceSystem)
+      // Blue siren lightbar + bullbar + rear deck halos (toggled by DrivePoliceSystem)
       if (this.policeBlueHaloTex) {
         policeBlueHalosGroup = new THREE.Group();
         policeBlueHalosGroup.userData.noBatch = true;
         policeBlueHalosGroup.visible = false;
         [
-          [0.28, 1.27, 0.23, 1.55],
-          [0.22, 0.60, -2.04, 0.85],
-          [0.24, 1.04, 1.24, 0.85]
+          [0.284, 1.265, 0.221, 1.55],
+          [0.18, 0.49, -2.06, 0.85],
+          [0.24, 0.91, 1.25, 0.85]
         ].forEach(([sx, sy, sz, sc]) => {
           const sp = makeHaloSprite(this.policeBlueHaloTex, 0x248cff, 0.92, sc);
           sp.position.set(sx, sy, sz);
@@ -16466,6 +16546,13 @@ export class Driving3DModule {
       bounds: this.policeCruiserBounds,
       headMeshes,
       tailMeshes,
+      texturedHeadMeshes,
+      texturedHeadOnMat: this._policeAtlasHeadOnMat,
+      texturedHeadOffMat: this._policeAtlasHeadOffMat,
+      texturedTailMeshes,
+      texturedTailDayMat: this._policeAtlasTailDayMat,
+      texturedTailIdleMat: this._policeAtlasTailIdleMat,
+      texturedTailBrakeMat: this._policeAtlasTailBrakeMat,
       turnLeftMeshes,
       turnRightMeshes,
       shadowMeshes,
@@ -16519,7 +16606,7 @@ export class Driving3DModule {
     }
 
     getPoliceTrafficSpawnSpecs().forEach((sp) => {
-      const builtCop = this.buildDodgeChargerPoliceGroup({ isParked: false }) || buildPoliceCruiserGroup(THREE, fallbackAssets);
+      const builtCop = this.buildPoliceModelGroup({ isParked: false }) || buildPoliceCruiserGroup(THREE, fallbackAssets);
       const riggedLights = this.attachTrafficLightsToGroup(builtCop.group, {
         bounds: builtCop.bounds || null,
         headMeshes: builtCop.headMeshes || [],
@@ -16538,6 +16625,13 @@ export class Driving3DModule {
         policeBluePool: builtCop.policeBluePool || null,
         headHalosGroup: builtCop.headHalosGroup || null,
         brakeHalosGroup: builtCop.brakeHalosGroup || null,
+        texturedHeadMeshes: builtCop.texturedHeadMeshes || null,
+        texturedHeadOnMat: builtCop.texturedHeadOnMat || null,
+        texturedHeadOffMat: builtCop.texturedHeadOffMat || null,
+        texturedTailMeshes: builtCop.texturedTailMeshes || null,
+        texturedTailDayMat: builtCop.texturedTailDayMat || null,
+        texturedTailIdleMat: builtCop.texturedTailIdleMat || null,
+        texturedTailBrakeMat: builtCop.texturedTailBrakeMat || null,
         ...riggedLights,
         shadowMeshes: builtCop.shadowMeshes
       });
@@ -17722,7 +17816,7 @@ export class Driving3DModule {
       if (isUltraLiteParked && !spot.isPolice && (idx % 2 === 1)) return;
       let carObj;
       if (spot.isPolice && (this.policeCruiserTemplate || sharedPoliceAssets)) {
-        const builtCop = this.buildDodgeChargerPoliceGroup({ isParked: true }) || buildPoliceCruiserGroup(THREE, sharedPoliceAssets);
+        const builtCop = this.buildPoliceModelGroup({ isParked: true }) || buildPoliceCruiserGroup(THREE, sharedPoliceAssets);
         const copGroup = builtCop.group;
         this.batchStaticGroup(copGroup);
         copGroup.position.set(spot.x, spot.y || 0, spot.z);
@@ -18732,7 +18826,8 @@ export class Driving3DModule {
           'taleelhawaian.glb',
           'irishawaian.glb',
           'rigged_arms.glb',
-          'dodge_charger_srt_police.glb'
+          'dodge_charger_srt_police.glb',
+          'police car1.glb'
         ]);
         const discovered = [];
         for (const entry of entries) {
@@ -28175,6 +28270,7 @@ export class Driving3DModule {
       this._policeChmslGeo,
       this._policeSirenHalfBarGeo,
       this._policeGrilleStrobeGeo,
+      this._policeTurnCornerGeo,
       this._policeSirenPoolGeo
     ].forEach((geo) => geo?.dispose?.());
     this._policeHeadLensGeo = null;
@@ -28182,7 +28278,14 @@ export class Driving3DModule {
     this._policeChmslGeo = null;
     this._policeSirenHalfBarGeo = null;
     this._policeGrilleStrobeGeo = null;
+    this._policeTurnCornerGeo = null;
     this._policeSirenPoolGeo = null;
+    this._policeAtlasHeadOnMat = null;
+    this._policeAtlasHeadOffMat = null;
+    this._policeAtlasTailDayMat = null;
+    this._policeAtlasTailIdleMat = null;
+    this._policeAtlasTailBrakeMat = null;
+    this._clonedGlassMatsMap = null;
     if (Array.isArray(this.trafficFleet)) {
       this.trafficFleet.forEach((item) => {
         if (item?.template) {

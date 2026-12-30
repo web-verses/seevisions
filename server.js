@@ -76,7 +76,8 @@ const NON_WORLD_ROOT_MODELS = new Set([
   'glock_18c.glb',
   'glock-18__moonlit_whispers.glb',
   'cotton_club.glb',
-  'dodge_charger_srt_police.glb'
+  'dodge_charger_srt_police.glb',
+  'police car1.glb'
 ]);
 
 function formatDiscoveredBuildingLabel(fileName) {
