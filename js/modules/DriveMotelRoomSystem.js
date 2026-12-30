@@ -3,6 +3,8 @@
    WORKING SMART TV (VIDEO + CHANNELS + CLOSE-UP CAM) & INTERACTIVE PS5
    ========================================================================== */
 
+import { AccountService } from '../services/AccountService.js?v=35';
+
 export const ROOM114_BOUNDS = Object.freeze({
   minX: 29.5,
   maxX: 38.1,
@@ -139,8 +141,21 @@ export class DriveMotelRoomSystem {
     this.tvVideoInputEl = null;
     this.ps5ControlsEl = null;
     this.tvCamHudBtnEl = null;
+    this.tvTitleInputEl = null;
+    this.tvPublishInputEl = null;
+    this.tvLibraryListEl = null;
+    this.tvUploadBtnEl = null;
     this.fileInputBound = null;
+    this.publishInputBound = null;
     this.domBound = false;
+
+    this.sharedVideos = [];
+    this.serverVideos = [];
+    this.cloudVideos = [];
+    this.uploadingVideo = false;
+    this.uploadStatusMsg = '';
+    this.activeSharedVideoId = '';
+    this._sharedVideosUnsub = null;
   }
 
   _loadPs5BestScore() {
@@ -925,11 +940,26 @@ export class DriveMotelRoomSystem {
         <button type="button" class="driving-btn driving-btn-sm" id="btn-tv-ch-prev">CH &minus;</button>
         <button type="button" class="driving-btn driving-btn-sm" id="btn-tv-ch-next">CH +</button>
         <button type="button" class="driving-btn driving-btn-sm" id="btn-tv-mute">Mute</button>
-        <button type="button" class="driving-btn driving-btn-sm driving-btn-upload" id="btn-tv-upload-video">Load Video File</button>
+        <button type="button" class="driving-btn driving-btn-sm" id="btn-tv-upload-video">Local File</button>
       </div>
       <div class="motel-tv-video-row is-hidden" id="motel-tv-video-row">
         <span class="motel-tv-video-meta" id="motel-tv-video-meta">No video loaded</span>
         <button type="button" class="driving-btn driving-btn-sm" id="btn-tv-play-pause">Play / Pause</button>
+      </div>
+      <div class="motel-tv-upload-box">
+        <div class="motel-tv-upload-row">
+          <input type="text" id="motel-tv-title-input" class="motel-tv-title-input" maxlength="80" placeholder="Video title (optional)">
+          <button type="button" class="driving-btn driving-btn-sm driving-btn-upload" id="btn-tv-upload-publish">Upload for Everyone</button>
+        </div>
+      </div>
+      <div class="motel-tv-library">
+        <div class="motel-tv-library-head">
+          <span class="motel-tv-library-title">SAVED FOR EVERYONE</span>
+          <button type="button" class="driving-btn driving-btn-sm" id="btn-tv-lib-refresh">Refresh</button>
+        </div>
+        <div class="motel-tv-library-list" id="motel-tv-library-list">
+          <div class="motel-tv-library-empty">No community videos uploaded yet.</div>
+        </div>
       </div>
       <div class="motel-ps5-box">
         <div class="motel-ps5-head">
@@ -943,13 +973,18 @@ export class DriveMotelRoomSystem {
           <button type="button" class="driving-btn driving-btn-sm" id="btn-ps5-circle">&#9711; Home</button>
         </div>
       </div>
-      <input type="file" id="input-motel-tv-video" accept="video/*" class="is-hidden">
+      <input type="file" id="input-motel-tv-video" accept="video/*,.mp4,.webm,.ogg,.mov,.m4v" class="is-hidden">
+      <input type="file" id="input-motel-tv-publish" accept="video/*,.mp4,.webm,.ogg,.mov,.m4v" class="is-hidden">
     `;
     stageEl.appendChild(dock);
     this.tvDockEl = dock;
     this.tvStatusChipEl = dock.querySelector('#motel-tv-status');
     this.tvVideoMetaEl = dock.querySelector('#motel-tv-video-meta');
     this.tvVideoInputEl = dock.querySelector('#input-motel-tv-video');
+    this.tvPublishInputEl = dock.querySelector('#input-motel-tv-publish');
+    this.tvTitleInputEl = dock.querySelector('#motel-tv-title-input');
+    this.tvUploadBtnEl = dock.querySelector('#btn-tv-upload-publish');
+    this.tvLibraryListEl = dock.querySelector('#motel-tv-library-list');
     this.ps5ControlsEl = dock.querySelector('#motel-ps5-controls');
 
     // Quick floating TV Cam pill when inside Room 114
@@ -971,6 +1006,10 @@ export class DriveMotelRoomSystem {
     dock.querySelector('#btn-tv-ch-next')?.addEventListener('click', () => this.stepChannel(1));
     dock.querySelector('#btn-tv-mute')?.addEventListener('click', () => this.toggleMute());
     dock.querySelector('#btn-tv-upload-video')?.addEventListener('click', () => this.tvVideoInputEl?.click());
+    dock.querySelector('#btn-tv-upload-publish')?.addEventListener('click', () => {
+      if (!this.uploadingVideo) this.tvPublishInputEl?.click();
+    });
+    dock.querySelector('#btn-tv-lib-refresh')?.addEventListener('click', () => this.refreshSharedVideos());
     dock.querySelector('#btn-tv-play-pause')?.addEventListener('click', () => this.toggleVideoPlayback());
     dock.querySelector('#btn-ps5-power')?.addEventListener('click', () => this.togglePs5Power());
     dock.querySelector('#btn-ps5-left')?.addEventListener('click', () => this.handlePs5Action('left'));
@@ -984,6 +1023,24 @@ export class DriveMotelRoomSystem {
       ev.target.value = '';
     };
     this.tvVideoInputEl?.addEventListener('change', this.fileInputBound);
+
+    this.publishInputBound = (ev) => {
+      const file = ev.target?.files?.[0];
+      if (file) {
+        const customTitle = String(this.tvTitleInputEl?.value || '').trim();
+        this.uploadAndPublishVideo(file, customTitle);
+      }
+      ev.target.value = '';
+    };
+    this.tvPublishInputEl?.addEventListener('change', this.publishInputBound);
+
+    if (!this._sharedVideosUnsub) {
+      this._sharedVideosUnsub = AccountService.subscribeSharedVideos((list) => {
+        this.cloudVideos = Array.isArray(list) ? list : [];
+        this._mergeAndRenderSharedVideos();
+      });
+    }
+    this.refreshSharedVideos();
     this._syncDockUi();
   }
 
@@ -1151,6 +1208,7 @@ export class DriveMotelRoomSystem {
     if (typeof document !== 'undefined' && document.pointerLockElement && document.exitPointerLock) {
       try { document.exitPointerLock(); } catch (_err) {}
     }
+    this.refreshSharedVideos();
     this._syncDockUi();
   }
 
@@ -1200,7 +1258,7 @@ export class DriveMotelRoomSystem {
     if (src === 'ps5' && this.ps5State === 'off') {
       this.togglePs5Power(true);
     }
-    if (src === 'video' && this.videoEl && this.videoObjectUrl) {
+    if (src === 'video' && this.videoEl && (this.videoObjectUrl || this.videoEl.src)) {
       this.videoEl.play().catch(() => {});
     } else if (src !== 'video' && this.videoEl && !this.videoEl.paused) {
       this.videoEl.pause();
@@ -1281,6 +1339,171 @@ export class DriveMotelRoomSystem {
     this.videoEl.play().catch(() => {});
     this._syncScreenTextureBinding();
     this._syncDockUi();
+  }
+
+  async refreshSharedVideos() {
+    try {
+      const resp = await fetch('api/videos/list', { cache: 'no-store' });
+      if (resp.ok) {
+        const data = await resp.json();
+        if (Array.isArray(data?.videos)) {
+          this.serverVideos = data.videos;
+        }
+      }
+    } catch (_err) {}
+    try {
+      const cloud = await AccountService.fetchSharedVideos(50);
+      if (Array.isArray(cloud) && cloud.length > 0) {
+        this.cloudVideos = cloud;
+      }
+    } catch (_err) {}
+    this._mergeAndRenderSharedVideos();
+  }
+
+  _mergeAndRenderSharedVideos() {
+    const map = new Map();
+    [...this.cloudVideos, ...this.serverVideos].forEach((v) => {
+      if (!v || !v.videoId || !v.videoUrl) return;
+      if (!map.has(v.videoId)) map.set(v.videoId, v);
+    });
+    this.sharedVideos = Array.from(map.values()).sort(
+      (a, b) => (Number(b.createdAtMs) || 0) - (Number(a.createdAtMs) || 0)
+    );
+    this._renderSharedVideosList();
+  }
+
+  _escapeHtml(str) {
+    return String(str || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  _renderSharedVideosList() {
+    const listEl = this.tvLibraryListEl;
+    if (!listEl) return;
+    if (!this.sharedVideos.length) {
+      listEl.innerHTML = `<div class="motel-tv-library-empty">No community videos uploaded yet.</div>`;
+      return;
+    }
+    const curUid = AccountService.user?.uid || '';
+    const isAdmin = AccountService.isWorldBuilderAdmin();
+    listEl.innerHTML = this.sharedVideos.map((v) => {
+      const isPlaying = this.activeSharedVideoId === v.videoId && this.tvSource === 'video';
+      const canDelete = Boolean(
+        isAdmin ||
+        (curUid && v.uploadedByUid === curUid) ||
+        v.uploadedByUid === 'guest'
+      );
+      const safeTitle = this._escapeHtml(v.title || 'Shared Video');
+      const safeBy = this._escapeHtml(v.uploadedByName || 'Player');
+      return `
+        <div class="motel-tv-library-item${isPlaying ? ' is-playing' : ''}">
+          <div class="motel-tv-library-meta">
+            <span class="motel-tv-library-name" title="${safeTitle}">${safeTitle}</span>
+            <span class="motel-tv-library-by">by ${safeBy}</span>
+          </div>
+          <div class="motel-tv-library-acts">
+            <button type="button" class="driving-btn driving-btn-sm" data-play-shared-id="${this._escapeHtml(v.videoId)}">${isPlaying ? 'Playing' : 'Play'}</button>
+            ${canDelete ? `<button type="button" class="driving-btn driving-btn-sm" data-del-shared-id="${this._escapeHtml(v.videoId)}" title="Remove video">&times;</button>` : ''}
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    listEl.querySelectorAll('[data-play-shared-id]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const vid = this.sharedVideos.find((x) => x.videoId === btn.dataset.playSharedId);
+        if (!vid) return;
+        this.activeSharedVideoId = vid.videoId;
+        this.loadVideoFile(vid.videoUrl, vid.title);
+        this._renderSharedVideosList();
+      });
+    });
+
+    listEl.querySelectorAll('[data-del-shared-id]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.deleteSharedVideo(btn.dataset.delSharedId);
+      });
+    });
+  }
+
+  async uploadAndPublishVideo(file, customTitle = '') {
+    if (!file || this.uploadingVideo) return;
+    if (file.size > 85 * 1024 * 1024) {
+      this.host?.showPickupToast?.('Video must be 85 MB or smaller to upload.', 'warning');
+      return;
+    }
+
+    this.uploadingVideo = true;
+    this.uploadStatusMsg = 'Uploading & saving for everyone...';
+    this._syncDockUi();
+
+    try {
+      const derivedTitle = (customTitle || String(file.name || '').replace(/\.[^/.]+$/, '').replace(/[_-]+/g, ' ').trim() || 'Shared TV Video').slice(0, 80);
+      const uploaderUid = AccountService.user?.uid || 'guest';
+      const uploaderName = String(
+        AccountService.user?.displayName ||
+        AccountService.profile?.displayName ||
+        this.host?.driverName ||
+        'Player'
+      ).trim().slice(0, 60) || 'Player';
+
+      const resp = await fetch('api/videos/upload', {
+        method: 'POST',
+        headers: {
+          'Content-Type': file.type || 'application/octet-stream',
+          'x-video-filename': encodeURIComponent(file.name || 'video.mp4'),
+          'x-video-title': encodeURIComponent(derivedTitle),
+          'x-uploader-uid': uploaderUid,
+          'x-uploader-name': encodeURIComponent(uploaderName)
+        },
+        body: file
+      });
+      const resJson = await resp.json().catch(() => null);
+      if (!resp.ok || !resJson?.ok || !resJson?.video) {
+        throw new Error(resJson?.error || `Upload failed (${resp.status})`);
+      }
+
+      const uploaded = resJson.video;
+      if (AccountService.user && AccountService.user.emailVerified) {
+        try {
+          await AccountService.publishSharedVideoRecord(uploaded);
+        } catch (fsErr) {
+          console.warn('Firestore shared video metadata skipped:', fsErr);
+        }
+      }
+
+      if (this.tvTitleInputEl) this.tvTitleInputEl.value = '';
+      this.activeSharedVideoId = uploaded.videoId;
+      this.loadVideoFile(uploaded.videoUrl, uploaded.title);
+      await this.refreshSharedVideos();
+      this.host?.showPickupToast?.(`Published "${uploaded.title}" to Saved for Everyone!`, 'info');
+    } catch (err) {
+      console.warn('Video upload/publish failed:', err);
+      this.host?.showPickupToast?.(err?.message || 'Could not upload video.', 'warning');
+    } finally {
+      this.uploadingVideo = false;
+      this.uploadStatusMsg = '';
+      this._syncDockUi();
+    }
+  }
+
+  async deleteSharedVideo(videoId) {
+    if (!videoId) return;
+    try {
+      await fetch(`api/videos/${encodeURIComponent(videoId)}`, { method: 'DELETE' });
+    } catch (_err) {}
+    if (AccountService.user && AccountService.user.emailVerified) {
+      try {
+        await AccountService.deleteSharedVideoRecord(videoId);
+      } catch (_err) {}
+    }
+    this.serverVideos = this.serverVideos.filter((v) => v.videoId !== videoId);
+    this.cloudVideos = this.cloudVideos.filter((v) => v.videoId !== videoId);
+    if (this.activeSharedVideoId === videoId) this.activeSharedVideoId = '';
+    this._mergeAndRenderSharedVideos();
   }
 
   toggleVideoPlayback() {
@@ -1847,9 +2070,13 @@ export class DriveMotelRoomSystem {
     if (camBtn) camBtn.textContent = this.tvCamActive ? 'Exit TV Cam (C)' : 'TV Close Cam (C)';
 
     const videoRow = this.tvDockEl.querySelector('#motel-tv-video-row');
-    if (videoRow) videoRow.classList.toggle('is-hidden', this.tvSource !== 'video');
+    if (videoRow) videoRow.classList.toggle('is-hidden', this.tvSource !== 'video' && !this.uploadingVideo);
     if (this.tvVideoMetaEl) {
-      this.tvVideoMetaEl.textContent = this.videoError || this.videoFileName || 'No video selected yet';
+      this.tvVideoMetaEl.textContent = this.uploadStatusMsg || this.videoError || this.videoFileName || 'No video selected yet';
+    }
+    if (this.tvUploadBtnEl) {
+      this.tvUploadBtnEl.disabled = Boolean(this.uploadingVideo);
+      this.tvUploadBtnEl.textContent = this.uploadingVideo ? 'Uploading...' : 'Upload for Everyone';
     }
 
     const ps5Pwr = this.tvDockEl.querySelector('#btn-ps5-power');
@@ -2046,9 +2273,17 @@ export class DriveMotelRoomSystem {
       try { URL.revokeObjectURL(this.videoObjectUrl); } catch (_err) {}
       this.videoObjectUrl = '';
     }
+    if (this._sharedVideosUnsub) {
+      try { this._sharedVideosUnsub(); } catch (_err) {}
+      this._sharedVideosUnsub = null;
+    }
     if (this.tvVideoInputEl && this.fileInputBound) {
       this.tvVideoInputEl.removeEventListener('change', this.fileInputBound);
       this.fileInputBound = null;
+    }
+    if (this.tvPublishInputEl && this.publishInputBound) {
+      this.tvPublishInputEl.removeEventListener('change', this.publishInputBound);
+      this.publishInputBound = null;
     }
     this.sleepModalEl?.remove();
     this.sleepFadeEl?.remove();
@@ -2058,6 +2293,10 @@ export class DriveMotelRoomSystem {
     this.sleepFadeEl = null;
     this.tvDockEl = null;
     this.tvCamHudBtnEl = null;
+    this.tvTitleInputEl = null;
+    this.tvPublishInputEl = null;
+    this.tvLibraryListEl = null;
+    this.tvUploadBtnEl = null;
     this.domBound = false;
 
     this.ownedTex.forEach((t) => t?.dispose?.());

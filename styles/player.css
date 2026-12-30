@@ -8238,6 +8238,48 @@ html.is-mobile-device .driving-heat-star svg {
   grid-column: 1 / -1;
 }
 
+.builder-auto-tex-box {
+  display: flex;
+  flex-direction: column;
+  gap: 0.24rem;
+  padding: 0.3rem 0.36rem;
+  border-radius: 6px;
+  background: rgba(16, 26, 46, 0.85);
+  border: 1px solid rgba(82, 236, 255, 0.24);
+}
+
+.builder-auto-tex-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.28rem;
+  flex-wrap: wrap;
+}
+
+.builder-auto-tex-title {
+  font-size: 0.61rem;
+  font-weight: 700;
+  color: #8ce9ff;
+  letter-spacing: 0.03em;
+}
+
+.builder-auto-tex-partbtns {
+  display: flex;
+  gap: 0.2rem;
+}
+
+.builder-auto-tex-themes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.22rem;
+}
+
+.builder-auto-theme-btn {
+  flex: 1 1 auto;
+  font-size: 0.59rem !important;
+  padding: 0.18rem 0.32rem !important;
+}
+
 @media (max-width: 960px) {
   .builder-overlay {
     grid-template-columns: 238px 1fr 246px;
@@ -10310,6 +10352,118 @@ html.is-mobile-device .driving-held-food-hud {
 
 .motel-ps5-controls.is-hidden {
   display: none;
+}
+
+.motel-tv-upload-box {
+  display: flex;
+  flex-direction: column;
+  gap: 0.36rem;
+  padding: 0.44rem 0.5rem;
+  border-radius: 9px;
+  background: rgba(16, 24, 46, 0.88);
+  border: 1px solid rgba(82, 236, 255, 0.24);
+}
+
+.motel-tv-upload-row {
+  display: flex;
+  gap: 0.32rem;
+  align-items: center;
+}
+
+.motel-tv-title-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0.32rem 0.5rem;
+  border-radius: 7px;
+  border: 1px solid rgba(152, 186, 240, 0.3);
+  background: rgba(8, 13, 25, 0.92);
+  color: #f0f6ff;
+  font-size: 0.72rem;
+  font-family: inherit;
+}
+
+.motel-tv-title-input::placeholder {
+  color: rgba(176, 198, 235, 0.6);
+}
+
+.motel-tv-library {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  padding: 0.44rem 0.5rem;
+  border-radius: 9px;
+  background: rgba(11, 18, 35, 0.92);
+  border: 1px solid rgba(94, 255, 178, 0.24);
+}
+
+.motel-tv-library-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+}
+
+.motel-tv-library-title {
+  font-size: 0.69rem;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  color: #9effd2;
+}
+
+.motel-tv-library-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.26rem;
+  max-height: 150px;
+  overflow-y: auto;
+}
+
+.motel-tv-library-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.38rem;
+  padding: 0.28rem 0.4rem;
+  border-radius: 7px;
+  background: rgba(20, 30, 56, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.motel-tv-library-item.is-playing {
+  border-color: rgba(82, 236, 255, 0.65);
+  background: rgba(22, 46, 78, 0.95);
+}
+
+.motel-tv-library-meta {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.motel-tv-library-name {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: #f3f7ff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.motel-tv-library-by {
+  font-size: 0.61rem;
+  color: rgba(182, 204, 240, 0.75);
+}
+
+.motel-tv-library-acts {
+  display: flex;
+  gap: 0.24rem;
+  flex: 0 0 auto;
+}
+
+.motel-tv-library-empty {
+  font-size: 0.68rem;
+  color: rgba(184, 204, 235, 0.72);
+  padding: 0.22rem 0.1rem;
 }
 
 

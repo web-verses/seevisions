@@ -16,8 +16,8 @@ export const CHARACTER_MODELS = [
     price: 0,
     tagline: 'Original default character look',
     swatch: ['#2d354d', '#52ecff'],
-    taleelUrl: 'assets/character___rigged.glb',
-    irisUrl: 'assets/fashioncharacter___rigged.glb',
+    taleelUrl: 'assets/ntaleel.glb',
+    irisUrl: 'assets/niris.glb',
     taleelLabel: 'Taleel · Default',
     irisLabel: 'Iris · Default'
   },
@@ -27,7 +27,7 @@ export const CHARACTER_MODELS = [
     price: 140,
     tagline: 'Tropical Hawaiian 3D set (irishawaian / Resort)',
     swatch: ['#ff5ea8', '#34f5a8'],
-    taleelUrl: 'assets/character___rigged.glb',
+    taleelUrl: 'assets/ntaleel.glb',
     irisUrl: 'assets/irishawaian.glb',
     taleelLabel: 'Taleel · Resort',
     irisLabel: 'Iris · irishawaian'

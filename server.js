@@ -357,6 +357,147 @@ app.get('/api/world-builder/assets', async (req, res) => {
 });
 
 // ============================================================================
+// SHARED TV VIDEO UPLOAD & "SAVED FOR EVERYONE" CATALOG
+// ============================================================================
+const VIDEO_UPLOAD_DIR = path.join(__dirname, 'public', 'uploads', 'videos');
+const VIDEO_CATALOG_PATH = path.join(VIDEO_UPLOAD_DIR, 'catalog.json');
+const ALLOWED_VIDEO_EXTS = new Map([
+  ['.mp4', 'video/mp4'],
+  ['.m4v', 'video/mp4'],
+  ['.webm', 'video/webm'],
+  ['.ogg', 'video/ogg'],
+  ['.ogv', 'video/ogg'],
+  ['.mov', 'video/quicktime']
+]);
+
+async function readSharedVideoCatalog() {
+  try {
+    await fs.mkdir(VIDEO_UPLOAD_DIR, { recursive: true });
+    const raw = await fs.readFile(VIDEO_CATALOG_PATH, 'utf8');
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((v) => v && typeof v === 'object' && v.videoId && v.videoUrl)
+      .slice(0, 120);
+  } catch (_err) {
+    return [];
+  }
+}
+
+async function writeSharedVideoCatalog(list) {
+  await fs.mkdir(VIDEO_UPLOAD_DIR, { recursive: true });
+  const bounded = Array.isArray(list) ? list.slice(0, 120) : [];
+  const tmp = `${VIDEO_CATALOG_PATH}.tmp_${Date.now()}`;
+  await fs.writeFile(tmp, JSON.stringify(bounded, null, 2), 'utf8');
+  await fs.rename(tmp, VIDEO_CATALOG_PATH);
+  return bounded;
+}
+
+app.get('/api/videos/list', async (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    const videos = await readSharedVideoCatalog();
+    videos.sort((a, b) => (Number(b.createdAtMs) || 0) - (Number(a.createdAtMs) || 0));
+    res.json({ ok: true, videos });
+  } catch (err) {
+    console.error('Failed reading shared video catalog:', err);
+    res.status(500).json({ ok: false, videos: [] });
+  }
+});
+
+app.post(
+  '/api/videos/upload',
+  express.raw({ type: ['video/*', 'application/octet-stream'], limit: '85mb' }),
+  async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      const buf = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+      if (!buf.length) {
+        return res.status(400).json({ ok: false, error: 'Empty video file.' });
+      }
+      if (buf.length > 85 * 1024 * 1024) {
+        return res.status(413).json({ ok: false, error: 'Video exceeds 85 MB upload limit.' });
+      }
+
+      const rawName = decodeURIComponent(String(req.headers['x-video-filename'] || 'video.mp4'));
+      const extRaw = path.extname(rawName).toLowerCase();
+      let ext = ALLOWED_VIDEO_EXTS.has(extRaw) ? extRaw : '';
+      const contentTypeHeader = String(req.headers['content-type'] || '').toLowerCase();
+      if (!ext) {
+        if (contentTypeHeader.includes('webm')) ext = '.webm';
+        else if (contentTypeHeader.includes('ogg')) ext = '.ogg';
+        else if (contentTypeHeader.includes('quicktime')) ext = '.mov';
+        else ext = '.mp4';
+      }
+
+      const mimeType = ALLOWED_VIDEO_EXTS.get(ext) || 'video/mp4';
+      const rawTitleHeader = decodeURIComponent(String(req.headers['x-video-title'] || ''));
+      const fallbackTitle = path.basename(rawName, path.extname(rawName)).replace(/[_-]+/g, ' ').trim();
+      const title = (rawTitleHeader || fallbackTitle || 'Shared TV Video').trim().slice(0, 80);
+      const uploadedByUid = String(req.headers['x-uploader-uid'] || 'guest')
+        .replace(/[^a-zA-Z0-9_-]/g, '')
+        .slice(0, 128) || 'guest';
+      const uploadedByName = decodeURIComponent(String(req.headers['x-uploader-name'] || 'Player'))
+        .trim()
+        .slice(0, 60) || 'Player';
+
+      const videoId = `vid_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+      const safeFileName = `${videoId}${ext}`;
+      await fs.mkdir(VIDEO_UPLOAD_DIR, { recursive: true });
+      const destPath = path.resolve(VIDEO_UPLOAD_DIR, safeFileName);
+      if (!destPath.startsWith(path.resolve(VIDEO_UPLOAD_DIR) + path.sep)) {
+        return res.status(400).json({ ok: false, error: 'Invalid upload path.' });
+      }
+      await fs.writeFile(destPath, buf);
+
+      const entry = {
+        videoId,
+        title,
+        videoUrl: `public/uploads/videos/${safeFileName}`,
+        mimeType,
+        sizeBytes: buf.length,
+        uploadedByUid,
+        uploadedByName,
+        createdAtMs: Date.now()
+      };
+
+      const catalog = await readSharedVideoCatalog();
+      const next = [entry, ...catalog.filter((v) => v.videoId !== videoId)];
+      await writeSharedVideoCatalog(next);
+      return res.json({ ok: true, video: entry });
+    } catch (err) {
+      console.error('Failed uploading shared video:', err);
+      return res.status(500).json({ ok: false, error: 'Video upload failed on server.' });
+    }
+  }
+);
+
+app.delete('/api/videos/:videoId', async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const videoId = String(req.params.videoId || '').trim();
+  if (!/^[a-zA-Z0-9_-]{3,128}$/.test(videoId)) {
+    return res.status(400).json({ ok: false, error: 'Invalid video ID.' });
+  }
+  try {
+    const catalog = await readSharedVideoCatalog();
+    const target = catalog.find((v) => v.videoId === videoId);
+    const next = catalog.filter((v) => v.videoId !== videoId);
+    await writeSharedVideoCatalog(next);
+    if (target?.videoUrl?.startsWith('public/uploads/videos/')) {
+      const fileName = path.basename(target.videoUrl);
+      const filePath = path.resolve(VIDEO_UPLOAD_DIR, fileName);
+      if (filePath.startsWith(path.resolve(VIDEO_UPLOAD_DIR) + path.sep)) {
+        await fs.unlink(filePath).catch(() => {});
+      }
+    }
+    return res.json({ ok: true });
+  } catch (err) {
+    console.error('Failed deleting shared video:', err);
+    return res.status(500).json({ ok: false, error: 'Delete failed.' });
+  }
+});
+
+// ============================================================================
 // REAL-TIME MULTIPLAYER SERVER (3D Drive Shared Server: WebSocket + HTTP Sync)
 // ============================================================================
 const server = http.createServer(app);

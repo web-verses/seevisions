@@ -24,12 +24,15 @@ import {
   BUILDER_CUSTOM_ASSETS_PALETTE,
   BUILDER_MATERIAL_PRESETS,
   BUILDER_TEXTURE_OPTIONS,
+  BUILD_AUTO_TEXTURE_THEMES,
   buildCustomBuilderAsset,
   applyMaterialEditToObject,
   readMaterialEditFromObject,
   sanitizeMaterialEdit,
-  disposeBuilderAssetTextureCache
-} from './DriveBuilderAssets.js?v=1';
+  disposeBuilderAssetTextureCache,
+  classifyBuilderPartRole,
+  computeAutoMaterialForPart
+} from './DriveBuilderAssets.js?v=2';
 import {
   DriveBuilderThumbnailService,
   buildSvgFallbackThumbnail
@@ -2637,6 +2640,158 @@ export class DriveWorldBuilder {
     }
   }
 
+  async readCompressedBuilderTexture(file) {
+    const rawUrl = await readFileAsDataUrl(file);
+    if (rawUrl.length <= 135000) return rawUrl;
+    return new Promise((resolve) => {
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const maxDim = 384;
+          const scale = Math.min(1, maxDim / Math.max(img.width || 384, img.height || 384));
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.max(64, Math.round((img.width || 384) * scale));
+          canvas.height = Math.max(64, Math.round((img.height || 384) * scale));
+          const ctx = canvas.getContext('2d');
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          resolve(canvas.toDataURL('image/jpeg', 0.78));
+        } catch (_err) {
+          resolve(rawUrl);
+        }
+      };
+      img.onerror = () => resolve(rawUrl);
+      img.src = rawUrl;
+    });
+  }
+
+  autoTextureSelected(themeId = 'smart_auto', { singlePartOnly = false } = {}) {
+    if (!this.selectedRef?.group) return;
+    const THREE = this.getTHREE();
+    const { kind, id, group, partIndex, targetObj } = this.selectedRef;
+    if (kind === 'road') return;
+
+    const parts = this.collectSelectableParts(group);
+    const isPartSelected = Number.isInteger(partIndex) && targetObj && targetObj !== group;
+    const before = cloneLayout(this.layout);
+
+    if (isPartSelected && singlePartOnly) {
+      const meta = parts.find((p) => p.idx === partIndex);
+      const computed = computeAutoMaterialForPart(targetObj, themeId, meta?.label || '');
+      this.setMaterialOnSelected(computed, { commit: true, beforeLayout: before });
+      this.syncInspectorValues();
+      const roleLbl = computed.autoRole ? ` (${computed.autoRole})` : '';
+      this.setStatus(`Auto-textured part${roleLbl} using ${themeId.replace('_', ' ')}.`);
+      return;
+    }
+
+    if (parts.length <= 1) {
+      const soleMesh = parts[0]?.mesh || group;
+      const computed = computeAutoMaterialForPart(soleMesh, themeId, group.userData?.builderLabel || id);
+      if (isPartSelected) {
+        this.selectByRef(kind, id, null);
+      }
+      this.setMaterialOnSelected(computed, { commit: true, beforeLayout: before });
+      this.syncInspectorValues();
+      this.setStatus(`Auto-textured building with "${themeId.replace('_', ' ')}".`);
+      return;
+    }
+
+    this.undoStack.push(before);
+    if (this.undoStack.length > 40) this.undoStack.shift();
+    this.redoStack = [];
+
+    const pEdits = this.getPartEditsMap(kind, id, { create: true });
+    if (!pEdits) return;
+
+    let styledCount = 0;
+    for (let i = 0; i < parts.length; i += 1) {
+      const p = parts[i];
+      if (!p?.mesh) continue;
+      const computed = computeAutoMaterialForPart(p.mesh, themeId, p.label);
+      const cleanMat = sanitizeMaterialEdit(computed);
+      if (!cleanMat) continue;
+      const key = String(p.idx);
+      const prev = pEdits[key] || {
+        x: Math.round(p.mesh.position.x * 1000) / 1000,
+        y: Math.round(p.mesh.position.y * 1000) / 1000,
+        z: Math.round(p.mesh.position.z * 1000) / 1000,
+        rx: Math.round(p.mesh.rotation.x * 1000) / 1000,
+        ry: Math.round(p.mesh.rotation.y * 1000) / 1000,
+        rz: Math.round(p.mesh.rotation.z * 1000) / 1000,
+        sx: Math.round(p.mesh.scale.x * 1000) / 1000,
+        sy: Math.round(p.mesh.scale.y * 1000) / 1000,
+        sz: Math.round(p.mesh.scale.z * 1000) / 1000,
+        ...(p.mesh.visible ? {} : { hidden: true })
+      };
+      prev.mat = cleanMat;
+      pEdits[key] = prev;
+      styledCount += 1;
+    }
+
+    if (THREE) {
+      this.applyPartEditsToGroup(group, pEdits, this.getObjectMatForRef(kind, id));
+    }
+    this.markDirtyAndSaveDraft();
+    this.syncInspectorValues();
+    this.setStatus(`Auto-textured all ${styledCount} parts (${themeId.replace('_', ' ')}).`);
+  }
+
+  copySelectedPartMaterialToSimilar() {
+    if (!this.selectedRef?.group) return;
+    const THREE = this.getTHREE();
+    const { kind, id, group, partIndex, targetObj } = this.selectedRef;
+    const isPartSelected = Number.isInteger(partIndex) && targetObj && targetObj !== group;
+    if (!isPartSelected || kind === 'road') return;
+
+    const parts = this.collectSelectableParts(group);
+    const activeMeta = parts.find((p) => p.idx === partIndex);
+    const activeRole = classifyBuilderPartRole(targetObj, activeMeta?.label || '');
+    const savedMat = this.getSavedMatForSelected();
+    const sourceMat = sanitizeMaterialEdit(readMaterialEditFromObject(targetObj, savedMat));
+    if (!sourceMat) return;
+
+    const before = cloneLayout(this.layout);
+    this.undoStack.push(before);
+    if (this.undoStack.length > 40) this.undoStack.shift();
+    this.redoStack = [];
+
+    const pEdits = this.getPartEditsMap(kind, id, { create: true });
+    if (!pEdits) return;
+
+    const srcOrigMat = targetObj.userData?._origMatRef || targetObj.material;
+    let count = 0;
+    for (let i = 0; i < parts.length; i += 1) {
+      const p = parts[i];
+      if (!p?.mesh) continue;
+      const sameOrigMat = (p.mesh.userData?._origMatRef || p.mesh.material) === srcOrigMat;
+      const sameRole = classifyBuilderPartRole(p.mesh, p.label) === activeRole;
+      if (!sameOrigMat && !sameRole) continue;
+      const key = String(p.idx);
+      const prev = pEdits[key] || {
+        x: Math.round(p.mesh.position.x * 1000) / 1000,
+        y: Math.round(p.mesh.position.y * 1000) / 1000,
+        z: Math.round(p.mesh.position.z * 1000) / 1000,
+        rx: Math.round(p.mesh.rotation.x * 1000) / 1000,
+        ry: Math.round(p.mesh.rotation.y * 1000) / 1000,
+        rz: Math.round(p.mesh.rotation.z * 1000) / 1000,
+        sx: Math.round(p.mesh.scale.x * 1000) / 1000,
+        sy: Math.round(p.mesh.scale.y * 1000) / 1000,
+        sz: Math.round(p.mesh.scale.z * 1000) / 1000,
+        ...(p.mesh.visible ? {} : { hidden: true })
+      };
+      prev.mat = { ...sourceMat };
+      pEdits[key] = prev;
+      count += 1;
+    }
+
+    if (THREE) {
+      this.applyPartEditsToGroup(group, pEdits, this.getObjectMatForRef(kind, id));
+    }
+    this.markDirtyAndSaveDraft();
+    this.syncInspectorValues();
+    this.setStatus(`Copied texture/material to ${count} matching "${activeRole}" part${count === 1 ? '' : 's'}.`);
+  }
+
   getGlobalRoadStyle() {
     const saved = this.layout?.overrides?.[WORLD_ROAD_STYLE_KEY];
     if (saved) return sanitizeRoadAsphaltStyle(saved);
@@ -3020,20 +3175,37 @@ export class DriveWorldBuilder {
       ${curMat ? `
         <div class="builder-mat-box">
           <div class="builder-parts-head">
-            <span class="builder-parts-title">${isPartSelected ? 'Part Material' : 'Object Material'}</span>
+            <span class="builder-parts-title">${isPartSelected ? `Part Material · ${classifyBuilderPartRole(activeTarget, activePartMeta?.label || '')}` : 'Object Material'}</span>
             ${hasSavedMat ? `<button type="button" class="builder-act-btn" id="btn-bmat-reset">Reset Mat</button>` : ''}
+          </div>
+          <div class="builder-auto-tex-box">
+            <div class="builder-auto-tex-head">
+              <span class="builder-auto-tex-title">Auto-Texture Parts</span>
+              ${isPartSelected ? `
+                <div class="builder-auto-tex-partbtns">
+                  <button type="button" class="builder-act-btn" id="btn-bmat-auto-part" title="Auto-apply optimal PBR texture for this part">Auto Part</button>
+                  <button type="button" class="builder-act-btn" id="btn-bmat-match-similar" title="Copy this part's texture to all matching parts in this building">Match Similar</button>
+                </div>
+              ` : ''}
+            </div>
+            <div class="builder-auto-tex-themes">
+              ${BUILD_AUTO_TEXTURE_THEMES.map((th) => `<button type="button" class="builder-act-btn builder-auto-theme-btn" data-auto-theme="${th.id}" title="Automatically texture all building parts (${th.label})">${th.label}</button>`).join('')}
+            </div>
           </div>
           <div class="builder-mat-presets">
             ${BUILDER_MATERIAL_PRESETS.map((mp) => {
-              const isSel = curMat.preset === mp.id;
+              const isSel = !curMat.customDataUrl && curMat.preset === mp.id;
               return `<button type="button" class="builder-mat-swatch${isSel ? ' is-active' : ''}" data-mat-preset="${mp.id}" title="${mp.label}"><span class="builder-mat-dot" style="background:${mp.color}"></span>${mp.label}</button>`;
             }).join('')}
           </div>
           <div class="builder-mat-row">
             <label class="builder-color-pill" title="Base Color"><input type="color" id="input-bmat-color" value="${curMat.color}"></label>
             <select id="select-bmat-pattern" class="builder-mini-select builder-mat-pattern" title="Surface Texture Pattern">
-              ${BUILDER_TEXTURE_OPTIONS.map((opt) => `<option value="${opt.id}"${curMat.pattern === opt.id ? ' selected' : ''}>${opt.label}</option>`).join('')}
+              ${BUILDER_TEXTURE_OPTIONS.map((opt) => `<option value="${opt.id}"${!curMat.customDataUrl && curMat.pattern === opt.id ? ' selected' : ''}>${opt.label}</option>`).join('')}
             </select>
+            <button type="button" class="builder-act-btn" id="btn-bmat-upload" title="Upload PNG/JPG texture image for this ${isPartSelected ? 'part' : 'building'}">${curMat.customDataUrl ? 'Img ✓' : 'Img'}</button>
+            ${curMat.customDataUrl ? `<button type="button" class="builder-act-btn" id="btn-bmat-clearimg" title="Clear uploaded image">×</button>` : ''}
+            <input type="file" id="input-bmat-file" accept="image/*" style="display:none" />
           </div>
           <div class="builder-mat-sliders">
             <label class="builder-mat-slider"><span>Rough</span><input type="range" id="range-bmat-rough" min="0.02" max="1" step="0.02" value="${curMat.roughness}"><b id="val-bmat-rough">${curMat.roughness.toFixed(2)}</b></label>
@@ -3187,7 +3359,9 @@ export class DriveWorldBuilder {
         metalness: parseFloat(this.inspectorBodyEl.querySelector('#range-bmat-metal')?.value ?? curMat.metalness),
         opacity: parseFloat(this.inspectorBodyEl.querySelector('#range-bmat-alpha')?.value ?? curMat.opacity),
         emissive: parseFloat(this.inspectorBodyEl.querySelector('#range-bmat-glow')?.value ?? curMat.emissive),
-        repeat: parseFloat(this.inspectorBodyEl.querySelector('#range-bmat-tile')?.value ?? curMat.repeat)
+        repeat: parseFloat(this.inspectorBodyEl.querySelector('#range-bmat-tile')?.value ?? curMat.repeat),
+        customDataUrl: curMat.customDataUrl || '',
+        customName: curMat.customName || ''
       });
 
       const updateSliderLabels = (m) => {
@@ -3214,6 +3388,23 @@ export class DriveWorldBuilder {
         this.setMaterialOnSelected(m, { commit: true, beforeLayout: before });
         if (rebuildUi) this.syncInspectorValues();
       };
+
+      this.inspectorBodyEl.querySelector('#btn-bmat-auto-part')?.addEventListener('click', (e) => {
+        this.autoTextureSelected('smart_auto', { singlePartOnly: true });
+        e.currentTarget.blur();
+      });
+
+      this.inspectorBodyEl.querySelector('#btn-bmat-match-similar')?.addEventListener('click', (e) => {
+        this.copySelectedPartMaterialToSimilar();
+        e.currentTarget.blur();
+      });
+
+      this.inspectorBodyEl.querySelectorAll('[data-auto-theme]').forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+          this.autoTextureSelected(btn.dataset.autoTheme || 'smart_auto', { singlePartOnly: false });
+          e.currentTarget.blur();
+        });
+      });
 
       this.inspectorBodyEl.querySelectorAll('[data-mat-preset]').forEach((btn) => {
         btn.addEventListener('click', (e) => {
@@ -3264,10 +3455,62 @@ export class DriveWorldBuilder {
         const before = cloneLayout(this.layout);
         this._matUndoSnapshot = null;
         curMat.preset = '';
+        curMat.customDataUrl = '';
+        curMat.customName = '';
         const m = readMaterialFromControls();
         this.setMaterialOnSelected(m, { commit: true, beforeLayout: before });
         this.syncInspectorValues();
         matPatternEl.blur();
+      });
+
+      const bmatUploadBtn = this.inspectorBodyEl.querySelector('#btn-bmat-upload');
+      const bmatFileInp = this.inspectorBodyEl.querySelector('#input-bmat-file');
+      bmatUploadBtn?.addEventListener('click', (e) => {
+        bmatFileInp?.click();
+        e.currentTarget.blur();
+      });
+      bmatFileInp?.addEventListener('change', async (e) => {
+        const file = e.target?.files?.[0];
+        if (!file) return;
+        try {
+          const dataUrl = await this.readCompressedBuilderTexture(file);
+          const before = cloneLayout(this.layout);
+          this._matUndoSnapshot = null;
+          curMat.preset = '';
+          curMat.customDataUrl = dataUrl;
+          curMat.customName = file.name;
+          const m = {
+            ...readMaterialFromControls(),
+            preset: '',
+            pattern: 'default',
+            color: '#ffffff',
+            customDataUrl: dataUrl,
+            customName: file.name
+          };
+          this.setMaterialOnSelected(m, { commit: true, beforeLayout: before });
+          this.syncInspectorValues();
+          this.setStatus(`Applied custom texture "${file.name}" to ${isPartSelected ? 'part' : 'object'}.`);
+        } catch (err) {
+          console.warn('Part texture image load failed:', err);
+          this.setStatus('Could not read that texture image.');
+        }
+        bmatFileInp.value = '';
+      });
+
+      this.inspectorBodyEl.querySelector('#btn-bmat-clearimg')?.addEventListener('click', (e) => {
+        const before = cloneLayout(this.layout);
+        this._matUndoSnapshot = null;
+        curMat.customDataUrl = '';
+        curMat.customName = '';
+        const m = {
+          ...readMaterialFromControls(),
+          customDataUrl: '',
+          customName: ''
+        };
+        this.setMaterialOnSelected(m, { commit: true, beforeLayout: before });
+        this.syncInspectorValues();
+        this.setStatus('Cleared custom uploaded texture image.');
+        e.currentTarget.blur();
       });
 
       ['#range-bmat-rough', '#range-bmat-metal', '#range-bmat-alpha', '#range-bmat-glow', '#range-bmat-tile'].forEach((sel) => {

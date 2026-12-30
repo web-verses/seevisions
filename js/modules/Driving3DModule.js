@@ -2263,8 +2263,8 @@ export class Driving3DModule {
       const irisEntry = this.outfitState?.iris || {};
       const taleelModelSpec = getAvatarModelSpec(taleelEntry.equippedModel);
       const irisModelSpec = getAvatarModelSpec(irisEntry.equippedModel);
-      const taleelUrl = resolveAvatarModelUrl(taleelModelSpec, false) || 'assets/character___rigged.glb';
-      const irisUrl = resolveAvatarModelUrl(irisModelSpec, true) || 'assets/fashioncharacter___rigged.glb';
+      const taleelUrl = resolveAvatarModelUrl(taleelModelSpec, false) || 'assets/ntaleel.glb';
+      const irisUrl = resolveAvatarModelUrl(irisModelSpec, true) || 'assets/niris.glb';
       const qp = this._qualityProfile || getQualityProfile();
 
       if (qp.mobile) {
@@ -2963,15 +2963,19 @@ export class Driving3DModule {
         <button type="button" class="driving-hud-restore" id="btn-drive-show-hud">
           ${mobileDevice ? 'My Stuff' : 'Show Bar (H)'}
         </button>
+        ${mobileDevice ? `
         <button type="button" class="driving-hud-restore" id="btn-drive-collapsed-phone">
-          Phone${mobileDevice ? '' : ' (P)'}
+          Phone
         </button>
-        <button type="button" class="driving-hud-restore driving-btn-race" id="btn-drive-collapsed-race">
+        ` : ''}
+        <button type="button" class="driving-hud-restore driving-btn-race is-hidden" id="btn-drive-collapsed-race">
           Race
         </button>
+        ${mobileDevice ? `
         <button type="button" class="driving-hud-restore" id="btn-drive-collapsed-pause">
           Menu
         </button>
+        ` : ''}
         <button type="button" class="driving-hud-restore driving-btn-enter is-hidden" id="btn-drive-collapsed-enter">
           Go Inside (E)
         </button>
@@ -3236,30 +3240,30 @@ export class Driving3DModule {
             <button type="button" class="driving-btn driving-btn-refuel is-hidden" id="btn-drive-refuel" title="Hold or tap to refuel beside a gas pump (F)">
               Refuel (F)
             </button>
-            <button type="button" class="driving-btn driving-btn-race" id="btn-drive-race" title="Silver Ring Circuit — Solo AI &amp; Online Races">
+            <button type="button" class="driving-btn driving-btn-race is-hidden" id="btn-drive-race" title="Silver Ring Circuit — Solo AI &amp; Online Races">
               Race
             </button>
-            <button type="button" class="driving-btn driving-btn-phone" id="btn-drive-phone" title="Open 3D Smartphone (P / PS5 Touchpad)">
-              Phone${mobileDevice ? '' : ' (P)'}
+            ${mobileDevice ? `
+            <button type="button" class="driving-btn driving-btn-phone" id="btn-drive-phone" title="Open 3D Smartphone">
+              Phone
               <span class="driving-phone-badge is-hidden" id="driving-phone-badge"></span>
             </button>
-            ${mobileDevice ? '' : `
-            <button type="button" class="driving-btn" id="btn-drive-camera" title="Switch Camera (C)">
-              ${CAMERA_LABELS[CAMERA_MODES[this.cameraModeIndex]]}
+            <button type="button" class="driving-btn" id="btn-drive-os" title="Focus Car OS Screen">
+              Car OS
             </button>
+            ` : `
             <button type="button" class="driving-btn" id="btn-drive-foot" title="Exit or Get Back in Vehicle (G)">
               Exit Car (G)
             </button>
             `}
-            <button type="button" class="driving-btn" id="btn-drive-os" title="Focus Car OS Screen (T)">
-              Car OS${mobileDevice ? '' : ' (T)'}
-            </button>
             <button type="button" class="driving-btn" id="btn-drive-paint" title="Cycle BMW Paint">
               Paint: ${PAINT_FINISHES[this.paintIndex].name}
             </button>
-            <button type="button" class="driving-btn" id="btn-drive-pause" title="Open Pause Menu (Tab / Options)">
-              Pause${mobileDevice ? '' : ' (Tab)'}
+            ${mobileDevice ? `
+            <button type="button" class="driving-btn" id="btn-drive-pause" title="Open Pause Menu">
+              Pause
             </button>
+            ` : ''}
             <button type="button" class="driving-btn" id="btn-drive-hide-ui" title="Hide All HUD (U)">
               Hide UI${mobileDevice ? '' : ' (U)'}
             </button>
@@ -23007,6 +23011,15 @@ export class Driving3DModule {
       }
     }
 
+    const atTrack = this.isPlayerAtRaceTrack(px, pz);
+    const hasRaceInvite = Boolean(this.raceBtnEl?.classList?.contains('has-invite'));
+    const raceHidden = !(atTrack || this.raceState !== 'idle' || hasRaceInvite);
+    if (cache.raceHidden !== raceHidden) {
+      cache.raceHidden = raceHidden;
+      this.raceBtnEl?.classList.toggle('is-hidden', raceHidden);
+      this.collapsedRaceBtnEl?.classList.toggle('is-hidden', raceHidden);
+    }
+
     if (this.exitBtnEl && cache.parkedMotel !== parkedInMotel) {
       cache.parkedMotel = parkedInMotel;
       this.exitBtnEl.textContent = parkedInMotel ? 'Enter Motel' : 'Park at Motel';
@@ -23106,6 +23119,29 @@ export class Driving3DModule {
         this.statusBadgeEl.textContent = badgeText;
       }
     }
+  }
+
+  isPlayerAtRaceTrack(px, pz) {
+    if (this.nearbyZone?.kind === 'race_paddock') return true;
+    const circuit = this.silverRingCircuit;
+    if (circuit?.paddockCenter) {
+      const dx = px - circuit.paddockCenter[0];
+      const dz = pz - circuit.paddockCenter[2];
+      if (dx * dx + dz * dz <= 58 * 58) return true;
+    } else if (Math.hypot(px - (-614), pz - (-110)) <= 58) {
+      return true;
+    }
+    if (px <= -575 && Array.isArray(circuit?.samples) && circuit.samples.length > 0) {
+      const samples = circuit.samples;
+      const maxD2 = 34 * 34;
+      for (let i = 0; i < samples.length; i += 2) {
+        const s = samples[i];
+        const dx = px - s.x;
+        const dz = pz - s.z;
+        if (dx * dx + dz * dz <= maxD2) return true;
+      }
+    }
+    return false;
   }
 
   resolveCircleCollider() {

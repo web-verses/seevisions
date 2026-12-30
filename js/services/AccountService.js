@@ -18,6 +18,7 @@ export const JOINT_SAVINGS_FIRST_GOAL = 10000;
 const WALLET_MIRROR_STORY_ID = 'corelite_wallet';
 
 export const WORLD_BUILDER_ADMIN_EMAIL = 'jamesboom9o1@gmail.com';
+export const WORLD_BUILDER_ADMIN_EMAILS = ['jamesboom9o1@gmail.com', 'speakerboom166@gmail.com'];
 export const WORLD_LAYOUT_LOCAL_KEY = 'corelite_world_layout_draft_v1';
 export const WORLD_LAYOUT_CACHE_KEY = 'corelite_world_layout_published_v1';
 export const WORLD_ROAD_STYLE_KEY = '__global_road_asphalt';
@@ -96,6 +97,11 @@ function sanitizeMatEdit(rawMat) {
   const opacity = Math.round(clampFinite(rawMat.opacity, 0.08, 1.0, 1.0) * 100) / 100;
   const emissive = Math.round(clampFinite(rawMat.emissive, 0, 3.0, 0) * 100) / 100;
   const repeat = Math.round(clampFinite(rawMat.repeat, 0.5, 8.0, 1.0) * 10) / 10;
+  const rawImg = String(rawMat.customDataUrl || '').trim();
+  const customDataUrl = /^data:image\/(?:png|jpeg|jpg|webp);base64,/i.test(rawImg) && rawImg.length <= 150000
+    ? rawImg
+    : '';
+  const customName = customDataUrl ? String(rawMat.customName || 'Custom Texture').trim().slice(0, 48) : '';
   return {
     ...(preset ? { preset } : {}),
     ...(color ? { color } : {}),
@@ -104,7 +110,8 @@ function sanitizeMatEdit(rawMat) {
     opacity,
     emissive,
     pattern,
-    repeat
+    repeat,
+    ...(customDataUrl ? { customDataUrl, customName } : {})
   };
 }
 
@@ -517,7 +524,8 @@ class AccountServiceClass {
 
   isWorldBuilderAdmin() {
     if (!this.user || !this.user.emailVerified) return false;
-    return String(this.user.email || '').trim().toLowerCase() === WORLD_BUILDER_ADMIN_EMAIL;
+    const email = String(this.user.email || '').trim().toLowerCase();
+    return WORLD_BUILDER_ADMIN_EMAILS.includes(email);
   }
 
   onChange(listener) {
@@ -1913,6 +1921,131 @@ class AccountServiceClass {
       } catch (_err) {}
       this.clearLocalDraftWorldLayout();
       this.notify();
+      return { ok: true };
+    } catch (error) {
+      this.handleFirestoreError(error, OperationType.DELETE, path);
+    }
+  }
+
+  async fetchSharedVideos(maxCount = 50) {
+    try {
+      await Promise.race([
+        this.init(),
+        new Promise((_, reject) => setTimeout(() => reject(new Error('auth_init_timeout')), 3500))
+      ]);
+    } catch (_err) {
+      return [];
+    }
+    if (!this.db || !this.sdk) return [];
+    const { collection, query, orderBy, limit, getDocs } = this.sdk.fsMod;
+    const path = 'sharedVideos';
+    try {
+      const q = query(
+        collection(this.db, 'sharedVideos'),
+        orderBy('createdAtMs', 'desc'),
+        limit(Math.max(1, Math.min(80, maxCount)))
+      );
+      const snap = await getDocs(q);
+      const out = [];
+      snap.forEach((d) => {
+        const data = d.data();
+        if (data && data.videoId && data.videoUrl) out.push(data);
+      });
+      return out;
+    } catch (error) {
+      this.handleFirestoreError(error, OperationType.LIST, path);
+      return [];
+    }
+  }
+
+  subscribeSharedVideos(callback, maxCount = 50) {
+    if (typeof callback !== 'function') return () => {};
+    let unsub = null;
+    let cancelled = false;
+    this.init().then(() => {
+      if (cancelled || !this.db || !this.sdk) return;
+      const { collection, query, orderBy, limit, onSnapshot } = this.sdk.fsMod;
+      const q = query(
+        collection(this.db, 'sharedVideos'),
+        orderBy('createdAtMs', 'desc'),
+        limit(Math.max(1, Math.min(80, maxCount)))
+      );
+      unsub = onSnapshot(
+        q,
+        (snap) => {
+          const out = [];
+          snap.forEach((d) => {
+            const data = d.data();
+            if (data && data.videoId && data.videoUrl) out.push(data);
+          });
+          callback(out);
+        },
+        (error) => {
+          console.warn('Shared videos listener paused:', error?.code || error?.message || error);
+        }
+      );
+    }).catch(() => {});
+    return () => {
+      cancelled = true;
+      if (typeof unsub === 'function') {
+        try { unsub(); } catch (_err) {}
+      }
+    };
+  }
+
+  async publishSharedVideoRecord(meta) {
+    await this.init();
+    if (!this.user || !this.user.emailVerified || !this.db || !this.sdk) {
+      return { ok: false, reason: 'not_signed_in' };
+    }
+    const videoId = sanitizeId(meta?.videoId || '');
+    if (!videoId) throw new Error('Invalid video identifier.');
+    const uid = sanitizeId(this.user.uid);
+    const uploadedByName = String(this.user.displayName || this.profile?.displayName || meta?.uploadedByName || 'Player')
+      .trim()
+      .slice(0, 60) || 'Player';
+    const title = String(meta?.title || 'Shared TV Video').trim().slice(0, 80) || 'Shared TV Video';
+    const videoUrl = String(meta?.videoUrl || '').trim().slice(0, 500);
+    if (!videoUrl) throw new Error('Missing video URL.');
+    const mimeType = String(meta?.mimeType || 'video/mp4').trim().slice(0, 64);
+    const sizeBytes = Math.max(0, Math.min(104857600, Math.floor(Number(meta?.sizeBytes) || 0)));
+    const createdAtMs = Math.max(0, Math.floor(Number(meta?.createdAtMs) || Date.now()));
+
+    const { doc, setDoc, serverTimestamp } = this.sdk.fsMod;
+    const path = `sharedVideos/${videoId}`;
+    const ref = doc(this.db, 'sharedVideos', videoId);
+    const payload = {
+      videoId,
+      title,
+      videoUrl,
+      mimeType,
+      sizeBytes,
+      uploadedByUid: uid,
+      uploadedByName,
+      createdAtMs
+    };
+    try {
+      await setDoc(ref, {
+        ...payload,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp()
+      });
+      return { ok: true, video: payload };
+    } catch (error) {
+      this.handleFirestoreError(error, OperationType.WRITE, path);
+    }
+  }
+
+  async deleteSharedVideoRecord(videoId) {
+    await this.init();
+    const cleanId = sanitizeId(videoId || '');
+    if (!cleanId || !this.user || !this.user.emailVerified || !this.db || !this.sdk) {
+      return { ok: false };
+    }
+    const { doc, deleteDoc } = this.sdk.fsMod;
+    const path = `sharedVideos/${cleanId}`;
+    try {
+      await deleteDoc(doc(this.db, 'sharedVideos', cleanId));
       return { ok: true };
     } catch (error) {
       this.handleFirestoreError(error, OperationType.DELETE, path);

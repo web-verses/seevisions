@@ -621,6 +621,72 @@
         "removedIds", "overrides", "placedItems", "customRoads",
         "createdAt", "updatedAt"
       ]
+    },
+    "SharedVideo": {
+      "title": "SharedVideo",
+      "description": "Shared community video metadata saved for everyone to browse and watch on the Room 114 Smart TV.",
+      "type": "object",
+      "properties": {
+        "videoId": {
+          "type": "string",
+          "description": "Video identifier matching document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "description": "Display title of the shared video.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "videoUrl": {
+          "type": "string",
+          "description": "Hosted video URL or relative path under public/uploads/videos.",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "mimeType": {
+          "type": "string",
+          "description": "Video MIME type.",
+          "maxLength": 64
+        },
+        "sizeBytes": {
+          "type": "integer",
+          "description": "File size in bytes."
+        },
+        "uploadedByUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the uploader.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "uploadedByName": {
+          "type": "string",
+          "description": "Uploader display name label (zero PII).",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "createdAtMs": {
+          "type": "number",
+          "description": "Client creation timestamp in milliseconds for sorting."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp."
+        }
+      },
+      "required": [
+        "videoId", "title", "videoUrl", "mimeType", "sizeBytes",
+        "uploadedByUid", "uploadedByName", "createdAtMs", "createdAt", "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -663,6 +729,10 @@
     "/worldLayouts/{layoutId}": {
       "schema": { "$ref": "#/entities/WorldLayout" },
       "description": "Creator-published default 3D world layout readable at /worldLayouts/default and writable solely by verified creator admin."
+    },
+    "/sharedVideos/{videoId}": {
+      "schema": { "$ref": "#/entities/SharedVideo" },
+      "description": "Community videos uploaded from the game and published to Saved for Everyone for all players to watch."
     }
   }
 }

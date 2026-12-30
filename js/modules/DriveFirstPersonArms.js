@@ -13,13 +13,13 @@
 import { applyOutfitToCharacterRig, getAvatarModelSpec, getOutfitSpec, resolveAvatarModelUrl } from './DriveOutfits.js?v=2';
 import { getQualityProfile, loadGltfCached, loadFbxCached } from './DrivePerfOptimizer.js?v=2';
 
-const DEFAULT_CHARACTER_URL = 'assets/character___rigged.glb';
+const DEFAULT_CHARACTER_URL = 'assets/ntaleel.glb';
 const DEFAULT_IDLE_FBX_URL = 'assets/Breathing Idle.fbx';
 const DEFAULT_WALK_FBX_URL = 'assets/Walking.fbx';
 const DEFAULT_RUN_FBX_URL = 'assets/Fast Run.fbx';
 const DEFAULT_TAL_SHORT_KISS_FBX_URL = 'assets/talshortkiss.fbx';
 const DEFAULT_TAL_KISS_FBX_URL = 'assets/talkiss.fbx';
-const DEFAULT_IRIS_URL = 'assets/fashioncharacter___rigged.glb';
+const DEFAULT_IRIS_URL = 'assets/niris.glb';
 const DEFAULT_IRIS_SHORT_KISS_FBX_URL = 'assets/irisshortkiss.fbx';
 const DEFAULT_IRIS_KISS_FBX_URL = 'assets/iriskiss.fbx';
 
@@ -884,7 +884,30 @@ export class DriveFirstPersonArms {
       this.bones.mixamorigHead.scale.setScalar(scaleVal);
     }
     if (this.bones.mixamorigNeck) {
-      this.bones.mixamorigNeck.scale.setScalar(hidden ? 0.0001 : 1.0);
+      this.bones.mixamorigNeck.scale.setScalar(scaleVal);
+    }
+    if (this.bones.mixamorigNeck1) {
+      this.bones.mixamorigNeck1.scale.setScalar(scaleVal);
+    }
+    if (this.bones.mixamorigNeck2) {
+      this.bones.mixamorigNeck2.scale.setScalar(scaleVal);
+    }
+    if (Array.isArray(this.skinnedMeshes)) {
+      this.skinnedMeshes.forEach((m) => {
+        const nm = String(m?.name || '').toLowerCase();
+        if (
+          nm.includes('avatarhead') ||
+          nm.includes('haircut') ||
+          nm.includes('hair') ||
+          nm.includes('earring') ||
+          nm.includes('eyeball') ||
+          nm.includes('cornea') ||
+          nm.includes('eyelash') ||
+          nm.includes('teeth')
+        ) {
+          m.visible = !hidden;
+        }
+      });
     }
     if (this._outfitHeadGroup) {
       this._outfitHeadGroup.visible = !hidden;

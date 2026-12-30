@@ -239,7 +239,16 @@ export const BUILDER_MATERIAL_PRESETS = [
 
 export const BUILDER_TEXTURE_OPTIONS = TEXTURE_PATTERNS;
 
+export const BUILD_AUTO_TEXTURE_THEMES = [
+  { id: 'smart_auto', label: 'Smart Auto' },
+  { id: 'miami_stucco', label: 'Miami Stucco' },
+  { id: 'brick_loft', label: 'Brick Loft' },
+  { id: 'modern_glass', label: 'Glass Tower' },
+  { id: 'cyber_neon', label: 'Cyber Neon' }
+];
+
 const _pbrSetCache = new Map();
+const _customImageTexCache = new Map();
 
 function getCachedPbrSet(THREE, patternId, repeat = 1, maxAnisotropy = 4) {
   if (!THREE || !patternId || patternId === 'default') return null;
@@ -255,6 +264,27 @@ function getCachedPbrSet(THREE, patternId, repeat = 1, maxAnisotropy = 4) {
   return set;
 }
 
+function getCachedCustomImageTexture(THREE, dataUrl, repeat = 1, maxAnisotropy = 4) {
+  if (!THREE || !dataUrl || typeof Image === 'undefined') return null;
+  const rep = Math.max(0.5, Math.min(8, Math.round((Number(repeat) || 1) * 2) / 2));
+  const key = `${dataUrl.slice(0, 64)}_${dataUrl.length}_${rep}`;
+  if (_customImageTexCache.has(key)) return _customImageTexCache.get(key);
+  const tex = new THREE.Texture();
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(rep, rep);
+  tex.anisotropy = Math.min(8, maxAnisotropy || 4);
+  const img = new Image();
+  img.onload = () => {
+    tex.image = img;
+    tex.needsUpdate = true;
+  };
+  img.src = dataUrl;
+  _customImageTexCache.set(key, tex);
+  return tex;
+}
+
 export function disposeBuilderAssetTextureCache() {
   _pbrSetCache.forEach((set) => {
     set?.map?.dispose?.();
@@ -262,6 +292,113 @@ export function disposeBuilderAssetTextureCache() {
     set?.bumpMap?.dispose?.();
   });
   _pbrSetCache.clear();
+  _customImageTexCache.forEach((tex) => {
+    tex?.dispose?.();
+  });
+  _customImageTexCache.clear();
+}
+
+export function classifyBuilderPartRole(mesh, fallbackLabel = '') {
+  const name = `${mesh?.name || ''} ${fallbackLabel || ''}`.toLowerCase();
+  const orig = mesh ? captureOrigMeshMat(mesh) : null;
+  const rawMat = mesh ? (Array.isArray(mesh.material) ? mesh.material[0] : mesh.material) : null;
+  const matName = String(rawMat?.name || '').toLowerCase();
+  const combined = `${name} ${matName}`;
+
+  if (
+    /(?:neon|glow|marquee|led|lamp|bulb|sign|screen|tv|beacon|light|strip|emissive|bollard)/.test(combined) ||
+    (orig && orig.emissive > 0.15)
+  ) {
+    return 'neon';
+  }
+  if (
+    /(?:glass|window|pane|skylight|windshield|glaze|transp|pool|water|mirror)/.test(combined) ||
+    (orig && orig.opacity < 0.85)
+  ) {
+    return 'glass';
+  }
+  if (/(?:roof|awning|canopy|shingle|parapet|overhang|eave|solar|cap)/.test(combined)) {
+    return 'roof';
+  }
+  if (
+    /(?:metal|steel|chrome|alum|iron|rail|mullion|frame|truss|pole|post|pillar|beam|lid|grille|rim|caster|hardware|hinge)/.test(combined) ||
+    (orig && orig.metalness >= 0.55)
+  ) {
+    return 'metal';
+  }
+  if (/(?:wood|timber|oak|cedar|plank|deck|bench|counter|slat|crate|bark|trunk)/.test(combined)) {
+    return 'wood';
+  }
+  if (/(?:brick|masonry|terracotta|clay)/.test(combined)) {
+    return 'brick';
+  }
+  if (/(?:concrete|plinth|slab|floor|step|stair|curb|sidewalk|asphalt|pave|stone|foundation|base|sill|header|jamb)/.test(combined)) {
+    return 'concrete';
+  }
+  return 'wall';
+}
+
+export function computeAutoMaterialForPart(mesh, themeId = 'smart_auto', fallbackLabel = '') {
+  const role = classifyBuilderPartRole(mesh, fallbackLabel);
+  const orig = mesh ? captureOrigMeshMat(mesh) : null;
+  const origColor = orig?.color || '#d8dee8';
+
+  const palettes = {
+    smart_auto: {
+      wall: { preset: 'plaster', color: origColor, roughness: 0.80, metalness: 0.04, opacity: 1, emissive: 0, pattern: 'stucco_plaster', repeat: 2 },
+      brick: { preset: 'brick', color: '#8f4036', roughness: 0.86, metalness: 0.04, opacity: 1, emissive: 0, pattern: 'brick_urban', repeat: 2 },
+      concrete: { preset: 'concrete', color: '#9ca4b4', roughness: 0.82, metalness: 0.05, opacity: 1, emissive: 0, pattern: 'concrete_panels', repeat: 2 },
+      roof: { preset: 'asphalt', color: '#2b3242', roughness: 0.88, metalness: 0.08, opacity: 1, emissive: 0, pattern: 'asphalt_dry', repeat: 2 },
+      metal: { preset: 'steel', color: '#8e9bb0', roughness: 0.32, metalness: 0.84, opacity: 1, emissive: 0, pattern: 'brushed_metal', repeat: 2 },
+      wood: { preset: 'wood', color: '#9a5f3c', roughness: 0.64, metalness: 0.04, opacity: 1, emissive: 0, pattern: 'default', repeat: 1 },
+      glass: { preset: 'glass', color: '#78d4f8', roughness: 0.08, metalness: 0.16, opacity: 0.46, emissive: 0.08, pattern: 'default', repeat: 1 },
+      neon: { preset: 'neon', color: origColor !== '#8896b0' ? origColor : '#52ecff', roughness: 0.20, metalness: 0.08, opacity: 1, emissive: 1.65, pattern: 'default', repeat: 1 }
+    },
+    miami_stucco: {
+      wall: { preset: 'plaster', color: '#f2e6d8', roughness: 0.78, metalness: 0.02, opacity: 1, emissive: 0, pattern: 'stucco_plaster', repeat: 2.5 },
+      brick: { preset: 'plaster', color: '#f4c7d6', roughness: 0.78, metalness: 0.02, opacity: 1, emissive: 0, pattern: 'stucco_plaster', repeat: 2 },
+      concrete: { preset: 'concrete', color: '#cfc9be', roughness: 0.80, metalness: 0.04, opacity: 1, emissive: 0, pattern: 'concrete_panels', repeat: 2 },
+      roof: { preset: 'plaster', color: '#396d7c', roughness: 0.54, metalness: 0.14, opacity: 1, emissive: 0, pattern: 'brushed_metal', repeat: 2 },
+      metal: { preset: 'chrome', color: '#dce8f8', roughness: 0.16, metalness: 0.90, opacity: 1, emissive: 0, pattern: 'brushed_metal', repeat: 2 },
+      wood: { preset: 'wood', color: '#b5744a', roughness: 0.62, metalness: 0.04, opacity: 1, emissive: 0, pattern: 'default', repeat: 1 },
+      glass: { preset: 'glass', color: '#64f0e8', roughness: 0.08, metalness: 0.18, opacity: 0.44, emissive: 0.10, pattern: 'default', repeat: 1 },
+      neon: { preset: 'neon', color: '#ff52c4', roughness: 0.20, metalness: 0.08, opacity: 1, emissive: 1.75, pattern: 'default', repeat: 1 }
+    },
+    brick_loft: {
+      wall: { preset: 'brick', color: '#9c4338', roughness: 0.88, metalness: 0.04, opacity: 1, emissive: 0, pattern: 'brick_urban', repeat: 2.5 },
+      brick: { preset: 'brick', color: '#8f392e', roughness: 0.88, metalness: 0.04, opacity: 1, emissive: 0, pattern: 'brick_urban', repeat: 3 },
+      concrete: { preset: 'concrete', color: '#787f8c', roughness: 0.86, metalness: 0.06, opacity: 1, emissive: 0, pattern: 'concrete_panels', repeat: 2 },
+      roof: { preset: 'asphalt', color: '#242934', roughness: 0.90, metalness: 0.10, opacity: 1, emissive: 0, pattern: 'asphalt_dry', repeat: 2 },
+      metal: { preset: 'steel', color: '#3b4252', roughness: 0.36, metalness: 0.86, opacity: 1, emissive: 0, pattern: 'brushed_metal', repeat: 2 },
+      wood: { preset: 'wood', color: '#854b2c', roughness: 0.66, metalness: 0.04, opacity: 1, emissive: 0, pattern: 'default', repeat: 1 },
+      glass: { preset: 'glass', color: '#a8cbe0', roughness: 0.10, metalness: 0.20, opacity: 0.48, emissive: 0.05, pattern: 'default', repeat: 1 },
+      neon: { preset: 'neon', color: '#ffb84d', roughness: 0.22, metalness: 0.06, opacity: 1, emissive: 1.55, pattern: 'default', repeat: 1 }
+    },
+    modern_glass: {
+      wall: { preset: 'concrete', color: '#b7c2d4', roughness: 0.52, metalness: 0.22, opacity: 1, emissive: 0, pattern: 'concrete_panels', repeat: 2.5 },
+      brick: { preset: 'concrete', color: '#9eaab8', roughness: 0.56, metalness: 0.18, opacity: 1, emissive: 0, pattern: 'concrete_panels', repeat: 2 },
+      concrete: { preset: 'concrete', color: '#848fa1', roughness: 0.72, metalness: 0.10, opacity: 1, emissive: 0, pattern: 'concrete_panels', repeat: 2 },
+      roof: { preset: 'steel', color: '#465266', roughness: 0.30, metalness: 0.78, opacity: 1, emissive: 0, pattern: 'brushed_metal', repeat: 2 },
+      metal: { preset: 'chrome', color: '#d8e4f5', roughness: 0.14, metalness: 0.92, opacity: 1, emissive: 0, pattern: 'brushed_metal', repeat: 2 },
+      wood: { preset: 'wood', color: '#785038', roughness: 0.55, metalness: 0.06, opacity: 1, emissive: 0, pattern: 'default', repeat: 1 },
+      glass: { preset: 'glass', color: '#7be3ff', roughness: 0.06, metalness: 0.28, opacity: 0.42, emissive: 0.12, pattern: 'default', repeat: 1 },
+      neon: { preset: 'neon', color: '#52ecff', roughness: 0.18, metalness: 0.10, opacity: 1, emissive: 1.60, pattern: 'default', repeat: 1 }
+    },
+    cyber_neon: {
+      wall: { preset: 'steel', color: '#222738', roughness: 0.44, metalness: 0.58, opacity: 1, emissive: 0, pattern: 'brushed_metal', repeat: 2.5 },
+      brick: { preset: 'concrete', color: '#2a3044', roughness: 0.68, metalness: 0.22, opacity: 1, emissive: 0, pattern: 'concrete_panels', repeat: 2 },
+      concrete: { preset: 'asphalt', color: '#1b1f2c', roughness: 0.86, metalness: 0.12, opacity: 1, emissive: 0, pattern: 'asphalt_dry', repeat: 2 },
+      roof: { preset: 'steel', color: '#141926', roughness: 0.30, metalness: 0.85, opacity: 1, emissive: 0, pattern: 'brushed_metal', repeat: 2 },
+      metal: { preset: 'steel', color: '#45516e', roughness: 0.24, metalness: 0.92, opacity: 1, emissive: 0, pattern: 'brushed_metal', repeat: 2 },
+      wood: { preset: 'steel', color: '#333b52', roughness: 0.40, metalness: 0.62, opacity: 1, emissive: 0, pattern: 'brushed_metal', repeat: 1 },
+      glass: { preset: 'glass', color: '#45c8ff', roughness: 0.06, metalness: 0.25, opacity: 0.48, emissive: 0.22, pattern: 'default', repeat: 1 },
+      neon: { preset: 'neon', color: '#ff38b8', roughness: 0.18, metalness: 0.10, opacity: 1, emissive: 2.10, pattern: 'default', repeat: 1 }
+    }
+  };
+
+  const chosen = palettes[themeId] || palettes.smart_auto;
+  const spec = chosen[role] || chosen.wall;
+  return { ...spec, autoRole: role };
 }
 
 function addPart(group, name, geo, mat, x, y, z, { rx = 0, ry = 0, rz = 0, castShadow = true, receiveShadow = true } = {}) {
@@ -506,6 +643,11 @@ export function sanitizeMaterialEdit(raw) {
   const opacity = Math.round(clamp(raw.opacity, 0.08, 1.0, 1.0) * 100) / 100;
   const emissive = Math.round(clamp(raw.emissive, 0, 3.0, 0) * 100) / 100;
   const repeat = Math.round(clamp(raw.repeat, 0.5, 8.0, 1.0) * 10) / 10;
+  const rawImg = String(raw.customDataUrl || '').trim();
+  const customDataUrl = /^data:image\/(?:png|jpeg|jpg|webp);base64,/i.test(rawImg) && rawImg.length <= 150000
+    ? rawImg
+    : '';
+  const customName = customDataUrl ? String(raw.customName || 'Custom Texture').trim().slice(0, 48) : '';
   return {
     ...(preset ? { preset } : {}),
     ...(color ? { color } : {}),
@@ -514,7 +656,8 @@ export function sanitizeMaterialEdit(raw) {
     opacity,
     emissive,
     pattern,
-    repeat
+    repeat,
+    ...(customDataUrl ? { customDataUrl, customName } : {})
   };
 }
 
@@ -589,8 +732,18 @@ export function applyMaterialEditToObject(THREE, targetObj, matEdit = null, { ma
       editMat.emissiveIntensity = 0;
     }
 
+    const customUrl = matEdit.customDataUrl || '';
     const pat = matEdit.pattern || 'default';
-    if (pat !== 'default') {
+    if (customUrl) {
+      const customTex = getCachedCustomImageTexture(THREE, customUrl, matEdit.repeat || 1, maxAnisotropy);
+      if (customTex) {
+        editMat.map = customTex;
+        editMat.roughnessMap = null;
+        editMat.bumpMap = null;
+        editMat.normalMap = null;
+        editMat.vertexColors = false;
+      }
+    } else if (pat !== 'default') {
       const set = getCachedPbrSet(THREE, pat, matEdit.repeat || 1, maxAnisotropy);
       if (set) {
         editMat.map = set.map;
@@ -598,6 +751,7 @@ export function applyMaterialEditToObject(THREE, targetObj, matEdit = null, { ma
         editMat.bumpMap = set.bumpMap;
         editMat.normalMap = null;
         editMat.bumpScale = 0.025;
+        editMat.vertexColors = false;
       }
     } else {
       editMat.map = baseSrc?.map || null;
@@ -605,6 +759,7 @@ export function applyMaterialEditToObject(THREE, targetObj, matEdit = null, { ma
       editMat.bumpMap = baseSrc?.bumpMap || null;
       editMat.normalMap = baseSrc?.normalMap || null;
       editMat.bumpScale = Number.isFinite(baseSrc?.bumpScale) ? baseSrc.bumpScale : 0.025;
+      editMat.vertexColors = Boolean(baseSrc?.vertexColors);
       // If the user explicitly changed tiling on the default texture, apply repeat safely via a cloned texture
       const rep = Number.isFinite(matEdit.repeat) ? matEdit.repeat : 1;
       if (editMat.map && Math.abs(rep - 1) > 0.05) {
@@ -637,7 +792,9 @@ export function readMaterialEditFromObject(targetObj, savedMat = null) {
       opacity: Number.isFinite(savedMat.opacity) ? savedMat.opacity : 1.0,
       emissive: Number.isFinite(savedMat.emissive) ? savedMat.emissive : 0,
       pattern: savedMat.pattern || 'default',
-      repeat: Number.isFinite(savedMat.repeat) ? savedMat.repeat : 1
+      repeat: Number.isFinite(savedMat.repeat) ? savedMat.repeat : 1,
+      customDataUrl: savedMat.customDataUrl || '',
+      customName: savedMat.customName || ''
     };
   }
   let sampleMesh = null;

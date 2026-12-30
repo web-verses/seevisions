@@ -25,7 +25,7 @@ service cloud.firestore {
     }
 
     function isAdmin() {
-      return isVerifiedUser() && request.auth.token.email == 'jamesboom9o1@gmail.com';
+      return isVerifiedUser() && request.auth.token.email in ['jamesboom9o1@gmail.com', 'speakerboom166@gmail.com'];
     }
 
     function isOwner(userId) {
@@ -311,6 +311,30 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidSharedVideo(data, videoId) {
+      return data.keys().hasAll([
+        'videoId', 'title', 'videoUrl', 'mimeType', 'sizeBytes',
+        'uploadedByUid', 'uploadedByName', 'createdAtMs', 'createdAt', 'updatedAt'
+      ])
+        && data.keys().hasOnly([
+          'videoId', 'title', 'videoUrl', 'mimeType', 'sizeBytes',
+          'uploadedByUid', 'uploadedByName', 'createdAtMs', 'createdAt', 'updatedAt'
+        ])
+        && data.videoId == videoId
+        && isValidId(data.videoId)
+        && isValidString(data.title, 1, 80)
+        && isValidString(data.videoUrl, 1, 500)
+        && isValidString(data.mimeType, 0, 64)
+        && data.sizeBytes is int
+        && data.sizeBytes >= 0
+        && data.sizeBytes <= 104857600
+        && isValidId(data.uploadedByUid)
+        && isValidString(data.uploadedByName, 1, 60)
+        && isValidNumberInRange(data.createdAtMs, 0, 9999999999999)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // User profile documents (PII excluded)
     match /users/{userId} {
       allow get: if isValidId(userId) && isOwner(userId);
@@ -569,6 +593,30 @@ service cloud.firestore {
           'removedIds', 'overrides', 'placedItems', 'customRoads', 'updatedAt'
         ]);
       allow delete: if isAdmin() && isValidId(layoutId) && layoutId == 'default';
+    }
+
+    // Shared Room 114 Smart TV Video Library ("Saved for Everyone", zero PII)
+    match /sharedVideos/{videoId} {
+      allow get: if isValidId(videoId);
+      allow list: if true;
+      allow create: if isVerifiedUser()
+        && isValidId(videoId)
+        && isValidSharedVideo(incoming(), videoId)
+        && incoming().uploadedByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(videoId)
+        && isValidSharedVideo(incoming(), videoId)
+        && (existing().uploadedByUid == request.auth.uid || isAdmin())
+        && incoming().videoId == existing().videoId
+        && incoming().uploadedByUid == existing().uploadedByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'updatedAt']);
+      allow delete: if isVerifiedUser()
+        && isValidId(videoId)
+        && (existing().uploadedByUid == request.auth.uid || isAdmin());
     }
   }
 }

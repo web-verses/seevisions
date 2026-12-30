@@ -35,7 +35,7 @@
 ## 5. Published World Builder Layout Invariants (`/worldLayouts/{layoutId}`)
 1. Public read (`allow get`) is scoped strictly to `layoutId == 'default'` so every player (including guests) automatically spawns into the creator-published city layout, while collection scraping (`allow list: if false`) and non-default layout reads remain blocked.
 2. Zero PII (`email`, etc.) is ever stored in `/worldLayouts/default` (only `updatedByUid`, `updatedByName` display label, version counter, and geometry transforms/placements/road specs).
-3. All writes (`create`, `update`, `delete`) require `isAdmin()`: both `request.auth != null`, `request.auth.token.email_verified == true`, AND `request.auth.token.email == 'jamesboom9o1@gmail.com'`.
+3. All writes (`create`, `update`, `delete`) require `isAdmin()`: both `request.auth != null`, `request.auth.token.email_verified == true`, AND `request.auth.token.email in ['jamesboom9o1@gmail.com', 'speakerboom166@gmail.com']`.
 4. Strict bounds prevent payload bloat or DoS: `removedIds.size() <= 300`, `overrides.keys().size() <= 200`, `placedItems.size() <= 300`, `customRoads.size() <= 200`, immutable `layoutId`/`createdAt`, and server `request.time`.
 5. **WorldLayout Dirty Dozen**:
    - Unverified admin email spoof (`email_verified: false`) -> rejected by `isAdmin()`.
@@ -43,4 +43,9 @@
    - Collection `list` scrape on `/worldLayouts` -> rejected (`allow list: if false`).
    - Ghost field (`isApproved: true`) or `JSON.stringify` blob spoofing -> rejected by `keys().hasOnly(...)` / `affectedKeys().hasOnly(...)` + type checks.
    - Oversized arrays (`placedItems.size() > 300`) or invalid `layoutId != 'default'` -> rejected.
+
+## 6. Shared TV Video Library Invariants (`/sharedVideos/{videoId}`)
+1. Public read (`allow get, list: if true;`) allows all players (including guests) to browse and play videos saved for everyone on the Room 114 Smart TV; zero PII (`email`, etc.) is stored.
+2. Creating a shared video record requires `isVerifiedUser()`, `isValidId(videoId)`, `incoming().uploadedByUid == request.auth.uid`, strict size/field bounds (`title <= 80`, `videoUrl <= 500`, `sizeBytes <= 104857600`), and server `request.time`.
+3. Updates/Deletes are strictly scoped to the creator (`existing().uploadedByUid == request.auth.uid`) or `isAdmin()`, keeping `videoId`, `uploadedByUid`, and `createdAt` immutable.
 
