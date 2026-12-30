@@ -1573,8 +1573,10 @@ export class DriveFirstPersonArms {
       }
     } else if (state.carBodyGroup) {
       const useInteriorMode = Boolean(
-        isInteriorCam && idleOrbitBlend < 0.14
-      ) || Boolean((isPhoneOpen || this.phoneBlend > 0.05) && isInteriorCam);
+        (isInteriorCam && idleOrbitBlend < 0.14) ||
+        isPhoneOpen ||
+        this.phoneBlend > 0.22
+      );
 
       if (useInteriorMode && state.steerWheelObj) {
         if (this.currentMode !== 'car_interior' || this._lastWheelObj !== state.steerWheelObj) {
@@ -2336,10 +2338,13 @@ export class DriveFirstPersonArms {
 
     this._v1.copy(this._wheelCenterW);
     carBodyGroup.worldToLocal(this._v1);
+    const wheelCenterCarX = this._v1.x;
+    const wheelCenterCarY = this._v1.y;
+    const wheelCenterCarZ = this._v1.z;
 
-    const shoulderCarX = this._v1.x;
-    const shoulderCarY = Math.min(eye.y - 0.175, Math.max(0.86, this._v1.y + 0.055));
-    const shoulderCarZ = Math.max(eye.z + 0.05, this._v1.z + 0.44);
+    const shoulderCarX = wheelCenterCarX;
+    const shoulderCarY = Math.min(eye.y - 0.175, Math.max(0.86, wheelCenterCarY + 0.055));
+    const shoulderCarZ = Math.max(eye.z + 0.05, wheelCenterCarZ + 0.44);
 
     this.rigRoot.position.set(shoulderCarX, shoulderCarY, shoulderCarZ).applyMatrix4(carBodyGroup.matrixWorld);
     this.rigRoot.quaternion.copy(this._q3);
@@ -2358,7 +2363,7 @@ export class DriveFirstPersonArms {
     this._applyWorldBoneOffset('mixamorigLeftLeg', -1.40, 0, 0, 1.0);
     this._applyWorldBoneOffset('mixamorigRightLeg', -1.40, 0, 0, 1.0);
 
-    this._updateCarClavicles(steerAngle);
+    this._updateCarClavicles(steerAngle, this.phoneBlend);
 
     // Wrist offset flush along steering rim
     this._radialW.subVectors(this._gripLeftW, this._wheelCenterW).normalize();
@@ -2406,14 +2411,15 @@ export class DriveFirstPersonArms {
 
     if (this.phoneBlend > 0.002) {
       const breathCarY = Math.sin(this.breathTime * 2.0) * 0.0025;
-      this._phoneWristGoal.set(
-        eye.x + 0.060,
-        eye.y - 0.145 + breathCarY,
-        eye.z - 0.275
-      );
+      const pullArc = Math.sin(this.phoneBlend * Math.PI);
+      const phoneW = this.phoneBlend * this.phoneBlend * (3 - 2 * this.phoneBlend);
+      const phoneGoalX = Math.max(eye.x + 0.09, wheelCenterCarX + 0.205) + pullArc * 0.065;
+      const phoneGoalY = Math.max(eye.y - 0.12 + breathCarY, wheelCenterCarY + 0.095) + pullArc * 0.060;
+      const phoneGoalZ = Math.max(eye.z - 0.215, wheelCenterCarZ + 0.145) + pullArc * 0.085;
+      this._phoneWristGoal.set(phoneGoalX, phoneGoalY, phoneGoalZ);
       this._buildPhoneHandQuatLocal(this._phoneQuatGoal);
-      this._gripRightW.lerp(this._phoneWristGoal, this.phoneBlend);
-      this._qRightGoal.slerp(this._phoneQuatGoal, this.phoneBlend);
+      this._gripRightW.lerp(this._phoneWristGoal, phoneW);
+      this._qRightGoal.slerp(this._phoneQuatGoal, phoneW);
     }
 
     const targetAlpha = this.hasInitializedTargets ? dampAlpha(44, dt) : 1;
@@ -2435,10 +2441,10 @@ export class DriveFirstPersonArms {
     this._solveArmIK(this.sides.left, this._gripLeftW, this._qLeftGoal, this._polePos, 0.78);
 
     this._polePos.copy(this.rigRoot.position)
-      .addScaledVector(this._carRight, 0.32 - this.phoneBlend * 0.08)
+      .addScaledVector(this._carRight, 0.30 - this.phoneBlend * 0.05)
       .addScaledVector(this._carUp, -0.30 + this.phoneBlend * 0.04)
-      .addScaledVector(this._carFwd, -0.10 + this.phoneBlend * 0.06);
-    this._solveArmIK(this.sides.right, this._gripRightW, this._qRightGoal, this._polePos, 0.78);
+      .addScaledVector(this._carFwd, -0.10 + this.phoneBlend * 0.12);
+    this._solveArmIK(this.sides.right, this._gripRightW, this._qRightGoal, this._polePos, 0.78 + this.phoneBlend * 0.08);
 
     this.rigRoot.updateMatrixWorld(true);
   }
@@ -2483,7 +2489,7 @@ export class DriveFirstPersonArms {
     this.rigRoot.updateMatrixWorld(true);
   }
 
-  _updateCarClavicles(steerAngle) {
+  _updateCarClavicles(steerAngle, phoneBlend = 0) {
     const rollAmt = Math.max(-0.07, Math.min(0.07, steerAngle * 0.10));
     if (this.sides.left?.clavicle && this.sides.left.clavicleRestQuat) {
       this._euler.set(0, 0, rollAmt);
@@ -2491,7 +2497,8 @@ export class DriveFirstPersonArms {
       this.sides.left.clavicle.quaternion.copy(this.sides.left.clavicleRestQuat).multiply(this._q1);
     }
     if (this.sides.right?.clavicle && this.sides.right.clavicleRestQuat) {
-      this._euler.set(0, 0, rollAmt);
+      const rightRoll = rollAmt * (1 - phoneBlend) - phoneBlend * 0.06;
+      this._euler.set(phoneBlend * 0.08, phoneBlend * 0.06, rightRoll);
       this._q1.setFromEuler(this._euler);
       this.sides.right.clavicle.quaternion.copy(this.sides.right.clavicleRestQuat).multiply(this._q1);
     }

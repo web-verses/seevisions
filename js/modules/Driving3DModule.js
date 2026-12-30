@@ -753,10 +753,17 @@ export class Driving3DModule {
     this.frontCamEnabled = false;
     this.frontCamRt = null;
     this.frontBumperCam = null;
+    this.rearCamEnabled = false;
+    this.rearCamRt = null;
+    this.rearBumperCam = null;
     this.frontCamRenderCounter = 0;
     this.osCamActive = false;
     this.osCamBlend = 0;
     this.osMenuFocusIdx = 0;
+    this.osScreen = 'home';
+    this.osHitboxes = [];
+    this.dashMapOverview = false;
+    this._dashMapTransform = null;
     this._osScreenWidth = 0.24;
     this._osScreenHeight = 0.11;
     this._osWorldPos = null;
@@ -767,10 +774,16 @@ export class Driving3DModule {
     this.dashUiCtx = null;
     this.dashUiTexture = null;
     this.dashScreenBgMesh = null;
+    this.dashScreenUiMesh = null;
     this.dashScreenBgMat = null;
     this.dashScreenUiMat = null;
     this._lastDashRenderKey = '';
     this._lastDashDrawMs = 0;
+    this.settingsTopMode = 'settings';
+    this.fullMapOpen = false;
+    this._fullMapTransform = null;
+    this._fullMapFocusIdx = 0;
+    this._settingsMenuAudio = null;
     this.mirrorRtLeft = null;
     this.mirrorRtRight = null;
     this.mirrorRtRear = null;
@@ -1830,10 +1843,17 @@ export class Driving3DModule {
     this.pauseMenuOpen = false;
     this.settingsPanelOpen = false;
     this.settingsActiveTab = 'sky';
+    this.settingsTopMode = 'settings';
+    this.fullMapOpen = false;
     this.uiHidden = false;
     this.osCamActive = false;
     this.osCamBlend = 0;
     this.osMenuFocusIdx = 0;
+    this.osScreen = 'home';
+    this.osHitboxes = [];
+    this.dashMapOverview = false;
+    this.frontCamEnabled = false;
+    this.rearCamEnabled = false;
     this.activeTab = 'car';
     this.activeSlot = 'car';
     this.activeTextureTarget = 'body';
@@ -2023,7 +2043,7 @@ export class Driving3DModule {
       isSoundEnabled: () => this.context?.engine?.settingsManager?.getAll?.()?.soundEnabled !== false
     });
     this.driveRadio = new DriveRadioSynth({
-      isSoundEnabled: () => this.context?.engine?.settingsManager?.getAll?.()?.soundEnabled !== false,
+      isSoundEnabled: () => (this.context?.engine?.settingsManager?.getAll?.()?.soundEnabled !== false) && !this.settingsPanelOpen,
       getAudioContext: () => this.driveAudio?.ctx || null
     });
     this.policeSystem = new DrivePoliceSystem({
@@ -2817,6 +2837,9 @@ export class Driving3DModule {
     this.isTriggerHeld = false;
     clearTimeout(this._toastTimer);
     this._toastTimer = null;
+    this.stopSettingsMenuMusic();
+    this.fullMapOpen = false;
+    this.settingsPanelOpen = false;
     this.stopIrisGiftExchange();
     this.policeSystem?.dispose?.();
     this.insideZone = null;
@@ -3034,6 +3057,24 @@ export class Driving3DModule {
         </div>
       </div>
 
+      <div class="driving-low-fuel-widget is-hidden" id="driving-low-fuel-widget" role="status" aria-live="polite">
+        <div class="low-fuel-widget-top">
+          <span class="low-fuel-widget-brand">LOW FUEL</span>
+          <span class="low-fuel-on-e-badge" id="low-fuel-on-e-badge">ON E</span>
+        </div>
+        <div class="low-fuel-gauge-row">
+          <span class="low-fuel-letter is-e">E</span>
+          <div class="low-fuel-gauge-track">
+            <div class="low-fuel-gauge-fill" id="low-fuel-gauge-fill"></div>
+          </div>
+          <span class="low-fuel-letter">F</span>
+        </div>
+        <div class="low-fuel-widget-sub">
+          <span id="low-fuel-pct-text">0% LEFT</span>
+          <span id="low-fuel-tip-text">Pull by Gas Pump [F]</span>
+        </div>
+      </div>
+
       <div class="driving-held-food-hud is-hidden" id="driving-held-food-hud" aria-label="Held Food Actions">
         <div class="driving-held-food-head">
           <span class="driving-held-food-label">IN HAND</span>
@@ -3078,9 +3119,12 @@ export class Driving3DModule {
       </div>
 
       <aside class="driving-gps-hud" id="driving-gps-hud" aria-label="GPS Minimap and Mission">
-        <button type="button" class="driving-gps-map-wrap" id="driving-gps-map-wrap" title="Click to switch GPS Radar / Full City Map">
+        <button type="button" class="driving-gps-map-wrap" id="driving-gps-map-wrap" title="Click to switch GPS Radar / City Overview">
           <canvas class="driving-minimap-canvas" id="driving-minimap-canvas" width="336" height="336"></canvas>
           <span class="driving-gps-mode-tag" id="driving-gps-mode-tag">GPS</span>
+        </button>
+        <button type="button" class="driving-gps-expand-btn" id="btn-gps-expand" title="Expand Full City Map &amp; Legend (PS5 Touchpad)">
+          Full Map
         </button>
         <div class="driving-mission-card is-hidden" id="driving-mission-card">
           <div class="driving-mission-head">
@@ -3344,11 +3388,19 @@ export class Driving3DModule {
         </div>
       </section>
 
-      <section class="driving-settings-panel is-hidden" id="driving-settings-panel" role="dialog" aria-modal="true" aria-label="Game Settings">
+      <section class="driving-settings-panel is-hidden" id="driving-settings-panel" role="dialog" aria-modal="true" aria-label="Game Settings and Map">
+        <div class="settings-top-switcher">
+          <div class="settings-top-tabs" role="tablist" aria-label="Settings or Map View">
+            <button type="button" class="settings-top-tab is-active" id="btn-top-tab-settings" data-settings-top="settings">Settings</button>
+            <button type="button" class="settings-top-tab" id="btn-top-tab-map" data-settings-top="map">Map</button>
+          </div>
+          <span class="settings-l1r1-hint">PS5 L1 / R1 Swap Settings &harr; Map</span>
+        </div>
+
         <div class="settings-panel-header">
           <div>
-            <span class="pause-panel-kicker">Environment &middot; Performance &middot; Controls</span>
-            <h2 class="pause-panel-title">Settings</h2>
+            <span class="pause-panel-kicker" id="settings-header-kicker">Environment &middot; Performance &middot; Controls</span>
+            <h2 class="pause-panel-title" id="settings-header-title">Settings</h2>
           </div>
           <div class="settings-header-actions">
             <button type="button" class="driving-btn driving-btn-sm" id="btn-settings-back">Back to Pause</button>
@@ -3356,7 +3408,7 @@ export class Driving3DModule {
           </div>
         </div>
 
-        <div class="driving-settings-tabs" role="tablist" aria-label="Settings Categories">
+        <div class="driving-settings-tabs" id="driving-settings-tabs" role="tablist" aria-label="Settings Categories">
           <button type="button" class="driving-settings-tab is-active" data-settings-tab="sky">Sky &amp; Time Cycle</button>
           <button type="button" class="driving-settings-tab" data-settings-tab="world">World &amp; Performance</button>
           <button type="button" class="driving-settings-tab" data-settings-tab="controls">Controls &amp; Wheel FFB</button>
@@ -3521,10 +3573,11 @@ export class Driving3DModule {
               <span class="settings-block-title">Controls Guide</span>
               <div class="settings-controls-grid">
                 <div><strong>Tab / PS5 Options</strong><span>Pause Menu</span></div>
-                <div><strong>T</strong><span>Focus Car OS Screen (PS5 D-Pad/Cross inside OS)</span></div>
-                <div><strong>P / PS5 Touchpad</strong><span>Open 3D Phone (Mechanic in Contacts)</span></div>
+                <div><strong>T</strong><span>Focus Car OS Screen (D-Pad/Cross inside OS)</span></div>
+                <div><strong>P / PS5 D-Pad Up</strong><span>Open 3D Phone (Mechanic in Contacts)</span></div>
+                <div><strong>PS5 Touchpad</strong><span>Expand Full City Map &amp; Legend</span></div>
                 <div><strong>G / PS5 Triangle</strong><span>Exit / Get in Car</span></div>
-                <div><strong>C / PS5 L3</strong><span>Cycle Camera View</span></div>
+                <div><strong>C / PS5 L3</strong><span>Cycle Camera View (In-Car &amp; On-Foot)</span></div>
                 <div><strong>U</strong><span>Hide / Show HUD UI</span></div>
               </div>
             </div>
@@ -3543,6 +3596,47 @@ export class Driving3DModule {
                 <button type="button" class="driving-btn driving-btn-sm" id="btn-settings-log-modal">Chronicle Log</button>
                 <button type="button" class="driving-btn driving-btn-sm" id="btn-settings-fullscreen">Toggle Fullscreen</button>
               </div>
+            </div>
+          </div>
+
+          <div class="driving-settings-pane is-map-pane is-hidden" id="settings-pane-map"></div>
+        </div>
+      </section>
+
+      <section class="driving-fullmap-overlay is-hidden" id="driving-fullmap-overlay" role="dialog" aria-modal="true" aria-label="Full City Map and Places Legend">
+        <header class="fullmap-header">
+          <div class="fullmap-header-left">
+            <h2 class="fullmap-title">Vice City &amp; Starlight Key &mdash; Map &amp; Legend</h2>
+            <span class="fullmap-sub">Click or tap anywhere on the map to set a GPS waypoint, or pick a location from the legend</span>
+          </div>
+          <div class="fullmap-header-actions">
+            <span class="fullmap-pin-chip is-empty" id="fullmap-pin-chip">No Custom Pin</span>
+            <button type="button" class="driving-btn driving-btn-sm" id="btn-fullmap-clear-pin">Clear Pin</button>
+            <button type="button" class="driving-btn driving-btn-sm driving-btn-enter" id="btn-fullmap-close">Close Map</button>
+          </div>
+        </header>
+        <div id="driving-fullmap-host" style="flex:1 1 auto;min-height:0;display:flex;flex-direction:column;">
+          <div id="driving-map-shared-root" style="flex:1 1 auto;min-height:0;display:flex;flex-direction:column;gap:0.55rem;">
+            <div class="fullmap-layout">
+              <div class="fullmap-canvas-wrap" id="driving-fullmap-canvas-wrap">
+                <canvas class="fullmap-canvas" id="driving-fullmap-canvas" width="1280" height="720"></canvas>
+                <span class="fullmap-canvas-hint">Click anywhere on map to drop custom GPS pin &middot; Syncs to HUD &amp; Car OS</span>
+              </div>
+              <aside class="fullmap-legend-panel" aria-label="Map Legend">
+                <div class="fullmap-legend-head">
+                  <span>All Places Legend</span>
+                  <button type="button" class="driving-btn driving-btn-sm" id="btn-sharedmap-clear-pin" style="padding:0.18rem 0.5rem;min-height:24px;font-size:0.66rem;">Clear Pin</button>
+                </div>
+                <div class="fullmap-legend-keys">
+                  <span class="fullmap-legend-key-dot"><i style="background:#52ecff"></i>You</span>
+                  <span class="fullmap-legend-key-dot"><i style="background:#3ea6ff"></i>Custom Pin</span>
+                  <span class="fullmap-legend-key-dot"><i style="background:#ff3ecf"></i>Mission</span>
+                  <span class="fullmap-legend-key-dot"><i style="background:#f2b950"></i>Motel/Landmarks</span>
+                  <span class="fullmap-legend-key-dot"><i style="background:#c47dff"></i>Customs</span>
+                  <span class="fullmap-legend-key-dot"><i style="background:#ff9f43"></i>Food/Club</span>
+                </div>
+                <div class="fullmap-legend-list" id="driving-fullmap-legend-list"></div>
+              </aside>
             </div>
           </div>
         </div>
@@ -4036,6 +4130,11 @@ export class Driving3DModule {
         this.cashReadoutEl.blur();
       });
     }
+    this.lowFuelWidgetEl = document.getElementById('driving-low-fuel-widget');
+    this.lowFuelOnEBadgeEl = document.getElementById('low-fuel-on-e-badge');
+    this.lowFuelGaugeFillEl = document.getElementById('low-fuel-gauge-fill');
+    this.lowFuelPctTextEl = document.getElementById('low-fuel-pct-text');
+    this.lowFuelTipTextEl = document.getElementById('low-fuel-tip-text');
     this.vitalsHudEl = document.getElementById('driving-vitals-hud');
     this.hungerRowEl = document.getElementById('driving-hunger-row');
     this.hungerValEl = document.getElementById('driving-hunger-val');
@@ -4098,6 +4197,7 @@ export class Driving3DModule {
     this.minimapCtx = this.minimapCanvas ? this.minimapCanvas.getContext('2d') : null;
     this.minimapModeTagEl = document.getElementById('driving-gps-mode-tag');
     this.gpsMapWrapEl = document.getElementById('driving-gps-map-wrap');
+    this.gpsExpandBtnEl = document.getElementById('btn-gps-expand');
     this.copEdgePulseEl = document.getElementById('driving-cop-edge-pulse');
     this.copEdgeTopEl = document.getElementById('cop-edge-top');
     this.copEdgeRightEl = document.getElementById('cop-edge-right');
@@ -4119,6 +4219,14 @@ export class Driving3DModule {
         minimapToggleBtn.blur();
       });
     }
+    if (this.gpsExpandBtnEl) {
+      this.gpsExpandBtnEl.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        this.toggleFullScreenMap(true);
+        this.gpsExpandBtnEl.blur();
+      });
+    }
     this.camBtnEl = document.getElementById('btn-drive-camera');
     this.footBtnEl = document.getElementById('btn-drive-foot');
     this.mobileCarBtnEl = document.getElementById('btn-mobile-car-toggle');
@@ -4127,6 +4235,17 @@ export class Driving3DModule {
     this.showUiChipEl = document.getElementById('btn-drive-show-ui');
     this.pausePanelEl = document.getElementById('driving-pause-panel');
     this.settingsPanelEl = document.getElementById('driving-settings-panel');
+    this.settingsTabsBarEl = document.getElementById('driving-settings-tabs');
+    this.settingsHeaderTitleEl = document.getElementById('settings-header-title');
+    this.settingsHeaderKickerEl = document.getElementById('settings-header-kicker');
+    this.settingsMapPaneEl = document.getElementById('settings-pane-map');
+    this.fullMapOverlayEl = document.getElementById('driving-fullmap-overlay');
+    this.fullMapHostEl = document.getElementById('driving-fullmap-host');
+    this.mapSharedRootEl = document.getElementById('driving-map-shared-root');
+    this.fullMapCanvas = document.getElementById('driving-fullmap-canvas');
+    this.fullMapCtx = this.fullMapCanvas ? this.fullMapCanvas.getContext('2d') : null;
+    this.fullMapPinChipEl = document.getElementById('fullmap-pin-chip');
+    this.fullMapLegendListEl = document.getElementById('driving-fullmap-legend-list');
     this.crosshairEl = document.getElementById('driving-fp-crosshair');
     this.crosshairHitEl = document.getElementById('driving-hitmarker');
     this.weaponHudEl = document.getElementById('driving-weapon-hud');
@@ -4273,6 +4392,33 @@ export class Driving3DModule {
         tab.blur();
       });
     });
+
+    this.stageEl.querySelectorAll('[data-settings-top]').forEach((tab) => {
+      tab.addEventListener('click', () => {
+        this.selectSettingsTopMode(tab.dataset.settingsTop);
+        tab.blur();
+      });
+    });
+
+    document.getElementById('btn-fullmap-close')?.addEventListener('click', () => {
+      this.closeFullScreenMap();
+    });
+    [
+      document.getElementById('btn-fullmap-clear-pin'),
+      document.getElementById('btn-sharedmap-clear-pin')
+    ].forEach((btn) => {
+      btn?.addEventListener('click', () => {
+        this.clearPlayerWaypoint();
+        this.renderFullScreenMap(true);
+        this.renderFullMapLegend();
+        btn.blur();
+      });
+    });
+    if (this.fullMapCanvas) {
+      this.fullMapCanvas.addEventListener('click', (e) => {
+        this.handleFullMapCanvasClick(e);
+      });
+    }
 
     [this.enterPlaceBtnEl, this.collapsedEnterBtnEl].forEach((btn) => {
       if (!btn) return;
@@ -5282,6 +5428,7 @@ export class Driving3DModule {
     if (next === this.pauseMenuOpen) return;
     if (next) {
       if (this.isPhoneOpen) this.closePhone();
+      if (this.fullMapOpen) this.closeFullScreenMap();
       if (this.weaponWheelOpen) this.closeWeaponWheel(false);
       if (this.settingsPanelOpen) this.toggleSettingsPanel(false);
       if (this.wheelPanelOpen) this.toggleWheelPanel(false);
@@ -5315,23 +5462,106 @@ export class Driving3DModule {
     });
   }
 
-  toggleSettingsPanel(forceState, tabId = null) {
+  startSettingsMenuMusic() {
+    const soundEnabled = this.context?.engine?.settingsManager?.getAll?.()?.soundEnabled !== false;
+    if (!soundEnabled) return;
+    if (!this._settingsMenuAudio) {
+      const audio = new Audio('assets/menu.mp3');
+      audio.loop = true;
+      audio.volume = 0.4;
+      audio.preload = 'auto';
+      audio.addEventListener('error', () => {
+        if (!audio.dataset.fallbackTried) {
+          audio.dataset.fallbackTried = '1';
+          audio.src = './assets/menu.mp3';
+          audio.play().catch(() => {});
+        }
+      });
+      this._settingsMenuAudio = audio;
+    }
+    try {
+      this._settingsMenuAudio.currentTime = 0;
+    } catch (_err) {}
+    this._settingsMenuAudio.volume = 0.4;
+    this._settingsMenuAudio.play().catch(() => {});
+  }
+
+  stopSettingsMenuMusic() {
+    if (!this._settingsMenuAudio) return;
+    try {
+      this._settingsMenuAudio.pause();
+      this._settingsMenuAudio.currentTime = 0;
+    } catch (_err) {}
+  }
+
+  toggleSettingsPanel(forceState, tabId = null, topMode = null) {
     const next = typeof forceState === 'boolean' ? forceState : !this.settingsPanelOpen;
     if (next) {
       if (tabId) this.settingsActiveTab = tabId;
+      if (topMode === 'map' || topMode === 'settings') {
+        this.settingsTopMode = topMode;
+      } else {
+        this.settingsTopMode = 'settings';
+      }
       if (this.pauseMenuOpen) this.togglePauseMenu(false);
+      if (this.fullMapOpen) this.closeFullScreenMap();
       if (this.isPhoneOpen) this.closePhone();
       if (document.pointerLockElement && typeof document.exitPointerLock === 'function') {
         try { document.exitPointerLock(); } catch (_err) {}
       }
       this.isPointerLocked = false;
       this.resetInputs?.();
+      this.settingsPanelOpen = true;
+      this.settingsPanelEl?.classList.remove('is-hidden');
       this.selectSettingsTab(this.settingsActiveTab || 'sky');
+      this.selectSettingsTopMode(this.settingsTopMode);
       this.syncSkyEditorUI();
+      this.startSettingsMenuMusic();
+    } else {
+      this.settingsPanelOpen = false;
+      this.settingsPanelEl?.classList.add('is-hidden');
+      this.settingsPanelEl?.classList.remove('is-map-mode');
+      this.stopSettingsMenuMusic();
+      if (this.fullMapHostEl && this.mapSharedRootEl && this.mapSharedRootEl.parentElement !== this.fullMapHostEl) {
+        this.fullMapHostEl.appendChild(this.mapSharedRootEl);
+      }
     }
-    this.settingsPanelOpen = next;
-    this.settingsPanelEl?.classList.toggle('is-hidden', !next);
     this.syncTouchControlsVisibility();
+  }
+
+  selectSettingsTopMode(mode) {
+    const nextMode = mode === 'map' ? 'map' : 'settings';
+    this.settingsTopMode = nextMode;
+    this.stageEl?.querySelectorAll('[data-settings-top]').forEach((btn) => {
+      btn.classList.toggle('is-active', btn.dataset.settingsTop === nextMode);
+    });
+    const isMap = nextMode === 'map';
+    this.settingsPanelEl?.classList.toggle('is-map-mode', isMap);
+    this.settingsTabsBarEl?.classList.toggle('is-hidden', isMap);
+    if (this.settingsHeaderTitleEl) {
+      this.settingsHeaderTitleEl.textContent = isMap ? 'City Map & Legend' : 'Settings';
+    }
+    if (this.settingsHeaderKickerEl) {
+      this.settingsHeaderKickerEl.textContent = isMap
+        ? 'Click anywhere to drop GPS Pin · Pick from All Places'
+        : 'Environment · Performance · Controls';
+    }
+
+    const settingPanes = ['sky', 'world', 'controls', 'reading'];
+    settingPanes.forEach((id) => {
+      const pane = document.getElementById(`settings-pane-${id}`);
+      if (pane) pane.classList.toggle('is-hidden', isMap || id !== this.settingsActiveTab);
+    });
+    if (this.settingsMapPaneEl) {
+      this.settingsMapPaneEl.classList.toggle('is-hidden', !isMap);
+      if (isMap) {
+        this.mountSharedMapInto(this.settingsMapPaneEl);
+        this.renderFullScreenMap(true);
+        this.renderFullMapLegend();
+      } else if (this.fullMapHostEl && this.mapSharedRootEl && this.mapSharedRootEl.parentElement !== this.fullMapHostEl) {
+        this.fullMapHostEl.appendChild(this.mapSharedRootEl);
+      }
+    }
   }
 
   selectSettingsTab(tabId) {
@@ -5340,13 +5570,277 @@ export class Driving3DModule {
     this.stageEl?.querySelectorAll('[data-settings-tab]').forEach((tab) => {
       tab.classList.toggle('is-active', tab.dataset.settingsTab === this.settingsActiveTab);
     });
-    validTabs.forEach((id) => {
-      const pane = document.getElementById(`settings-pane-${id}`);
-      if (pane) pane.classList.toggle('is-hidden', id !== this.settingsActiveTab);
-    });
+    if (this.settingsTopMode !== 'map') {
+      validTabs.forEach((id) => {
+        const pane = document.getElementById(`settings-pane-${id}`);
+        if (pane) pane.classList.toggle('is-hidden', id !== this.settingsActiveTab);
+      });
+    }
     if (this.settingsActiveTab === 'sky') {
       this.syncSkyEditorUI();
     }
+  }
+
+  mountSharedMapInto(targetEl) {
+    if (!targetEl || !this.mapSharedRootEl) return;
+    if (this.mapSharedRootEl.parentElement !== targetEl) {
+      targetEl.appendChild(this.mapSharedRootEl);
+    }
+  }
+
+  toggleFullScreenMap(forceState = null) {
+    const next = typeof forceState === 'boolean' ? forceState : !this.fullMapOpen;
+    if (next) this.openFullScreenMap();
+    else this.closeFullScreenMap();
+  }
+
+  openFullScreenMap() {
+    if (!this.isActive || this.isInCustomsGarage || this.isInsideBuilding || this.activeShopMode || this.raceState === 'lobby') return;
+    if (this.isPhoneOpen) this.closePhone();
+    if (this.pauseMenuOpen) this.togglePauseMenu(false);
+    if (this.settingsPanelOpen) this.toggleSettingsPanel(false);
+    if (this.weaponWheelOpen) this.closeWeaponWheel(false);
+    if (document.pointerLockElement && typeof document.exitPointerLock === 'function') {
+      try { document.exitPointerLock(); } catch (_err) {}
+    }
+    this.isPointerLocked = false;
+    this.footDragging = false;
+    this.resetInputs?.();
+
+    this.fullMapOpen = true;
+    this.mountSharedMapInto(this.fullMapHostEl);
+    this.fullMapOverlayEl?.classList.remove('is-hidden');
+    this.renderFullScreenMap(true);
+    this.renderFullMapLegend();
+    this.syncTouchControlsVisibility();
+    this.playInteractionAudio?.('tap');
+  }
+
+  closeFullScreenMap() {
+    if (!this.fullMapOpen) return;
+    this.fullMapOpen = false;
+    this.fullMapOverlayEl?.classList.add('is-hidden');
+    this.syncTouchControlsVisibility();
+    this.playInteractionAudio?.('tap');
+  }
+
+  handleFullMapCanvasClick(e) {
+    if (!this.fullMapCanvas || !this._fullMapTransform) return;
+    const rect = this.fullMapCanvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const scaleX = this.fullMapCanvas.width / rect.width;
+    const scaleY = this.fullMapCanvas.height / rect.height;
+    const px = (e.clientX - rect.left) * scaleX;
+    const py = (e.clientY - rect.top) * scaleY;
+
+    const tf = this._fullMapTransform;
+    const worldX = (px - tf.centerX) / tf.scale;
+    const worldZ = (py - tf.centerY) / tf.scale;
+    const clampedX = Math.max(-1080, Math.min(900, worldX));
+    const clampedZ = Math.max(-465, Math.min(465, worldZ));
+
+    this.setPlayerWaypoint({
+      x: clampedX,
+      z: clampedZ,
+      label: 'Custom Pin',
+      category: 'Custom Waypoint'
+    });
+    this.renderFullScreenMap(true);
+    this.renderFullMapLegend();
+    this.updateDashDisplayCanvas(true);
+    this.playInteractionAudio?.('tap');
+    this.showPickupToast('Custom GPS Waypoint set on map', 'info');
+  }
+
+  renderFullMapLegend() {
+    const listEl = this.fullMapLegendListEl;
+    if (!listEl) return;
+    const activeX = this.isOnFoot ? this.playerX : this.carX;
+    const activeZ = this.isOnFoot ? this.playerZ : this.carZ;
+    const pois = this.getMapsPoiList();
+
+    if (this.fullMapPinChipEl) {
+      if (this.playerWaypoint) {
+        const pinDist = Math.round(Math.hypot(this.playerWaypoint.x - activeX, this.playerWaypoint.z - activeZ));
+        this.fullMapPinChipEl.textContent = `Pin: ${this.playerWaypoint.label} (${pinDist} m)`;
+        this.fullMapPinChipEl.classList.remove('is-empty');
+      } else {
+        this.fullMapPinChipEl.textContent = 'No Custom Pin';
+        this.fullMapPinChipEl.classList.add('is-empty');
+      }
+    }
+
+    listEl.innerHTML = '';
+    pois.forEach((poi, idx) => {
+      const dist = Math.round(Math.hypot(poi.x - activeX, poi.z - activeZ));
+      const isSelected = Boolean(
+        this.playerWaypoint &&
+        Math.hypot(this.playerWaypoint.x - poi.x, this.playerWaypoint.z - poi.z) < 8
+      );
+      const isGpFocused = this.fullMapOpen && idx === (this._fullMapFocusIdx || 0);
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `fullmap-legend-item${isSelected ? ' is-selected' : ''}${isGpFocused ? ' is-gp-focus' : ''}`;
+      btn.dataset.poiIndex = String(idx);
+      btn.innerHTML = `
+        <span class="fullmap-legend-dot" style="background:${poi.color || '#52ecff'}"></span>
+        <span class="fullmap-legend-copy">
+          <span class="fullmap-legend-name">${poi.label}</span>
+          <span class="fullmap-legend-meta">${poi.category || 'Location'}</span>
+        </span>
+        <span class="fullmap-legend-dist">${isSelected ? 'PINNED' : `${dist} m`}</span>
+      `;
+      btn.addEventListener('click', () => {
+        this._fullMapFocusIdx = idx;
+        this.setPlayerWaypoint({
+          x: poi.x,
+          z: poi.z,
+          label: poi.label,
+          category: poi.category
+        });
+        this.renderFullScreenMap(true);
+        this.renderFullMapLegend();
+        this.updateDashDisplayCanvas(true);
+        this.playInteractionAudio?.('tap');
+        this.showPickupToast(`Waypoint set: ${poi.label}`, 'info');
+      });
+      listEl.appendChild(btn);
+    });
+  }
+
+  renderFullScreenMap(forceResize = false) {
+    const canvas = this.fullMapCanvas;
+    const ctx = this.fullMapCtx;
+    if (!canvas || !ctx || !this.minimapStaticCanvas) return;
+
+    if (forceResize || (canvas.clientWidth > 20 && canvas.clientHeight > 20)) {
+      const targetW = Math.max(640, Math.round((canvas.clientWidth || 1000) * Math.min(window.devicePixelRatio || 1, 2)));
+      const targetH = Math.max(360, Math.round((canvas.clientHeight || 620) * Math.min(window.devicePixelRatio || 1, 2)));
+      if (Math.abs(canvas.width - targetW) > 8 || Math.abs(canvas.height - targetH) > 8) {
+        canvas.width = targetW;
+        canvas.height = targetH;
+      }
+    }
+
+    const W = canvas.width;
+    const H = canvas.height;
+    const ox = this.minimapMapOriginX || 1090;
+    const oz = this.minimapMapOriginZ || 470;
+    const scale = Math.min((W - 28) / 1960, (H - 28) / 920);
+    const centerX = W * 0.5 + 90 * scale;
+    const centerY = H * 0.5;
+    this._fullMapTransform = { scale, centerX, centerY, ox, oz };
+
+    ctx.fillStyle = '#070b14';
+    ctx.fillRect(0, 0, W, H);
+
+    ctx.save();
+    ctx.translate(centerX, centerY);
+    ctx.scale(scale, scale);
+    ctx.drawImage(this.minimapStaticCanvas, -ox, -oz, 2000, 940);
+
+    // Draw all Legend POI markers with subtle labels
+    const pois = this.getMapsPoiList();
+    pois.forEach((poi) => {
+      ctx.fillStyle = poi.color || '#52ecff';
+      ctx.strokeStyle = '#070b14';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(poi.x, poi.z, 11, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.font = '700 17px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'bottom';
+      ctx.fillStyle = 'rgba(7, 11, 20, 0.85)';
+      ctx.fillText(poi.label, poi.x + 1.5, poi.z - 13);
+      ctx.fillStyle = '#eef5ff';
+      ctx.fillText(poi.label, poi.x, poi.z - 14.5);
+    });
+
+    // Mission GPS route
+    if (this.gpsRoute && this.gpsRoute.length >= 2) {
+      ctx.beginPath();
+      ctx.moveTo(this.gpsRoute[0].x, this.gpsRoute[0].z);
+      for (let i = 1; i < this.gpsRoute.length; i += 1) {
+        ctx.lineTo(this.gpsRoute[i].x, this.gpsRoute[i].z);
+      }
+      ctx.strokeStyle = 'rgba(255, 62, 207, 0.42)';
+      ctx.lineWidth = 14;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.stroke();
+      ctx.strokeStyle = '#ff6ae2';
+      ctx.lineWidth = 6.5;
+      ctx.stroke();
+    }
+
+    // Player custom waypoint GPS route
+    if (this.playerGpsRoute && this.playerGpsRoute.length >= 2) {
+      ctx.beginPath();
+      ctx.moveTo(this.playerGpsRoute[0].x, this.playerGpsRoute[0].z);
+      for (let i = 1; i < this.playerGpsRoute.length; i += 1) {
+        ctx.lineTo(this.playerGpsRoute[i].x, this.playerGpsRoute[i].z);
+      }
+      ctx.strokeStyle = 'rgba(62, 166, 255, 0.45)';
+      ctx.lineWidth = 14;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.stroke();
+      ctx.strokeStyle = '#3ea6ff';
+      ctx.lineWidth = 6.5;
+      ctx.stroke();
+    }
+
+    // Mission Waypoint
+    if (this.waypoint) {
+      ctx.fillStyle = '#ff3ecf';
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 4.5;
+      ctx.beginPath();
+      ctx.arc(this.waypoint.x, this.waypoint.z, 15, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    // Player Custom Waypoint Pin
+    if (this.playerWaypoint) {
+      ctx.fillStyle = '#3ea6ff';
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 4.5;
+      ctx.beginPath();
+      ctx.arc(this.playerWaypoint.x, this.playerWaypoint.z, 16, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    const activeX = this.isOnFoot ? this.playerX : this.carX;
+    const activeZ = this.isOnFoot ? this.playerZ : this.carZ;
+    const activeYaw = this.isOnFoot ? this.playerYaw : this.carYaw;
+
+    if (this.isOnFoot) {
+      this.drawMinimapCarIcon(ctx, this.carX, this.carZ, this.carYaw, '#f2b950', '#07101d', 2.2, false);
+    }
+
+    // Player Arrow
+    ctx.save();
+    ctx.translate(activeX, activeZ);
+    ctx.rotate(-activeYaw);
+    ctx.beginPath();
+    ctx.moveTo(0, -24);
+    ctx.lineTo(17, 19);
+    ctx.lineTo(0, 9);
+    ctx.lineTo(-17, 19);
+    ctx.closePath();
+    ctx.fillStyle = this.isOnFoot ? '#ffffff' : '#52ecff';
+    ctx.strokeStyle = '#07101d';
+    ctx.lineWidth = 4;
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+
+    ctx.restore();
   }
 
   toggleHideUi(forceState) {
@@ -12860,17 +13354,39 @@ export class Driving3DModule {
     this.updateDashDisplayCanvas(true);
   }
 
-  ensureFrontCamResources() {
+  ensureFrontCamResources(camKind = 'front') {
     const THREE = this.THREE;
     if (!THREE || !this.renderer) return false;
+    const rtType = this._supportsFloatTarget
+      ? THREE.HalfFloatType
+      : THREE.UnsignedByteType;
+
+    if (camKind === 'reverse') {
+      if (!this.rearBumperCam) {
+        this.rearBumperCam = new THREE.PerspectiveCamera(84, 2.0, 0.15, 160);
+        this.rearBumperCam.rotation.order = 'YXZ';
+      }
+      if (!this.rearCamRt) {
+        this.rearCamRt = new THREE.WebGLRenderTarget(512, 256, {
+          type: rtType,
+          minFilter: THREE.LinearFilter,
+          magFilter: THREE.LinearFilter,
+          depthBuffer: true,
+          stencilBuffer: false
+        });
+        this.rearCamRt.texture.wrapS = THREE.RepeatWrapping;
+        this.rearCamRt.texture.repeat.x = -1;
+        this.rearCamRt.texture.offset.x = 1;
+        this.rearCamRt.texture.name = 'BmwDashRearCam.rt';
+      }
+      return Boolean(this.rearCamRt && this.rearBumperCam);
+    }
+
     if (!this.frontBumperCam) {
       this.frontBumperCam = new THREE.PerspectiveCamera(78, 2.0, 0.15, 160);
       this.frontBumperCam.rotation.order = 'YXZ';
     }
     if (!this.frontCamRt) {
-      const rtType = this._supportsFloatTarget
-        ? THREE.HalfFloatType
-        : THREE.UnsignedByteType;
       this.frontCamRt = new THREE.WebGLRenderTarget(512, 256, {
         type: rtType,
         minFilter: THREE.LinearFilter,
@@ -12901,6 +13417,7 @@ export class Driving3DModule {
     }
     this.dashHitMeshes = [];
     this.dashScreenBgMesh = null;
+    this.dashScreenUiMesh = null;
     this.dashScreenBgMat = null;
     this.dashScreenUiMat = null;
     this._lastDashRenderKey = '';
@@ -13041,7 +13558,11 @@ export class Driving3DModule {
 
     if (!attachParent) return;
     if (this.frontCamEnabled) {
-      this.ensureFrontCamResources();
+      this.ensureFrontCamResources('front');
+      this._lastFrontCamRenderMs = 0;
+    }
+    if (this.rearCamEnabled) {
+      this.ensureFrontCamResources('reverse');
       this._lastFrontCamRenderMs = 0;
     }
 
@@ -13082,9 +13603,13 @@ export class Driving3DModule {
       this.dashUiTexture.magFilter = THREE.LinearFilter;
     }
 
+    const activeRtTex = this.rearCamEnabled && this.rearCamRt
+      ? this.rearCamRt.texture
+      : (this.frontCamEnabled && this.frontCamRt ? this.frontCamRt.texture : null);
+
     const bgMat = new THREE.MeshBasicMaterial({
-      color: this.frontCamEnabled && this.frontCamRt ? 0xffffff : 0x070c16,
-      map: this.frontCamEnabled && this.frontCamRt ? this.frontCamRt.texture : null,
+      color: activeRtTex ? 0xffffff : 0x070c16,
+      map: activeRtTex,
       toneMapped: false,
       polygonOffset: true,
       polygonOffsetFactor: -2,
@@ -13093,6 +13618,7 @@ export class Driving3DModule {
     const bgMesh = new THREE.Mesh(new THREE.PlaneGeometry(screenWidth, screenHeight), bgMat);
     bgMesh.position.set(0, 0, 0.0008);
     bgMesh.renderOrder = 2;
+    bgMesh.userData = { dashScreenSurface: true, noBatch: true };
     dashGroup.add(bgMesh);
 
     const uiMat = new THREE.MeshBasicMaterial({
@@ -13109,55 +13635,404 @@ export class Driving3DModule {
     uiMesh.renderOrder = 3;
     dashGroup.add(uiMesh);
 
-    const hitMat = new THREE.MeshBasicMaterial({
-      transparent: true,
-      opacity: 0.0,
-      depthWrite: false,
-      side: THREE.DoubleSide
-    });
-    // Row 0: Radio controls (6 buttons across upper-middle band)
-    const radioActions = ['radioPrev', 'radioPower', 'radioNext', 'radioBass', 'radioVolDown', 'radioVolUp'];
-    const rCount = radioActions.length;
-    const rBtnW = screenWidth * (0.92 / rCount);
-    const rBtnH = screenHeight * 0.28;
-    const rBtnGeo = new THREE.PlaneGeometry(rBtnW, rBtnH);
-    for (let i = 0; i < rCount; i += 1) {
-      const hit = new THREE.Mesh(rBtnGeo, hitMat);
-      const nx = ((i + 0.5) / rCount - 0.5) * screenWidth * 0.94;
-      hit.position.set(nx, screenHeight * 0.04, 0.0036);
-      hit.userData = { dashAction: radioActions[i], noBatch: true };
-      dashGroup.add(hit);
-      this.dashHitMeshes.push(hit);
-    }
-
-    // Row 1: Vehicle & OS actions (4 buttons across bottom bar)
-    const bottomActions = ['frontCam', 'headlights', 'engine', 'closeOs'];
-    const bCount = bottomActions.length;
-    const bBtnW = screenWidth * (0.92 / bCount);
-    const bBtnH = screenHeight * 0.28;
-    const bBtnGeo = new THREE.PlaneGeometry(bBtnW, bBtnH);
-    for (let i = 0; i < bCount; i += 1) {
-      const hit = new THREE.Mesh(bBtnGeo, hitMat);
-      const nx = ((i + 0.5) / bCount - 0.5) * screenWidth * 0.94;
-      hit.position.set(nx, -screenHeight * 0.33, 0.0036);
-      hit.userData = { dashAction: bottomActions[i], noBatch: true };
-      dashGroup.add(hit);
-      this.dashHitMeshes.push(hit);
-    }
+    this.dashHitMeshes.push(bgMesh);
 
     attachParent.add(dashGroup);
     this.bmwDashDisplayGroup = dashGroup;
     this.dashScreenBgMesh = bgMesh;
+    this.dashScreenUiMesh = uiMesh;
     this.dashScreenBgMat = bgMat;
     this.dashScreenUiMat = uiMat;
     this.updateDashDisplayCanvas(true);
   }
 
   getOsActionsList() {
+    if (this.osScreen === 'cam_front' || this.osScreen === 'cam_reverse' || this.frontCamEnabled || this.rearCamEnabled) {
+      return [{ action: 'exitCamView', arg: null }];
+    }
+    if (this.osScreen === 'settings') {
+      return [
+        { action: 'goHome', arg: null },
+        { action: 'frontCam', arg: null },
+        { action: 'reverseCam', arg: null },
+        { action: 'engine', arg: null },
+        { action: 'headlights', arg: null },
+        { action: 'closeOs', arg: null }
+      ];
+    }
+    if (this.osScreen === 'media') {
+      return [
+        { action: 'goHome', arg: null },
+        { action: 'radioPrev', arg: null },
+        { action: 'radioPower', arg: null },
+        { action: 'radioNext', arg: null },
+        { action: 'radioBass', arg: null },
+        { action: 'radioVolDown', arg: null },
+        { action: 'radioVolUp', arg: null },
+        { action: 'closeOs', arg: null }
+      ];
+    }
+    if (this.osScreen === 'maps') {
+      const list = [
+        { action: 'goHome', arg: null },
+        { action: 'toggleDashMapOverview', arg: null }
+      ];
+      if (this.playerWaypoint) {
+        list.push({ action: 'clearWaypoint', arg: null });
+      }
+      list.push({ action: 'closeOs', arg: null });
+      return list;
+    }
     return [
-      'radioPrev', 'radioPower', 'radioNext', 'radioBass', 'radioVolDown', 'radioVolUp',
-      'frontCam', 'headlights', 'engine', 'closeOs'
+      { action: 'openApp', arg: 'maps' },
+      { action: 'openApp', arg: 'media' },
+      { action: 'openApp', arg: 'settings' },
+      { action: 'closeOs', arg: null }
     ];
+  }
+
+  _drawDashGoogleAppleMaps(ctx, w, h) {
+    // Clean Google Maps / Apple Maps daylight navigation canvas
+    ctx.fillStyle = '#eef1f5';
+    ctx.fillRect(0, 0, w, h);
+
+    const activeX = this.isOnFoot ? this.playerX : this.carX;
+    const activeZ = this.isOnFoot ? this.playerZ : this.carZ;
+    const activeYaw = this.isOnFoot ? this.playerYaw : this.carYaw;
+    const overview = Boolean(this.dashMapOverview);
+
+    const scale = overview ? Math.min((w - 28) / 1880, (h - 76) / 880) : 1.08;
+    const centerX = overview ? 90 : activeX;
+    const centerZ = overview ? 0 : activeZ;
+    const drawCx = w * 0.5;
+    const drawCy = overview ? (h * 0.54) : (h * 0.58);
+    this._dashMapTransform = { scale, centerX, centerZ, drawCx, drawCy, w, h };
+
+    ctx.save();
+    ctx.translate(drawCx, drawCy);
+    ctx.scale(scale, scale);
+    ctx.translate(-centerX, -centerZ);
+
+    // Countryside lush valley & parks (#c8ebd3 Apple/Google Maps park green)
+    ctx.fillStyle = '#ccecd6';
+    ctx.fillRect(-1090, -470, 895, 940);
+
+    // Silver Creek stream
+    ctx.strokeStyle = '#9ecbfc';
+    ctx.lineWidth = 14;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    for (let z = -470; z <= 470; z += 18) {
+      const sx = getSilverCreekCenterX(z);
+      if (z === -470) ctx.moveTo(sx, z);
+      else ctx.lineTo(sx, z);
+    }
+    ctx.stroke();
+
+    // Biscayne Bay & Ocean east water
+    ctx.fillStyle = '#9ecbfc';
+    ctx.beginPath();
+    ctx.moveTo(220, -470);
+    ctx.lineTo(910, -470);
+    ctx.lineTo(910, 470);
+    ctx.lineTo(220, 470);
+    for (let z = 180; z >= -180; z -= 20) {
+      const t = (z + 150) / 300;
+      const shoreX = 217 + Math.sin(Math.max(0, Math.min(1, t)) * Math.PI) * 11.5;
+      ctx.lineTo(shoreX, z);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = '#74b3f7';
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+
+    // Starlight Key East Island landmass
+    ctx.fillStyle = '#eef1f5';
+    ctx.strokeStyle = '#74b3f7';
+    ctx.lineWidth = 2.5;
+    ctx.fillRect(444, -212, 352, 424);
+    ctx.strokeRect(444, -212, 352, 424);
+    ctx.fillStyle = '#ccecd6';
+    ctx.fillRect(474, 10, 82, 176);
+
+    // City Blocks
+    const cols = [[-188, -107], [-93, -9], [9, 93], [107, 188]];
+    const rows = [[-188, -107], [-93, -8], [8, 93], [107, 188]];
+    ctx.fillStyle = '#e3e7ed';
+    rows.forEach(([z0, z1]) => {
+      cols.forEach(([x0, x1]) => {
+        ctx.fillRect(x0, z0, x1 - x0, z1 - z0);
+      });
+    });
+    // Parks / University / Estates green accents
+    ctx.fillStyle = '#ccecd6';
+    ctx.fillRect(109, -186, 78, 77);
+    ctx.fillRect(109, 113, 77, 73);
+
+    // Silver Ring Circuit
+    if (this.silverRingCircuit?.curve) {
+      ctx.strokeStyle = '#cfd5df';
+      ctx.lineWidth = 17;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      for (let i = 0; i <= 120; i += 1) {
+        const pt = this.silverRingCircuit.curve.getPointAt(i / 120);
+        if (i === 0) ctx.moveTo(pt.x, pt.z);
+        else ctx.lineTo(pt.x, pt.z);
+      }
+      ctx.closePath();
+      ctx.stroke();
+    }
+
+    // Highway Gold Casing + Fill (Google Maps interstate yellow)
+    const hwSpecs = getHighwayCurveSpecs();
+    if (this.THREE && Array.isArray(hwSpecs)) {
+      hwSpecs.forEach((hw) => {
+        if (!hw?.pts?.length) return;
+        const vecs = hw.pts.map((p) => new this.THREE.Vector3(p[0], p[1], p[2]));
+        const crv = new this.THREE.CatmullRomCurve3(vecs, false, 'centripetal', 0.45);
+        ctx.beginPath();
+        for (let i = 0; i <= 60; i += 1) {
+          const pt = crv.getPointAt(i / 60);
+          if (i === 0) ctx.moveTo(pt.x, pt.z);
+          else ctx.lineTo(pt.x, pt.z);
+        }
+        ctx.strokeStyle = '#e5a93b';
+        ctx.lineWidth = 18;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.stroke();
+        ctx.strokeStyle = '#fde293';
+        ctx.lineWidth = 13;
+        ctx.stroke();
+      });
+    }
+
+    // City Road Network (White streets with light slate casing)
+    const drawStreets = (strokeHex, extraW) => {
+      ctx.strokeStyle = strokeHex;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      [-195, -100, 0, 100, 207].forEach((ax) => {
+        if (this.worldBuilder?.isBuiltInRemoved(`road:ave_${ax}`)) return;
+        ctx.lineWidth = (ax === 0 ? 15 : 12) + extraW;
+        ctx.beginPath();
+        ctx.moveTo(ax, -195);
+        ctx.lineTo(ax === 207 ? 214 : ax, 0);
+        ctx.lineTo(ax, 195);
+        ctx.stroke();
+      });
+      [-195, -100, 0, 100, 195].forEach((sz) => {
+        if (this.worldBuilder?.isBuiltInRemoved(`road:st_${sz}`)) return;
+        ctx.lineWidth = (sz === 0 ? 15 : 12) + extraW;
+        ctx.beginPath();
+        ctx.moveTo(-202, sz);
+        ctx.lineTo(sz === 0 ? 214 : 207, sz);
+        ctx.stroke();
+      });
+      if (!this.worldBuilder?.isBuiltInRemoved('road:east_island')) {
+        [465, 565, 665, 765].forEach((ax) => {
+          ctx.lineWidth = 11 + extraW;
+          ctx.beginPath();
+          ctx.moveTo(ax, -195);
+          ctx.lineTo(ax, 195);
+          ctx.stroke();
+        });
+        [-195, 0, 195].forEach((sz) => {
+          ctx.lineWidth = 12 + extraW;
+          ctx.beginPath();
+          ctx.moveTo(465, sz);
+          ctx.lineTo(765, sz);
+          ctx.stroke();
+        });
+      }
+    };
+    drawStreets('#cbd2dc', 4);
+    drawStreets('#ffffff', 0);
+
+    // Coastal bridges in Google Maps amber-gold
+    if (Array.isArray(this.coastalBridgeCurves) && !this.worldBuilder?.isBuiltInRemoved('road:coastal_bridges')) {
+      ctx.lineCap = 'round';
+      this.coastalBridgeCurves.forEach((cb) => {
+        if (!cb?.curve) return;
+        ctx.beginPath();
+        for (let s = 0; s <= 28; s += 1) {
+          const p = cb.curve.getPointAt(s / 28);
+          if (s === 0) ctx.moveTo(p.x, p.z);
+          else ctx.lineTo(p.x, p.z);
+        }
+        ctx.strokeStyle = '#e5a93b';
+        ctx.lineWidth = 14;
+        ctx.stroke();
+        ctx.strokeStyle = '#fde293';
+        ctx.lineWidth = 10;
+        ctx.stroke();
+      });
+    }
+
+    // POI Pins in Apple/Google style subtle badges
+    const pois = this.getMapsPoiList();
+    pois.slice(0, 16).forEach((poi) => {
+      const r = overview ? 9 : 4.2;
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(poi.x, poi.z, r + 2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = poi.color || '#1a73e8';
+      ctx.beginPath();
+      ctx.arc(poi.x, poi.z, r, 0, Math.PI * 2);
+      ctx.fill();
+    });
+
+    // Mission Route (Coral Pink)
+    if (this.gpsRoute && this.gpsRoute.length >= 2) {
+      ctx.beginPath();
+      ctx.moveTo(this.gpsRoute[0].x, this.gpsRoute[0].z);
+      for (let i = 1; i < this.gpsRoute.length; i += 1) {
+        ctx.lineTo(this.gpsRoute[i].x, this.gpsRoute[i].z);
+      }
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.strokeStyle = '#ad1457';
+      ctx.lineWidth = overview ? 13 : 7.5;
+      ctx.stroke();
+      ctx.strokeStyle = '#ff4081';
+      ctx.lineWidth = overview ? 7.5 : 4.5;
+      ctx.stroke();
+    }
+
+    // Custom Waypoint Route (Google Maps Blue #1a73e8)
+    if (this.playerGpsRoute && this.playerGpsRoute.length >= 2) {
+      ctx.beginPath();
+      ctx.moveTo(this.playerGpsRoute[0].x, this.playerGpsRoute[0].z);
+      for (let i = 1; i < this.playerGpsRoute.length; i += 1) {
+        ctx.lineTo(this.playerGpsRoute[i].x, this.playerGpsRoute[i].z);
+      }
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.strokeStyle = '#1558b0';
+      ctx.lineWidth = overview ? 14 : 8.5;
+      ctx.stroke();
+      ctx.strokeStyle = '#1a73e8';
+      ctx.lineWidth = overview ? 8.5 : 5;
+      ctx.stroke();
+    }
+
+    // Google Maps Teardrop Pin Helper
+    const drawPin = (px, pz, fillHex) => {
+      const s = overview ? 2.2 : 1.05;
+      ctx.save();
+      ctx.translate(px, pz);
+      ctx.scale(s, s);
+      ctx.fillStyle = fillHex;
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.bezierCurveTo(-11, -11, -11, -24, 0, -24);
+      ctx.bezierCurveTo(11, -24, 11, -11, 0, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(0, -15.5, 3.6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    };
+
+    if (this.waypoint) drawPin(this.waypoint.x, this.waypoint.z, '#e91e63');
+    if (this.playerWaypoint) drawPin(this.playerWaypoint.x, this.playerWaypoint.z, '#ea4335');
+
+    // Blue User Navigation Puck (Apple/Google Maps style)
+    ctx.save();
+    ctx.translate(activeX, activeZ);
+    ctx.rotate(-activeYaw);
+    const puckScale = overview ? 2.3 : 1.05;
+    ctx.scale(puckScale, puckScale);
+    const coneGrad = ctx.createRadialGradient(0, 0, 2, 0, -18, 22);
+    coneGrad.addColorStop(0, 'rgba(26, 115, 232, 0.38)');
+    coneGrad.addColorStop(1, 'rgba(26, 115, 232, 0)');
+    ctx.fillStyle = coneGrad;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(-14, -26);
+    ctx.lineTo(14, -26);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(0, 0, 8.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#1a73e8';
+    ctx.beginPath();
+    ctx.arc(0, 0, 5.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    ctx.restore();
+
+    // Floating Frosted Apple/Google Maps Top Pill Bar
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.94)';
+    ctx.beginPath();
+    ctx.roundRect(10, 10, w - 20, 44, 12);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(32, 33, 36, 0.14)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    const dest = this.playerWaypoint || this.waypoint;
+    const destDist = dest ? Math.round(Math.hypot(dest.x - activeX, dest.z - activeZ)) : null;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#202124';
+    ctx.font = '800 14px system-ui, sans-serif';
+    ctx.fillText(dest ? `${dest.label}` : 'Vice City Maps', 96, 26);
+    ctx.fillStyle = dest ? '#1a73e8' : '#5f6368';
+    ctx.font = '700 11px system-ui, sans-serif';
+    ctx.fillText(dest ? `${destDist} m · Synced Live · Tap map to pin` : 'Tap anywhere on map to drop pin', 96, 42);
+
+    const actions = this.getOsActionsList();
+    const drawMapBtn = (bx, by, bw, bh, label, action, bg, fg = '#202124') => {
+      const fIdx = actions.findIndex((a) => a.action === action);
+      const isFocused = this.osCamActive && fIdx >= 0 && this.osMenuFocusIdx === fIdx;
+      ctx.fillStyle = bg;
+      ctx.beginPath();
+      ctx.roundRect(bx, by, bw, bh, 8);
+      ctx.fill();
+      ctx.strokeStyle = isFocused ? '#1a73e8' : 'rgba(32, 33, 36, 0.16)';
+      ctx.lineWidth = isFocused ? 2.8 : 1;
+      ctx.stroke();
+      ctx.fillStyle = fg;
+      ctx.font = '800 12px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, bx + bw * 0.5, by + bh * 0.5);
+      this.osHitboxes.push({ x: bx, y: by, w: bw, h: bh, action, arg: null });
+    };
+
+    drawMapBtn(16, 17, 70, 30, '< Home', 'goHome', '#f1f3f4', '#202124');
+    if (this.playerWaypoint) {
+      drawMapBtn(w - 234, 17, 72, 30, 'Clear', 'clearWaypoint', '#fce8e6', '#c5221f');
+    }
+    drawMapBtn(w - 156, 17, 74, 30, overview ? 'Follow' : 'City Map', 'toggleDashMapOverview', '#e8f0fe', '#1967d2');
+    drawMapBtn(w - 76, 17, 60, 30, this.osCamActive ? 'Exit' : 'Focus', 'closeOs', '#1a73e8', '#ffffff');
+
+    // Bottom floating hint pill
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.88)';
+    ctx.beginPath();
+    ctx.roundRect(10, h - 30, 210, 22, 8);
+    ctx.fill();
+    ctx.fillStyle = '#5f6368';
+    ctx.font = '700 11px system-ui, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText('Tap map to drop GPS pin', 20, h - 19);
+
+    // Map viewport hitbox for click-to-drop-waypoint anywhere below header
+    this.osHitboxes.push({ x: 0, y: 58, w, h: h - 58, action: 'mapDropPin', arg: null });
   }
 
   updateDashDisplayCanvas(force = false) {
@@ -13165,7 +14040,9 @@ export class Driving3DModule {
     const nowMs = performance.now();
     const mph = Math.round(Math.abs(this.speed || 0) * 2.237);
     const gear = this.gearMode || 'P';
-    const camOn = Boolean(this.frontCamEnabled);
+    const frontCamOn = Boolean(this.frontCamEnabled);
+    const rearCamOn = Boolean(this.rearCamEnabled);
+    const camFeedActive = this.osScreen === 'cam_front' || this.osScreen === 'cam_reverse' || frontCamOn || rearCamOn;
     const lightsOn = this.areHeroHeadlightsOn();
     const engOn = Boolean(this.engineOn);
     const fuelPct = Math.max(0, Math.min(100, Math.round(this.fuel || 0)));
@@ -13180,11 +14057,17 @@ export class Driving3DModule {
       acousticMode: this.isOnFoot ? 'OUTSIDE MUFFLED' : 'IN-CAR CLEAR'
     };
     const volPct = Math.round(Math.max(0, Math.min(1, radioState.volume ?? 0.72)) * 100);
-    const eqTick = (radioState.enabled && (this.osCamActive || CAMERA_MODES[this.cameraModeIndex] === 'interior'))
+    const eqTick = (radioState.enabled && this.osScreen === 'media' && (this.osCamActive || CAMERA_MODES[this.cameraModeIndex] === 'interior'))
       ? Math.floor(nowMs / 110)
       : 0;
+    const mapPosKey = this.osScreen === 'maps'
+      ? `${Math.round(this.carX)},${Math.round(this.carZ)},${Math.round(this.carYaw * 20)},${this.playerWaypoint ? `${Math.round(this.playerWaypoint.x)},${Math.round(this.playerWaypoint.z)}` : '0'},${this.dashMapOverview ? 1 : 0}`
+      : '';
     const key = [
-      camOn ? 1 : 0,
+      this.osScreen,
+      camFeedActive ? 1 : 0,
+      frontCamOn ? 1 : 0,
+      rearCamOn ? 1 : 0,
       lightsOn ? 1 : 0,
       engOn ? 1 : 0,
       gear,
@@ -13198,7 +14081,8 @@ export class Driving3DModule {
       volPct,
       this.osCamActive ? 1 : 0,
       this.osMenuFocusIdx,
-      eqTick
+      eqTick,
+      mapPosKey
     ].join('|');
 
     if (!force && (key === this._lastDashRenderKey || nowMs - (this._lastDashDrawMs || 0) < 85)) {
@@ -13210,173 +14094,354 @@ export class Driving3DModule {
     const ctx = this.dashUiCtx;
     const w = this.dashUiCanvas.width;
     const h = this.dashUiCanvas.height;
+    this.osHitboxes = [];
     ctx.clearRect(0, 0, w, h);
 
-    if (!camOn) {
-      const grad = ctx.createLinearGradient(0, 0, 0, h);
-      grad.addColorStop(0, '#070d1b');
-      grad.addColorStop(0.56, '#0b1427');
-      grad.addColorStop(1, '#060a12');
-      ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, w, h);
+    // Camera Feed Mode: Hide EVERYTHING else cleanly and show ONLY live camera
+    if (camFeedActive) {
+      if (this.dashScreenUiMesh) {
+        this.dashScreenUiMesh.visible = false;
+      }
+      this.osHitboxes.push({ x: 0, y: 0, w, h, action: 'exitCamView', arg: null });
+      this.dashUiTexture.needsUpdate = true;
+      return;
+    }
+    if (this.dashScreenUiMesh) {
+      this.dashScreenUiMesh.visible = true;
     }
 
-    // Subtle outer border
+    if (this.osScreen === 'maps') {
+      this._drawDashGoogleAppleMaps(ctx, w, h);
+      this.dashUiTexture.needsUpdate = true;
+      return;
+    }
+
+    // Dark luxury iDrive OS background for Home / Media / Settings
+    const grad = ctx.createLinearGradient(0, 0, 0, h);
+    grad.addColorStop(0, '#070d1b');
+    grad.addColorStop(0.56, '#0b1427');
+    grad.addColorStop(1, '#060a12');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, w, h);
+
     ctx.strokeStyle = this.osCamActive ? 'rgba(75, 232, 255, 0.72)' : 'rgba(84, 178, 255, 0.30)';
     ctx.lineWidth = this.osCamActive ? 3 : 2;
     ctx.strokeRect(3, 3, w - 6, h - 6);
 
-    // 1. Header Strip: OS Clock + Fuel Gauge Bar + MPH / Gear
-    ctx.fillStyle = camOn ? 'rgba(6, 10, 18, 0.78)' : 'rgba(11, 18, 34, 0.92)';
+    // Header Strip: OS Clock + Fuel Bar + MPH / Gear
+    ctx.fillStyle = 'rgba(11, 18, 34, 0.94)';
     ctx.fillRect(4, 4, w - 8, 46);
 
     ctx.textBaseline = 'middle';
     ctx.textAlign = 'left';
-    ctx.fillStyle = camOn ? '#22ff9a' : '#8db8ee';
+    ctx.fillStyle = '#8db8ee';
     ctx.font = 'bold 15px system-ui, sans-serif';
-    ctx.fillText(camOn ? `CAM LIVE · ${clockStr}` : `BMW iDRIVE OS · ${clockStr}`, 18, 27);
+    ctx.fillText(`BMW iDRIVE OS · ${clockStr}`, 18, 27);
 
-    // Fuel gauge bar inside OS header
-    const fuelBarX = 250;
+    const fuelBarX = 248;
     const fuelBarY = 17;
-    const fuelBarW = 112;
+    const fuelBarW = 114;
     const fuelBarH = 18;
     ctx.fillStyle = 'rgba(255, 255, 255, 0.12)';
     ctx.beginPath();
     ctx.roundRect(fuelBarX, fuelBarY, fuelBarW, fuelBarH, 6);
     ctx.fill();
-    ctx.fillStyle = fuelPct <= 20 ? '#ff5468' : (this.isRefueling ? '#58c8ff' : '#35eb9b');
+    ctx.fillStyle = fuelPct <= 20 ? '#ff465c' : (this.isRefueling ? '#58c8ff' : '#35eb9b');
     if (fuelPct > 0) {
       ctx.beginPath();
       ctx.roundRect(fuelBarX + 2, fuelBarY + 2, Math.max(6, (fuelBarW - 4) * (fuelPct / 100)), fuelBarH - 4, 4);
       ctx.fill();
     }
     ctx.fillStyle = '#ffffff';
-    ctx.font = 'bold 12px system-ui, sans-serif';
+    ctx.font = 'bold 11px system-ui, sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText(`FUEL ${fuelPct}%`, fuelBarX + fuelBarW * 0.5, fuelBarY + fuelBarH * 0.5);
+    ctx.fillText(fuelPct <= 20 ? `ON E (${fuelPct}%)` : `FUEL ${fuelPct}%`, fuelBarX + fuelBarW * 0.5, fuelBarY + fuelBarH * 0.5);
 
     ctx.textAlign = 'right';
     ctx.fillStyle = engOn ? '#80ddff' : '#ff687c';
-    ctx.font = 'bold 17px system-ui, sans-serif';
+    ctx.font = 'bold 16px system-ui, sans-serif';
     ctx.fillText(`${mph} MPH · ${gear}${engOn ? '' : ' OFF'}`, w - 18, 27);
 
-    // 2. Radio & Audio Section (Upper-Middle Card)
-    const radAccent = radioState.station?.accent || '#4be8ff';
-    ctx.fillStyle = camOn ? 'rgba(8, 12, 22, 0.72)' : 'rgba(15, 24, 44, 0.86)';
-    ctx.beginPath();
-    ctx.roundRect(14, 58, w - 28, 140, 12);
-    ctx.fill();
-    ctx.strokeStyle = radioState.enabled ? radAccent : 'rgba(255,255,255,0.16)';
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
+    const actions = this.getOsActionsList();
+    const isFocusedBtn = (action, arg = null) => {
+      if (!this.osCamActive) return false;
+      const focused = actions[Math.max(0, Math.min(actions.length - 1, this.osMenuFocusIdx || 0))];
+      return Boolean(focused && focused.action === action && (arg === null || focused.arg === arg));
+    };
 
-    // Station Freq + Name + Acoustic + EQ Bars (top half of Radio card)
-    ctx.textAlign = 'left';
-    ctx.fillStyle = radioState.enabled ? radAccent : '#7b879e';
-    ctx.font = '800 22px system-ui, sans-serif';
-    ctx.fillText(radioState.station?.freq || '94.7', 28, 84);
-
-    ctx.fillStyle = radioState.enabled ? '#f2f7ff' : '#7b879e';
-    ctx.font = 'bold 16px system-ui, sans-serif';
-    const trackSuffix = radioState.trackCount > 0 ? ` · ${Number(radioState.trackIndex || 0) + 1}/${radioState.trackCount}` : '';
-    ctx.fillText(`${radioState.station?.name || 'MIAMI 808'}${trackSuffix}`, 92, 83);
-
-    ctx.fillStyle = radioState.enabled ? '#9ab6de' : '#6c768b';
-    ctx.font = 'bold 12px system-ui, sans-serif';
-    ctx.fillText(`${radioState.enabled ? (radioState.acousticMode || 'IN-CAR CLEAR') : 'RADIO OFF'} · VOL ${volPct}%`, 28, 108);
-
-    // Live Equalizer Bars on top right of Radio card
-    const bars = this.driveRadio?.getVisualizerBars?.(12) || [];
-    const eqBaseX = w - 196;
-    const eqBaseY = 112;
-    for (let i = 0; i < 12; i += 1) {
-      const val = radioState.enabled ? (bars[i] ?? 0.16) : 0.08;
-      const bh = Math.max(4, Math.round(val * 36));
-      ctx.fillStyle = radioState.enabled ? radAccent : 'rgba(130,145,175,0.35)';
+    if (this.osScreen === 'settings') {
+      // Settings App: Top nav + Front Cam, Reverse Cam, Engine, Lights
+      const backFocused = isFocusedBtn('goHome');
+      ctx.fillStyle = '#18243e';
       ctx.beginPath();
-      ctx.roundRect(eqBaseX + i * 13, eqBaseY - bh, 8, bh, 3);
+      ctx.roundRect(18, 60, 108, 36, 9);
       ctx.fill();
-    }
-
-    // Row 0 Interactive Radio Buttons (6 tiles, y: 124..186)
-    const radioButtons = [
-      { label: '< PREV', sub: '', active: false, color: '#1b2844' },
-      { label: radioState.enabled ? 'RADIO ON' : 'RADIO OFF', sub: '[M]', active: radioState.enabled, color: '#18845c' },
-      { label: 'NEXT >', sub: '[N]', active: false, color: '#1b2844' },
-      { label: radioState.bassBoost ? 'BASS+' : 'BASS', sub: '[B]', active: Boolean(radioState.bassBoost && radioState.enabled), color: '#8a34c9' },
-      { label: 'VOL -', sub: '', active: false, color: '#1b2844' },
-      { label: 'VOL +', sub: '', active: false, color: '#1b2844' }
-    ];
-    const rPadX = 24;
-    const rGap = 8;
-    const rW = (w - rPadX * 2 - rGap * 5) / 6;
-    const rY = 124;
-    const rH = 62;
-    for (let i = 0; i < radioButtons.length; i += 1) {
-      const b = radioButtons[i];
-      const bx = rPadX + i * (rW + rGap);
-      const isFocused = this.osCamActive && this.osMenuFocusIdx === i;
-      ctx.fillStyle = b.active ? b.color : '#141f35';
-      ctx.beginPath();
-      ctx.roundRect(bx, rY, rW, rH, 9);
-      ctx.fill();
-      ctx.strokeStyle = isFocused ? '#4be8ff' : (b.active ? 'rgba(255,255,255,0.5)' : 'rgba(255,255,255,0.2)');
-      ctx.lineWidth = isFocused ? 3.5 : 1.5;
+      ctx.strokeStyle = backFocused ? '#4be8ff' : 'rgba(255,255,255,0.22)';
+      ctx.lineWidth = backFocused ? 3.5 : 1.5;
       ctx.stroke();
+      ctx.fillStyle = '#ffffff';
+      ctx.textAlign = 'center';
+      ctx.font = 'bold 14px system-ui, sans-serif';
+      ctx.fillText('< Home', 72, 78);
+      this.osHitboxes.push({ x: 18, y: 60, w: 108, h: 36, action: 'goHome', arg: null });
 
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#dcebff';
+      ctx.font = '800 17px system-ui, sans-serif';
+      ctx.fillText('Vehicle Settings & Cameras', 142, 78);
+
+      const exitFocused = isFocusedBtn('closeOs');
+      ctx.fillStyle = this.osCamActive ? '#246fb8' : '#18243e';
+      ctx.beginPath();
+      ctx.roundRect(w - 134, 60, 116, 36, 9);
+      ctx.fill();
+      ctx.strokeStyle = exitFocused ? '#4be8ff' : 'rgba(255,255,255,0.24)';
+      ctx.lineWidth = exitFocused ? 3.5 : 1.5;
+      ctx.stroke();
       ctx.fillStyle = '#ffffff';
       ctx.textAlign = 'center';
       ctx.font = 'bold 13px system-ui, sans-serif';
-      ctx.fillText(b.label, bx + rW * 0.5, rY + (b.sub ? 24 : 31));
-      if (b.sub) {
-        ctx.fillStyle = 'rgba(235, 244, 255, 0.72)';
-        ctx.font = 'bold 11px system-ui, sans-serif';
-        ctx.fillText(b.sub, bx + rW * 0.5, rY + 44);
-      }
-    }
+      ctx.fillText(this.osCamActive ? 'EXIT OS' : 'FOCUS OS', w - 76, 78);
+      this.osHitboxes.push({ x: w - 134, y: 60, w: 116, h: 36, action: 'closeOs', arg: null });
 
-    // 3. Bottom Vehicle & OS Action Row (4 tiles, indices 6..9, y: 210..294)
-    const bottomButtons = [
-      { label: camOn ? 'CAM: ON' : 'FRONT CAM', sub: 'Bumper Live', active: camOn, activeColor: '#13966b', inactiveColor: '#172338' },
-      { label: lightsOn ? 'LIGHTS: ON' : 'LIGHTS: OFF', sub: '[O]', active: lightsOn, activeColor: '#1b6fc9', inactiveColor: '#172338' },
-      { label: engOn ? 'ENGINE: ON' : 'ENGINE: OFF', sub: '[I]', active: engOn, activeColor: '#1c8f5c', inactiveColor: '#8d1e32' },
-      { label: this.osCamActive ? 'EXIT OS' : 'FOCUS OS', sub: '[T / O]', active: this.osCamActive, activeColor: '#246fb8', inactiveColor: '#172338' }
-    ];
-    const bPadX = 14;
-    const bGap = 10;
-    const bW = (w - bPadX * 2 - bGap * 3) / 4;
-    const bY = 212;
-    const bH = 78;
+      const tiles = [
+        { action: 'frontCam', label: 'FRONT CAM', sub: 'Live Bumper View', bg: '#136e8a', dot: '#4be8ff' },
+        { action: 'reverseCam', label: 'REVERSE CAM', sub: 'Live Rear Backup', bg: '#2057a8', dot: '#7ec8ff' },
+        { action: 'engine', label: engOn ? 'ENGINE: ON' : 'ENGINE: OFF', sub: 'Ignition [I]', bg: engOn ? '#187c53' : '#8d1e32', dot: engOn ? '#35eb9b' : '#ff687c' },
+        { action: 'headlights', label: lightsOn ? 'LIGHTS: ON' : 'LIGHTS: OFF', sub: 'Headlights [O]', bg: lightsOn ? '#1b6fc9' : '#1a253d', dot: lightsOn ? '#ffe37a' : '#8a99b8' }
+      ];
+      const padX = 18;
+      const gapX = 14;
+      const gapY = 14;
+      const tileW = (w - padX * 2 - gapX) / 2;
+      const tileH = 88;
+      const startY = 110;
+      tiles.forEach((t, i) => {
+        const col = i % 2;
+        const row = Math.floor(i / 2);
+        const tx = padX + col * (tileW + gapX);
+        const ty = startY + row * (tileH + gapY);
+        const focused = isFocusedBtn(t.action);
 
-    for (let i = 0; i < bottomButtons.length; i += 1) {
-      const b = bottomButtons[i];
-      const bx = bPadX + i * (bW + bGap);
-      const isFocused = this.osCamActive && this.osMenuFocusIdx === (6 + i);
-      ctx.fillStyle = b.active ? b.activeColor : b.inactiveColor;
+        ctx.fillStyle = t.bg;
+        ctx.beginPath();
+        ctx.roundRect(tx, ty, tileW, tileH, 12);
+        ctx.fill();
+        ctx.strokeStyle = focused ? '#4be8ff' : 'rgba(255,255,255,0.28)';
+        ctx.lineWidth = focused ? 4 : 1.5;
+        ctx.stroke();
+
+        ctx.fillStyle = t.dot;
+        ctx.beginPath();
+        ctx.arc(tx + 26, ty + 32, 7, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.textAlign = 'left';
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '800 17px system-ui, sans-serif';
+        ctx.fillText(t.label, tx + 44, ty + 33);
+        ctx.fillStyle = 'rgba(235, 244, 255, 0.78)';
+        ctx.font = '600 13px system-ui, sans-serif';
+        ctx.fillText(t.sub, tx + 44, ty + 59);
+
+        this.osHitboxes.push({ x: tx, y: ty, w: tileW, h: tileH, action: t.action, arg: null });
+      });
+    } else if (this.osScreen === 'media') {
+      // Media & Radio App
+      const backFocused = isFocusedBtn('goHome');
+      ctx.fillStyle = '#18243e';
       ctx.beginPath();
-      ctx.roundRect(bx, bY, bW, bH, 10);
+      ctx.roundRect(18, 60, 108, 36, 9);
       ctx.fill();
+      ctx.strokeStyle = backFocused ? '#4be8ff' : 'rgba(255,255,255,0.22)';
+      ctx.lineWidth = backFocused ? 3.5 : 1.5;
+      ctx.stroke();
+      ctx.fillStyle = '#ffffff';
+      ctx.textAlign = 'center';
+      ctx.font = 'bold 14px system-ui, sans-serif';
+      ctx.fillText('< Home', 72, 78);
+      this.osHitboxes.push({ x: 18, y: 60, w: 108, h: 36, action: 'goHome', arg: null });
 
-      ctx.strokeStyle = isFocused ? '#4be8ff' : (b.active ? 'rgba(255,255,255,0.48)' : 'rgba(255,255,255,0.22)');
-      ctx.lineWidth = isFocused ? 4 : 2;
+      const exitFocused = isFocusedBtn('closeOs');
+      ctx.fillStyle = this.osCamActive ? '#246fb8' : '#18243e';
+      ctx.beginPath();
+      ctx.roundRect(w - 134, 60, 116, 36, 9);
+      ctx.fill();
+      ctx.strokeStyle = exitFocused ? '#4be8ff' : 'rgba(255,255,255,0.24)';
+      ctx.lineWidth = exitFocused ? 3.5 : 1.5;
+      ctx.stroke();
+      ctx.fillStyle = '#ffffff';
+      ctx.textAlign = 'center';
+      ctx.font = 'bold 13px system-ui, sans-serif';
+      ctx.fillText(this.osCamActive ? 'EXIT OS' : 'FOCUS OS', w - 76, 78);
+      this.osHitboxes.push({ x: w - 134, y: 60, w: 116, h: 36, action: 'closeOs', arg: null });
+
+      const radAccent = radioState.station?.accent || '#4be8ff';
+      ctx.fillStyle = 'rgba(15, 24, 44, 0.9)';
+      ctx.beginPath();
+      ctx.roundRect(18, 106, w - 36, 186, 13);
+      ctx.fill();
+      ctx.strokeStyle = radioState.enabled ? radAccent : 'rgba(255,255,255,0.18)';
+      ctx.lineWidth = 1.6;
       ctx.stroke();
 
-      ctx.fillStyle = '#ffffff';
-      ctx.font = 'bold 16px system-ui, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText(b.label, bx + bW * 0.5, bY + 28);
+      ctx.textAlign = 'left';
+      ctx.fillStyle = radioState.enabled ? radAccent : '#7b879e';
+      ctx.font = '800 24px system-ui, sans-serif';
+      ctx.fillText(radioState.station?.freq || '94.7', 34, 138);
 
-      ctx.fillStyle = 'rgba(235, 244, 255, 0.78)';
+      ctx.fillStyle = radioState.enabled ? '#f2f7ff' : '#7b879e';
+      ctx.font = 'bold 17px system-ui, sans-serif';
+      const trackSuffix = radioState.trackCount > 0 ? ` · ${Number(radioState.trackIndex || 0) + 1}/${radioState.trackCount}` : '';
+      ctx.fillText(`${radioState.station?.name || 'MIAMI 808'}${trackSuffix}`, 102, 137);
+
+      ctx.fillStyle = radioState.enabled ? '#9ab6de' : '#6c768b';
       ctx.font = 'bold 12px system-ui, sans-serif';
-      ctx.fillText(b.sub, bx + bW * 0.5, bY + 52);
+      ctx.fillText(`${radioState.enabled ? (radioState.acousticMode || 'IN-CAR CLEAR') : 'RADIO OFF'} · VOL ${volPct}%`, 34, 165);
+
+      const bars = this.driveRadio?.getVisualizerBars?.(12) || [];
+      const eqBaseX = w - 202;
+      const eqBaseY = 172;
+      for (let i = 0; i < 12; i += 1) {
+        const val = radioState.enabled ? (bars[i] ?? 0.16) : 0.08;
+        const bh = Math.max(4, Math.round(val * 40));
+        ctx.fillStyle = radioState.enabled ? radAccent : 'rgba(130,145,175,0.35)';
+        ctx.beginPath();
+        ctx.roundRect(eqBaseX + i * 13, eqBaseY - bh, 8, bh, 3);
+        ctx.fill();
+      }
+
+      const radioButtons = [
+        { action: 'radioPrev', label: '< PREV', active: false, color: '#1b2844' },
+        { action: 'radioPower', label: radioState.enabled ? 'ON' : 'OFF', active: radioState.enabled, color: '#18845c' },
+        { action: 'radioNext', label: 'NEXT >', active: false, color: '#1b2844' },
+        { action: 'radioBass', label: radioState.bassBoost ? 'BASS+' : 'BASS', active: Boolean(radioState.bassBoost && radioState.enabled), color: '#8a34c9' },
+        { action: 'radioVolDown', label: 'VOL -', active: false, color: '#1b2844' },
+        { action: 'radioVolUp', label: 'VOL +', active: false, color: '#1b2844' }
+      ];
+      const rPadX = 28;
+      const rGap = 8;
+      const rW = (w - rPadX * 2 - rGap * 5) / 6;
+      const rY = 194;
+      const rH = 74;
+      radioButtons.forEach((b, i) => {
+        const bx = rPadX + i * (rW + rGap);
+        const focused = isFocusedBtn(b.action);
+        ctx.fillStyle = b.active ? b.color : '#141f35';
+        ctx.beginPath();
+        ctx.roundRect(bx, rY, rW, rH, 10);
+        ctx.fill();
+        ctx.strokeStyle = focused ? '#4be8ff' : (b.active ? 'rgba(255,255,255,0.5)' : 'rgba(255,255,255,0.2)');
+        ctx.lineWidth = focused ? 3.5 : 1.5;
+        ctx.stroke();
+        ctx.fillStyle = '#ffffff';
+        ctx.textAlign = 'center';
+        ctx.font = 'bold 14px system-ui, sans-serif';
+        ctx.fillText(b.label, bx + rW * 0.5, rY + rH * 0.5);
+        this.osHitboxes.push({ x: bx, y: rY, w: rW, h: rH, action: b.action, arg: null });
+      });
+    } else {
+      // Car OS Home Screen with App Tiles: Maps, Media, Settings + Focus/Exit bar
+      const dest = this.playerWaypoint || this.waypoint;
+      const appCards = [
+        {
+          arg: 'maps',
+          title: 'Maps',
+          sub: dest ? `Pin: ${dest.label}` : 'Apple / Google Sync',
+          accent: '#34a853',
+          bg: 'rgba(18, 44, 38, 0.92)'
+        },
+        {
+          arg: 'media',
+          title: 'Media',
+          sub: `${radioState.station?.freq || '94.7'} · ${radioState.enabled ? (radioState.station?.name || 'MIAMI 808') : 'Muted'}`,
+          accent: '#ff4dc4',
+          bg: 'rgba(42, 18, 48, 0.92)'
+        },
+        {
+          arg: 'settings',
+          title: 'Settings',
+          sub: 'Front/Rev Cam · Engine · Lights',
+          accent: '#52ecff',
+          bg: 'rgba(16, 34, 58, 0.92)'
+        }
+      ];
+
+      const cardPadX = 20;
+      const cardGap = 14;
+      const cardW = (w - cardPadX * 2 - cardGap * 2) / 3;
+      const cardY = 66;
+      const cardH = 166;
+
+      appCards.forEach((app, idx) => {
+        const cx = cardPadX + idx * (cardW + cardGap);
+        const focused = isFocusedBtn('openApp', app.arg);
+
+        ctx.fillStyle = app.bg;
+        ctx.beginPath();
+        ctx.roundRect(cx, cardY, cardW, cardH, 16);
+        ctx.fill();
+        ctx.strokeStyle = focused ? '#4be8ff' : app.accent;
+        ctx.lineWidth = focused ? 4 : 2;
+        ctx.stroke();
+
+        // App icon emblem
+        const iconCx = cx + cardW * 0.5;
+        const iconCy = cardY + 56;
+        ctx.fillStyle = app.accent;
+        ctx.beginPath();
+        ctx.roundRect(iconCx - 26, iconCy - 26, 52, 52, 14);
+        ctx.fill();
+
+        ctx.fillStyle = '#07101c';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.font = '900 22px system-ui, sans-serif';
+        if (app.arg === 'maps') {
+          ctx.fillText('📍', iconCx, iconCy + 1);
+        } else if (app.arg === 'media') {
+          ctx.fillText('♪', iconCx, iconCy + 1);
+        } else {
+          ctx.fillText('⚙', iconCx, iconCy + 1);
+        }
+
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '800 18px system-ui, sans-serif';
+        ctx.fillText(app.title, iconCx, cardY + 114);
+
+        ctx.fillStyle = 'rgba(224, 238, 255, 0.78)';
+        ctx.font = '600 11px system-ui, sans-serif';
+        const subClip = app.sub.length > 24 ? `${app.sub.slice(0, 22)}..` : app.sub;
+        ctx.fillText(subClip, iconCx, cardY + 140);
+
+        this.osHitboxes.push({ x: cx, y: cardY, w: cardW, h: cardH, action: 'openApp', arg: app.arg });
+      });
+
+      // Bottom Focus / Exit OS bar
+      const closeFocused = isFocusedBtn('closeOs');
+      const barW = 240;
+      const barH = 42;
+      const barX = (w - barW) * 0.5;
+      const barY = 250;
+      ctx.fillStyle = this.osCamActive ? '#246fb8' : '#18243e';
+      ctx.beginPath();
+      ctx.roundRect(barX, barY, barW, barH, 11);
+      ctx.fill();
+      ctx.strokeStyle = closeFocused ? '#4be8ff' : 'rgba(255,255,255,0.28)';
+      ctx.lineWidth = closeFocused ? 3.5 : 1.6;
+      ctx.stroke();
+      ctx.fillStyle = '#ffffff';
+      ctx.textAlign = 'center';
+      ctx.font = 'bold 15px system-ui, sans-serif';
+      ctx.fillText(this.osCamActive ? 'EXIT CAR OS [T / O]' : 'FOCUS CAR OS [T]', barX + barW * 0.5, barY + barH * 0.5);
+      this.osHitboxes.push({ x: barX, y: barY, w: barW, h: barH, action: 'closeOs', arg: null });
     }
 
     if (this.osCamActive) {
-      ctx.fillStyle = 'rgba(130, 224, 255, 0.88)';
+      ctx.fillStyle = 'rgba(130, 224, 255, 0.84)';
       ctx.font = 'bold 11px system-ui, sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText('PS5: D-Pad/Stick Move · Cross Select · L1/R1 Station · Square Power · Circle Exit', w * 0.5, h - 14);
+      ctx.fillText('PS5: D-Pad/Stick Move · Cross Select · Circle Back/Exit', w * 0.5, h - 10);
     }
 
     this.dashUiTexture.needsUpdate = true;
@@ -13387,6 +14452,7 @@ export class Driving3DModule {
     if (!this.bmwDashDisplayGroup) return;
     const next = typeof forceState === 'boolean' ? forceState : !this.osCamActive;
     if (next && this.isPhoneOpen) this.closePhone();
+    if (next && this.fullMapOpen) this.closeFullScreenMap();
     if (next && this.pauseMenuOpen) this.togglePauseMenu(false);
     if (next && this.settingsPanelOpen) this.toggleSettingsPanel(false);
     if (next && this.swapDrawerOpen) this.toggleSwapDrawer();
@@ -13408,28 +14474,70 @@ export class Driving3DModule {
   }
 
   navigateOsMenu(dx = 0, dy = 0) {
-    const idx = Number(this.osMenuFocusIdx || 0);
-    if (idx < 6) {
-      if (dy > 0) {
-        this.osMenuFocusIdx = Math.min(9, 6 + Math.floor(idx * (4 / 6)));
-      } else if (dx !== 0) {
-        this.osMenuFocusIdx = (idx + dx + 6) % 6;
-      }
-    } else {
-      const col = idx - 6;
-      if (dy < 0) {
-        this.osMenuFocusIdx = Math.min(5, Math.floor(col * (6 / 4)));
-      } else if (dx !== 0) {
-        this.osMenuFocusIdx = 6 + ((col + dx + 4) % 4);
-      }
-    }
+    const actions = this.getOsActionsList();
+    if (!actions.length) return;
+    const delta = dx !== 0 ? dx : dy;
+    this.osMenuFocusIdx = ((Number(this.osMenuFocusIdx || 0) + delta) + actions.length) % actions.length;
     this.updateDashDisplayCanvas(true);
   }
 
-  handleOsAction(action) {
+  exitOsCameraFeed() {
+    this.frontCamEnabled = false;
+    this.rearCamEnabled = false;
+    this.osScreen = 'settings';
+    this.osMenuFocusIdx = 1;
+    if (this.dashScreenBgMat) {
+      this.dashScreenBgMat.map = null;
+      this.dashScreenBgMat.color.setHex(0x070c16);
+      this.dashScreenBgMat.needsUpdate = true;
+    }
+    if (this.dashScreenUiMesh) {
+      this.dashScreenUiMesh.visible = true;
+    }
+    this.updateDashDisplayCanvas(true);
+    this.playInteractionAudio?.('tap');
+    if (this.statusBadgeEl) {
+      this.statusBadgeEl.textContent = 'Car OS Settings · Front/Reverse Cam · Engine · Lights';
+    }
+  }
+
+  handleOsAction(action, arg = null, hitUv = null) {
     if (!action) return false;
     this._unlockAllDriveAudio?.();
-    if (action === 'radioPrev') {
+    if (action === 'exitCamView') {
+      this.exitOsCameraFeed();
+      return true;
+    }
+    if (action === 'openApp') {
+      this.osScreen = arg || 'home';
+      this.osMenuFocusIdx = 0;
+    } else if (action === 'goHome') {
+      this.frontCamEnabled = false;
+      this.rearCamEnabled = false;
+      this.osScreen = 'home';
+      this.osMenuFocusIdx = 0;
+      if (this.dashScreenBgMat) {
+        this.dashScreenBgMat.map = null;
+        this.dashScreenBgMat.color.setHex(0x070c16);
+        this.dashScreenBgMat.needsUpdate = true;
+      }
+    } else if (action === 'toggleDashMapOverview') {
+      this.dashMapOverview = !this.dashMapOverview;
+    } else if (action === 'clearWaypoint') {
+      this.clearPlayerWaypoint();
+      this.renderFullScreenMap(true);
+      this.renderFullMapLegend();
+    } else if (action === 'mapDropPin' && hitUv && this._dashMapTransform) {
+      const px = hitUv.x * (this.dashUiCanvas?.width || 640);
+      const py = (1 - hitUv.y) * (this.dashUiCanvas?.height || 320);
+      const tf = this._dashMapTransform;
+      const wx = Math.max(-1080, Math.min(900, tf.centerX + (px - tf.drawCx) / tf.scale));
+      const wz = Math.max(-465, Math.min(465, tf.centerZ + (py - tf.drawCy) / tf.scale));
+      this.setPlayerWaypoint({ x: wx, z: wz, label: 'Custom Pin', category: 'Custom Waypoint' });
+      this.renderFullScreenMap(true);
+      this.renderFullMapLegend();
+      this.showPickupToast('Car OS Maps pin dropped (synced)', 'info');
+    } else if (action === 'radioPrev') {
       this.driveRadio?.prevStation();
       this.syncRadioHUD();
       this.phoneSystem?.markDirty();
@@ -13456,13 +14564,18 @@ export class Driving3DModule {
       this.syncRadioHUD();
       this.phoneSystem?.markDirty();
     } else if (action === 'frontCam') {
-      this.toggleFrontCam();
+      this.toggleFrontCam(true);
+      return true;
+    } else if (action === 'reverseCam') {
+      this.toggleReverseCam(true);
+      return true;
     } else if (action === 'headlights') {
       this.toggleHeroHeadlights();
     } else if (action === 'engine') {
       this.toggleEngineIgnition();
     } else if (action === 'closeOs') {
       this.toggleOsCamera(!this.osCamActive);
+      return true;
     } else {
       return false;
     }
@@ -13583,10 +14696,13 @@ export class Driving3DModule {
     bindProc(this.interiorCockpitGroup);
   }
 
-  toggleFrontCam() {
-    this.frontCamEnabled = !this.frontCamEnabled;
+  toggleFrontCam(forceState = null) {
+    const next = typeof forceState === 'boolean' ? forceState : !this.frontCamEnabled;
+    this.frontCamEnabled = next;
+    this.rearCamEnabled = false;
     if (this.frontCamEnabled) {
-      this.ensureFrontCamResources();
+      this.osScreen = 'cam_front';
+      this.ensureFrontCamResources('front');
       this._lastFrontCamRenderMs = 0;
       if (this.dashScreenBgMat && this.frontCamRt) {
         this.dashScreenBgMat.map = this.frontCamRt.texture;
@@ -13610,17 +14726,67 @@ export class Driving3DModule {
         }
         this.syncInteriorCameraVisuals(true);
       }
-    } else if (this.dashScreenBgMat) {
-      this.dashScreenBgMat.map = null;
-      this.dashScreenBgMat.color.setHex(0x070c16);
-      this.dashScreenBgMat.needsUpdate = true;
+    } else {
+      this.osScreen = 'settings';
+      if (this.dashScreenBgMat) {
+        this.dashScreenBgMat.map = null;
+        this.dashScreenBgMat.color.setHex(0x070c16);
+        this.dashScreenBgMat.needsUpdate = true;
+      }
     }
     this.updateDashDisplayCanvas(true);
     this.playInteractionAudio?.('tap');
     if (this.statusBadgeEl) {
       this.statusBadgeEl.textContent = this.frontCamEnabled
-        ? 'Front Bumper Cam ON · [T] Focus OS · [O] Lights · [I] Engine · [C] Cam'
+        ? 'Front Bumper Cam ON · Tap screen or press Circle to exit cam'
         : 'Front Bumper Cam OFF · [T] Focus OS · [C] Change Camera';
+    }
+  }
+
+  toggleReverseCam(forceState = null) {
+    const next = typeof forceState === 'boolean' ? forceState : !this.rearCamEnabled;
+    this.rearCamEnabled = next;
+    this.frontCamEnabled = false;
+    if (this.rearCamEnabled) {
+      this.osScreen = 'cam_reverse';
+      this.ensureFrontCamResources('reverse');
+      this._lastFrontCamRenderMs = 0;
+      if (this.dashScreenBgMat && this.rearCamRt) {
+        this.dashScreenBgMat.map = this.rearCamRt.texture;
+        this.dashScreenBgMat.color.setHex(0xffffff);
+        this.dashScreenBgMat.needsUpdate = true;
+      }
+      const intIdx = CAMERA_MODES.indexOf('interior');
+      if (
+        intIdx >= 0 &&
+        !this.osCamActive &&
+        !this.isOnFoot &&
+        !this.inBusRide &&
+        !this.isInsideBuilding &&
+        !this.isInCustomsGarage &&
+        this.cameraModeIndex !== intIdx
+      ) {
+        this.cameraModeIndex = intIdx;
+        this.carIdleTime = 0;
+        if (this.camBtnEl) {
+          this.camBtnEl.textContent = CAMERA_LABELS.interior;
+        }
+        this.syncInteriorCameraVisuals(true);
+      }
+    } else {
+      this.osScreen = 'settings';
+      if (this.dashScreenBgMat) {
+        this.dashScreenBgMat.map = null;
+        this.dashScreenBgMat.color.setHex(0x070c16);
+        this.dashScreenBgMat.needsUpdate = true;
+      }
+    }
+    this.updateDashDisplayCanvas(true);
+    this.playInteractionAudio?.('tap');
+    if (this.statusBadgeEl) {
+      this.statusBadgeEl.textContent = this.rearCamEnabled
+        ? 'Reverse Cam ON · Tap screen or press Circle to exit cam'
+        : 'Reverse Cam OFF · [T] Focus OS · [C] Change Camera';
     }
   }
 
@@ -13652,26 +14818,35 @@ export class Driving3DModule {
 
   hitTestDashButton(e) {
     if (!this.renderer || !this.camera || !this.raycaster || !this._pointerNdc) return null;
-    if (!this.dashHitMeshes || this.dashHitMeshes.length === 0 || !this.bmwDashDisplayGroup) return null;
+    if (!this.dashScreenBgMesh || !this.bmwDashDisplayGroup) return null;
     const rect = this.renderer.domElement.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return null;
     this._pointerNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
     this._pointerNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
     this.raycaster.setFromCamera(this._pointerNdc, this.camera);
-    const hits = this.raycaster.intersectObjects(this.dashHitMeshes, false);
-    for (let i = 0; i < hits.length; i += 1) {
-      const obj = hits[i]?.object;
-      if (obj?.userData?.dashAction) {
-        return obj.userData.dashAction;
+    const hits = this.raycaster.intersectObject(this.dashScreenBgMesh, false);
+    if (!hits.length || !hits[0].uv) return null;
+
+    const uv = hits[0].uv;
+    const w = this.dashUiCanvas?.width || 640;
+    const h = this.dashUiCanvas?.height || 320;
+    const px = uv.x * w;
+    const py = (1 - uv.y) * h;
+
+    const boxes = this.osHitboxes || [];
+    for (let i = 0; i < boxes.length; i += 1) {
+      const b = boxes[i];
+      if (px >= b.x && px <= b.x + b.w && py >= b.y && py <= b.y + b.h) {
+        return { action: b.action, arg: b.arg ?? null, uv };
       }
     }
     return null;
   }
 
   handleDashScreenPick(e) {
-    const action = this.hitTestDashButton(e);
-    if (!action) return false;
-    return this.handleOsAction(action);
+    const hit = this.hitTestDashButton(e);
+    if (!hit) return false;
+    return this.handleOsAction(hit.action, hit.arg, hit.uv);
   }
 
   createBuiltInBmwCoupe() {
@@ -20789,6 +21964,13 @@ export class Driving3DModule {
       this.toggleCrewPanel(false);
       return;
     }
+    if (this.fullMapOpen) {
+      if (e.code === 'Escape') {
+        e.preventDefault();
+        this.closeFullScreenMap();
+      }
+      return;
+    }
     if (this.settingsPanelOpen && e.code === 'Escape') {
       e.preventDefault();
       this.toggleSettingsPanel(false);
@@ -20969,7 +22151,11 @@ export class Driving3DModule {
     if (!this.isOnFoot && this.osCamActive) {
       if (e.code === 'Escape') {
         e.preventDefault();
-        this.toggleOsCamera(false);
+        if (this.osScreen === 'cam_front' || this.osScreen === 'cam_reverse' || this.frontCamEnabled || this.rearCamEnabled) {
+          this.exitOsCameraFeed();
+        } else {
+          this.toggleOsCamera(false);
+        }
         return;
       }
       if (e.code === 'ArrowLeft') {
@@ -20995,8 +22181,8 @@ export class Driving3DModule {
       if (e.code === 'Enter' && !e.repeat) {
         e.preventDefault();
         const actions = this.getOsActionsList();
-        const action = actions[Math.max(0, Math.min(actions.length - 1, this.osMenuFocusIdx || 0))];
-        this.handleOsAction(action);
+        const item = actions[Math.max(0, Math.min(actions.length - 1, this.osMenuFocusIdx || 0))];
+        if (item) this.handleOsAction(item.action, item.arg);
         return;
       }
     }
@@ -21324,7 +22510,7 @@ export class Driving3DModule {
       this._unlockAllDriveAudio();
     }
 
-    // PS5 DualSense Touchpad click (button 17) toggles 3D phone anywhere outside menus
+    // PS5 DualSense Touchpad click (button 17) expands Full-Screen Map & Legend
     if (
       !this.isInCustomsGarage &&
       !this.isInsideBuilding &&
@@ -21333,7 +22519,7 @@ export class Driving3DModule {
       this.raceState !== 'lobby' &&
       justPressed(17)
     ) {
-      this.togglePhone();
+      this.toggleFullScreenMap();
     }
 
     const zeroMovementInputs = () => {
@@ -21378,8 +22564,44 @@ export class Driving3DModule {
       }
     };
 
+    const navigateLegendList = () => {
+      const pois = this.getMapsPoiList();
+      if (!pois.length) return;
+      const stickY = axes[1] || 0;
+      const moveUp = justPressed(12) || (pressed(12) && this._gpMenuCooldown <= 0) || (stickY < -0.58 && this._gpMenuCooldown <= 0);
+      const moveDown = justPressed(13) || (pressed(13) && this._gpMenuCooldown <= 0) || (stickY > 0.58 && this._gpMenuCooldown <= 0);
+      if (moveUp || moveDown) {
+        this._fullMapFocusIdx = ((this._fullMapFocusIdx || 0) + (moveDown ? 1 : -1) + pois.length) % pois.length;
+        this._gpMenuCooldown = (justPressed(12) || justPressed(13)) ? 0.2 : 0.14;
+        this.renderFullMapLegend();
+        const focusedEl = this.fullMapLegendListEl?.querySelector(`[data-poi-index="${this._fullMapFocusIdx}"]`);
+        focusedEl?.scrollIntoView?.({ block: 'nearest' });
+      } else if (justPressed(0)) {
+        const poi = pois[Math.max(0, Math.min(pois.length - 1, this._fullMapFocusIdx || 0))];
+        if (poi) {
+          this.setPlayerWaypoint({ x: poi.x, z: poi.z, label: poi.label, category: poi.category });
+          this.renderFullScreenMap(true);
+          this.renderFullMapLegend();
+          this.updateDashDisplayCanvas(true);
+          this.playInteractionAudio?.('tap');
+          this.showPickupToast(`Waypoint set: ${poi.label}`, 'info');
+        }
+      } else if (justPressed(3)) {
+        this.clearPlayerWaypoint();
+        this.renderFullScreenMap(true);
+        this.renderFullMapLegend();
+        this.updateDashDisplayCanvas(true);
+      }
+    };
+
     // PS5 DualSense / Standard Gamepad context actions
-    if (this.pauseMenuOpen) {
+    if (this.fullMapOpen) {
+      zeroMovementInputs();
+      navigateLegendList();
+      if (justPressed(1) || justPressed(9)) {
+        this.closeFullScreenMap();
+      }
+    } else if (this.pauseMenuOpen) {
       zeroMovementInputs();
       const items = Array.from(this.pausePanelEl?.querySelectorAll('[data-pause-item]') || []).filter((el) => !el.disabled && !el.closest('.is-hidden'));
       const stickY = axes[1] || 0;
@@ -21403,21 +22625,26 @@ export class Driving3DModule {
       }
     } else if (this.settingsPanelOpen) {
       zeroMovementInputs();
-      const settingsTabs = ['sky', 'world', 'controls', 'reading'];
-      if (justPressed(4)) {
-        const cur = settingsTabs.indexOf(this.settingsActiveTab);
-        this.selectSettingsTab(settingsTabs[(cur - 1 + settingsTabs.length) % settingsTabs.length]);
-      } else if (justPressed(5)) {
-        const cur = settingsTabs.indexOf(this.settingsActiveTab);
-        this.selectSettingsTab(settingsTabs[(cur + 1) % settingsTabs.length]);
+      // L1 (4) and R1 (5) swap between Settings and Map views
+      if (justPressed(4) || justPressed(5)) {
+        this.selectSettingsTopMode(this.settingsTopMode === 'map' ? 'settings' : 'map');
       }
-      if (this.settingsActiveTab === 'sky') {
-        const stickX = axes[0] || 0;
-        const leftHeld = justPressed(14) || (pressed(14) && this._gpMenuCooldown <= 0) || (stickX < -0.58 && this._gpMenuCooldown <= 0);
-        const rightHeld = justPressed(15) || (pressed(15) && this._gpMenuCooldown <= 0) || (stickX > 0.58 && this._gpMenuCooldown <= 0);
-        if (leftHeld || rightHeld) {
-          this.setTimeOfDayHours(this.timeOfDayHours + (rightHeld ? 0.75 : -0.75), { persist: true });
-          this._gpMenuCooldown = 0.16;
+      if (this.settingsTopMode === 'map') {
+        navigateLegendList();
+      } else {
+        const settingsTabs = ['sky', 'world', 'controls', 'reading'];
+        if (justPressed(2)) {
+          const cur = settingsTabs.indexOf(this.settingsActiveTab);
+          this.selectSettingsTab(settingsTabs[(cur + 1) % settingsTabs.length]);
+        }
+        if (this.settingsActiveTab === 'sky') {
+          const stickX = axes[0] || 0;
+          const leftHeld = justPressed(14) || (pressed(14) && this._gpMenuCooldown <= 0) || (stickX < -0.58 && this._gpMenuCooldown <= 0);
+          const rightHeld = justPressed(15) || (pressed(15) && this._gpMenuCooldown <= 0) || (stickX > 0.58 && this._gpMenuCooldown <= 0);
+          if (leftHeld || rightHeld) {
+            this.setTimeOfDayHours(this.timeOfDayHours + (rightHeld ? 0.75 : -0.75), { persist: true });
+            this._gpMenuCooldown = 0.16;
+          }
         }
       }
       if (justPressed(1) || justPressed(9)) {
@@ -21716,10 +22943,9 @@ export class Driving3DModule {
         this.phoneSystem?.markDirty();
       }
 
-      // L3(10) -> Press Left Stick down to turn Sprint ON/OFF on foot
+      // L3(10) -> Press Left Stick down to cycle camera view on foot (matches in-car L3)
       if (justPressed(10)) {
-        this.gamepad.sprint = !this.gamepad.sprint;
-        this.syncFootSprintUI();
+        this.cycleCameraMode();
       }
 
       // Square(2) -> Interact / Enter Building / Talk / Gun Wall / Clothing Stand / Refuel (unless L2 Partner Heart menu is active)
@@ -21763,13 +22989,14 @@ export class Driving3DModule {
       this.gamepad.steer = 0;
       this.gamepad.gas = 0;
       this.gamepad.brake = btnVal(6) > 0.08 ? btnVal(6) : 0;
-      this.gamepad.handbrake = pressed(1) ? false : false;
+      this.gamepad.handbrake = false;
       this.gamepad.boost = false;
       this.gamepad.walkX = 0;
       this.gamepad.walkY = 0;
       this.gamepad.lookX = 0;
       this.gamepad.lookY = 0;
 
+      const inCamFeed = this.osScreen === 'cam_front' || this.osScreen === 'cam_reverse' || this.frontCamEnabled || this.rearCamEnabled;
       this._osNavCooldown = Math.max(0, (this._osNavCooldown || 0) - dt);
       const stickX = axes[0] || 0;
       const stickY = axes[1] || 0;
@@ -21778,31 +23005,37 @@ export class Driving3DModule {
       const osLeft = justPressed(14) || (pressed(14) && this._osNavCooldown <= 0) || (stickX < -0.58 && this._osNavCooldown <= 0);
       const osRight = justPressed(15) || (pressed(15) && this._osNavCooldown <= 0) || (stickX > 0.58 && this._osNavCooldown <= 0);
 
-      if (osUp) {
-        this.navigateOsMenu(0, -1);
-        this._osNavCooldown = 0.2;
-      } else if (osDown) {
-        this.navigateOsMenu(0, 1);
-        this._osNavCooldown = 0.2;
-      } else if (osLeft) {
-        this.navigateOsMenu(-1, 0);
-        this._osNavCooldown = 0.18;
-      } else if (osRight) {
-        this.navigateOsMenu(1, 0);
-        this._osNavCooldown = 0.18;
+      if (!inCamFeed) {
+        if (osUp) {
+          this.navigateOsMenu(0, -1);
+          this._osNavCooldown = 0.2;
+        } else if (osDown) {
+          this.navigateOsMenu(0, 1);
+          this._osNavCooldown = 0.2;
+        } else if (osLeft) {
+          this.navigateOsMenu(-1, 0);
+          this._osNavCooldown = 0.18;
+        } else if (osRight) {
+          this.navigateOsMenu(1, 0);
+          this._osNavCooldown = 0.18;
+        }
       }
 
       if (justPressed(0)) {
         const actions = this.getOsActionsList();
-        const act = actions[Math.max(0, Math.min(actions.length - 1, this.osMenuFocusIdx || 0))];
-        this.handleOsAction(act);
-      } else if (justPressed(4)) {
-        this.handleOsAction('radioPrev');
-      } else if (justPressed(5)) {
-        this.handleOsAction('radioNext');
+        const item = actions[Math.max(0, Math.min(actions.length - 1, this.osMenuFocusIdx || 0))];
+        if (item) this.handleOsAction(item.action, item.arg);
       } else if (justPressed(2)) {
         this.handleOsAction('radioPower');
-      } else if (justPressed(1) || justPressed(3)) {
+      } else if (justPressed(1)) {
+        if (inCamFeed) {
+          this.exitOsCameraFeed();
+        } else if (this.osScreen !== 'home') {
+          this.handleOsAction('goHome');
+        } else {
+          this.toggleOsCamera(false);
+        }
+      } else if (justPressed(3)) {
         this.toggleOsCamera(false);
       } else if (justPressed(9)) {
         this.togglePauseMenu(true);
@@ -21818,13 +23051,18 @@ export class Driving3DModule {
       const dpadSteer = (pressed(14) ? 1 : 0) - (pressed(15) ? 1 : 0);
       this.gamepad.steer = Math.max(-1, Math.min(1, Math.abs(dpadSteer) > 0 ? dpadSteer : stickSteer));
 
-      // R2(7) analog trigger / D-Pad Up(12) -> Gas
+      // R2(7) analog trigger -> Gas (D-Pad Up no longer controls car)
       const r2 = btnVal(7);
-      this.gamepad.gas = Math.max(r2 > 0.04 ? r2 : 0, pressed(12) ? 1 : 0);
+      this.gamepad.gas = r2 > 0.04 ? r2 : 0;
 
-      // L2(6) analog trigger / D-Pad Down(13) -> Brake / Reverse
+      // L2(6) analog trigger -> Brake / Reverse (D-Pad Down no longer controls car)
       const l2 = btnVal(6);
-      this.gamepad.brake = Math.max(l2 > 0.04 ? l2 : 0, pressed(13) ? 1 : 0);
+      this.gamepad.brake = l2 > 0.04 ? l2 : 0;
+
+      // D-Pad Up(12) -> Bring out / open 3D Phone
+      if (justPressed(12)) {
+        this.openPhone();
+      }
 
       // Cross(0) -> Boost / Nitro
       this.gamepad.boost = pressed(0);
@@ -22060,6 +23298,7 @@ export class Driving3DModule {
       this.wheelPanelOpen ||
       this.pauseMenuOpen ||
       this.settingsPanelOpen ||
+      this.fullMapOpen ||
       this.inBusRide
     );
 
@@ -22069,9 +23308,8 @@ export class Driving3DModule {
         this.touchRowEl.classList.toggle('is-hidden', !showMobileDrivePad);
         this.touchRowEl.classList.remove('is-bar-hidden');
       } else {
-        const showDesktopPad = !hiddenByModal && !this.isOnFoot;
-        this.touchRowEl.classList.toggle('is-hidden', !showDesktopPad);
-        this.touchRowEl.classList.toggle('is-bar-hidden', Boolean(this.hudCollapsed));
+        this.touchRowEl.classList.add('is-hidden');
+        this.touchRowEl.classList.remove('is-bar-hidden');
       }
     }
 
@@ -22108,6 +23346,10 @@ export class Driving3DModule {
     audioMod?.stopChannel?.('music', true);
     this._preloadGiftVoices();
     this.policeSystem?._preloadBuffers?.();
+    if (this.fuel <= 20 && !this.lowFuelWarned) {
+      this.lowFuelWarned = true;
+      this.showPickupToast('LOW FUEL — Tank is ON E! Pull by a gas pump [F]', 'warning');
+    }
   }
 
   getFullscreenElement() {
@@ -22175,8 +23417,9 @@ export class Driving3DModule {
     const camModeNow = CAMERA_MODES[this.cameraModeIndex];
     const dashVisibleNow = camModeNow === 'interior' || this.osCamActive || this.phoneCamBlend > 0.1;
     const nowFrontMs = performance.now();
+    const activeCamKind = this.rearCamEnabled ? 'reverse' : (this.frontCamEnabled ? 'front' : null);
     if (
-      this.frontCamEnabled &&
+      activeCamKind &&
       dashVisibleNow &&
       !this.isOnFoot &&
       !this.isInsideBuilding &&
@@ -22184,19 +23427,26 @@ export class Driving3DModule {
       this.playerCar &&
       this.carBodyGroup &&
       (nowFrontMs - (this._lastFrontCamRenderMs || 0) >= 32) &&
-      this.ensureFrontCamResources()
+      this.ensureFrontCamResources(activeCamKind)
     ) {
       this._lastFrontCamRenderMs = nowFrontMs;
       this.carBodyGroup.updateMatrixWorld(true);
       this._frontCamWorldPos = this._frontCamWorldPos || new this.THREE.Vector3();
       this._frontCamWorldLook = this._frontCamWorldLook || new this.THREE.Vector3();
-      this._frontCamWorldPos.set(0, 0.50, -2.28);
+      const targetCam = activeCamKind === 'reverse' ? this.rearBumperCam : this.frontBumperCam;
+      const targetRt = activeCamKind === 'reverse' ? this.rearCamRt : this.frontCamRt;
+      if (activeCamKind === 'reverse') {
+        this._frontCamWorldPos.set(0, 0.72, 2.38);
+        this._frontCamWorldLook.set(0, 0.56, 22.0);
+      } else {
+        this._frontCamWorldPos.set(0, 0.50, -2.28);
+        this._frontCamWorldLook.set(0, 0.44, -18.0);
+      }
       this.carBodyGroup.localToWorld(this._frontCamWorldPos);
-      this._frontCamWorldLook.set(0, 0.44, -18.0);
       this.carBodyGroup.localToWorld(this._frontCamWorldLook);
-      this.frontBumperCam.position.copy(this._frontCamWorldPos);
-      this.frontBumperCam.lookAt(this._frontCamWorldLook);
-      this.frontBumperCam.updateMatrixWorld(true);
+      targetCam.position.copy(this._frontCamWorldPos);
+      targetCam.lookAt(this._frontCamWorldLook);
+      targetCam.updateMatrixWorld(true);
 
       const prevTarget = this.renderer.getRenderTarget();
       const prevDashVis = this.bmwDashDisplayGroup ? this.bmwDashDisplayGroup.visible : false;
@@ -22204,15 +23454,15 @@ export class Driving3DModule {
       if (this.bmwDashDisplayGroup) this.bmwDashDisplayGroup.visible = false;
       if (this.rainLines) this.rainLines.visible = false;
       if (this.skyDomeMesh) {
-        this.skyDomeMesh.position.set(this.frontBumperCam.position.x, 0, this.frontBumperCam.position.z);
+        this.skyDomeMesh.position.set(targetCam.position.x, 0, targetCam.position.z);
       }
 
       try {
-        this.renderer.setRenderTarget(this.frontCamRt);
+        this.renderer.setRenderTarget(targetRt);
         this.renderer.clear();
-        this.renderer.render(this.scene, this.frontBumperCam);
+        this.renderer.render(this.scene, targetCam);
       } catch (frontErr) {
-        console.warn('Front cam RT pass skipped:', frontErr);
+        console.warn('Dash cam RT pass skipped:', frontErr);
       } finally {
         this.renderer.setRenderTarget(prevTarget);
         if (this.bmwDashDisplayGroup) this.bmwDashDisplayGroup.visible = prevDashVis;
@@ -22220,6 +23470,13 @@ export class Driving3DModule {
         if (this.skyDomeMesh) {
           this.skyDomeMesh.position.set(this.camera.position.x, 0, this.camera.position.z);
         }
+      }
+    }
+
+    if (this.fullMapOpen || (this.settingsPanelOpen && this.settingsTopMode === 'map')) {
+      if (nowFrontMs - (this._lastFullMapDrawMs || 0) >= 120) {
+        this._lastFullMapDrawMs = nowFrontMs;
+        this.renderFullScreenMap(false);
       }
     }
 
@@ -22967,6 +24224,29 @@ export class Driving3DModule {
     if (this.fuelReadoutEl) {
       this.fuelReadoutEl.classList.toggle('is-low', this.fuel <= 20);
       this.fuelReadoutEl.classList.toggle('is-refueling', this.isRefueling);
+    }
+
+    const showLowFuelWidget = Boolean(
+      !this.isInCustomsGarage &&
+      !this.isInsideBuilding &&
+      this.fuel <= 20
+    );
+    if (this.lowFuelWidgetEl) {
+      this.lowFuelWidgetEl.classList.toggle('is-hidden', !showLowFuelWidget);
+      if (showLowFuelWidget) {
+        if (this.lowFuelOnEBadgeEl) {
+          this.lowFuelOnEBadgeEl.textContent = this.fuel <= 0.1 ? 'EMPTY · ON E' : 'ON E';
+        }
+        if (this.lowFuelGaugeFillEl) {
+          this.lowFuelGaugeFillEl.style.width = `${Math.max(4, rounded)}%`;
+        }
+        if (this.lowFuelPctTextEl) {
+          this.lowFuelPctTextEl.textContent = `${rounded}% LEFT`;
+        }
+        if (this.lowFuelTipTextEl) {
+          this.lowFuelTipTextEl.textContent = this.nearbyPump ? 'Press [F] to Refuel' : 'Pull by Gas Pump [F]';
+        }
+      }
     }
 
     const storyInst = this.isStoryInstance();
@@ -23959,6 +25239,8 @@ export class Driving3DModule {
         this.fuel = Math.max(0, this.fuel - burnRate * dt);
         if (this.fuel <= 20 && !this.lowFuelWarned) {
           this.lowFuelWarned = true;
+          this.showPickupToast('LOW FUEL — Tank is ON E! Pull by a gas pump [F]', 'warning');
+          this.playInteractionAudio?.('choice');
         }
       }
     }
@@ -25969,6 +27251,12 @@ export class Driving3DModule {
       this.frontCamRt = null;
     }
     this.frontBumperCam = null;
+    if (this.rearCamRt) {
+      this.rearCamRt.dispose();
+      this.rearCamRt = null;
+    }
+    this.rearBumperCam = null;
+    this.stopSettingsMenuMusic();
     if (this.mirrorRtLeft) {
       this.mirrorRtLeft.dispose();
       this.mirrorRtLeft = null;
@@ -25997,6 +27285,7 @@ export class Driving3DModule {
     this.bmwDashDisplayGroup = null;
     this.dashHitMeshes = [];
     this.dashScreenBgMesh = null;
+    this.dashScreenUiMesh = null;
     this.dashScreenBgMat = null;
     this.dashScreenUiMat = null;
     this.fallbackNavScreenMesh = null;

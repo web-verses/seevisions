@@ -2220,11 +2220,11 @@ export class DrivePhoneSystem {
     const mw = CANVAS_W - 56;
     const mh = 340;
 
-    // Interactive map canvas container
+    // Interactive map canvas container (Google / Apple Maps daylight style)
     this._roundRect(ctx, mx, my, mw, mh, 22);
-    ctx.fillStyle = '#070b15';
+    ctx.fillStyle = '#eef1f5';
     ctx.fill();
-    ctx.strokeStyle = 'rgba(62, 166, 255, 0.45)';
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.45)';
     ctx.lineWidth = 2;
     ctx.stroke();
 
@@ -2246,27 +2246,31 @@ export class DrivePhoneSystem {
     this._roundRect(ctx, mx + 2, my + 2, mw - 4, mh - 4, 20);
     ctx.clip();
 
-    // Countryside valley background
-    ctx.fillStyle = '#0c1917';
+    // Base Apple/Google Maps land
+    ctx.fillStyle = '#eef1f5';
+    ctx.fillRect(mx, my, mw, mh);
+
+    // Countryside valley parks / greenspace
+    ctx.fillStyle = '#ccecd6';
     ctx.fillRect(toPxX(-1090), originY, (895) * scale, mapDrawH);
 
     // Biscayne Bay water east
-    ctx.fillStyle = '#07223e';
+    ctx.fillStyle = '#9ecbfc';
     ctx.fillRect(toPxX(216), originY, (310 - 216) * scale, mapDrawH);
 
     // Silver Ring Circuit oval preview in west countryside
-    ctx.strokeStyle = '#3f5175';
-    ctx.lineWidth = 5;
+    ctx.strokeStyle = '#d3b870';
+    ctx.lineWidth = 6.5;
     ctx.beginPath();
     ctx.ellipse(toPxX(-695), toPxY(2), 235 * scale, 165 * scale, 0, 0, Math.PI * 2);
     ctx.stroke();
-    ctx.strokeStyle = 'rgba(82, 236, 255, 0.38)';
-    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = '#fde293';
+    ctx.lineWidth = 3.5;
     ctx.stroke();
 
     // Countryside highway bridges
-    ctx.strokeStyle = '#2d3b5c';
-    ctx.lineWidth = 4.5;
+    ctx.strokeStyle = '#e0b963';
+    ctx.lineWidth = 6.5;
     ctx.beginPath();
     ctx.moveTo(toPxX(-100), toPxY(-195));
     ctx.lineTo(toPxX(-246), toPxY(-252));
@@ -2275,42 +2279,53 @@ export class DrivePhoneSystem {
     ctx.lineTo(toPxX(-256), toPxY(260));
     ctx.lineTo(toPxX(-520), toPxY(235));
     ctx.stroke();
+    ctx.strokeStyle = '#fde293';
+    ctx.lineWidth = 4;
+    ctx.stroke();
 
     // City grid blocks
     const cols = [[-188, -107], [-93, -9], [9, 93], [107, 188]];
     const rows = [[-188, -107], [-93, -8], [8, 93], [107, 188]];
-    ctx.fillStyle = '#121a30';
+    ctx.fillStyle = '#e2e6ed';
     rows.forEach(([z0, z1]) => {
       cols.forEach(([x0, x1]) => {
         ctx.fillRect(toPxX(x0), toPxY(z0), (x1 - x0) * scale, (z1 - z0) * scale);
       });
     });
 
-    // City avenues & streets
-    ctx.strokeStyle = '#2d3759';
-    ctx.lineWidth = 4.2;
-    [-195, -100, 0, 100, 207].forEach((ax) => {
-      ctx.beginPath();
-      ctx.moveTo(toPxX(ax), toPxY(-195));
-      ctx.lineTo(toPxX(ax), toPxY(195));
-      ctx.stroke();
-    });
-    [-195, -100, 0, 100, 195].forEach((sz) => {
-      ctx.beginPath();
-      ctx.moveTo(toPxX(-200), toPxY(sz));
-      ctx.lineTo(toPxX(210), toPxY(sz));
-      ctx.stroke();
-    });
+    // City avenues & streets (grey casing + crisp white road fill)
+    const drawStreets = (strokeStyle, lineWidth) => {
+      ctx.strokeStyle = strokeStyle;
+      ctx.lineWidth = lineWidth;
+      ctx.lineCap = 'round';
+      [-195, -100, 0, 100, 207].forEach((ax) => {
+        ctx.beginPath();
+        ctx.moveTo(toPxX(ax), toPxY(-195));
+        ctx.lineTo(toPxX(ax), toPxY(195));
+        ctx.stroke();
+      });
+      [-195, -100, 0, 100, 195].forEach((sz) => {
+        ctx.beginPath();
+        ctx.moveTo(toPxX(-200), toPxY(sz));
+        ctx.lineTo(toPxX(210), toPxY(sz));
+        ctx.stroke();
+      });
+    };
+    drawStreets('#cbd2dc', 6.4);
+    drawStreets('#ffffff', 4.2);
 
-    // POI dots
+    // POI dots with clean white rim
     const pois = Array.isArray(md.pois) ? md.pois : [];
     pois.forEach((p) => {
       const px = toPxX(p.x);
       const py = toPxY(p.z);
-      ctx.fillStyle = p.color || '#ffd466';
+      ctx.fillStyle = p.color || '#ea4335';
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.4;
       ctx.beginPath();
-      ctx.arc(px, py, 3.6, 0, Math.PI * 2);
+      ctx.arc(px, py, 4.2, 0, Math.PI * 2);
       ctx.fill();
+      ctx.stroke();
     });
 
     // Pink Mission GPS route + pin
@@ -2320,14 +2335,17 @@ export class DrivePhoneSystem {
       for (let i = 1; i < md.missionRoute.length; i += 1) {
         ctx.lineTo(toPxX(md.missionRoute[i].x), toPxY(md.missionRoute[i].z));
       }
+      ctx.strokeStyle = '#b4238f';
+      ctx.lineWidth = 5.5;
+      ctx.stroke();
       ctx.strokeStyle = '#ff4ad8';
-      ctx.lineWidth = 3.2;
+      ctx.lineWidth = 3;
       ctx.stroke();
     }
     if (md.missionWaypoint) {
       const mpx = toPxX(md.missionWaypoint.x);
       const mpy = toPxY(md.missionWaypoint.z);
-      ctx.fillStyle = '#ff4ad8';
+      ctx.fillStyle = '#ff38a8';
       ctx.strokeStyle = '#ffffff';
       ctx.lineWidth = 2;
       ctx.beginPath();
@@ -2336,75 +2354,92 @@ export class DrivePhoneSystem {
       ctx.stroke();
     }
 
-    // Blue Player GPS route + pin
+    // Google/Apple Maps Blue GPS route + red teardrop pin
     if (Array.isArray(md.playerRoute) && md.playerRoute.length >= 2) {
       ctx.beginPath();
       ctx.moveTo(toPxX(md.playerRoute[0].x), toPxY(md.playerRoute[0].z));
       for (let i = 1; i < md.playerRoute.length; i += 1) {
         ctx.lineTo(toPxX(md.playerRoute[i].x), toPxY(md.playerRoute[i].z));
       }
-      ctx.strokeStyle = 'rgba(62, 166, 255, 0.45)';
+      ctx.strokeStyle = '#1558b0';
       ctx.lineWidth = 6.5;
       ctx.stroke();
-      ctx.strokeStyle = '#3ea6ff';
-      ctx.lineWidth = 3;
+      ctx.strokeStyle = '#1a73e8';
+      ctx.lineWidth = 3.8;
       ctx.stroke();
     }
     if (activeWp) {
       const bpx = toPxX(activeWp.x);
       const bpy = toPxY(activeWp.z);
-      ctx.strokeStyle = 'rgba(62, 166, 255, 0.55)';
-      ctx.lineWidth = 2.4;
+      ctx.fillStyle = 'rgba(234, 67, 53, 0.22)';
       ctx.beginPath();
-      ctx.arc(bpx, bpy, 11, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.fillStyle = '#3ea6ff';
+      ctx.ellipse(bpx, bpy + 2, 10, 4.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ea4335';
       ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 2;
+      ctx.lineWidth = 1.8;
       ctx.beginPath();
-      ctx.arc(bpx, bpy, 6.5, 0, Math.PI * 2);
+      ctx.arc(bpx, bpy - 10, 7, Math.PI * 0.85, Math.PI * 0.15, false);
+      ctx.lineTo(bpx, bpy + 1);
+      ctx.closePath();
       ctx.fill();
       ctx.stroke();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(bpx, bpy - 10, 2.5, 0, Math.PI * 2);
+      ctx.fill();
     }
 
     // Parked Car if on foot
     if (md.isOnFoot) {
-      ctx.fillStyle = '#f2b950';
-      ctx.fillRect(toPxX(md.carX) - 3.5, toPxY(md.carZ) - 3.5, 7, 7);
+      ctx.fillStyle = '#1f2937';
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.4;
+      ctx.fillRect(toPxX(md.carX) - 4, toPxY(md.carZ) - 4, 8, 8);
+      ctx.strokeRect(toPxX(md.carX) - 4, toPxY(md.carZ) - 4, 8, 8);
     }
 
-    // Player heading arrow
+    // Google/Apple Maps blue directional puck
     ctx.save();
     ctx.translate(toPxX(md.playerX), toPxY(md.playerZ));
+    ctx.fillStyle = 'rgba(26, 115, 232, 0.24)';
+    ctx.beginPath();
+    ctx.arc(0, 0, 12, 0, Math.PI * 2);
+    ctx.fill();
     ctx.rotate(-(md.playerYaw || 0));
     ctx.beginPath();
-    ctx.moveTo(0, -8);
-    ctx.lineTo(6, 7);
+    ctx.moveTo(0, -8.5);
+    ctx.lineTo(6.5, 7);
     ctx.lineTo(0, 3.5);
-    ctx.lineTo(-6, 7);
+    ctx.lineTo(-6.5, 7);
     ctx.closePath();
-    ctx.fillStyle = '#5effb2';
-    ctx.strokeStyle = '#040812';
-    ctx.lineWidth = 1.6;
+    ctx.fillStyle = '#1a73e8';
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1.8;
     ctx.fill();
     ctx.stroke();
     ctx.restore();
 
-    // Legend pill inside top-left of map
-    ctx.fillStyle = 'rgba(5, 8, 16, 0.8)';
-    this._roundRect(ctx, mx + 10, my + 10, 232, 28, 8);
+    // Frosted Google/Apple Maps pill at top-left
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.94)';
+    this._roundRect(ctx, mx + 10, my + 10, 248, 28, 14);
     ctx.fill();
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.1)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
     ctx.font = '700 12px Inter, system-ui, sans-serif';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    ctx.fillStyle = '#3ea6ff';
-    ctx.fillText('● Player Pin', mx + 20, my + 24);
-    ctx.fillStyle = '#ff4ad8';
-    ctx.fillText('● Mission', mx + 118, my + 24);
+    ctx.fillStyle = '#ea4335';
+    ctx.fillText('● Pin', mx + 22, my + 24);
+    ctx.fillStyle = '#1a73e8';
+    ctx.fillText('● Route', mx + 82, my + 24);
+    ctx.fillStyle = '#d6249f';
+    ctx.fillText('● Mission', mx + 156, my + 24);
 
     ctx.restore();
 
-    this._drawFocusOutline(ctx, 'map_canvas', mx, my, mw, mh, 22, '#3ea6ff');
+    this._drawFocusOutline(ctx, 'map_canvas', mx, my, mw, mh, 22, '#1a73e8');
     this._registerHitbox('map_canvas', mx, my, mw, mh, (tapPxX, tapPxY) => {
       if (Number.isFinite(tapPxX) && Number.isFinite(tapPxY)) {
         const wx = Math.max(minX + 20, Math.min(maxX - 20, minX + (tapPxX - originX) / scale));
