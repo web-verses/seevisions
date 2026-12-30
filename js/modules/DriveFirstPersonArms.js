@@ -11,15 +11,15 @@
    ========================================================================== */
 
 import { applyOutfitToCharacterRig, getAvatarModelSpec, getOutfitSpec, resolveAvatarModelUrl } from './DriveOutfits.js?v=2';
-import { getQualityProfile, loadGltfCached, loadFbxCached } from './DrivePerfOptimizer.js?v=1';
+import { getQualityProfile, loadGltfCached, loadFbxCached } from './DrivePerfOptimizer.js?v=2';
 
-const DEFAULT_CHARACTER_URL = 'assets/ntaleel.glb';
+const DEFAULT_CHARACTER_URL = 'assets/character___rigged.glb';
 const DEFAULT_IDLE_FBX_URL = 'assets/Breathing Idle.fbx';
 const DEFAULT_WALK_FBX_URL = 'assets/Walking.fbx';
 const DEFAULT_RUN_FBX_URL = 'assets/Fast Run.fbx';
 const DEFAULT_TAL_SHORT_KISS_FBX_URL = 'assets/talshortkiss.fbx';
 const DEFAULT_TAL_KISS_FBX_URL = 'assets/talkiss.fbx';
-const DEFAULT_IRIS_URL = 'assets/niris.glb';
+const DEFAULT_IRIS_URL = 'assets/fashioncharacter___rigged.glb';
 const DEFAULT_IRIS_SHORT_KISS_FBX_URL = 'assets/irisshortkiss.fbx';
 const DEFAULT_IRIS_KISS_FBX_URL = 'assets/iriskiss.fbx';
 
@@ -294,13 +294,31 @@ export class DriveFirstPersonArms {
 
     try {
       const profile = getQualityProfile();
-      const gltf = await loadGltfCached(this.THREE, gltfLoader, url, {
-        skeletonUtils: this._skeletonUtilsRef,
-        clone: true,
-        maxTexSize: profile.heroTexSize,
-        maxAnisotropy: profile.maxAnisotropy,
-        label: this.isIris ? 'Iris Character Rig' : 'Taleel Character Rig'
-      });
+      const fallbackUrl = this.isIris ? DEFAULT_IRIS_URL : DEFAULT_CHARACTER_URL;
+      let gltf = null;
+      try {
+        gltf = await loadGltfCached(this.THREE, gltfLoader, url, {
+          skeletonUtils: this._skeletonUtilsRef,
+          clone: true,
+          maxTexSize: profile.heroTexSize,
+          maxAnisotropy: profile.maxAnisotropy,
+          label: this.isIris ? 'Iris Character Rig' : 'Taleel Character Rig'
+        });
+      } catch (primaryErr) {
+        if (url !== fallbackUrl) {
+          console.warn(`Primary avatar GLB (${url}) failed, falling back to ${fallbackUrl}:`, primaryErr);
+          this.activeModelUrl = fallbackUrl;
+          gltf = await loadGltfCached(this.THREE, gltfLoader, fallbackUrl, {
+            skeletonUtils: this._skeletonUtilsRef,
+            clone: true,
+            maxTexSize: profile.heroTexSize,
+            maxAnisotropy: profile.maxAnisotropy,
+            label: this.isIris ? 'Iris Character Rig (Fallback)' : 'Taleel Character Rig (Fallback)'
+          });
+        } else {
+          throw primaryErr;
+        }
+      }
       if (this.disposed || !gltf?.scene) {
         this.loading = false;
         return false;

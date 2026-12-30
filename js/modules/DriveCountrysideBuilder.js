@@ -13,7 +13,7 @@
      mossy creek boulders, and Oakwood Farmstead (barn, silo, fences, hay).
    ========================================================================== */
 
-import { getQualityProfile } from './DrivePerfOptimizer.js?v=1';
+import { getQualityProfile } from './DrivePerfOptimizer.js?v=2';
 import { attachMiamiRoadShader } from './DriveVisualShaders.js?v=2';
 
 export const HIGHWAY_WIDTH = 20.4;
@@ -1224,14 +1224,21 @@ export function buildCountrysideCircuit(moduleRef, root, curbMat, texPack, highw
     boothGroup.add(tag);
   }
   root.add(boothGroup);
-  moduleRef.addCityCollider(
-    padX + 8.5,
-    padX + 14.5,
-    padZ - 14.5,
-    padZ - 4.5,
-    padY - 1.0,
-    padY + 5.5
-  );
+  moduleRef.withBuilderTag?.('bldg:country_paddock_booth', () => {
+    moduleRef.addCityCollider(
+      padX + 8.5,
+      padX + 14.5,
+      padZ - 14.5,
+      padZ - 4.5,
+      padY - 1.0,
+      padY + 5.5
+    );
+  });
+  moduleRef.registerChildBuildingTarget?.('bldg:country_paddock_booth', boothGroup, {
+    skipCenter: true,
+    kind: 'building',
+    label: 'Silver Ring Timing Booth'
+  });
 
   // Register Paddock StopZone
   if (Array.isArray(moduleRef.stopZones)) {
@@ -1765,7 +1772,14 @@ function buildOakwoodFarmstead(THREE, moduleRef, root, cx, cz, baseY, texPack, m
   if (typeof moduleRef.registerStreamChunk === 'function') {
     moduleRef.registerStreamChunk(grp, cx, cz, 220);
   }
-  moduleRef.addCityCollider(cx - 10, cx + 11, cz - 10, cz + 10, baseY - 1, baseY + 10);
+  moduleRef.withBuilderTag?.('bldg:country_barn', () => {
+    moduleRef.addCityCollider(cx - 10, cx + 11, cz - 10, cz + 10, baseY - 1, baseY + 10);
+  });
+  moduleRef.registerChildBuildingTarget?.('bldg:country_barn', grp, {
+    skipCenter: true,
+    kind: 'building',
+    label: 'Oakwood Barn & Silo'
+  });
 }
 
 function buildScenicOverlook(THREE, moduleRef, root, cx, cz, baseY, mats) {
@@ -1826,7 +1840,14 @@ function buildScenicOverlook(THREE, moduleRef, root, cx, cz, baseY, mats) {
   if (typeof moduleRef.registerStreamChunk === 'function') {
     moduleRef.registerStreamChunk(grp, cx, cz, 195);
   }
-  moduleRef.addCityCollider(cx + px - 2.3, cx + px + 2.3, cz + pz - 1.9, cz + pz + 1.9, baseY - 1, baseY + 5);
+  moduleRef.withBuilderTag?.('bldg:country_overlook', () => {
+    moduleRef.addCityCollider(cx + px - 2.3, cx + px + 2.3, cz + pz - 1.9, cz + pz + 1.9, baseY - 1, baseY + 5);
+  });
+  moduleRef.registerChildBuildingTarget?.('bldg:country_overlook', grp, {
+    skipCenter: true,
+    kind: 'building',
+    label: 'Silver Creek Overlook'
+  });
 
   if (Array.isArray(moduleRef.stopZones)) {
     moduleRef.stopZones.push({

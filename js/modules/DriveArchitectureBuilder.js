@@ -1081,12 +1081,18 @@ export function buildNeighborhoodHouse(THREE, moduleRef, root, opts, pack, mats)
 
   root.add(grp);
 
+  const bId = `bldg:house_${Math.round(cx)}_${Math.round(cz)}`;
   // Register tight AABB collider around house structure
   const cos = Math.abs(Math.cos(rotY));
   const sin = Math.abs(Math.sin(rotY));
   const effW = (width + 0.8) * cos + (depth + 1.6) * sin;
   const effD = (width + 0.8) * sin + (depth + 1.6) * cos;
-  moduleRef.addCityCollider(cx - effW * 0.5, cx + effW * 0.5, cz - effD * 0.5, cz + effD * 0.5);
+  const addTaggedCollider = (fn) => (
+    typeof moduleRef.withBuilderTag === 'function' ? moduleRef.withBuilderTag(bId, fn) : fn()
+  );
+  addTaggedCollider(() => {
+    moduleRef.addCityCollider(cx - effW * 0.5, cx + effW * 0.5, cz - effD * 0.5, cz + effD * 0.5);
+  });
 
   // Register parked residential car cleanly in alternate driveways!
   if (variant % 2 === 0 && typeof moduleRef.registerParkedCarSpot === 'function') {
@@ -1107,6 +1113,12 @@ export function buildNeighborhoodHouse(THREE, moduleRef, root, opts, pack, mats)
     const cRadZ = Math.abs(1.0 * sinR) + Math.abs(2.05 * cosR);
     moduleRef.addCityCollider(wx - cRadX, wx + cRadX, wz - cRadZ, wz + cRadZ);
   }
+
+  moduleRef.registerChildBuildingTarget?.(bId, grp, {
+    skipCenter: true,
+    kind: 'building',
+    label: `${twoStory ? '2-Story House' : 'Neighborhood House'} (${Math.round(cx)}, ${Math.round(cz)})`
+  });
 
   return grp;
 }
@@ -1249,11 +1261,23 @@ export function buildShopBuilding(THREE, moduleRef, root, opts, pack, mats) {
 
   root.add(grp);
 
+  const slug = String(signText || 'shop').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
+  const bId = `bldg:shop_${slug}_${Math.round(cx)}_${Math.round(cz)}`;
   const cos = Math.abs(Math.cos(rotY));
   const sin = Math.abs(Math.sin(rotY));
   const effW = (width + 0.6) * cos + (depth + 1.4) * sin;
   const effD = (width + 0.6) * sin + (depth + 1.4) * cos;
-  moduleRef.addCityCollider(cx - effW * 0.5, cx + effW * 0.5, cz - effD * 0.5, cz + effD * 0.5);
+  const addTaggedCollider = (fn) => (
+    typeof moduleRef.withBuilderTag === 'function' ? moduleRef.withBuilderTag(bId, fn) : fn()
+  );
+  addTaggedCollider(() => {
+    moduleRef.addCityCollider(cx - effW * 0.5, cx + effW * 0.5, cz - effD * 0.5, cz + effD * 0.5);
+  });
+  moduleRef.registerChildBuildingTarget?.(bId, grp, {
+    skipCenter: true,
+    kind: 'building',
+    label: `Shop: ${signText || 'Retail'}`
+  });
 
   if (
     Array.isArray(moduleRef.stopZones) &&
@@ -1460,6 +1484,8 @@ export function buildRestaurantBuilding(THREE, moduleRef, root, opts, pack, mats
 
   root.add(grp);
 
+  const slug = String(signText || 'rest').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
+  const bId = `bldg:rest_${slug}_${Math.round(cx)}_${Math.round(cz)}`;
   const cos = Math.abs(Math.cos(rotY));
   const sin = Math.abs(Math.sin(rotY));
   const fullD = mainD + patioD + 0.6;
@@ -1468,7 +1494,17 @@ export function buildRestaurantBuilding(THREE, moduleRef, root, opts, pack, mats
   const patCenterShift = patioD * 0.42;
   const colCx = cx + Math.sin(rotY) * patCenterShift;
   const colCz = cz + Math.cos(rotY) * patCenterShift;
-  moduleRef.addCityCollider(colCx - effW * 0.5, colCx + effW * 0.5, colCz - effD * 0.5, colCz + effD * 0.5);
+  const addTaggedCollider = (fn) => (
+    typeof moduleRef.withBuilderTag === 'function' ? moduleRef.withBuilderTag(bId, fn) : fn()
+  );
+  addTaggedCollider(() => {
+    moduleRef.addCityCollider(colCx - effW * 0.5, colCx + effW * 0.5, colCz - effD * 0.5, colCz + effD * 0.5);
+  });
+  moduleRef.registerChildBuildingTarget?.(bId, grp, {
+    skipCenter: true,
+    kind: 'building',
+    label: `Restaurant: ${signText || 'Bistro'}`
+  });
 
   if (!skipDefaultCurbZone && Array.isArray(moduleRef.stopZones)) {
     const curbDist = fz + patioD + 3.4;
@@ -1613,11 +1649,22 @@ export function buildDetailedMidriseTower(THREE, moduleRef, root, opts, pack, ma
 
   root.add(grp);
 
+  const bId = `bldg:tower_${Math.round(cx)}_${Math.round(cz)}`;
   const cos = Math.abs(Math.cos(rotY));
   const sin = Math.abs(Math.sin(rotY));
   const effW = (width + 0.6) * cos + (depth + 0.6) * sin;
   const effD = (width + 0.6) * sin + (depth + 0.6) * cos;
-  moduleRef.addCityCollider(cx - effW * 0.5, cx + effW * 0.5, cz - effD * 0.5, cz + effD * 0.5);
+  const addTaggedCollider = (fn) => (
+    typeof moduleRef.withBuilderTag === 'function' ? moduleRef.withBuilderTag(bId, fn) : fn()
+  );
+  addTaggedCollider(() => {
+    moduleRef.addCityCollider(cx - effW * 0.5, cx + effW * 0.5, cz - effD * 0.5, cz + effD * 0.5);
+  });
+  moduleRef.registerChildBuildingTarget?.(bId, grp, {
+    skipCenter: true,
+    kind: 'building',
+    label: `Midrise Tower (${Math.round(cx)}, ${Math.round(cz)})`
+  });
 
   return grp;
 }

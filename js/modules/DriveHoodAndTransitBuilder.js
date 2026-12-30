@@ -678,11 +678,20 @@ function buildProjectTenement(THREE, moduleRef, parent, opts, ha) {
   }
 
   parent.add(grp);
+  const bId = `bldg:tenement_${Math.round(cx)}_${Math.round(cz)}`;
   const cos = Math.abs(Math.cos(rotY));
   const sin = Math.abs(Math.sin(rotY));
   const halfX = (width * cos + depth * sin) * 0.5 + 0.5;
   const halfZ = (width * sin + depth * cos) * 0.5 + 0.5;
-  moduleRef.addCityCollider(cx - halfX, cx + halfX, cz - halfZ, cz + halfZ, -2, 16);
+  const tagFn = (fn) => (typeof moduleRef.withBuilderTag === 'function' ? moduleRef.withBuilderTag(bId, fn) : fn());
+  tagFn(() => {
+    moduleRef.addCityCollider(cx - halfX, cx + halfX, cz - halfZ, cz + halfZ, -2, 16);
+  });
+  moduleRef.registerChildBuildingTarget?.(bId, grp, {
+    skipCenter: true,
+    kind: 'building',
+    label: `Westside Tenement (${Math.round(cx)}, ${Math.round(cz)})`
+  });
 }
 
 function buildHoodShotgunHouse(THREE, moduleRef, parent, opts, ha) {
@@ -769,12 +778,21 @@ function buildHoodShotgunHouse(THREE, moduleRef, parent, opts, ha) {
 
   parent.add(grp);
 
+  const bId = `bldg:shotgun_${Math.round(cx)}_${Math.round(cz)}`;
   // Collider around house + porch
   const cos = Math.abs(Math.cos(rotY));
   const sin = Math.abs(Math.sin(rotY));
   const halfX = (w * cos + (d + 2.2) * sin) * 0.5 + 0.3;
   const halfZ = (w * sin + (d + 2.2) * cos) * 0.5 + 0.3;
-  moduleRef.addCityCollider(cx - halfX, cx + halfX, cz - halfZ, cz + halfZ, -1, 7);
+  const tagFn = (fn) => (typeof moduleRef.withBuilderTag === 'function' ? moduleRef.withBuilderTag(bId, fn) : fn());
+  tagFn(() => {
+    moduleRef.addCityCollider(cx - halfX, cx + halfX, cz - halfZ, cz + halfZ, -1, 7);
+  });
+  moduleRef.registerChildBuildingTarget?.(bId, grp, {
+    skipCenter: true,
+    kind: 'building',
+    label: `Shotgun House (${Math.round(cx)}, ${Math.round(cz)})`
+  });
 
   // Optional parked beater in side gravel driveway
   if (variant % 2 === 0 && typeof moduleRef.registerParkedCarSpot === 'function') {
@@ -864,7 +882,16 @@ function buildHoodBodega(THREE, moduleRef, parent, cx, cz, ha, mats) {
   }
 
   parent.add(grp);
-  moduleRef.addCityCollider(cx - w * 0.5 - 0.4, cx + w * 0.5 + 0.4, cz - d * 0.5 - 0.4, cz + d * 0.5 + 0.9, -2, 8);
+  const bId = `bldg:bodega_${Math.round(cx)}_${Math.round(cz)}`;
+  const tagFn = (fn) => (typeof moduleRef.withBuilderTag === 'function' ? moduleRef.withBuilderTag(bId, fn) : fn());
+  tagFn(() => {
+    moduleRef.addCityCollider(cx - w * 0.5 - 0.4, cx + w * 0.5 + 0.4, cz - d * 0.5 - 0.4, cz + d * 0.5 + 0.9, -2, 8);
+  });
+  moduleRef.registerChildBuildingTarget?.(bId, grp, {
+    skipCenter: true,
+    kind: 'building',
+    label: 'Westside Liquor & Deli'
+  });
 
   if (Array.isArray(moduleRef.stopZones)) {
     moduleRef.stopZones.push({

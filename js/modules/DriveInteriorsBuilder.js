@@ -1,5 +1,5 @@
-import { WEAPON_CATALOG } from './DriveWeaponsSystem.js?v=2';
-import { getQualityProfile, loadGltfCached, loadFbxCached } from './DrivePerfOptimizer.js?v=1';
+import { WEAPON_CATALOG } from './DriveWeaponsSystem.js?v=3';
+import { getQualityProfile, loadGltfCached, loadFbxCached } from './DrivePerfOptimizer.js?v=2';
 
 function createSignCanvasTexture(THREE, title, subtitle, primary = '#ff4ad8', secondary = '#52ecff', bg = '#120d22') {
   const c = document.createElement('canvas');
@@ -311,6 +311,7 @@ export class DriveInteriorsController {
     this.buildStorageLockupBuilding(root, mats);
     this.buildCoffeeShopInterior(root, mats);
     this.buildNightClubInterior(root, mats);
+    this.moduleRef.worldBuilder?.applyLayout?.({ rebuildMinimap: false });
     this._npcsLoadStarted = false;
     const profile = getQualityProfile();
     const startupTasks = [];
@@ -329,6 +330,8 @@ export class DriveInteriorsController {
   // ---------------------------------------------------------------------------
   buildClothingBoutiqueInterior(root, mats) {
     const THREE = this.THREE;
+    const bId = 'bldg:interior_boutique';
+    const buildFn = () => {
     const grp = new THREE.Group();
     grp.name = 'interior-clothing-boutique';
     const cx = -30.0;
@@ -460,8 +463,12 @@ export class DriveInteriorsController {
     }
 
     root.add(grp);
+    this.moduleRef.registerChildBuildingTarget?.(bId, grp, { skipCenter: true, kind: 'building', label: 'Neon Threads Boutique' });
     this.moduleRef.batchStaticGroup?.(grp);
     this.moduleRef.registerStreamChunk?.(grp, cx, cz, 160);
+    };
+    if (typeof this.moduleRef.withBuilderTag === 'function') this.moduleRef.withBuilderTag(bId, buildFn);
+    else buildFn();
   }
 
   // ---------------------------------------------------------------------------
@@ -469,6 +476,8 @@ export class DriveInteriorsController {
   // ---------------------------------------------------------------------------
   buildGunStoreInterior(root, mats) {
     const THREE = this.THREE;
+    const bId = 'bldg:interior_armory';
+    const buildFn = () => {
     const grp = new THREE.Group();
     grp.name = 'interior-gun-store';
     const cx = -30.0;
@@ -608,8 +617,12 @@ export class DriveInteriorsController {
     }
 
     root.add(grp);
+    this.moduleRef.registerChildBuildingTarget?.(bId, grp, { skipCenter: true, kind: 'building', label: 'CoreLite Armory (Gun Store)' });
     this.moduleRef.batchStaticGroup?.(grp);
     this.moduleRef.registerStreamChunk?.(grp, cx, cz, 160);
+    };
+    if (typeof this.moduleRef.withBuilderTag === 'function') this.moduleRef.withBuilderTag(bId, buildFn);
+    else buildFn();
   }
 
   // ---------------------------------------------------------------------------
@@ -617,6 +630,8 @@ export class DriveInteriorsController {
   // ---------------------------------------------------------------------------
   buildStorageLockupBuilding(root, mats) {
     const THREE = this.THREE;
+    const bId = 'bldg:interior_storage';
+    const buildFn = () => {
     const grp = new THREE.Group();
     grp.name = 'interior-storage-lockup';
     const cx = -30.0;
@@ -840,8 +855,12 @@ export class DriveInteriorsController {
     }
 
     root.add(grp);
+    this.moduleRef.registerChildBuildingTarget?.(bId, grp, { skipCenter: true, kind: 'building', label: 'CoreLite Self-Storage' });
     this.moduleRef.batchStaticGroup?.(grp);
     this.moduleRef.registerStreamChunk?.(grp, cx, cz, 165);
+    };
+    if (typeof this.moduleRef.withBuilderTag === 'function') this.moduleRef.withBuilderTag(bId, buildFn);
+    else buildFn();
   }
 
   // ---------------------------------------------------------------------------
@@ -849,6 +868,8 @@ export class DriveInteriorsController {
   // ---------------------------------------------------------------------------
   buildCoffeeShopInterior(root, mats) {
     const THREE = this.THREE;
+    const bId = 'bldg:interior_coffee';
+    const buildFn = () => {
     const grp = new THREE.Group();
     grp.name = 'interior-coffee-shop';
     const cx = 30.0;
@@ -943,8 +964,12 @@ export class DriveInteriorsController {
     }
 
     root.add(grp);
+    this.moduleRef.registerChildBuildingTarget?.(bId, grp, { skipCenter: true, kind: 'building', label: 'Midnight Roast Coffee' });
     this.moduleRef.batchStaticGroup?.(grp);
     this.moduleRef.registerStreamChunk?.(grp, cx, cz, 160);
+    };
+    if (typeof this.moduleRef.withBuilderTag === 'function') this.moduleRef.withBuilderTag(bId, buildFn);
+    else buildFn();
   }
 
   // ---------------------------------------------------------------------------
@@ -952,6 +977,8 @@ export class DriveInteriorsController {
   // ---------------------------------------------------------------------------
   buildNightClubInterior(root, mats) {
     const THREE = this.THREE;
+    const bId = 'bldg:interior_club';
+    const buildFn = () => {
     const grp = new THREE.Group();
     grp.name = 'interior-night-club';
     const cx = -126.0;
@@ -1098,8 +1125,12 @@ export class DriveInteriorsController {
     }
 
     root.add(grp);
+    this.moduleRef.registerChildBuildingTarget?.(bId, grp, { skipCenter: true, kind: 'building', label: 'Cotton Club Night Club' });
     this.moduleRef.batchStaticGroup?.(grp);
     this.moduleRef.registerStreamChunk?.(grp, cx, cz, 175);
+    };
+    if (typeof this.moduleRef.withBuilderTag === 'function') this.moduleRef.withBuilderTag(bId, buildFn);
+    else buildFn();
   }
 
   // ---------------------------------------------------------------------------

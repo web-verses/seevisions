@@ -1,4 +1,4 @@
-import { getQualityProfile, loadGltfCached } from './DrivePerfOptimizer.js?v=1';
+import { getQualityProfile, loadGltfCached } from './DrivePerfOptimizer.js?v=2';
 
 export const WEAPON_STORAGE_KEY = 'corelite_weapons_v1';
 

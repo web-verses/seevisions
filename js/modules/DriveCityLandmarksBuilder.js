@@ -6,7 +6,7 @@
    voltage electric lattice transmission towers, and Rainbow Ferris Wheel pier.
    ========================================================================== */
 
-import { createCanvasTex, drawSignTexture } from './DriveArchitectureBuilder.js?v=4';
+import { createCanvasTex, drawSignTexture } from './DriveArchitectureBuilder.js?v=6';
 
 export function createCityLandmarkAssets(THREE, maxAnisotropy = 4) {
   const makeContainerTex = (hexBg, labelText) => createCanvasTex(THREE, 256, 128, (ctx, w, h) => {
@@ -732,8 +732,16 @@ export function buildConstructionZone(THREE, moduleRef, root, opts, mats, landma
 
   root.add(grp);
   moduleRef.registerStreamChunk(grp, cx, cz, 195);
+  const cId = `bldg:construction_${variant}_${Math.round(cx)}_${Math.round(cz)}`;
   // Keep cars safely outside construction perimeter barriers
-  moduleRef.addCityCollider(cx - halfW + 0.3, cx + halfW - 0.3, cz - halfD + 0.3, cz + halfD - 0.3, -0.5, 24.0);
+  moduleRef.withBuilderTag?.(cId, () => {
+    moduleRef.addCityCollider(cx - halfW + 0.3, cx + halfW - 0.3, cz - halfD + 0.3, cz + halfD - 0.3, -0.5, 24.0);
+  });
+  moduleRef.registerChildBuildingTarget?.(cId, grp, {
+    skipCenter: true,
+    kind: 'building',
+    label: variant === 'highrise' ? 'High-Rise Construction Zone' : 'Utility Excavation Site'
+  });
   return grp;
 }
 
@@ -914,17 +922,27 @@ export function buildShipmentDockArea(THREE, moduleRef, root, mats, landmarkAsse
   // Port Customs Warehouse Shed (NW corner)
   const whX = 224.5;
   const whZ = -134.0;
+  const whGrp = new THREE.Group();
   const warehouse = new THREE.Mesh(new THREE.BoxGeometry(12.0, 6.2, 16.0), lm.concreteWeatheredMat);
   warehouse.position.set(whX, 3.25, whZ);
   warehouse.castShadow = !moduleRef.isSoftwareGl;
-  grp.add(warehouse);
+  whGrp.add(warehouse);
   const whRoof = new THREE.Mesh(new THREE.BoxGeometry(12.6, 0.45, 16.6), lm.steelDarkMat);
   whRoof.position.set(whX, 6.55, whZ);
-  grp.add(whRoof);
+  whGrp.add(whRoof);
   const portSign = new THREE.Mesh(new THREE.BoxGeometry(0.24, 1.9, 7.6), landmarkAssets.signs.port);
   portSign.position.set(whX - 6.08, 4.9, whZ);
-  grp.add(portSign);
-  moduleRef.addCityCollider(whX - 6.2, whX + 6.2, whZ - 8.2, whZ + 8.2);
+  whGrp.add(portSign);
+  grp.add(whGrp);
+  moduleRef.withBuilderTag?.('bldg:port_warehouse', () => {
+    moduleRef.addCityCollider(whX - 6.2, whX + 6.2, whZ - 8.2, whZ + 8.2);
+  });
+  moduleRef.registerChildBuildingTarget?.('bldg:port_warehouse', whGrp, {
+    cx: whX,
+    cz: whZ,
+    kind: 'building',
+    label: 'Port Customs Warehouse'
+  });
 
   // Parked Flatbed Cargo Trailers + High-Mast Dock Floodlight Poles
   [[234, -88], [248, -88]].forEach(([tx, tz], idx) => {
@@ -1022,33 +1040,43 @@ export function buildFerryDockArea(THREE, moduleRef, root, mats, landmarkAssets)
   // 1. Modern Glass & Steel Passenger Terminal Building (north side z = -4..+12)
   const termX = 232.0;
   const termZ = 4.0;
+  const termGrp = new THREE.Group();
   const termPlinth = new THREE.Mesh(new THREE.BoxGeometry(16.5, 0.36, 13.5), landmarkAssets.mats.concreteWeatheredMat);
   termPlinth.position.set(termX, 0.32, termZ);
-  grp.add(termPlinth);
+  termGrp.add(termPlinth);
 
   const termBody = new THREE.Mesh(new THREE.BoxGeometry(15.6, 5.4, 12.6), mats.windowWarmMat);
   termBody.position.set(termX, 3.1, termZ);
-  grp.add(termBody);
+  termGrp.add(termBody);
   const termFrame = new THREE.Mesh(new THREE.BoxGeometry(16.0, 0.65, 13.0), lm.steelDarkMat);
   termFrame.position.set(termX, 5.95, termZ);
-  grp.add(termFrame);
+  termGrp.add(termFrame);
 
   // Sweeping Coastal Wave Roof Canopy
   const waveRoof = new THREE.Mesh(new THREE.BoxGeometry(19.2, 0.42, 15.8), lm.ferryHullWhiteMat);
   waveRoof.position.set(termX, 6.45, termZ);
   waveRoof.rotation.z = -0.07;
   waveRoof.castShadow = !moduleRef.isSoftwareGl;
-  grp.add(waveRoof);
+  termGrp.add(waveRoof);
 
   const roofNeon = new THREE.Mesh(new THREE.BoxGeometry(19.3, 0.2, 15.9), mats.neonCyanMat);
   roofNeon.position.set(termX, 6.26, termZ);
   roofNeon.rotation.z = -0.07;
-  grp.add(roofNeon);
+  termGrp.add(roofNeon);
 
   const ferrySign = new THREE.Mesh(new THREE.BoxGeometry(0.24, 1.9, 7.6), landmarkAssets.signs.ferry);
   ferrySign.position.set(termX - 8.1, 4.9, termZ);
-  grp.add(ferrySign);
-  moduleRef.addCityCollider(termX - 8.4, termX + 8.4, termZ - 6.9, termZ + 6.9);
+  termGrp.add(ferrySign);
+  grp.add(termGrp);
+  moduleRef.withBuilderTag?.('bldg:ferry_terminal', () => {
+    moduleRef.addCityCollider(termX - 8.4, termX + 8.4, termZ - 6.9, termZ + 6.9);
+  });
+  moduleRef.registerChildBuildingTarget?.('bldg:ferry_terminal', termGrp, {
+    cx: termX,
+    cz: termZ,
+    kind: 'building',
+    label: 'Biscayne Ferry Terminal'
+  });
 
   // 2. Elevated Terminal Observation Skywalk + Individual Stepped Staircase (x = 240..258, z = 4..13)
   const skyY = 4.4;

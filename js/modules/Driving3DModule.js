@@ -143,6 +143,7 @@ import {
   AMMO_PACK_ROUNDS
 } from './DriveWeaponsSystem.js?v=3';
 import { DriveInteriorsController } from './DriveInteriorsBuilder.js?v=3';
+import { DriveMotelRoomSystem } from './DriveMotelRoomSystem.js?v=1';
 import {
   EAST_ISLAND_MIN_X,
   EAST_ISLAND_MAX_X,
@@ -833,6 +834,7 @@ export class Driving3DModule {
     this.isInsideBuilding = false;
     this.insideZone = null;
     this.motelLocation = { x: 22, z: 30, label: 'Neon Moonlight Motel' };
+    this.motelRoomSystem = null;
     this.railSubwayController = null;
     this.coastalBridgeCurves = [];
     this.citySkywayCurves = [];
@@ -2261,8 +2263,8 @@ export class Driving3DModule {
       const irisEntry = this.outfitState?.iris || {};
       const taleelModelSpec = getAvatarModelSpec(taleelEntry.equippedModel);
       const irisModelSpec = getAvatarModelSpec(irisEntry.equippedModel);
-      const taleelUrl = resolveAvatarModelUrl(taleelModelSpec, false) || 'assets/ntaleel.glb';
-      const irisUrl = resolveAvatarModelUrl(irisModelSpec, true) || 'assets/niris.glb';
+      const taleelUrl = resolveAvatarModelUrl(taleelModelSpec, false) || 'assets/character___rigged.glb';
+      const irisUrl = resolveAvatarModelUrl(irisModelSpec, true) || 'assets/fashioncharacter___rigged.glb';
       const qp = this._qualityProfile || getQualityProfile();
 
       if (qp.mobile) {
@@ -2275,7 +2277,10 @@ export class Driving3DModule {
           'assets/Walking.fbx',
           'assets/Fast Run.fbx',
           { skeletonUtils }
-        );
+        ).catch((err) => {
+          console.warn('Taleel character rig load failed:', err);
+          return false;
+        });
         if (!this.isActive || this.launchToken !== token || this.firstPersonArms !== arms) {
           arms.dispose();
           iris?.dispose();
@@ -2311,7 +2316,10 @@ export class Driving3DModule {
             'assets/Walking.fbx',
             'assets/Fast Run.fbx',
             { skeletonUtils }
-          ),
+          ).catch((err) => {
+            console.warn('Taleel character rig load failed:', err);
+            return false;
+          }),
           iris.load(
             loader,
             this.scene,
@@ -2565,11 +2573,15 @@ export class Driving3DModule {
   async restoreSavedAndConfiguredModels(config = {}, token) {
     const qp = this._qualityProfile || getQualityProfile();
     const armsLoadPromise = qp.mobile ? null : this.initFirstPersonArms(token);
+    const safeStore = (promise, fallback) => Promise.race([
+      Promise.resolve(promise).catch(() => fallback),
+      new Promise((resolve) => setTimeout(() => resolve(fallback), 3500))
+    ]);
     const [savedModels, savedTrafficPool, savedTextures, savedSky] = await Promise.all([
-      DriveGarageStore.getAllModels(),
-      DriveGarageStore.getTrafficPool(),
-      DriveGarageStore.getAllTextures(),
-      DriveGarageStore.getSky()
+      safeStore(DriveGarageStore.getAllModels(), {}),
+      safeStore(DriveGarageStore.getTrafficPool(), []),
+      safeStore(DriveGarageStore.getAllTextures(), {}),
+      safeStore(DriveGarageStore.getSky(), null)
     ]);
     if (!this.isActive || this.launchToken !== token) return;
 
@@ -6633,6 +6645,7 @@ export class Driving3DModule {
     this.weaponsSystem = new DriveWeaponsSystem(this);
     this.weaponsSystem.ensureLoaded({ onlyOwned: true });
     this.interiorsController = new DriveInteriorsController(this);
+    this.motelRoomSystem = new DriveMotelRoomSystem(this);
     if (this.firstPersonArms) {
       this.firstPersonArms.setWeaponsSystem(this.weaponsSystem);
     }
@@ -8175,10 +8188,14 @@ export class Driving3DModule {
   }
 
   sampleElevationAt(x, z, curY = 0) {
-    // 0a. Walkable 3D Interiors, Elevated 2F Storage Floors & Elevator Platform
+    // 0a. Walkable 3D Interiors, Motel Room 114, Elevated 2F Storage Floors & Elevator Platform
     const intY = this.interiorsController?.sampleElevationAt?.(x, z, curY);
     if (typeof intY === 'number' && Number.isFinite(intY)) {
       return intY;
+    }
+    const motelY = this.motelRoomSystem?.sampleElevationAt?.(x, z, curY);
+    if (typeof motelY === 'number' && Number.isFinite(motelY)) {
+      return motelY;
     }
 
     // 0. Subway Station Walkable Staircases & Underground Platforms
@@ -9143,11 +9160,28 @@ export class Driving3DModule {
     const THREE = this.THREE;
     if (!THREE || !groupRoot) return;
     groupRoot.updateMatrixWorld(true);
-    const invRoot = new THREE.Matrix4().copy(groupRoot.matrixWorld).invert();
+    const invOwnerCache = new Map();
+    const getInvOwner = (owner) => {
+      let inv = invOwnerCache.get(owner);
+      if (!inv) {
+        inv = new THREE.Matrix4().copy(owner.matrixWorld).invert();
+        invOwnerCache.set(owner, inv);
+      }
+      return inv;
+    };
+    const getOwnerGroup = (node) => {
+      let cur = node;
+      while (cur && cur !== groupRoot) {
+        if (cur.userData?.builderId) return cur;
+        cur = cur.parent;
+      }
+      return groupRoot;
+    };
+
     const relMat = new THREE.Matrix4();
     const buckets = new Map();
 
-    const isEligible = (mesh) => {
+    const isEligible = (mesh, ownerGroup) => {
       if (!mesh || !mesh.isMesh || mesh.isInstancedMesh) return false;
       if (!mesh.visible || mesh.userData?.noBatch) return false;
       let anc = mesh.parent;
@@ -9165,32 +9199,36 @@ export class Driving3DModule {
       if (geo.attributes.uv1) return false;
       const uv = geo.attributes.uv;
       if (uv && (uv.isInterleavedBufferAttribute || uv.itemSize !== 2)) return false;
-      relMat.multiplyMatrices(invRoot, mesh.matrixWorld);
+      relMat.multiplyMatrices(getInvOwner(ownerGroup), mesh.matrixWorld);
       if (relMat.determinant() <= 0.0001) return false;
       return true;
     };
 
     const collect = (node) => {
       if (!node || !node.visible || node.userData?.noBatch) return;
-      if (node.isMesh && isEligible(node)) {
-        const mat = node.material;
-        const editSlot = node.userData?.editSlot || '';
-        const editTarget = node.userData?.editTarget || '';
-        const hasUv = Boolean(node.geometry?.attributes?.uv) ? 1 : 0;
-        const key = `${mat.uuid}|${node.castShadow ? 1 : 0}|${node.receiveShadow ? 1 : 0}|${editSlot}|${editTarget}|${hasUv}`;
-        let bucket = buckets.get(key);
-        if (!bucket) {
-          bucket = {
-            mat,
-            castShadow: Boolean(node.castShadow),
-            receiveShadow: Boolean(node.receiveShadow),
-            editSlot,
-            editTarget,
-            meshes: []
-          };
-          buckets.set(key, bucket);
+      if (node.isMesh) {
+        const ownerGroup = getOwnerGroup(node);
+        if (isEligible(node, ownerGroup)) {
+          const mat = node.material;
+          const editSlot = node.userData?.editSlot || '';
+          const editTarget = node.userData?.editTarget || '';
+          const hasUv = Boolean(node.geometry?.attributes?.uv) ? 1 : 0;
+          const key = `${ownerGroup.uuid}|${mat.uuid}|${node.castShadow ? 1 : 0}|${node.receiveShadow ? 1 : 0}|${editSlot}|${editTarget}|${hasUv}`;
+          let bucket = buckets.get(key);
+          if (!bucket) {
+            bucket = {
+              ownerGroup,
+              mat,
+              castShadow: Boolean(node.castShadow),
+              receiveShadow: Boolean(node.receiveShadow),
+              editSlot,
+              editTarget,
+              meshes: []
+            };
+            buckets.set(key, bucket);
+          }
+          bucket.meshes.push(node);
         }
-        bucket.meshes.push(node);
       }
       const children = node.children;
       if (children && children.length) {
@@ -9204,10 +9242,12 @@ export class Driving3DModule {
 
     buckets.forEach((bucket) => {
       if (bucket.meshes.length < 2) return;
+      const owner = bucket.ownerGroup || groupRoot;
+      const invOwner = getInvOwner(owner);
       const bakedGeos = [];
       for (let i = 0; i < bucket.meshes.length; i += 1) {
         const m = bucket.meshes[i];
-        relMat.multiplyMatrices(invRoot, m.matrixWorld);
+        relMat.multiplyMatrices(invOwner, m.matrixWorld);
         const cloned = m.geometry.clone();
         cloned.applyMatrix4(relMat);
         if (!cloned.attributes.normal) {
@@ -9225,7 +9265,7 @@ export class Driving3DModule {
       if (bucket.editSlot && bucket.editTarget) {
         batchedMesh.userData = { editSlot: bucket.editSlot, editTarget: bucket.editTarget };
       }
-      groupRoot.add(batchedMesh);
+      owner.add(batchedMesh);
 
       for (let i = 0; i < bucket.meshes.length; i += 1) {
         const oldMesh = bucket.meshes[i];
@@ -9417,6 +9457,25 @@ export class Driving3DModule {
     grp.position.x += targetX;
     grp.position.z += targetZ;
     grp.updateMatrixWorld(true);
+  }
+
+  withBuilderTag(id, fn) {
+    const prevTag = this._activeBuilderTag;
+    this._activeBuilderTag = id;
+    try {
+      return fn();
+    } finally {
+      this._activeBuilderTag = prevTag;
+    }
+  }
+
+  registerChildBuildingTarget(id, grp, { cx = null, cz = null, kind = 'building', label = id, skipCenter = false } = {}) {
+    if (!id || !grp) return grp;
+    if (!skipCenter) {
+      this.setBuilderGroupPivotCenter(grp, cx, cz);
+    }
+    this.worldBuilder?.registerBuiltInTarget(id, grp, { kind, label, colliderTag: id });
+    return grp;
   }
 
   addCityCollider(minX, maxX, minZ, maxZ, minY = -8.0, maxY = 12.0, tag = 'procedural') {
@@ -9736,113 +9795,128 @@ export class Driving3DModule {
       }
     });
 
-    // 2. Two-Story Art Deco Neon Moonlight Motel Building (x = 29.5..46.5)
-    const bMinX = lotMaxX + 1.5;
-    const bMaxX = Math.min(maxX - 1.0, bMinX + 17);
-    const bCx = (bMinX + bMaxX) * 0.5;
-    const bW = bMaxX - bMinX;
-    const bD = lotD + 2.0;
+    // 2. Two-Story Art Deco Neon Moonlight Motel Building (x = 29.5..46.5) — individually editable target
+    const motelBldgGrp = new THREE.Group();
+    const motelBldgId = 'bldg:motel_building';
+    this.withBuilderTag(motelBldgId, () => {
+      const bMinX = lotMaxX + 1.5;
+      const bMaxX = Math.min(maxX - 1.0, bMinX + 17);
+      const bCx = (bMinX + bMaxX) * 0.5;
+      const bW = bMaxX - bMinX;
+      const bD = lotD + 2.0;
+      const arch = mats.archPack;
+
+      const walkwayPad = new THREE.Mesh(this.createMiamiBoxGeo(bW + 3.0, 0.24, bD + 2.0, 4.4), mats.sidewalkMat);
+      walkwayPad.position.set(bCx - 0.7, 0.06, lotCz);
+      walkwayPad.userData = { editSlot: 'road', editTarget: 'sidewalk' };
+      motelBldgGrp.add(walkwayPad);
+
+      if (!this.motelRoomSystem) {
+        this.motelRoomSystem = new DriveMotelRoomSystem(this);
+      }
+      this.motelRoomSystem.buildRoom114(motelBldgGrp, {
+        bMinX,
+        bMaxX,
+        bCx,
+        bW,
+        bD,
+        lotCz,
+        arch
+      }, mats);
+
+      const balcony = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.26, bD), mats.trimMat);
+      balcony.position.set(bMinX - 1.1, 3.7, lotCz);
+      balcony.castShadow = !this.isSoftwareGl;
+      balcony.receiveShadow = !this.isSoftwareGl;
+      balcony.userData = { editSlot: 'buildings', editTarget: 'trim' };
+      motelBldgGrp.add(balcony);
+
+      // Structural columns supporting the 2nd-floor motel catwalk + end stair rails
+      [-bD * 0.44, -bD * 0.22, 0, bD * 0.22, bD * 0.44].forEach((czOff) => {
+        const col = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.14, 3.55, 8), mats.poleMat);
+        col.position.set(bMinX - 2.02, 1.9, lotCz + czOff);
+        col.castShadow = !this.isSoftwareGl;
+        motelBldgGrp.add(col);
+      });
+
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.95, bD - 0.4), mats.poleMat);
+      rail.position.set(bMinX - 2.12, 4.28, lotCz);
+      motelBldgGrp.add(rail);
+
+      // Angled exterior stair flights on south end of motel
+      const stairStringer = new THREE.Mesh(new THREE.BoxGeometry(0.55, 4.8, 1.1), mats.trimMat);
+      stairStringer.position.set(bMinX - 1.1, 1.95, lotCz + bD * 0.5 + 0.65);
+      stairStringer.rotation.x = 0.72;
+      stairStringer.castShadow = !this.isSoftwareGl;
+      motelBldgGrp.add(stairStringer);
+
+      const roofEave = new THREE.Mesh(new THREE.BoxGeometry(bW + 2.8, 0.38, bD + 0.8), mats.trimMat);
+      roofEave.position.set(bCx - 1.0, 7.85, lotCz);
+      roofEave.castShadow = !this.isSoftwareGl;
+      motelBldgGrp.add(roofEave);
+
+      // Parapet coping + Art Deco stepped central crown + rooftop HVAC units
+      const decoCrown = new THREE.Mesh(new THREE.BoxGeometry(4.6, 2.3, 9.2), mats.motelMat);
+      decoCrown.position.set(bMinX + 2.4, 9.05, lotCz);
+      decoCrown.castShadow = !this.isSoftwareGl;
+      motelBldgGrp.add(decoCrown);
+      const decoCap = new THREE.Mesh(new THREE.BoxGeometry(4.9, 0.24, 9.5), arch.mats.fasciaWhiteMat);
+      decoCap.position.set(bMinX + 2.4, 10.22, lotCz);
+      motelBldgGrp.add(decoCap);
+
+      [-6.5, 6.5].forEach((hz) => {
+        const hvac = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.9, 1.8), arch.mats.chromeMat);
+        hvac.position.set(bCx + 1.8, 8.45, lotCz + hz);
+        motelBldgGrp.add(hvac);
+      });
+
+      const roofPinkNeon = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.28, bD + 0.9), mats.neonPinkMat);
+      roofPinkNeon.position.set(bMinX - 2.38, 7.88, lotCz);
+      motelBldgGrp.add(roofPinkNeon);
+
+      const roofCyanNeon = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.16, bD + 0.9), mats.neonCyanMat);
+      roofCyanNeon.position.set(bMinX - 2.38, 3.68, lotCz);
+      motelBldgGrp.add(roofCyanNeon);
+
+      // Framed room windows, recessed room doors, and wall-mounted AC units
+      [-9.5, -4.8, 0, 4.8, 9.5].forEach((rz, idx) => {
+        if (Math.abs(rz) > 4.9) {
+          const winFrame1 = new THREE.Mesh(new THREE.BoxGeometry(0.18, 1.62, 2.18), arch.mats.fasciaWhiteMat);
+          winFrame1.position.set(bMinX - 0.02, 1.9, lotCz + rz);
+          motelBldgGrp.add(winFrame1);
+          const win1 = new THREE.Mesh(new THREE.BoxGeometry(0.2, 1.4, 1.96), mats.buildingWindowMat || mats.windowWarmMat);
+          win1.position.set(bMinX - 0.04, 1.9, lotCz + rz);
+          motelBldgGrp.add(win1);
+
+          const door1 = new THREE.Mesh(new THREE.BoxGeometry(0.16, 2.15, 0.95), arch.mats.darkMetalMat);
+          door1.position.set(bMinX - 0.03, 1.25, lotCz + rz + 1.7);
+          motelBldgGrp.add(door1);
+
+          const ac1 = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.44, 0.72), arch.mats.chromeMat);
+          ac1.position.set(bMinX - 0.12, 0.85, lotCz + rz);
+          motelBldgGrp.add(ac1);
+        }
+
+        const winFrame2 = new THREE.Mesh(new THREE.BoxGeometry(0.18, 1.62, 2.18), arch.mats.fasciaWhiteMat);
+        winFrame2.position.set(bMinX - 0.02, 5.65, lotCz + rz);
+        motelBldgGrp.add(winFrame2);
+        const win2 = new THREE.Mesh(new THREE.BoxGeometry(0.2, 1.4, 1.96), idx === 2 ? mats.neonCyanMat : (mats.buildingWindowMat || mats.windowWarmMat));
+        win2.position.set(bMinX - 0.04, 5.65, lotCz + rz);
+        motelBldgGrp.add(win2);
+
+        const door2 = new THREE.Mesh(new THREE.BoxGeometry(0.16, 2.15, 0.95), arch.mats.darkMetalMat);
+        door2.position.set(bMinX - 0.03, 4.92, lotCz + rz + 1.7);
+        motelBldgGrp.add(door2);
+      });
+    });
+    this.registerChildBuildingTarget(motelBldgId, motelBldgGrp, {
+      cx: (lotMaxX + 1.5 + Math.min(maxX - 1.0, lotMaxX + 18.5)) * 0.5,
+      cz: lotCz,
+      kind: 'building',
+      label: 'Neon Moonlight Motel Building'
+    });
+    grp.add(motelBldgGrp);
     const arch = mats.archPack;
-
-    const walkwayPad = new THREE.Mesh(this.createMiamiBoxGeo(bW + 3.0, 0.24, bD + 2.0, 4.4), mats.sidewalkMat);
-    walkwayPad.position.set(bCx - 0.7, 0.06, lotCz);
-    walkwayPad.userData = { editSlot: 'road', editTarget: 'sidewalk' };
-    grp.add(walkwayPad);
-
-    const plinth = new THREE.Mesh(new THREE.BoxGeometry(bW + 0.35, 0.36, bD + 0.35), arch.mats.stonePlinthMat);
-    plinth.position.set(bCx, 0.24, lotCz);
-    grp.add(plinth);
-
-    const motelBody = new THREE.Mesh(new THREE.BoxGeometry(bW, 7.6, bD), mats.motelMat);
-    motelBody.position.set(bCx, 3.92, lotCz);
-    motelBody.castShadow = !this.isSoftwareGl;
-    motelBody.receiveShadow = !this.isSoftwareGl;
-    motelBody.userData = { editSlot: 'buildings', editTarget: 'motel' };
-    grp.add(motelBody);
-    this.addCityCollider(bMinX - 0.3, bMaxX + 0.3, lotCz - bD * 0.5, lotCz + bD * 0.5);
-
-    const balcony = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.26, bD), mats.trimMat);
-    balcony.position.set(bMinX - 1.1, 3.7, lotCz);
-    balcony.castShadow = !this.isSoftwareGl;
-    balcony.receiveShadow = !this.isSoftwareGl;
-    balcony.userData = { editSlot: 'buildings', editTarget: 'trim' };
-    grp.add(balcony);
-
-    // Structural columns supporting the 2nd-floor motel catwalk + end stair rails
-    [-bD * 0.44, -bD * 0.22, 0, bD * 0.22, bD * 0.44].forEach((czOff) => {
-      const col = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.14, 3.55, 8), mats.poleMat);
-      col.position.set(bMinX - 2.02, 1.9, lotCz + czOff);
-      col.castShadow = !this.isSoftwareGl;
-      grp.add(col);
-    });
-
-    const rail = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.95, bD - 0.4), mats.poleMat);
-    rail.position.set(bMinX - 2.12, 4.28, lotCz);
-    grp.add(rail);
-
-    // Angled exterior stair flights on south end of motel
-    const stairStringer = new THREE.Mesh(new THREE.BoxGeometry(0.55, 4.8, 1.1), mats.trimMat);
-    stairStringer.position.set(bMinX - 1.1, 1.95, lotCz + bD * 0.5 + 0.65);
-    stairStringer.rotation.x = 0.72;
-    stairStringer.castShadow = !this.isSoftwareGl;
-    grp.add(stairStringer);
-
-    const roofEave = new THREE.Mesh(new THREE.BoxGeometry(bW + 2.8, 0.38, bD + 0.8), mats.trimMat);
-    roofEave.position.set(bCx - 1.0, 7.85, lotCz);
-    roofEave.castShadow = !this.isSoftwareGl;
-    grp.add(roofEave);
-
-    // Parapet coping + Art Deco stepped central crown + rooftop HVAC units
-    const decoCrown = new THREE.Mesh(new THREE.BoxGeometry(4.6, 2.3, 9.2), mats.motelMat);
-    decoCrown.position.set(bMinX + 2.4, 9.05, lotCz);
-    decoCrown.castShadow = !this.isSoftwareGl;
-    grp.add(decoCrown);
-    const decoCap = new THREE.Mesh(new THREE.BoxGeometry(4.9, 0.24, 9.5), arch.mats.fasciaWhiteMat);
-    decoCap.position.set(bMinX + 2.4, 10.22, lotCz);
-    grp.add(decoCap);
-
-    [-6.5, 6.5].forEach((hz) => {
-      const hvac = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.9, 1.8), arch.mats.chromeMat);
-      hvac.position.set(bCx + 1.8, 8.45, lotCz + hz);
-      grp.add(hvac);
-    });
-
-    const roofPinkNeon = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.28, bD + 0.9), mats.neonPinkMat);
-    roofPinkNeon.position.set(bMinX - 2.38, 7.88, lotCz);
-    grp.add(roofPinkNeon);
-
-    const roofCyanNeon = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.16, bD + 0.9), mats.neonCyanMat);
-    roofCyanNeon.position.set(bMinX - 2.38, 3.68, lotCz);
-    grp.add(roofCyanNeon);
-
-    // Framed room windows, recessed room doors, and wall-mounted AC units
-    [-9.5, -4.8, 0, 4.8, 9.5].forEach((rz, idx) => {
-      const winFrame1 = new THREE.Mesh(new THREE.BoxGeometry(0.18, 1.62, 2.18), arch.mats.fasciaWhiteMat);
-      winFrame1.position.set(bMinX - 0.02, 1.9, lotCz + rz);
-      grp.add(winFrame1);
-      const win1 = new THREE.Mesh(new THREE.BoxGeometry(0.2, 1.4, 1.96), mats.buildingWindowMat || mats.windowWarmMat);
-      win1.position.set(bMinX - 0.04, 1.9, lotCz + rz);
-      grp.add(win1);
-
-      const door1 = new THREE.Mesh(new THREE.BoxGeometry(0.16, 2.15, 0.95), arch.mats.darkMetalMat);
-      door1.position.set(bMinX - 0.03, 1.25, lotCz + rz + 1.7);
-      grp.add(door1);
-
-      const ac1 = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.44, 0.72), arch.mats.chromeMat);
-      ac1.position.set(bMinX - 0.12, 0.85, lotCz + rz);
-      grp.add(ac1);
-
-      const winFrame2 = new THREE.Mesh(new THREE.BoxGeometry(0.18, 1.62, 2.18), arch.mats.fasciaWhiteMat);
-      winFrame2.position.set(bMinX - 0.02, 5.65, lotCz + rz);
-      grp.add(winFrame2);
-      const win2 = new THREE.Mesh(new THREE.BoxGeometry(0.2, 1.4, 1.96), idx === 2 ? mats.neonCyanMat : (mats.buildingWindowMat || mats.windowWarmMat));
-      win2.position.set(bMinX - 0.04, 5.65, lotCz + rz);
-      grp.add(win2);
-
-      const door2 = new THREE.Mesh(new THREE.BoxGeometry(0.16, 2.15, 0.95), arch.mats.darkMetalMat);
-      door2.position.set(bMinX - 0.03, 4.92, lotCz + rz + 1.7);
-      grp.add(door2);
-    });
 
     const signX = lotMinX + 1.8;
     const signZ = lotMinZ + 1.8;
@@ -9916,6 +9990,7 @@ export class Driving3DModule {
     forecourtPlane.position.set(-kioskDir * 4.5, padY + 0.03, -1.5);
     grp.add(forecourtPlane);
 
+    const canopyTagId = `bldg:gas_canopy_${Math.round(cx)}_${Math.round(cz)}`;
     const canopyX = -kioskDir * 4.5;
     const canopyZ = -1.5;
     const canopyGroup = new THREE.Group();
@@ -9957,46 +10032,48 @@ export class Driving3DModule {
     });
 
     const pumps = [];
-    [-4.5, 4.5].forEach((pz) => {
-      const island = new THREE.Group();
-      island.position.set(0, 0, pz);
+    this.withBuilderTag(canopyTagId, () => {
+      [-4.5, 4.5].forEach((pz) => {
+        const island = new THREE.Group();
+        island.position.set(0, 0, pz);
 
-      const plinth = new THREE.Mesh(new THREE.BoxGeometry(1.25, 0.22, 3.4), mats.curbConcreteMat);
-      plinth.position.y = padY + 0.11;
-      island.add(plinth);
+        const plinth = new THREE.Mesh(new THREE.BoxGeometry(1.25, 0.22, 3.4), mats.curbConcreteMat);
+        plinth.position.y = padY + 0.11;
+        island.add(plinth);
 
-      const col = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.2, 4.95, 10), mats.poleMat);
-      col.position.set(0, padY + 2.48, pz < 0 ? -1.15 : 1.15);
-      col.castShadow = !this.isSoftwareGl;
-      col.userData = { editSlot: 'buildings', editTarget: 'poles' };
-      island.add(col);
+        const col = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.2, 4.95, 10), mats.poleMat);
+        col.position.set(0, padY + 2.48, pz < 0 ? -1.15 : 1.15);
+        col.castShadow = !this.isSoftwareGl;
+        col.userData = { editSlot: 'buildings', editTarget: 'poles' };
+        island.add(col);
 
-      [-1.45, 1.45].forEach((bz) => {
-        const bollard = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.92, 8), mats.safetyYellowMat);
-        bollard.position.set(0, padY + 0.65, bz);
-        island.add(bollard);
+        [-1.45, 1.45].forEach((bz) => {
+          const bollard = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.92, 8), mats.safetyYellowMat);
+          bollard.position.set(0, padY + 0.65, bz);
+          island.add(bollard);
+        });
+
+        const cabinet = new THREE.Mesh(new THREE.BoxGeometry(0.86, 1.58, 0.68), mats.pumpBodyMat);
+        cabinet.position.set(0, padY + 1.0, 0);
+        cabinet.castShadow = !this.isSoftwareGl;
+        island.add(cabinet);
+
+        const topCrown = new THREE.Mesh(new THREE.BoxGeometry(0.94, 0.28, 0.76), mats.neonCyanMat);
+        topCrown.position.set(0, padY + 1.88, 0);
+        island.add(topCrown);
+
+        [-0.44, 0.44].forEach((fx) => {
+          const screen = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.42, 0.48), mats.pumpScreenMat);
+          screen.position.set(fx, padY + 1.28, 0);
+          island.add(screen);
+        });
+
+        canopyGroup.add(island);
+        const wx = cx + canopyX;
+        const wz = cz + canopyZ + pz;
+        this.addCityCollider(wx - 0.75, wx + 0.75, wz - 1.85, wz + 1.85);
+        pumps.push({ x: wx, z: wz });
       });
-
-      const cabinet = new THREE.Mesh(new THREE.BoxGeometry(0.86, 1.58, 0.68), mats.pumpBodyMat);
-      cabinet.position.set(0, padY + 1.0, 0);
-      cabinet.castShadow = !this.isSoftwareGl;
-      island.add(cabinet);
-
-      const topCrown = new THREE.Mesh(new THREE.BoxGeometry(0.94, 0.28, 0.76), mats.neonCyanMat);
-      topCrown.position.set(0, padY + 1.88, 0);
-      island.add(topCrown);
-
-      [-0.44, 0.44].forEach((fx) => {
-        const screen = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.42, 0.48), mats.pumpScreenMat);
-        screen.position.set(fx, padY + 1.28, 0);
-        island.add(screen);
-      });
-
-      canopyGroup.add(island);
-      const wx = cx + canopyX;
-      const wz = cz + canopyZ + pz;
-      this.addCityCollider(wx - 0.75, wx + 0.75, wz - 1.85, wz + 1.85);
-      pumps.push({ x: wx, z: wz });
     });
 
     const pumpTag = this.createWorldTagSprite(label.toUpperCase(), `Fuel Pumps · $${FUEL_PRICE_PER_GALLON.toFixed(2)}/Gal`, '#5effb2', 0.96);
@@ -10004,11 +10081,17 @@ export class Driving3DModule {
     canopyGroup.add(pumpTag);
 
     grp.add(canopyGroup);
+    this.registerChildBuildingTarget(canopyTagId, canopyGroup, {
+      skipCenter: true,
+      kind: 'building',
+      label: `${label} Canopy`
+    });
 
     const kioskX = kioskDir * (width * 0.5 - 5.2);
     const kioskZ = -7.0;
     const kiosk = new THREE.Group();
     kiosk.position.set(kioskX, padY, kioskZ);
+    const kioskTagId = `bldg:gas_kiosk_${Math.round(cx)}_${Math.round(cz)}`;
     const arch = mats.archPack;
 
     const kioskPlinth = new THREE.Mesh(new THREE.BoxGeometry(6.8, 0.34, 16.8), arch.mats.stonePlinthMat);
@@ -10061,10 +10144,17 @@ export class Driving3DModule {
     kiosk.add(storeDoor);
 
     grp.add(kiosk);
+    this.registerChildBuildingTarget(kioskTagId, kiosk, {
+      skipCenter: true,
+      kind: 'building',
+      label: `${label} Store`
+    });
 
     const kWx = cx + kioskX;
     const kWz = cz + kioskZ;
-    this.addCityCollider(kWx - 3.4, kWx + 3.4, kWz - 8.4, kWz + 8.4);
+    this.withBuilderTag(kioskTagId, () => {
+      this.addCityCollider(kWx - 3.4, kWx + 3.4, kWz - 8.4, kWz + 8.4);
+    });
 
     // Compact, Realistic 2-Stall Customer Store Parking Area (3.3m wide x 6.8m deep per stall)
     const storeParkW = 6.6;
@@ -10107,6 +10197,7 @@ export class Driving3DModule {
     const pylonZ = depth * 0.5 - 2.4;
     const pylon = new THREE.Group();
     pylon.position.set(pylonX, 0, pylonZ);
+    const pylonTagId = `bldg:gas_pylon_${Math.round(cx)}_${Math.round(cz)}`;
     const pylonPole = new THREE.Mesh(new THREE.BoxGeometry(0.4, 7.6, 0.4), mats.poleMat);
     pylonPole.position.y = 3.8;
     pylonPole.castShadow = !this.isSoftwareGl;
@@ -10119,7 +10210,14 @@ export class Driving3DModule {
     pylonGlow.position.y = 6.4;
     pylon.add(pylonGlow);
     grp.add(pylon);
-    this.addCityCollider(cx + pylonX - 0.5, cx + pylonX + 0.5, cz + pylonZ - 0.5, cz + pylonZ + 0.5);
+    this.registerChildBuildingTarget(pylonTagId, pylon, {
+      skipCenter: true,
+      kind: 'prop',
+      label: `${label} Pylon Sign`
+    });
+    this.withBuilderTag(pylonTagId, () => {
+      this.addCityCollider(cx + pylonX - 0.5, cx + pylonX + 0.5, cz + pylonZ - 0.5, cz + pylonZ + 0.5);
+    });
 
     root.add(grp);
     this.registerStreamChunk(grp, cx, cz, 175);
@@ -20438,7 +20536,10 @@ export class Driving3DModule {
     }
     if (
       this.isOnFoot &&
-      this.interiorsController?.getNearestInteractable?.({ x: px, y: this.playerY, z: pz })
+      (
+        this.interiorsController?.getNearestInteractable?.({ x: px, y: this.playerY, z: pz }) ||
+        this.motelRoomSystem?.getNearestInteractable?.({ x: px, y: this.playerY, z: pz })
+      )
     ) {
       return true;
     }
@@ -20485,9 +20586,11 @@ export class Driving3DModule {
         return;
       }
     }
-    if (this.isOnFoot && this.interiorsController) {
+    if (this.isOnFoot && (this.interiorsController || this.motelRoomSystem)) {
       const pPos = { x: px, y: this.playerY, z: pz };
-      const inter = this.interiorsController.getNearestInteractable(pPos);
+      const inter =
+        this.interiorsController?.getNearestInteractable?.(pPos) ||
+        this.motelRoomSystem?.getNearestInteractable?.(pPos);
       if (inter?.action) {
         inter.action();
         this.updateFuelAndStatusUI();
@@ -20708,6 +20811,10 @@ export class Driving3DModule {
       if (this.worldBuilder.handleKeyDown(e)) {
         return;
       }
+    }
+
+    if (this.motelRoomSystem?.handleKeyDown?.(e)) {
+      return;
     }
 
     if (e.code === 'KeyP') {
@@ -22849,7 +22956,10 @@ export class Driving3DModule {
     const rideSnap = this.rideShare?.getSnapshot(px, pz) || { state: 'idle' };
     const busSnap = this.isOnFoot ? (this.busSystem?.getSnapshot(px, pz) || null) : null;
     const footInteractable = (this.isOnFoot && !this.activeShopMode && !rideSnap.canBoard && !busSnap?.canBoard && !busSnap?.atStop && !busSnap?.isRiding)
-      ? this.interiorsController?.getNearestInteractable?.({ x: px, y: this.playerY, z: pz })
+      ? (
+        this.interiorsController?.getNearestInteractable?.({ x: px, y: this.playerY, z: pz }) ||
+        this.motelRoomSystem?.getNearestInteractable?.({ x: px, y: this.playerY, z: pz })
+      )
       : null;
 
     const parkedInMotel = Boolean(this.nearbyZone?.kind === 'motel_lot' && (this.isOnFoot || this.speed <= 2.2));
@@ -23155,13 +23265,15 @@ export class Driving3DModule {
 
       let targetVx = 0;
       let targetVz = 0;
-      if (this.inRideShare || this.inBusRide) {
+      if (this.inRideShare || this.inBusRide || this.motelRoomSystem?.sleepModalOpen || this.motelRoomSystem?.tvCamActive) {
         this.footSpeed = 0;
         this.footVelX = 0;
         this.footVelZ = 0;
-        const transitSpd = this.inBusRide ? (this.busSystem?.ridingBus?.speed || 0) : (this.rideShare?.speed || 0);
-        const rsMph = Math.round(transitSpd * 2.237);
-        if (this.speedEl) this.speedEl.textContent = String(rsMph);
+        if (this.inRideShare || this.inBusRide) {
+          const transitSpd = this.inBusRide ? (this.busSystem?.ridingBus?.speed || 0) : (this.rideShare?.speed || 0);
+          const rsMph = Math.round(transitSpd * 2.237);
+          if (this.speedEl) this.speedEl.textContent = String(rsMph);
+        }
         this.wheelFfb?.updateFfbTelemetry({ isPaused: true });
         this.updateFuelAndStatusUI();
         return;
@@ -24312,6 +24424,7 @@ export class Driving3DModule {
         this.playerY = this._interiorUpdateArg.position.y;
       }
     }
+    this.motelRoomSystem?.update(dt, { x: this.playerX, y: this.playerY, z: this.playerZ });
 
     if (this.weaponsSystem) {
       const wasReloading = (this.weaponsSystem.reloadTimer || 0) > 0;
@@ -24953,6 +25066,12 @@ export class Driving3DModule {
     }
 
     if (this.isOnFoot) {
+      if (this.motelRoomSystem?.updateCamera?.(this.camera, dt)) {
+        if (this.skyDomeMesh) {
+          this.skyDomeMesh.position.set(this.camera.position.x, 0, this.camera.position.z);
+        }
+        return;
+      }
       if (this.activeShopMode === 'boutique' && this.interiorsController?.boutiqueCamPos) {
         if (Math.abs(48 - this.camera.fov) > 0.05) {
           this.camera.fov += (48 - this.camera.fov) * (1 - Math.exp(-8.0 * dt));
@@ -25531,6 +25650,8 @@ export class Driving3DModule {
     this.stopIrisGiftExchange();
     this.policeSystem?.dispose?.();
     this.interiorsController = null;
+    this.motelRoomSystem?.dispose?.();
+    this.motelRoomSystem = null;
     if (this.phoneSystem) {
       this.phoneSystem.dispose();
       this.phoneSystem = null;

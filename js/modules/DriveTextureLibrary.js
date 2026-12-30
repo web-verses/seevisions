@@ -6,7 +6,7 @@
    clouds, starfield, Milky Way band, and optional Aurora curtains.
    ========================================================================== */
 
-import { getQualityProfile } from './DrivePerfOptimizer.js?v=1';
+import { getQualityProfile } from './DrivePerfOptimizer.js?v=2';
 
 const pbrTextureCache = new Map();
 

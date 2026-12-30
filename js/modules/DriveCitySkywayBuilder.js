@@ -12,7 +12,7 @@
         portal piers on sidewalks, highway gantries, parapets & colliders.
    ========================================================================== */
 
-import { createCanvasTex } from './DriveArchitectureBuilder.js?v=5';
+import { createCanvasTex } from './DriveArchitectureBuilder.js?v=6';
 
 export function getCitySkywayCorridorSpecs() {
   return [

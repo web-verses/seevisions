@@ -76,7 +76,7 @@ export function normalizeWorldLayout(raw) {
   const removedSet = new Set();
   const removedIds = [];
   if (Array.isArray(raw.removedIds)) {
-    for (let i = 0; i < raw.removedIds.length && removedIds.length < 300; i += 1) {
+    for (let i = 0; i < raw.removedIds.length && removedIds.length < 800; i += 1) {
       const id = String(raw.removedIds[i] || '').trim().slice(0, 128);
       if (id && !removedSet.has(id)) {
         removedSet.add(id);
@@ -138,7 +138,7 @@ function sanitizePartEdits(rawMap) {
   const overrides = {};
   if (raw.overrides && typeof raw.overrides === 'object' && !Array.isArray(raw.overrides)) {
     const entries = Object.entries(raw.overrides);
-    for (let i = 0; i < entries.length && Object.keys(overrides).length < 200; i += 1) {
+    for (let i = 0; i < entries.length && Object.keys(overrides).length < 800; i += 1) {
       const [rawKey, ov] = entries[i];
       const key = String(rawKey || '').trim().slice(0, 128);
       if (!key || !ov || typeof ov !== 'object') continue;
@@ -166,7 +166,7 @@ function sanitizePartEdits(rawMap) {
   const placedItems = [];
   const seenPlacedIds = new Set();
   if (Array.isArray(raw.placedItems)) {
-    for (let i = 0; i < raw.placedItems.length && placedItems.length < 300; i += 1) {
+    for (let i = 0; i < raw.placedItems.length && placedItems.length < 600; i += 1) {
       const it = raw.placedItems[i];
       if (!it || typeof it !== 'object') continue;
       const id = String(it.id || `item_${i + 1}`).trim().slice(0, 64);
@@ -1759,8 +1759,15 @@ class AccountServiceClass {
   }
 
   async fetchPublishedWorldLayout() {
-    await this.init();
     const cached = this.getCachedPublishedWorldLayout();
+    try {
+      await Promise.race([
+        this.init(),
+        new Promise((_, reject) => setTimeout(() => reject(new Error('auth_init_timeout')), 4000))
+      ]);
+    } catch (_initTimeout) {
+      return { ok: false, exists: Boolean(cached), fromCache: true, layout: cached || createEmptyWorldLayout() };
+    }
     if (!this.db || !this.sdk) {
       return { ok: false, exists: Boolean(cached), fromCache: true, layout: cached || createEmptyWorldLayout() };
     }
@@ -1768,7 +1775,10 @@ class AccountServiceClass {
     const path = 'worldLayouts/default';
     const ref = doc(this.db, 'worldLayouts', 'default');
     try {
-      const snap = await getDoc(ref);
+      const snap = await Promise.race([
+        getDoc(ref),
+        new Promise((_, reject) => setTimeout(() => reject(new Error('world_layout_timeout')), 4500))
+      ]);
       if (!snap.exists()) {
         try {
           localStorage.removeItem(WORLD_LAYOUT_CACHE_KEY);

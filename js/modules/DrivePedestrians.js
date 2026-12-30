@@ -9,7 +9,7 @@
      off-distance mixers for minimal CPU/GPU overhead with zero visual change.
    ========================================================================== */
 
-import { getQualityProfile, loadGltfCached, loadFbxCached } from './DrivePerfOptimizer.js?v=1';
+import { getQualityProfile, loadGltfCached, loadFbxCached } from './DrivePerfOptimizer.js?v=2';
 
 const PED_MALE_URL = 'assets/character___rigged.glb';
 const PED_FEMALE_URL = 'assets/fashioncharacter___rigged.glb';

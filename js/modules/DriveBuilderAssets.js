@@ -5,7 +5,7 @@
    plus PBR material presets & per-part/object material override helpers.
    ========================================================================== */
 
-import { TEXTURE_PATTERNS, generateProceduralPbrSet } from './DriveTextureLibrary.js?v=39';
+import { TEXTURE_PATTERNS, generateProceduralPbrSet } from './DriveTextureLibrary.js?v=40';
 
 export const BUILDER_CUSTOM_ASSETS_PALETTE = [
   // --- 4 Signature Procedural Buildings ---
@@ -545,21 +545,28 @@ export function applyMaterialEditToObject(THREE, targetObj, matEdit = null, { ma
       continue;
     }
 
+    const baseSrc = Array.isArray(mesh.userData._origMatRef)
+      ? mesh.userData._origMatRef[0]
+      : mesh.userData._origMatRef;
+
     let editMat = mesh.userData._clonedEditMat;
     if (!editMat) {
-      const baseSrc = Array.isArray(mesh.userData._origMatRef)
-        ? mesh.userData._origMatRef[0]
-        : mesh.userData._origMatRef;
-      if (baseSrc && baseSrc.isMeshStandardMaterial) {
-        editMat = baseSrc.clone();
-      } else {
-        editMat = new THREE.MeshStandardMaterial({
-          color: baseSrc?.color ? baseSrc.color.clone() : new THREE.Color(0x8896b0),
-          map: baseSrc?.map || null,
-          roughness: 0.55,
-          metalness: 0.15
-        });
-      }
+      // Build a clean MeshStandardMaterial without inheriting custom onBeforeCompile /
+      // parallax window / weather shader hooks so tinting and texture swaps work reliably
+      // on ALL texture-coded and shader-coded buildings.
+      const initColor = baseSrc?.color ? baseSrc.color.clone() : new THREE.Color(0x8896b0);
+      editMat = new THREE.MeshStandardMaterial({
+        color: initColor,
+        map: baseSrc?.map || null,
+        roughnessMap: baseSrc?.roughnessMap || null,
+        bumpMap: baseSrc?.bumpMap || null,
+        bumpScale: Number.isFinite(baseSrc?.bumpScale) ? baseSrc.bumpScale : 0.025,
+        normalMap: baseSrc?.normalMap || null,
+        roughness: Number.isFinite(baseSrc?.roughness) ? baseSrc.roughness : 0.55,
+        metalness: Number.isFinite(baseSrc?.metalness) ? baseSrc.metalness : 0.15,
+        side: baseSrc?.side !== undefined ? baseSrc.side : THREE.FrontSide
+      });
+      editMat.userData = { ...(editMat.userData || {}), dayNightExempt: true };
       mesh.userData._clonedEditMat = editMat;
     }
 
@@ -589,15 +596,30 @@ export function applyMaterialEditToObject(THREE, targetObj, matEdit = null, { ma
         editMat.map = set.map;
         editMat.roughnessMap = set.roughnessMap;
         editMat.bumpMap = set.bumpMap;
+        editMat.normalMap = null;
         editMat.bumpScale = 0.025;
       }
     } else {
-      const baseSrc = Array.isArray(mesh.userData._origMatRef)
-        ? mesh.userData._origMatRef[0]
-        : mesh.userData._origMatRef;
       editMat.map = baseSrc?.map || null;
       editMat.roughnessMap = baseSrc?.roughnessMap || null;
       editMat.bumpMap = baseSrc?.bumpMap || null;
+      editMat.normalMap = baseSrc?.normalMap || null;
+      editMat.bumpScale = Number.isFinite(baseSrc?.bumpScale) ? baseSrc.bumpScale : 0.025;
+      // If the user explicitly changed tiling on the default texture, apply repeat safely via a cloned texture
+      const rep = Number.isFinite(matEdit.repeat) ? matEdit.repeat : 1;
+      if (editMat.map && Math.abs(rep - 1) > 0.05) {
+        if (!editMat.userData._tiledMapClone || editMat.userData._tiledMapSrc !== editMat.map) {
+          editMat.userData._tiledMapClone?.dispose?.();
+          const clonedTex = editMat.map.clone();
+          clonedTex.wrapS = THREE.RepeatWrapping;
+          clonedTex.wrapT = THREE.RepeatWrapping;
+          clonedTex.needsUpdate = true;
+          editMat.userData._tiledMapClone = clonedTex;
+          editMat.userData._tiledMapSrc = editMat.map;
+        }
+        editMat.userData._tiledMapClone.repeat.set(rep, rep);
+        editMat.map = editMat.userData._tiledMapClone;
+      }
     }
 
     editMat.needsUpdate = true;

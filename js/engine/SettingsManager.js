@@ -4,7 +4,7 @@
    in localStorage.
    ========================================================================== */
 
-import { AccountService } from '../services/AccountService.js?v=34';
+import { AccountService } from '../services/AccountService.js?v=35';
 
 const SETTINGS_STORAGE_KEY = 'vespera_settings';
 

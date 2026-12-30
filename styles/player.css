@@ -9953,5 +9953,365 @@ html.is-mobile-device .driving-held-food-hud {
   }
 }
 
+/* ==========================================================================
+   STUDIO BUILDER — COMPLEX ASSEMBLY, MULTI-SELECT & BLUEPRINT PREFABS
+   ========================================================================== */
+
+.builder-pal-tag.is-blueprints {
+  color: #ffe082;
+  background: rgba(255, 198, 66, 0.14);
+  border-color: rgba(255, 198, 66, 0.42);
+}
+
+.builder-bp-del {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 92, 120, 0.45);
+  background: rgba(40, 12, 22, 0.88);
+  color: #ff9cb0;
+  font-size: 0.78rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.builder-bp-del:hover {
+  background: rgba(160, 28, 56, 0.95);
+  color: #ffffff;
+}
+
+.builder-multi-note {
+  padding: 0.36rem 0.56rem;
+  border-radius: 8px;
+  background: rgba(255, 178, 72, 0.12);
+  border: 1px solid rgba(255, 178, 72, 0.38);
+  color: #ffd89c;
+  font-size: 0.71rem;
+  font-weight: 600;
+}
+
+.builder-assembly-box {
+  display: flex;
+  flex-direction: column;
+  gap: 0.42rem;
+  padding: 0.52rem 0.6rem;
+  border-radius: 10px;
+  background: rgba(14, 22, 38, 0.92);
+  border: 1px solid rgba(82, 236, 255, 0.24);
+}
+
+.builder-assembly-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem;
+}
+
+.builder-bounds-chip {
+  font-size: 0.67rem;
+  font-weight: 700;
+  color: #52ecff;
+  background: rgba(82, 236, 255, 0.1);
+  border: 1px solid rgba(82, 236, 255, 0.32);
+  padding: 0.14rem 0.42rem;
+  border-radius: 6px;
+}
+
+.builder-assembly-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.32rem;
+}
+
+.builder-flush-row {
+  display: flex;
+  align-items: center;
+  gap: 0.28rem;
+}
+
+.builder-flush-lbl {
+  font-size: 0.68rem;
+  font-weight: 700;
+  color: rgba(196, 214, 240, 0.8);
+  margin-right: 0.15rem;
+}
+
+/* ==========================================================================
+   MOTEL ROOM 114 — STORY SLEEP PICKER, SMART TV & PS5 DOCK
+   ========================================================================== */
+
+.motel-sleep-fade {
+  position: absolute;
+  inset: 0;
+  z-index: 90;
+  background: #04060c;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.32s ease;
+}
+
+.motel-sleep-fade.is-active {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.motel-sleep-fade.is-hidden {
+  display: none;
+}
+
+.motel-sleep-modal {
+  position: absolute;
+  inset: 0;
+  z-index: 80;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+  background: rgba(4, 8, 18, 0.72);
+}
+
+.motel-sleep-modal.is-hidden {
+  display: none;
+}
+
+.motel-sleep-card {
+  width: min(440px, 100%);
+  padding: 1.05rem 1.15rem;
+  border-radius: 14px;
+  background: rgba(11, 17, 32, 0.96);
+  border: 1px solid rgba(82, 236, 255, 0.42);
+  box-shadow: 0 22px 54px rgba(0, 0, 0, 0.68);
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  color: #edf4ff;
+}
+
+.motel-sleep-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.motel-sleep-kicker {
+  display: block;
+  font-size: 0.65rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #52ecff;
+}
+
+.motel-sleep-title {
+  margin: 0.14rem 0 0;
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.motel-sleep-sub {
+  margin: 0;
+  font-size: 0.78rem;
+  color: rgba(206, 222, 248, 0.85);
+}
+
+.motel-sleep-presets {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.42rem;
+}
+
+.motel-sleep-preset {
+  padding: 0.45rem 0.4rem;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(20, 29, 52, 0.92);
+  color: #dce9ff;
+  font-size: 0.73rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.motel-sleep-preset.is-active,
+.motel-sleep-preset:hover {
+  border-color: #52ecff;
+  background: rgba(16, 56, 78, 0.95);
+  color: #ffffff;
+}
+
+.motel-sleep-slider-row {
+  display: flex;
+  flex-direction: column;
+  gap: 0.42rem;
+  padding: 0.62rem 0.72rem;
+  border-radius: 10px;
+  background: rgba(18, 25, 44, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.motel-sleep-clock-row {
+  display: flex;
+  align-items: baseline;
+  gap: 0.55rem;
+}
+
+.motel-sleep-label {
+  font-size: 0.74rem;
+  color: rgba(196, 214, 240, 0.82);
+}
+
+.motel-sleep-readout {
+  font-size: 1.28rem;
+  font-weight: 800;
+  color: #52ecff;
+}
+
+.motel-sleep-diff {
+  margin-left: auto;
+  font-size: 0.75rem;
+  color: #ffd57e;
+  font-weight: 600;
+}
+
+.motel-sleep-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.motel-room-cam-btn {
+  position: absolute;
+  top: calc(env(safe-area-inset-top, 0px) + 4.4rem);
+  right: calc(env(safe-area-inset-right, 0px) + 0.8rem);
+  z-index: 38;
+  border: 1.5px solid rgba(82, 236, 255, 0.55) !important;
+  background: rgba(10, 18, 34, 0.88) !important;
+  color: #eaf6ff !important;
+}
+
+.motel-room-cam-btn.is-active {
+  background: rgba(16, 68, 92, 0.96) !important;
+  border-color: #52ecff !important;
+}
+
+.motel-room-cam-btn.is-hidden,
+.driving-stage.is-ui-hidden .motel-room-cam-btn {
+  display: none !important;
+}
+
+.motel-tv-dock {
+  position: absolute;
+  right: calc(env(safe-area-inset-right, 0px) + 0.85rem);
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 5.6rem);
+  z-index: 64;
+  width: min(350px, calc(100vw - 1.6rem));
+  padding: 0.76rem 0.84rem;
+  border-radius: 14px;
+  background: rgba(9, 14, 28, 0.95);
+  border: 1px solid rgba(82, 236, 255, 0.42);
+  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.65);
+  display: flex;
+  flex-direction: column;
+  gap: 0.52rem;
+  color: #eaf4ff;
+}
+
+.motel-tv-dock.is-hidden {
+  display: none;
+}
+
+.motel-tv-dock-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.motel-tv-kicker {
+  display: block;
+  font-size: 0.61rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #52ecff;
+}
+
+.motel-tv-status {
+  display: block;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.motel-tv-head-btns {
+  display: flex;
+  gap: 0.3rem;
+}
+
+.motel-tv-row {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.32rem;
+}
+
+.motel-tv-video-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem;
+  padding: 0.36rem 0.5rem;
+  border-radius: 8px;
+  background: rgba(18, 28, 52, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.motel-tv-video-row.is-hidden {
+  display: none;
+}
+
+.motel-tv-video-meta {
+  font-size: 0.71rem;
+  color: #b8cff2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.motel-ps5-box {
+  display: flex;
+  flex-direction: column;
+  gap: 0.42rem;
+  padding: 0.5rem 0.56rem;
+  border-radius: 10px;
+  background: rgba(16, 22, 42, 0.92);
+  border: 1px solid rgba(98, 168, 255, 0.32);
+}
+
+.motel-ps5-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.motel-ps5-badge {
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: #9ed4ff;
+}
+
+.motel-ps5-controls {
+  display: grid;
+  grid-template-columns: auto auto 1fr auto;
+  gap: 0.32rem;
+}
+
+.motel-ps5-controls.is-hidden {
+  display: none;
+}
+
+
 
 

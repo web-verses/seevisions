@@ -16,7 +16,7 @@
         underground platforms, and animated underground Metro trains.
    ========================================================================== */
 
-import { createCanvasTex, drawSignTexture } from './DriveArchitectureBuilder.js?v=5';
+import { createCanvasTex, drawSignTexture } from './DriveArchitectureBuilder.js?v=6';
 
 export function getMainRailLoopPoints(THREE) {
   return [
