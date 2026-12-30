@@ -712,13 +712,37 @@ export class Driving3DModule {
     this.wheelPrevSteerAngle = 0;
     this.wheelModalEl = null;
     this.wheelBtnEl = null;
-    this.camDistSmoothed = 5.75;
-    this.camHeightSmoothed = 1.98;
+    this.camDistSmoothed = 4.15;
+    this.camHeightSmoothed = 1.66;
     this.camBreathPhase = 0;
     this.camRollSmoothed = 0;
     this.cameraModeIndex = 0;
     this.shakeTimer = 0;
     this.flashCooldown = 0;
+    this.engineOn = true;
+    this.heroHeadlightsManual = null;
+    this.frontCamEnabled = false;
+    this.frontCamRt = null;
+    this.frontBumperCam = null;
+    this.frontCamRenderCounter = 0;
+    this.bmwDashDisplayGroup = null;
+    this.dashHitMeshes = [];
+    this.dashUiCanvas = null;
+    this.dashUiCtx = null;
+    this.dashUiTexture = null;
+    this.dashScreenBgMesh = null;
+    this.dashScreenBgMat = null;
+    this.dashScreenUiMat = null;
+    this._lastDashRenderKey = '';
+    this._lastDashDrawMs = 0;
+    this.heroHeadlightMats = [];
+    this.heroTaillightMats = [];
+    this.heroBrakeLightMats = [];
+    this.heroReverseLightMats = [];
+    this._clonedHeroLightMats = [];
+    this.bmwHeadMat = null;
+    this.bmwBrakeMat = null;
+    this.fallbackNavScreenMesh = null;
     this.isOnFoot = false;
     this.playerX = 3.5;
     this.playerY = 0;
@@ -4589,7 +4613,19 @@ export class Driving3DModule {
           this.canvasWrapEl.style.cursor = hitBtn ? 'pointer' : 'default';
           return;
         }
-        this.canvasWrapEl.style.cursor = '';
+        if (
+          !this.isOnFoot &&
+          !this.isInCustomsGarage &&
+          !this.isInsideBuilding &&
+          !this.activeShopMode &&
+          !this.swapDrawerOpen &&
+          this.dashHitMeshes?.length > 0 &&
+          this.hitTestDashButton(e)
+        ) {
+          this.canvasWrapEl.style.cursor = 'pointer';
+        } else {
+          this.canvasWrapEl.style.cursor = '';
+        }
         if (this.isInCustomsGarage && this.customsOrbitDragging) {
           const dx = e.clientX - this.customsDragLast.x;
           const dy = e.clientY - this.customsDragLast.y;
@@ -4645,6 +4681,18 @@ export class Driving3DModule {
           if (dx <= 14 && dy <= 14) {
             this.handlePhonePointer(e, 'down');
           }
+          return;
+        }
+        if (
+          dx <= 6 &&
+          dy <= 6 &&
+          !this.isOnFoot &&
+          !this.isInCustomsGarage &&
+          !this.isInsideBuilding &&
+          !this.activeShopMode &&
+          !this.swapDrawerOpen &&
+          this.handleDashScreenPick(e)
+        ) {
           return;
         }
         if (dx <= 6 && dy <= 6 && this.swapDrawerOpen && !this.isInCustomsGarage) {
@@ -6164,7 +6212,7 @@ export class Driving3DModule {
 
     const baseFar = qp.mobile ? 950 : 1600;
     const camera = new THREE.PerspectiveCamera(56, width / height, 0.1, baseFar * (eg.drawDistance || 1));
-    camera.position.set(this.carX, 1.92, this.carZ + 4.62);
+    camera.position.set(this.carX, 1.66, this.carZ + 4.15);
     this.camera = camera;
 
     this._prevViewProjMat = new THREE.Matrix4();
@@ -6453,6 +6501,7 @@ export class Driving3DModule {
           uInvProj: { value: this._invProjMat },
           uProj: { value: camera.projectionMatrix },
           uInvView: { value: this._invViewMat },
+          uRoadNormalView: { value: new THREE.Vector3(0, 1, 0) },
           uAoLevel: { value: eg.aoLevel },
           uSsrLevel: { value: eg.ssrLevel },
           uVolumetricLevel: { value: eg.volumetricLevel },
@@ -6485,6 +6534,7 @@ export class Driving3DModule {
             uniform mat4 uInvProj;
             uniform mat4 uProj;
             uniform mat4 uInvView;
+            uniform vec3 uRoadNormalView;
             uniform float uAoLevel;
             uniform float uSsrLevel;
             uniform float uVolumetricLevel;
@@ -6554,10 +6604,10 @@ export class Driving3DModule {
                 vec3 wnRaw = (uInvView * vec4(nView, 0.0)).xyz;
                 worldNormal = dot(wnRaw, wnRaw) > 0.000001 ? normalize(wnRaw) : vec3(0.0, 1.0, 0.0);
 
-                // 1. Ground-Truth Screen-Space Ambient Occlusion (GTAO)
+                // 1. Ground-Truth Screen-Space Ambient Occlusion (GTAO with smooth IGN pattern)
                 if (uAoLevel > 0.5 && viewDist < 95.0) {
                   float aoFade = 1.0 - smoothstep(42.0, 95.0, viewDist);
-                  float radPx = clamp(240.0 / max(viewDist, 1.8), 4.0, 26.0);
+                  float radPx = clamp(210.0 / max(viewDist, 2.0), 3.5, 22.0);
                   float occ = 0.0;
                   vec2 dirs[10];
                   dirs[0] = vec2( 1.00,  0.00);
@@ -6571,33 +6621,34 @@ export class Driving3DModule {
                   dirs[8] = vec2(-0.97,  0.25);
                   dirs[9] = vec2( 0.35, -0.94);
                   int taps = uAoLevel > 1.5 ? 10 : 6;
-                  float jitter = fract(sin(dot(vUv, vec2(12.9898, 78.233))) * 43758.5453);
+                  float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
                   for (int i = 0; i < 10; i++) {
                     if (i >= taps) break;
-                    float ring = (0.35 + 0.65 * fract(float(i) * 0.618 + jitter));
+                    float ring = (0.38 + 0.62 * fract(float(i) * 0.618 + jitter));
                     vec2 suv = clamp(vUv + dirs[i] * uTexelSize * (radPx * ring), vec2(0.002), vec2(0.998));
                     float sd = sampleDepth(suv);
                     if (sd < 0.999) {
                       vec3 svp = getViewPos(suv, sd);
                       vec3 diff = svp - vp;
                       float dLen = length(diff);
-                      if (dLen > 0.03 && dLen < 2.8) {
-                        float horiz = max(0.0, dot(nView, diff / dLen) - 0.14);
-                        float distW = 1.0 - smoothstep(0.25, 2.8, dLen);
+                      if (dLen > 0.04 && dLen < 2.6) {
+                        float horiz = max(0.0, dot(nView, diff / dLen) - 0.16);
+                        float distW = 1.0 - smoothstep(0.25, 2.6, dLen);
                         occ += horiz * distW;
                       }
                     }
                   }
-                  float ao = 1.0 - clamp((occ / float(taps)) * 1.45 * aoFade, 0.0, 0.56);
+                  float ao = 1.0 - clamp((occ / float(taps)) * 1.25 * aoFade, 0.0, 0.42);
                   col *= ao;
                 }
 
-                // 2. Wet-Road Screen-Space Reflections (SSR) & Rain Puddles
-                if (uSsrLevel > 0.5 && uWetness > 0.04 && worldNormal.y > 0.78 && worldPos.y < 1.5 && viewDist < 125.0) {
+                // 2. Wet-Road Screen-Space Reflections (SSR stabilized with road plane normal & 4-tap filter)
+                if (uSsrLevel > 0.5 && uWetness > 0.04 && worldNormal.y > 0.78 && worldPos.y < 1.5 && viewDist < 120.0) {
                   float pMask = puddleMask(worldPos.xz) * uWetness;
                   if (pMask > 0.05) {
                     vec3 vDir = dot(vp, vp) > 0.000001 ? normalize(vp) : vec3(0.0, 0.0, -1.0);
-                    vec3 reflDir = reflect(vDir, nView);
+                    vec3 smoothRoadN = normalize(mix(nView, uRoadNormalView, 0.88));
+                    vec3 reflDir = reflect(vDir, smoothRoadN);
                     if (reflDir.z < 0.35) {
                       int steps = uSsrLevel > 1.5 ? 10 : 6;
                       vec3 hitCol = vec3(0.0);
@@ -6614,18 +6665,24 @@ export class Driving3DModule {
                         float sceneD = sampleDepth(rUv);
                         vec3 sceneVp = getViewPos(rUv, sceneD);
                         float deltaZ = sceneVp.z - mVp.z;
-                        if (deltaZ > 0.04 && deltaZ < 2.4 && sceneD < 0.9994) {
-                          vec2 edgeFade = smoothstep(vec2(0.0), vec2(0.12), rUv) * (vec2(1.0) - smoothstep(vec2(0.88), vec2(1.0), rUv));
-                          hitCol = _safeRgb(texture2D(tDiffuse, rUv).rgb, 64.0);
-                          hitW = edgeFade.x * edgeFade.y;
+                        if (deltaZ > 0.02 && deltaZ < 2.5 && sceneD < 0.9994) {
+                          vec2 edgeFade = smoothstep(vec2(0.0), vec2(0.14), rUv) * (vec2(1.0) - smoothstep(vec2(0.86), vec2(1.0), rUv));
+                          float thickFade = smoothstep(0.01, 0.14, deltaZ) * (1.0 - smoothstep(1.1, 2.5, deltaZ));
+                          vec2 blurStep = uTexelSize * 1.35;
+                          vec3 s0 = _safeRgb(texture2D(tDiffuse, clamp(rUv + vec2(-blurStep.x, -blurStep.y), vec2(0.001), vec2(0.999))).rgb, 64.0);
+                          vec3 s1 = _safeRgb(texture2D(tDiffuse, clamp(rUv + vec2( blurStep.x, -blurStep.y), vec2(0.001), vec2(0.999))).rgb, 64.0);
+                          vec3 s2 = _safeRgb(texture2D(tDiffuse, clamp(rUv + vec2(-blurStep.x,  blurStep.y), vec2(0.001), vec2(0.999))).rgb, 64.0);
+                          vec3 s3 = _safeRgb(texture2D(tDiffuse, clamp(rUv + vec2( blurStep.x,  blurStep.y), vec2(0.001), vec2(0.999))).rgb, 64.0);
+                          hitCol = (s0 + s1 + s2 + s3) * 0.25;
+                          hitW = edgeFade.x * edgeFade.y * thickFade;
                           break;
                         }
                       }
                       if (hitW > 0.01) {
-                        float fresnel = pow(max(0.0001, 1.0 - clamp(dot(nView, -vDir), 0.0, 0.9999)), 3.0);
-                        float distFade = 1.0 - smoothstep(45.0, 125.0, viewDist);
-                        float reflAmt = clamp(pMask * (0.25 + 0.58 * fresnel) * hitW * distFade * (uSsrLevel > 1.5 ? 0.92 : 0.62), 0.0, 0.72);
-                        col = mix(col, hitCol * 1.12, reflAmt);
+                        float fresnel = pow(max(0.0001, 1.0 - clamp(dot(smoothRoadN, -vDir), 0.0, 0.9999)), 3.0);
+                        float distFade = 1.0 - smoothstep(42.0, 120.0, viewDist);
+                        float reflAmt = clamp(pMask * (0.22 + 0.52 * fresnel) * hitW * distFade * (uSsrLevel > 1.5 ? 0.85 : 0.58), 0.0, 0.58);
+                        col = mix(col, hitCol * 1.08, reflAmt);
                       }
                     }
                   }
@@ -7111,46 +7168,42 @@ export class Driving3DModule {
               float b = _safeCh(texture2D(tDiffuse, uvB).b, 64.0);
               vec3 col = vec3(r, g, b);
 
-              // Camera & Velocity Motion Blur (keeps center car crisp via radial protection)
-              if (uMotionBlur > 0.02) {
-                float d = clamp(texture2D(tDepth, vUv).x, 0.0, 1.0);
-                vec4 currClip = vec4(vUv * 2.0 - 1.0, d * 2.0 - 1.0, 1.0);
-                vec4 worldH = uInvViewProj * currClip;
-                vec4 prevClip = uPrevViewProj * worldH;
-                float pDenom = abs(prevClip.w) > 0.0001 ? prevClip.w : (prevClip.w >= 0.0 ? 0.0001 : -0.0001);
-                vec2 prevUv = (prevClip.xy / pDenom) * 0.5 + 0.5;
-                float centerKeep = smoothstep(0.14, 0.44, dist);
-                vec2 vel = clamp((vUv - prevUv) * (0.42 * uMotionBlur) * centerKeep, vec2(-0.024), vec2(0.024));
-                if (dot(vel, vel) > 0.0000008) {
-                  vec3 mbAccum = col * 0.36;
-                  mbAccum += _safeRgb(texture2D(tDiffuse, clamp(vUv - vel * 0.45, vec2(0.001), vec2(0.999))).rgb, 64.0) * 0.24;
-                  mbAccum += _safeRgb(texture2D(tDiffuse, clamp(vUv + vel * 0.45, vec2(0.001), vec2(0.999))).rgb, 64.0) * 0.24;
-                  mbAccum += _safeRgb(texture2D(tDiffuse, clamp(vUv - vel * 0.90, vec2(0.001), vec2(0.999))).rgb, 64.0) * 0.08;
-                  mbAccum += _safeRgb(texture2D(tDiffuse, clamp(vUv + vel * 0.90, vec2(0.001), vec2(0.999))).rgb, 64.0) * 0.08;
+              // Peripheral Radial Speed Streaks (zero depth-reprojection after-images / ghost silhouettes)
+              if (uMotionBlur > 0.02 && uSpeedRatio > 0.22) {
+                float edgeMask = smoothstep(0.32, 0.78, dist);
+                float streakSpan = 0.0072 * uMotionBlur * clamp((uSpeedRatio - 0.22) / 0.78, 0.0, 1.0) * edgeMask;
+                if (streakSpan > 0.0003) {
+                  vec3 mbAccum = col * 0.42;
+                  mbAccum += _safeRgb(texture2D(tDiffuse, clamp(vUv - dir * streakSpan * 0.5, vec2(0.001), vec2(0.999))).rgb, 64.0) * 0.22;
+                  mbAccum += _safeRgb(texture2D(tDiffuse, clamp(vUv + dir * streakSpan * 0.5, vec2(0.001), vec2(0.999))).rgb, 64.0) * 0.22;
+                  mbAccum += _safeRgb(texture2D(tDiffuse, clamp(vUv - dir * streakSpan, vec2(0.001), vec2(0.999))).rgb, 64.0) * 0.07;
+                  mbAccum += _safeRgb(texture2D(tDiffuse, clamp(vUv + dir * streakSpan, vec2(0.001), vec2(0.999))).rgb, 64.0) * 0.07;
                   col = mbAccum;
                 }
               }
 
-              // Anamorphic Horizontal Lens Flare & Headlight Halation
+              // Soft Anamorphic Horizontal Halation (tight continuous taps without duplicate ghost dots)
               if (uLensFlare > 0.5) {
                 vec3 flareAccum = vec3(0.0);
-                float offs[3];
-                offs[0] = 11.0;
-                offs[1] = 24.0;
-                offs[2] = 42.0;
-                float wts[3];
-                wts[0] = 0.48;
-                wts[1] = 0.32;
+                float offs[4];
+                offs[0] = 4.5;
+                offs[1] = 10.0;
+                offs[2] = 18.0;
+                offs[3] = 28.0;
+                float wts[4];
+                wts[0] = 0.40;
+                wts[1] = 0.28;
                 wts[2] = 0.18;
-                for (int i = 0; i < 3; i++) {
+                wts[3] = 0.10;
+                for (int i = 0; i < 4; i++) {
                   float dx = offs[i] * uTexelSize.x;
                   vec3 sL = _safeRgb(texture2D(tDiffuse, clamp(vec2(vUv.x - dx, vUv.y), vec2(0.001), vec2(0.999))).rgb, 64.0);
                   vec3 sR = _safeRgb(texture2D(tDiffuse, clamp(vec2(vUv.x + dx, vUv.y), vec2(0.001), vec2(0.999))).rgb, 64.0);
-                  vec3 brightL = max(sL - vec3(0.92), vec3(0.0));
-                  vec3 brightR = max(sR - vec3(0.92), vec3(0.0));
+                  vec3 brightL = max(sL - vec3(1.14), vec3(0.0));
+                  vec3 brightR = max(sR - vec3(1.14), vec3(0.0));
                   flareAccum += (brightL + brightR) * wts[i];
                 }
-                col += flareAccum * vec3(0.55, 0.86, 1.18) * 0.24;
+                col += flareAccum * vec3(0.55, 0.86, 1.18) * 0.14;
               }
 
               // GTA 6 Leonida nocturnal color grade: cool deep shadows + rich highlights
@@ -7168,9 +7221,9 @@ export class Driving3DModule {
               float vig = 1.0 - smoothstep(0.32, 1.36, dist * 1.44);
               col *= mix(1.0 - uVignette, 1.0, vig);
 
-              // Micro film-grain dither scaled by user preference
-              float dither = fract(sin(dot(vUv + vec2(uTime * 0.013, uTime * 0.027), vec2(12.9898, 78.233))) * 43758.5453);
-              col += (dither - 0.5) * (0.002 + 0.014 * uFilmGrain);
+              // Subtle micro dither scaled by user preference (low shimmer floor)
+              float dither = fract(52.9829189 * fract(dot(gl_FragCoord.xy + vec2(uTime * 11.0, uTime * 17.0), vec2(0.06711056, 0.00583715))));
+              col += (dither - 0.5) * (0.0004 + 0.007 * uFilmGrain);
 
               gl_FragColor = vec4(_safeRgb(col, 64.0), clamp(_safeCh(centerSample.a, 1.0), 0.0, 1.0));
             }
@@ -10945,6 +10998,103 @@ export class Driving3DModule {
     this.updateCityStreetLightsForSky(preset);
   }
 
+  isNotDaySky(presetOverride = null) {
+    const preset = presetOverride || AAA_SKY_PRESETS[this.atmosphereIndex] || AAA_SKY_PRESETS[0];
+    const nightFactor = this.getDayNightFactor(preset);
+    return Boolean(!preset?.isDay || nightFactor > 0.08);
+  }
+
+  areHeroHeadlightsOn(presetOverride = null) {
+    if (this.heroHeadlightsManual !== null && this.heroHeadlightsManual !== undefined) {
+      return Boolean(this.heroHeadlightsManual);
+    }
+    return this.isNotDaySky(presetOverride);
+  }
+
+  syncHeroVehicleLights({ isBraking = false, isReversing = false, presetOverride = null } = {}) {
+    const preset = presetOverride || AAA_SKY_PRESETS[this.atmosphereIndex] || AAA_SKY_PRESETS[0];
+    const nightFactor = this.getDayNightFactor(preset);
+    const isNotDay = this.isNotDaySky(preset);
+    const headlightsOn = this.areHeroHeadlightsOn(preset);
+    const volLvl = this._effectiveGraphics?.volumetricLevel || 0;
+
+    if (this.heroHeadlightSpot) {
+      this.heroHeadlightSpot.intensity = headlightsOn ? (isNotDay ? 68 : 42) : 0;
+    }
+    if (this.heroHeadlightBeamMat?.uniforms?.uAlpha) {
+      this.heroHeadlightBeamMat.uniforms.uAlpha.value = headlightsOn
+        ? ((volLvl >= 2 ? 0.145 : 0.11) * (isNotDay ? Math.max(0.55, nightFactor) : 0.45))
+        : 0;
+    }
+    if (this.taillightGlowLight) {
+      this.taillightGlowLight.intensity = isBraking ? 1.65 : (headlightsOn ? (0.48 + 0.25 * nightFactor) : 0.0);
+    }
+
+    if (this.bmwHeadMat) {
+      this.bmwHeadMat.emissiveIntensity = headlightsOn ? 1.55 : 0.08;
+    }
+    if (this.bmwTailMat) {
+      this.bmwTailMat.emissiveIntensity = isBraking ? 2.65 : (headlightsOn ? 1.25 : 0.06);
+    }
+    if (this.bmwBrakeMat) {
+      this.bmwBrakeMat.emissiveIntensity = isBraking ? 3.2 : (headlightsOn ? 0.28 : 0.0);
+    }
+    if (this.bmwReverseMat) {
+      this.bmwReverseMat.emissiveIntensity = isReversing ? 2.2 : 0.0;
+    }
+
+    for (let i = 0; i < this.heroHeadlightMats.length; i += 1) {
+      const m = this.heroHeadlightMats[i];
+      if (!m || !m.emissive) continue;
+      if (headlightsOn) {
+        m.emissive.setHex(0xeef7ff);
+        m.emissiveIntensity = m.userData?._isDettaglioFaro ? 2.6 : 2.1;
+      } else {
+        m.emissive.setHex(0x000000);
+        m.emissiveIntensity = 0.0;
+      }
+    }
+    for (let i = 0; i < this.heroTaillightMats.length; i += 1) {
+      const m = this.heroTaillightMats[i];
+      if (!m || !m.emissive) continue;
+      if (isBraking) {
+        m.emissive.setHex(0xff1426);
+        m.emissiveIntensity = 2.4;
+      } else if (headlightsOn) {
+        m.emissive.setHex(0xff1628);
+        m.emissiveIntensity = 1.15;
+      } else {
+        m.emissive.setHex(0x000000);
+        m.emissiveIntensity = 0.0;
+      }
+    }
+    for (let i = 0; i < this.heroBrakeLightMats.length; i += 1) {
+      const m = this.heroBrakeLightMats[i];
+      if (!m || !m.emissive) continue;
+      if (isBraking) {
+        m.emissive.setHex(0xff101c);
+        m.emissiveIntensity = 3.4;
+      } else if (headlightsOn) {
+        m.emissive.setHex(0xff121c);
+        m.emissiveIntensity = 0.25;
+      } else {
+        m.emissive.setHex(0x000000);
+        m.emissiveIntensity = 0.0;
+      }
+    }
+    for (let i = 0; i < this.heroReverseLightMats.length; i += 1) {
+      const m = this.heroReverseLightMats[i];
+      if (!m || !m.emissive) continue;
+      if (isReversing) {
+        m.emissive.setHex(0xf4f9ff);
+        m.emissiveIntensity = 2.6;
+      } else {
+        m.emissive.setHex(0x000000);
+        m.emissiveIntensity = 0.0;
+      }
+    }
+  }
+
   updateCityStreetLightsForSky(preset) {
     const nightFactor = this.getDayNightFactor(preset);
     const isLit = nightFactor > 0.08;
@@ -11007,15 +11157,17 @@ export class Driving3DModule {
       }
     }
 
-    if (this.heroHeadlightSpot) {
-      this.heroHeadlightSpot.intensity = 68 * nightFactor;
-    }
-    if (this.heroHeadlightBeamMat?.uniforms?.uAlpha) {
-      const volLvl = this._effectiveGraphics?.volumetricLevel || 0;
-      this.heroHeadlightBeamMat.uniforms.uAlpha.value = (volLvl >= 2 ? 0.145 : 0.11) * nightFactor;
-    }
-    if (this.taillightGlowLight) {
-      this.taillightGlowLight.intensity = 0.22 + 0.48 * nightFactor;
+    this.syncHeroVehicleLights({ presetOverride: preset });
+    if (Array.isArray(this.trafficCars)) {
+      const isNotDay = this.isNotDaySky(preset);
+      for (let i = 0; i < this.trafficCars.length; i += 1) {
+        this.updateTrafficVehicleLights(this.trafficCars[i], {
+          isNotDay,
+          braking: Boolean(this.trafficCars[i]?.isBraking),
+          turnSig: 0,
+          force: true
+        });
+      }
     }
     if (this.bloomPass) {
       const eg = this._effectiveGraphics;
@@ -11873,6 +12025,7 @@ export class Driving3DModule {
     this.playerCar = carRoot;
     this.carBodyGroup = bodyGroup;
     this.builtInBmwGroup = bmwGroup;
+    this.mountBmwDashDisplay();
   }
 
   buildInteriorCockpitRig() {
@@ -11916,11 +12069,12 @@ export class Driving3DModule {
     clusterScreen.position.set(-0.34, 0.88, -0.486);
     rig.add(clusterScreen);
 
-    // Center infotainment display
-    const navScreen = new THREE.Mesh(new THREE.PlaneGeometry(0.24, 0.11), gaugeMat);
+    // Center infotainment display (anchored target for interactive 3D dash)
+    const navScreen = new THREE.Mesh(new THREE.PlaneGeometry(0.24, 0.11), dashMat);
     navScreen.position.set(0.02, 0.88, -0.44);
     navScreen.rotation.y = -0.14;
     rig.add(navScreen);
+    this.fallbackNavScreenMesh = navScreen;
 
     // Center console divider
     const consoleTunnel = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.24, 0.85), trimMat);
@@ -12030,6 +12184,455 @@ export class Driving3DModule {
         }
       });
     }
+    this.updateDashDisplayCanvas(true);
+  }
+
+  ensureFrontCamResources() {
+    const THREE = this.THREE;
+    if (!THREE || !this.renderer) return false;
+    if (!this.frontBumperCam) {
+      this.frontBumperCam = new THREE.PerspectiveCamera(78, 2.0, 0.15, 240);
+      this.frontBumperCam.rotation.order = 'YXZ';
+    }
+    if (!this.frontCamRt) {
+      const rtType = (!this.isSoftwareGl && this.renderer.capabilities?.isWebGL2)
+        ? THREE.HalfFloatType
+        : THREE.UnsignedByteType;
+      this.frontCamRt = new THREE.WebGLRenderTarget(512, 256, {
+        type: rtType,
+        minFilter: THREE.LinearFilter,
+        magFilter: THREE.LinearFilter,
+        depthBuffer: true,
+        stencilBuffer: false
+      });
+      this.frontCamRt.texture.name = 'BmwDashFrontCam.rt';
+      if (this.dashScreenBgMat && this.frontCamEnabled) {
+        this.dashScreenBgMat.map = this.frontCamRt.texture;
+        this.dashScreenBgMat.color.setHex(0xffffff);
+        this.dashScreenBgMat.needsUpdate = true;
+      }
+    }
+    return Boolean(this.frontCamRt && this.frontBumperCam);
+  }
+
+  mountBmwDashDisplay() {
+    const THREE = this.THREE;
+    if (!THREE || !this.carBodyGroup) return;
+
+    if (this.bmwDashDisplayGroup) {
+      if (this.bmwDashDisplayGroup.parent) {
+        this.bmwDashDisplayGroup.parent.remove(this.bmwDashDisplayGroup);
+      }
+      this.disposeObject3D(this.bmwDashDisplayGroup, false);
+      this.bmwDashDisplayGroup = null;
+    }
+    this.dashHitMeshes = [];
+    this.dashScreenBgMesh = null;
+    this.dashScreenBgMat = null;
+    this.dashScreenUiMat = null;
+    this._lastDashRenderKey = '';
+
+    const st = this.slots?.car;
+    const isCustomCar = Boolean(st?.isCustom && st?.template);
+    let attachParent = null;
+    let screenWidth = 0.235;
+    let screenHeight = 0.105;
+    const posLocal = new THREE.Vector3();
+    const quatLocal = new THREE.Quaternion();
+
+    if (isCustomCar && st.template) {
+      this.carBodyGroup.updateMatrixWorld(true);
+      const invCarBody = new THREE.Matrix4().copy(this.carBodyGroup.matrixWorld).invert();
+      const toCarSpace = new THREE.Matrix4();
+      const normMat = new THREE.Matrix3();
+      const allVerts = [];
+      const allNorms = [];
+      let minY = Infinity;
+      let maxY = -Infinity;
+
+      st.template.traverse((obj) => {
+        if (!obj.isMesh || !obj.geometry?.attributes?.position) return;
+        const name = obj.name || '';
+        const matNames = Array.isArray(obj.material)
+          ? obj.material.map((m) => m?.name || '').join(' ')
+          : (obj.material?.name || '');
+        if (!/int_display/i.test(`${name} ${matNames}`)) return;
+        if (/dials|vetro/i.test(`${name} ${matNames}`)) return;
+
+        toCarSpace.multiplyMatrices(invCarBody, obj.matrixWorld);
+        normMat.getNormalMatrix(toCarSpace);
+        const posAttr = obj.geometry.attributes.position;
+        const normAttr = obj.geometry.attributes.normal;
+        for (let i = 0; i < posAttr.count; i += 1) {
+          const v = new THREE.Vector3().fromBufferAttribute(posAttr, i).applyMatrix4(toCarSpace);
+          if (!Number.isFinite(v.x) || !Number.isFinite(v.y) || !Number.isFinite(v.z)) continue;
+          if (v.y < minY) minY = v.y;
+          if (v.y > maxY) maxY = v.y;
+          let n = new THREE.Vector3(0, 0, 1);
+          if (normAttr) {
+            n.fromBufferAttribute(normAttr, i).applyMatrix3(normMat).normalize();
+          }
+          allVerts.push(v);
+          allNorms.push(n);
+        }
+      });
+
+      if (allVerts.length > 0) {
+        const spanY = maxY - minY;
+        const splitY = spanY > 0.12 ? (minY + spanY * 0.48) : (minY - 1);
+        let uMinX = Infinity;
+        let uMaxX = -Infinity;
+        let uMinY = Infinity;
+        let uMaxY = -Infinity;
+        let uMinZ = Infinity;
+        let uMaxZ = -Infinity;
+        const nAccum = new THREE.Vector3();
+        const topSum = new THREE.Vector3();
+        const botSum = new THREE.Vector3();
+        let topCnt = 0;
+        let botCnt = 0;
+        let uCount = 0;
+
+        for (let i = 0; i < allVerts.length; i += 1) {
+          const v = allVerts[i];
+          if (v.y < splitY) continue;
+          uCount += 1;
+          if (v.x < uMinX) uMinX = v.x;
+          if (v.x > uMaxX) uMaxX = v.x;
+          if (v.y < uMinY) uMinY = v.y;
+          if (v.y > uMaxY) uMaxY = v.y;
+          if (v.z < uMinZ) uMinZ = v.z;
+          if (v.z > uMaxZ) uMaxZ = v.z;
+          nAccum.add(allNorms[i]);
+        }
+
+        if (uCount > 0) {
+          const midY = (uMinY + uMaxY) * 0.5;
+          for (let i = 0; i < allVerts.length; i += 1) {
+            const v = allVerts[i];
+            if (v.y < splitY) continue;
+            if (v.y >= midY) {
+              topSum.add(v);
+              topCnt += 1;
+            } else {
+              botSum.add(v);
+              botCnt += 1;
+            }
+          }
+
+          if (nAccum.lengthSq() < 0.0001) nAccum.set(0, 0, 1);
+          nAccum.normalize();
+          if (nAccum.z < 0) nAccum.negate();
+
+          let upAxis = new THREE.Vector3(0, 1, 0);
+          if (topCnt > 0 && botCnt > 0) {
+            const diff = topSum.multiplyScalar(1 / topCnt).sub(botSum.multiplyScalar(1 / botCnt));
+            diff.addScaledVector(nAccum, -diff.dot(nAccum));
+            if (diff.lengthSq() > 0.00001) upAxis.copy(diff.normalize());
+          }
+          const rightAxis = new THREE.Vector3().crossVectors(upAxis, nAccum).normalize();
+          upAxis.crossVectors(nAccum, rightAxis).normalize();
+
+          const rotMat = new THREE.Matrix4().makeBasis(rightAxis, upAxis, nAccum);
+          quatLocal.setFromRotationMatrix(rotMat);
+
+          screenWidth = Math.max(0.16, Math.min(0.36, uMaxX - uMinX));
+          screenHeight = Math.max(0.072, Math.min(0.18, Math.hypot(uMaxY - uMinY, uMaxZ - uMinZ)));
+          posLocal.set((uMinX + uMaxX) * 0.5, midY, (uMinZ + uMaxZ) * 0.5).addScaledVector(nAccum, 0.0035);
+          attachParent = this.carBodyGroup;
+        }
+      }
+    }
+
+    if (!attachParent && this.interiorCockpitGroup && this.fallbackNavScreenMesh) {
+      attachParent = this.interiorCockpitGroup;
+      screenWidth = 0.24;
+      screenHeight = 0.11;
+      posLocal.copy(this.fallbackNavScreenMesh.position);
+      posLocal.z += 0.004;
+      quatLocal.copy(this.fallbackNavScreenMesh.quaternion);
+    }
+
+    if (!attachParent) return;
+
+    const dashGroup = new THREE.Group();
+    dashGroup.name = 'bmw-3d-dash-display';
+    dashGroup.position.copy(posLocal);
+    dashGroup.quaternion.copy(quatLocal);
+    dashGroup.userData = { noBatch: true };
+
+    // Slim recessed satin-black bezel behind screen
+    const bezelMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(screenWidth + 0.014, screenHeight + 0.012, 0.006),
+      new THREE.MeshStandardMaterial({ color: 0x0b0e15, roughness: 0.35, metalness: 0.45 })
+    );
+    bezelMesh.position.set(0, 0, -0.0035);
+    dashGroup.add(bezelMesh);
+
+    if (!this.dashUiCanvas) {
+      this.dashUiCanvas = document.createElement('canvas');
+      this.dashUiCanvas.width = 512;
+      this.dashUiCanvas.height = 256;
+      this.dashUiCtx = this.dashUiCanvas.getContext('2d');
+    }
+    if (!this.dashUiTexture) {
+      this.dashUiTexture = new THREE.CanvasTexture(this.dashUiCanvas);
+      this.dashUiTexture.colorSpace = THREE.SRGBColorSpace;
+      this.dashUiTexture.minFilter = THREE.LinearFilter;
+      this.dashUiTexture.magFilter = THREE.LinearFilter;
+    }
+
+    const bgMat = new THREE.MeshBasicMaterial({
+      color: this.frontCamEnabled && this.frontCamRt ? 0xffffff : 0x070c16,
+      map: this.frontCamEnabled && this.frontCamRt ? this.frontCamRt.texture : null,
+      toneMapped: true
+    });
+    const bgMesh = new THREE.Mesh(new THREE.PlaneGeometry(screenWidth, screenHeight), bgMat);
+    bgMesh.position.set(0, 0, 0.0006);
+    bgMesh.renderOrder = 2;
+    dashGroup.add(bgMesh);
+
+    const uiMat = new THREE.MeshBasicMaterial({
+      map: this.dashUiTexture,
+      transparent: true,
+      depthWrite: false,
+      toneMapped: false
+    });
+    const uiMesh = new THREE.Mesh(new THREE.PlaneGeometry(screenWidth, screenHeight), uiMat);
+    uiMesh.position.set(0, 0, 0.0020);
+    uiMesh.renderOrder = 3;
+    dashGroup.add(uiMesh);
+
+    const hitMat = new THREE.MeshBasicMaterial({
+      transparent: true,
+      opacity: 0.0,
+      depthWrite: false,
+      side: THREE.DoubleSide
+    });
+    const actions = ['frontCam', 'headlights', 'engine'];
+    const btnW = screenWidth * 0.315;
+    const btnH = screenHeight * 0.42;
+    const btnGeo = new THREE.PlaneGeometry(btnW, btnH);
+    for (let i = 0; i < actions.length; i += 1) {
+      const hit = new THREE.Mesh(btnGeo, hitMat);
+      hit.position.set((i - 1) * (screenWidth * 0.325), -screenHeight * 0.27, 0.0035);
+      hit.userData = { dashAction: actions[i], noBatch: true };
+      dashGroup.add(hit);
+      this.dashHitMeshes.push(hit);
+    }
+
+    attachParent.add(dashGroup);
+    this.bmwDashDisplayGroup = dashGroup;
+    this.dashScreenBgMesh = bgMesh;
+    this.dashScreenBgMat = bgMat;
+    this.dashScreenUiMat = uiMat;
+    this.updateDashDisplayCanvas(true);
+  }
+
+  updateDashDisplayCanvas(force = false) {
+    if (!this.dashUiCtx || !this.dashUiCanvas || !this.dashUiTexture) return;
+    const nowMs = performance.now();
+    const mph = Math.round(Math.abs(this.speed || 0) * 2.237);
+    const gear = this.gearMode || 'P';
+    const camOn = Boolean(this.frontCamEnabled);
+    const lightsOn = this.areHeroHeadlightsOn();
+    const engOn = Boolean(this.engineOn);
+    const fuelPct = Math.max(0, Math.min(100, Math.round(this.fuel || 0)));
+    const key = `${camOn ? 1 : 0}|${lightsOn ? 1 : 0}|${engOn ? 1 : 0}|${gear}|${mph}|${fuelPct}`;
+    if (!force && (key === this._lastDashRenderKey || nowMs - (this._lastDashDrawMs || 0) < 95)) {
+      return;
+    }
+    this._lastDashRenderKey = key;
+    this._lastDashDrawMs = nowMs;
+
+    const ctx = this.dashUiCtx;
+    const w = this.dashUiCanvas.width;
+    const h = this.dashUiCanvas.height;
+    ctx.clearRect(0, 0, w, h);
+
+    if (camOn) {
+      // Top translucent telemetry bar over live front bumper feed
+      ctx.fillStyle = 'rgba(7, 11, 20, 0.68)';
+      ctx.fillRect(0, 0, w, 40);
+      ctx.fillStyle = '#22ff9a';
+      ctx.beginPath();
+      ctx.arc(22, 20, 6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ecf4ff';
+      ctx.font = 'bold 17px system-ui, sans-serif';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('FRONT CAM · LIVE', 36, 20);
+
+      ctx.textAlign = 'right';
+      ctx.fillStyle = engOn ? '#7cd8ff' : '#ff687c';
+      ctx.font = 'bold 17px system-ui, sans-serif';
+      ctx.fillText(`${mph} MPH · ${gear}${engOn ? '' : ' · ENG OFF'}`, w - 18, 20);
+
+      // Subtle bumper clearance guide lines
+      ctx.strokeStyle = 'rgba(64, 224, 255, 0.42)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(w * 0.18, h - 86);
+      ctx.lineTo(w * 0.31, h * 0.48);
+      ctx.moveTo(w * 0.82, h - 86);
+      ctx.lineTo(w * 0.69, h * 0.48);
+      ctx.stroke();
+
+      ctx.fillStyle = 'rgba(7, 11, 20, 0.72)';
+      ctx.fillRect(0, h - 80, w, 80);
+    } else {
+      const grad = ctx.createLinearGradient(0, 0, 0, h);
+      grad.addColorStop(0, '#0a1222');
+      grad.addColorStop(0.58, '#0c162b');
+      grad.addColorStop(1, '#070b14');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, w, h);
+
+      ctx.strokeStyle = 'rgba(84, 178, 255, 0.28)';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(4, 4, w - 8, h - 8);
+
+      // Header strip
+      ctx.fillStyle = '#8db4e8';
+      ctx.font = 'bold 15px system-ui, sans-serif';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('BMW iDRIVE · VEHICLE', 20, 26);
+
+      ctx.textAlign = 'right';
+      ctx.fillStyle = fuelPct <= 20 ? '#ff6a78' : '#7fe0b8';
+      ctx.fillText(`FUEL ${fuelPct}%`, w - 20, 26);
+
+      // Center digital speed + gear + engine status
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#f2f7ff';
+      ctx.font = '800 54px system-ui, sans-serif';
+      ctx.fillText(String(mph), w * 0.38, 96);
+
+      ctx.fillStyle = '#8ba6cc';
+      ctx.font = 'bold 16px system-ui, sans-serif';
+      ctx.fillText('MPH', w * 0.38, 134);
+
+      ctx.fillStyle = '#4ad2ff';
+      ctx.font = '800 42px system-ui, sans-serif';
+      ctx.fillText(gear, w * 0.64, 92);
+
+      ctx.fillStyle = engOn ? '#39f09f' : '#ff556d';
+      ctx.font = 'bold 15px system-ui, sans-serif';
+      ctx.fillText(engOn ? 'ENGINE READY' : 'ENGINE OFF', w * 0.64, 134);
+    }
+
+    // Bottom 3 interactive buttons: [FRONT CAM] [LIGHTS] [ENGINE]
+    const buttons = [
+      { label: camOn ? 'CAM: ON' : 'FRONT CAM', sub: '[T]', active: camOn, activeColor: '#13966b', inactiveColor: '#172338' },
+      { label: lightsOn ? 'LIGHTS: ON' : 'LIGHTS: OFF', sub: '[O]', active: lightsOn, activeColor: '#1b6fc9', inactiveColor: '#172338' },
+      { label: engOn ? 'ENGINE: ON' : 'ENGINE: OFF', sub: '[I]', active: engOn, activeColor: '#1c8f5c', inactiveColor: '#8d1e32' }
+    ];
+    const padX = 14;
+    const gap = 12;
+    const btnW = (w - padX * 2 - gap * 2) / 3;
+    const btnY = h - 68;
+    const btnH = 54;
+
+    for (let i = 0; i < buttons.length; i += 1) {
+      const b = buttons[i];
+      const bx = padX + i * (btnW + gap);
+      ctx.fillStyle = b.active ? b.activeColor : b.inactiveColor;
+      ctx.beginPath();
+      ctx.roundRect(bx, btnY, btnW, btnH, 10);
+      ctx.fill();
+
+      ctx.strokeStyle = b.active ? 'rgba(255,255,255,0.45)' : 'rgba(255,255,255,0.22)';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      ctx.fillStyle = '#ffffff';
+      ctx.font = 'bold 16px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(b.label, bx + btnW * 0.5, btnY + 21);
+
+      ctx.fillStyle = 'rgba(235, 244, 255, 0.78)';
+      ctx.font = 'bold 12px system-ui, sans-serif';
+      ctx.fillText(b.sub, bx + btnW * 0.5, btnY + 40);
+    }
+
+    this.dashUiTexture.needsUpdate = true;
+  }
+
+  toggleFrontCam() {
+    this.frontCamEnabled = !this.frontCamEnabled;
+    if (this.frontCamEnabled) {
+      this.ensureFrontCamResources();
+      if (this.dashScreenBgMat && this.frontCamRt) {
+        this.dashScreenBgMat.map = this.frontCamRt.texture;
+        this.dashScreenBgMat.color.setHex(0xffffff);
+        this.dashScreenBgMat.needsUpdate = true;
+      }
+    } else if (this.dashScreenBgMat) {
+      this.dashScreenBgMat.map = null;
+      this.dashScreenBgMat.color.setHex(0x070c16);
+      this.dashScreenBgMat.needsUpdate = true;
+    }
+    this.updateDashDisplayCanvas(true);
+    this.playInteractionAudio?.('tap');
+    if (this.statusBadgeEl) {
+      this.statusBadgeEl.textContent = `3D Dash Front Camera ${this.frontCamEnabled ? 'ON' : 'OFF'} · [T]`;
+    }
+  }
+
+  toggleHeroHeadlights() {
+    const nextState = !this.areHeroHeadlightsOn();
+    this.heroHeadlightsManual = nextState;
+    this.syncHeroVehicleLights({ isBraking: Boolean(this.keys?.brake || this.keys?.handbrake), isReversing: this.gearMode === 'R' });
+    this.updateDashDisplayCanvas(true);
+    this.playInteractionAudio?.('tap');
+    if (this.statusBadgeEl) {
+      this.statusBadgeEl.textContent = `Headlights ${nextState ? 'ON' : 'OFF'} · [O]`;
+    }
+  }
+
+  toggleEngineIgnition() {
+    this.engineOn = !this.engineOn;
+    if (!this.engineOn) {
+      this.isRevving = false;
+      this.isBurnout = false;
+      this.isDonut = false;
+      this.rearWheelSpinSpeed = 0;
+    }
+    this.updateDashDisplayCanvas(true);
+    this.playInteractionAudio?.('tap');
+    if (this.statusBadgeEl) {
+      this.statusBadgeEl.textContent = `Engine ${this.engineOn ? 'STARTED' : 'TURNED OFF'} · [I]`;
+    }
+  }
+
+  hitTestDashButton(e) {
+    if (!this.renderer || !this.camera || !this.raycaster || !this._pointerNdc) return null;
+    if (!this.dashHitMeshes || this.dashHitMeshes.length === 0 || !this.bmwDashDisplayGroup) return null;
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    this._pointerNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+    this._pointerNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+    this.raycaster.setFromCamera(this._pointerNdc, this.camera);
+    const hits = this.raycaster.intersectObjects(this.dashHitMeshes, false);
+    for (let i = 0; i < hits.length; i += 1) {
+      const obj = hits[i]?.object;
+      if (obj?.userData?.dashAction) {
+        return obj.userData.dashAction;
+      }
+    }
+    return null;
+  }
+
+  handleDashScreenPick(e) {
+    const action = this.hitTestDashButton(e);
+    if (!action) return false;
+    if (action === 'frontCam') this.toggleFrontCam();
+    else if (action === 'headlights') this.toggleHeroHeadlights();
+    else if (action === 'engine') this.toggleEngineIgnition();
+    return true;
   }
 
   createBuiltInBmwCoupe() {
@@ -12200,6 +12803,7 @@ export class Driving3DModule {
       emissiveIntensity: 1.45,
       roughness: 0.1
     });
+    this.bmwHeadMat = angelEyeMat;
     const haloGeo = new THREE.TorusGeometry(0.072, 0.016, 8, 18);
     [-0.82, -0.62, 0.62, 0.82].forEach((hx) => {
       const housing = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.15, 0.06), carbonMat);
@@ -12219,6 +12823,14 @@ export class Driving3DModule {
     });
     this.bmwTailMat = tailMat;
 
+    const brakeMat = new THREE.MeshStandardMaterial({
+      color: 0xff1424,
+      emissive: 0xff101c,
+      emissiveIntensity: 0.0,
+      roughness: 0.12
+    });
+    this.bmwBrakeMat = brakeMat;
+
     const reverseMat = new THREE.MeshStandardMaterial({
       color: 0xe6f0ff,
       emissive: 0xdff2ff,
@@ -12232,14 +12844,17 @@ export class Driving3DModule {
       mainBar.position.set(side * 0.68, 0.68, 2.29);
       bmw.add(mainBar);
 
-      const outerWing = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.19, 0.08), tailMat);
-      outerWing.position.set(side * 0.9, 0.72, 2.285);
+      const outerWing = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.19, 0.08), brakeMat);
+      outerWing.position.set(side * 0.9, 0.72, 2.288);
       bmw.add(outerWing);
 
       const revLens = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.075, 0.06), reverseMat);
       revLens.position.set(side * 0.34, 0.66, 2.29);
       bmw.add(revLens);
     });
+    const centerStopBar = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.032, 0.03), brakeMat);
+    centerStopBar.position.set(0, 1.29, 0.96);
+    bmw.add(centerStopBar);
 
     const plate = new THREE.Mesh(
       new THREE.PlaneGeometry(0.46, 0.17),
@@ -12436,12 +13051,232 @@ export class Driving3DModule {
     }
   }
 
+  getSharedTrafficLightAssets() {
+    const THREE = this.THREE;
+    if (!this._trafficHeadOnMat) {
+      this._trafficHeadOnMat = new THREE.MeshStandardMaterial({
+        color: 0xfff4da,
+        emissive: 0xffefc6,
+        emissiveIntensity: 2.2,
+        roughness: 0.12
+      });
+    }
+    if (!this._trafficHeadOffMat) {
+      this._trafficHeadOffMat = new THREE.MeshStandardMaterial({
+        color: 0x9aa4b6,
+        emissive: 0x000000,
+        emissiveIntensity: 0.0,
+        roughness: 0.25
+      });
+    }
+    if (!this._trafficTailIdleMat) {
+      this._trafficTailIdleMat = new THREE.MeshStandardMaterial({
+        color: 0xff2845,
+        emissive: 0xff1e38,
+        emissiveIntensity: 1.15,
+        roughness: 0.16
+      });
+    }
+    if (!this._trafficTailDayMat) {
+      this._trafficTailDayMat = new THREE.MeshStandardMaterial({
+        color: 0x6c1420,
+        emissive: 0x000000,
+        emissiveIntensity: 0.0,
+        roughness: 0.24
+      });
+    }
+    if (!this._trafficTailBrakeMat) {
+      this._trafficTailBrakeMat = new THREE.MeshStandardMaterial({
+        color: 0xff243a,
+        emissive: 0xff162c,
+        emissiveIntensity: 2.65,
+        roughness: 0.12
+      });
+    }
+    if (!this._trafficSignalOnMat) {
+      this._trafficSignalOnMat = new THREE.MeshStandardMaterial({
+        color: 0xffb324,
+        emissive: 0xff9a0a,
+        emissiveIntensity: 2.8,
+        roughness: 0.15
+      });
+    }
+    if (!this._trafficSignalOffMat) {
+      this._trafficSignalOffMat = new THREE.MeshStandardMaterial({
+        color: 0x5c3c12,
+        emissive: 0x000000,
+        emissiveIntensity: 0.0,
+        roughness: 0.35
+      });
+    }
+    if (!this._trafficTurnLampGeo) {
+      this._trafficTurnLampGeo = new THREE.BoxGeometry(0.14, 0.085, 0.07);
+    }
+    if (!this._trafficBeamGeo) {
+      this._trafficBeamGeo = new THREE.ConeGeometry(1.65, 9.2, 16, 1, true);
+      this._trafficBeamGeo.translate(0, -4.6, 0);
+      this._trafficBeamGeo.rotateX(Math.PI / 2);
+    }
+    if (!this._trafficBeamMat) {
+      this._trafficBeamMat = this.createVolumetricHeadlightMat(0.96, 0.92, 0.82, 0.085);
+    }
+    if (!this._trafficPoolGeo) {
+      this._trafficPoolGeo = new THREE.PlaneGeometry(3.2, 7.2);
+    }
+    if (!this._trafficPoolMat) {
+      this._trafficPoolMat = new THREE.MeshBasicMaterial({
+        map: this.amberPoolTex,
+        color: 0xffe4b8,
+        transparent: true,
+        opacity: 0.22,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -3
+      });
+    }
+    return {
+      headOnMat: this._trafficHeadOnMat,
+      headOffMat: this._trafficHeadOffMat,
+      tailIdleMat: this._trafficTailIdleMat,
+      tailDayMat: this._trafficTailDayMat,
+      tailBrakeMat: this._trafficTailBrakeMat,
+      signalOnMat: this._trafficSignalOnMat,
+      signalOffMat: this._trafficSignalOffMat,
+      turnLampGeo: this._trafficTurnLampGeo,
+      beamGeo: this._trafficBeamGeo,
+      beamMat: this._trafficBeamMat,
+      poolGeo: this._trafficPoolGeo,
+      poolMat: this._trafficPoolMat
+    };
+  }
+
+  updateTrafficVehicleLights(tc, { isNotDay = true, braking = false, turnSig = 0, blinkPhase = 0, force = false } = {}) {
+    if (!tc) return;
+    const assets = this.getSharedTrafficLightAssets();
+    const blinkOn = Boolean(isNotDay && turnSig !== 0 && Math.sin(blinkPhase) > 0);
+    const prevBlinkState = tc._lastBlinkState ?? -99;
+    const nextBlinkState = isNotDay ? (blinkOn ? turnSig : 0) : -1;
+
+    if (force || tc._lastLightsNotDay !== isNotDay) {
+      tc._lastLightsNotDay = isNotDay;
+      if (tc.headBeamsGroup) {
+        tc.headBeamsGroup.visible = isNotDay;
+      }
+      if (Array.isArray(tc.headMeshes)) {
+        const nextHead = isNotDay ? (tc.headOnMat || assets.headOnMat) : (tc.headOffMat || assets.headOffMat);
+        for (let i = 0; i < tc.headMeshes.length; i += 1) {
+          tc.headMeshes[i].material = nextHead;
+        }
+      }
+    }
+
+    const tailKey = isNotDay ? (braking ? 2 : 1) : 0;
+    if (force || tc._lastTailKey !== tailKey) {
+      tc._lastTailKey = tailKey;
+      tc.isBraking = braking;
+      if (Array.isArray(tc.tailMeshes)) {
+        const nextTail = tailKey === 2
+          ? (tc.tailBrakeMat || assets.tailBrakeMat)
+          : (tailKey === 1 ? (tc.tailIdleMat || assets.tailIdleMat) : (tc.tailDayMat || assets.tailDayMat));
+        for (let i = 0; i < tc.tailMeshes.length; i += 1) {
+          tc.tailMeshes[i].material = nextTail;
+        }
+      }
+    }
+
+    if (force || prevBlinkState !== nextBlinkState) {
+      tc._lastBlinkState = nextBlinkState;
+      if (Array.isArray(tc.turnLeftMeshes)) {
+        const leftMat = (isNotDay && blinkOn && turnSig < 0) ? assets.signalOnMat : assets.signalOffMat;
+        for (let i = 0; i < tc.turnLeftMeshes.length; i += 1) {
+          tc.turnLeftMeshes[i].material = leftMat;
+        }
+      }
+      if (Array.isArray(tc.turnRightMeshes)) {
+        const rightMat = (isNotDay && blinkOn && turnSig > 0) ? assets.signalOnMat : assets.signalOffMat;
+        for (let i = 0; i < tc.turnRightMeshes.length; i += 1) {
+          tc.turnRightMeshes[i].material = rightMat;
+        }
+      }
+    }
+  }
+
+  attachTrafficLightsToGroup(holder, { bounds = null, headMeshes = [], tailMeshes = [], turnLeftMeshes = [], turnRightMeshes = [] } = {}) {
+    const THREE = this.THREE;
+    const assets = this.getSharedTrafficLightAssets();
+    let minX = -0.88;
+    let maxX = 0.88;
+    let minY = 0.0;
+    let maxY = 1.4;
+    let minZ = -2.12;
+    let maxZ = 2.12;
+    if (bounds && !bounds.isEmpty()) {
+      minX = bounds.min.x;
+      maxX = bounds.max.x;
+      minY = bounds.min.y;
+      maxY = bounds.max.y;
+      minZ = bounds.min.z;
+      maxZ = bounds.max.z;
+    }
+    const halfW = Math.max(0.65, (maxX - minX) * 0.5);
+    const lampY = Math.max(0.48, minY + (maxY - minY) * 0.42);
+
+    if (turnLeftMeshes.length === 0 && turnRightMeshes.length === 0) {
+      const tx = halfW * 0.78;
+      const frontZ = minZ + 0.06;
+      const rearZ = maxZ - 0.06;
+
+      const fL = new THREE.Mesh(assets.turnLampGeo, assets.signalOffMat);
+      fL.position.set(-tx, lampY, frontZ);
+      holder.add(fL);
+      const rL = new THREE.Mesh(assets.turnLampGeo, assets.signalOffMat);
+      rL.position.set(-tx, lampY + 0.04, rearZ);
+      holder.add(rL);
+      turnLeftMeshes.push(fL, rL);
+
+      const fR = new THREE.Mesh(assets.turnLampGeo, assets.signalOffMat);
+      fR.position.set(tx, lampY, frontZ);
+      holder.add(fR);
+      const rR = new THREE.Mesh(assets.turnLampGeo, assets.signalOffMat);
+      rR.position.set(tx, lampY + 0.04, rearZ);
+      holder.add(rR);
+      turnRightMeshes.push(fR, rR);
+    }
+
+    const headBeamsGroup = new THREE.Group();
+    headBeamsGroup.visible = this.isNotDaySky();
+    const bx = halfW * 0.68;
+    [-bx, bx].forEach((hx) => {
+      const cone = new THREE.Mesh(assets.beamGeo, assets.beamMat);
+      cone.position.set(hx, lampY, minZ + 0.02);
+      cone.rotation.x = -0.06;
+      cone.renderOrder = 4;
+      headBeamsGroup.add(cone);
+    });
+    const pool = new THREE.Mesh(assets.poolGeo, assets.poolMat);
+    pool.rotation.x = -Math.PI / 2;
+    pool.position.set(0, 0.045, minZ - 3.6);
+    pool.renderOrder = 3;
+    headBeamsGroup.add(pool);
+    holder.add(headBeamsGroup);
+
+    return {
+      headMeshes,
+      tailMeshes,
+      turnLeftMeshes,
+      turnRightMeshes,
+      headBeamsGroup
+    };
+  }
+
   createTrafficStateEntry(sp, mesh, extraRotY = 0, opts = {}) {
     const curveRec = sp.routeType === 'curve'
       ? this.roadCurves.find((c) => c.id === sp.curveId)
       : null;
     const curveLength = curveRec ? curveRec.totalLength : 0;
     const cfg = opts && typeof opts === 'object' && !opts.isMaterial ? opts : {};
+    const assets = this.getSharedTrafficLightAssets();
     const roadCenterCoord = curveRec ? 0 : Math.round((sp.laneCoord || 0) / 100) * 100;
     const roadHalfW = sp.roadHalfW || (curveRec ? 6.4 : (roadCenterCoord === 0 ? 7.4 : 6.3));
     const tc = {
@@ -12471,9 +13306,17 @@ export class Driving3DModule {
       blockedByTrafficTime: 0,
       passClearTimer: 0,
       extraRotY,
-      tailIdleMat: cfg.tailIdleMat || null,
-      tailBrakeMat: cfg.tailBrakeMat || null,
+      headOnMat: cfg.headOnMat || assets.headOnMat,
+      headOffMat: cfg.headOffMat || assets.headOffMat,
+      headMeshes: Array.isArray(cfg.headMeshes) ? cfg.headMeshes : null,
+      headBeamsGroup: cfg.headBeamsGroup || null,
+      tailIdleMat: cfg.tailIdleMat || assets.tailIdleMat,
+      tailDayMat: cfg.tailDayMat || assets.tailDayMat,
+      tailBrakeMat: cfg.tailBrakeMat || assets.tailBrakeMat,
       tailMeshes: Array.isArray(cfg.tailMeshes) ? cfg.tailMeshes : null,
+      turnLeftMeshes: Array.isArray(cfg.turnLeftMeshes) ? cfg.turnLeftMeshes : null,
+      turnRightMeshes: Array.isArray(cfg.turnRightMeshes) ? cfg.turnRightMeshes : null,
+      turnSignalPhase: Math.random() * Math.PI * 2,
       shadowMeshes: Array.isArray(cfg.shadowMeshes) ? cfg.shadowMeshes : [],
       isPolice: Boolean(sp.isPolice || cfg.isPolice),
       copState: cfg.copState || 'patrol',
@@ -12500,6 +13343,7 @@ export class Driving3DModule {
     mesh.position.set(tc.x, tc.y || 0, tc.z);
     mesh.rotation.y = tc.yaw + extraRotY;
     mesh.rotation.x = tc.pitch || 0;
+    this.updateTrafficVehicleLights(tc, { isNotDay: this.isNotDaySky(), braking: false, turnSig: 0, force: true });
     return tc;
   }
 
@@ -12547,25 +13391,8 @@ export class Driving3DModule {
           clearcoat: 1.0,
           envMapIntensity: 1.55
         });
-    const headMat = new THREE.MeshStandardMaterial({
-      color: 0xfff3d4,
-      emissive: 0xffefc4,
-      emissiveIntensity: 1.35
-    });
-    if (!this._trafficTailIdleMat) {
-      this._trafficTailIdleMat = new THREE.MeshStandardMaterial({
-        color: 0xff2845,
-        emissive: 0xff223d,
-        emissiveIntensity: 1.15
-      });
-    }
-    if (!this._trafficTailBrakeMat) {
-      this._trafficTailBrakeMat = new THREE.MeshStandardMaterial({
-        color: 0xff2845,
-        emissive: 0xff223d,
-        emissiveIntensity: 2.35
-      });
-    }
+    const lightAssets = this.getSharedTrafficLightAssets();
+    const headMat = lightAssets.headOnMat;
     const tireMat = new THREE.MeshStandardMaterial({ color: 0x0f1118, roughness: 0.8 });
 
     const prof = new THREE.Shape();
@@ -12607,17 +13434,22 @@ export class Driving3DModule {
           tireMat,
           glassMat,
           headMat,
-          tailIdleMat: this._trafficTailIdleMat,
+          tailIdleMat: lightAssets.tailIdleMat,
+          turnOffMat: lightAssets.signalOffMat,
           sharedShadow,
           isSoftwareGl: this.isSoftwareGl
+        });
+        const riggedLights = this.attachTrafficLightsToGroup(builtCop.group, {
+          headMeshes: builtCop.headMeshes || [],
+          tailMeshes: builtCop.tailMeshes || [],
+          turnLeftMeshes: builtCop.turnLeftMeshes || [],
+          turnRightMeshes: builtCop.turnRightMeshes || []
         });
         const tc = this.createTrafficStateEntry(sp, builtCop.group, 0, {
           isPolice: true,
           policeRedMat: builtCop.policeRedMat,
           policeBlueMat: builtCop.policeBlueMat,
-          tailIdleMat: this._trafficTailIdleMat,
-          tailBrakeMat: this._trafficTailBrakeMat,
-          tailMeshes: builtCop.tailMeshes,
+          ...riggedLights,
           shadowMeshes: builtCop.shadowMeshes
         });
         this.scene.add(builtCop.group);
@@ -12653,22 +13485,23 @@ export class Driving3DModule {
       shadow.position.y = 0.025;
       grp.add(shadow);
 
+      const headMeshes = [];
       const tailMeshes = [];
       [-0.64, 0.64].forEach((lx) => {
         const frontLamp = new THREE.Mesh(headLampGeo, headMat);
         frontLamp.position.set(lx, 0.58, -2.12);
         grp.add(frontLamp);
+        headMeshes.push(frontLamp);
 
-        const rearLamp = new THREE.Mesh(rearLampGeo, this._trafficTailIdleMat);
+        const rearLamp = new THREE.Mesh(rearLampGeo, lightAssets.tailIdleMat);
         rearLamp.position.set(lx, 0.6, 2.12);
         grp.add(rearLamp);
         tailMeshes.push(rearLamp);
       });
 
+      const riggedLights = this.attachTrafficLightsToGroup(grp, { headMeshes, tailMeshes });
       const tc = this.createTrafficStateEntry(sp, grp, 0, {
-        tailIdleMat: this._trafficTailIdleMat,
-        tailBrakeMat: this._trafficTailBrakeMat,
-        tailMeshes,
+        ...riggedLights,
         shadowMeshes: this.isSoftwareGl ? [] : [chassis, cabin]
       });
       this.scene.add(grp);
@@ -12709,23 +13542,26 @@ export class Driving3DModule {
     const wheelGeo = new THREE.CylinderGeometry(0.32, 0.32, 0.24, 14);
     wheelGeo.rotateZ(Math.PI / 2);
     const glassMat = new THREE.MeshPhysicalMaterial({ color: 0x0a0d18, roughness: 0.08, metalness: 0.2, clearcoat: 1.0 });
-    const headMat = new THREE.MeshStandardMaterial({ color: 0xfff3d4, emissive: 0xffefc4, emissiveIntensity: 1.35 });
+    const lightAssets = this.getSharedTrafficLightAssets();
     const tireMat = new THREE.MeshStandardMaterial({ color: 0x0f1118, roughness: 0.8 });
-    const tailMat = this._trafficTailIdleMat || new THREE.MeshStandardMaterial({ color: 0xff2845, emissive: 0xff223d, emissiveIntensity: 1.15 });
     const sharedShadow = this.getTrafficContactShadowAssets();
 
     getPoliceTrafficSpawnSpecs().forEach((sp) => {
       const builtCop = buildPoliceCruiserGroup(THREE, {
         chassisGeo, cabinGeo, headLampGeo, rearLampGeo, wheelGeo,
-        tireMat, glassMat, headMat, tailIdleMat: tailMat, sharedShadow, isSoftwareGl: this.isSoftwareGl
+        tireMat, glassMat, headMat: lightAssets.headOnMat, tailIdleMat: lightAssets.tailIdleMat, turnOffMat: lightAssets.signalOffMat, sharedShadow, isSoftwareGl: this.isSoftwareGl
+      });
+      const riggedLights = this.attachTrafficLightsToGroup(builtCop.group, {
+        headMeshes: builtCop.headMeshes || [],
+        tailMeshes: builtCop.tailMeshes || [],
+        turnLeftMeshes: builtCop.turnLeftMeshes || [],
+        turnRightMeshes: builtCop.turnRightMeshes || []
       });
       const tc = this.createTrafficStateEntry(sp, builtCop.group, 0, {
         isPolice: true,
         policeRedMat: builtCop.policeRedMat,
         policeBlueMat: builtCop.policeBlueMat,
-        tailIdleMat: tailMat,
-        tailBrakeMat: this._trafficTailBrakeMat || tailMat,
-        tailMeshes: builtCop.tailMeshes,
+        ...riggedLights,
         shadowMeshes: builtCop.shadowMeshes
       });
       this.scene.add(builtCop.group);
@@ -12933,7 +13769,7 @@ export class Driving3DModule {
     }
     if (this.backfireRearGlowMesh && tips.length > 0) {
       const maxZ = Math.max(...tips.map((t) => t.z));
-      this.backfireRearGlowMesh.position.set(0, 0.042, maxZ + 0.65);
+      this.backfireRearGlowMesh.position.set(0, 0.042, maxZ + 0.34);
     }
   }
 
@@ -12952,17 +13788,17 @@ export class Driving3DModule {
     this.carBodyGroup.add(rig);
     this.backfireRigGroup = rig;
 
-    // Larger, bold tapered volumetric cone + crossed inner planes merged into 1 single InstancedMesh draw call
-    const coneGeo = new THREE.ConeGeometry(0.148, 1.0, 12, 8, true);
-    coneGeo.translate(0, 0.5, 0);
+    // Realistic tailpipe-proportioned volumetric flame cone + crossed fins merged into 1 InstancedMesh draw call
+    const coneGeo = new THREE.ConeGeometry(0.048, 0.44, 12, 8, true);
+    coneGeo.translate(0, 0.22, 0);
     coneGeo.rotateX(Math.PI / 2);
 
-    const finGeoH = new THREE.PlaneGeometry(0.28, 0.98, 1, 6);
-    finGeoH.translate(0, 0.49, 0);
+    const finGeoH = new THREE.PlaneGeometry(0.088, 0.42, 1, 6);
+    finGeoH.translate(0, 0.21, 0);
     finGeoH.rotateX(Math.PI / 2);
 
-    const finGeoV = new THREE.PlaneGeometry(0.28, 0.98, 1, 6);
-    finGeoV.translate(0, 0.49, 0);
+    const finGeoV = new THREE.PlaneGeometry(0.088, 0.42, 1, 6);
+    finGeoV.translate(0, 0.21, 0);
     finGeoV.rotateX(Math.PI / 2);
     finGeoV.rotateZ(Math.PI / 2);
 
@@ -13002,9 +13838,9 @@ export class Driving3DModule {
           vec3 p = position;
           p.xy *= uRadScale;
           p.z *= uLenScale;
-          float dist = clamp(position.z, 0.0, 1.0);
-          p.x += sin(uTime * 58.0 + dist * 16.0 + aSeed * 6.283) * 0.032 * dist * uIntensity;
-          p.y += cos(uTime * 50.0 + dist * 14.0 + aSeed * 4.1) * 0.024 * dist * uIntensity;
+          float dist = clamp(position.z / 0.44, 0.0, 1.0);
+          p.x += sin(uTime * 64.0 + dist * 16.0 + aSeed * 6.283) * 0.013 * dist * uIntensity;
+          p.y += cos(uTime * 54.0 + dist * 14.0 + aSeed * 4.1) * 0.010 * dist * uIntensity;
           gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(p, 1.0);
         }
       `,
@@ -13089,9 +13925,9 @@ export class Driving3DModule {
       polygonOffset: true,
       polygonOffsetFactor: -4
     });
-    const glowPlane = new THREE.Mesh(new THREE.PlaneGeometry(2.8, 2.8), glowMat);
+    const glowPlane = new THREE.Mesh(new THREE.PlaneGeometry(1.18, 1.18), glowMat);
     glowPlane.rotation.x = -Math.PI / 2;
-    glowPlane.position.set(0, 0.042, 2.82);
+    glowPlane.position.set(0, 0.042, 2.52);
     glowPlane.renderOrder = 4;
     glowPlane.visible = false;
     rig.add(glowPlane);
@@ -13118,7 +13954,7 @@ export class Driving3DModule {
         vz: 0,
         age: 0,
         life: 0.35,
-        size: 0.16
+        size: 0.08
       };
     }
 
@@ -13138,7 +13974,7 @@ export class Driving3DModule {
         void main() {
           vAlpha = aAlpha;
           vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
-          gl_PointSize = aSize * (280.0 / max(1.0, -mvPosition.z));
+          gl_PointSize = aSize * (210.0 / max(1.0, -mvPosition.z));
           gl_Position = projectionMatrix * mvPosition;
         }
       `,
@@ -13190,7 +14026,7 @@ export class Driving3DModule {
     const amp = Math.max(0.55, Math.min(1.4, intensity));
 
     this.backfireFlashPower = Math.max(this.backfireFlashPower, amp);
-    this.backfireFlashLength = (level === 2 ? 1.48 : 1.08) * (0.85 + Math.random() * 0.42) * amp;
+    this.backfireFlashLength = (level === 2 ? 0.96 : 0.72) * (0.85 + Math.random() * 0.32) * amp;
     this.backfireIsBlueJet = Boolean(blueJet);
 
     if (forceAudioUnlock) {
@@ -13208,17 +14044,17 @@ export class Driving3DModule {
       const rearDirZ = cosY;
       const carVelX = -sinY * this.forwardSpeed;
       const carVelZ = -cosY * this.forwardSpeed;
-      const sparkCountPerPop = level === 2 ? 12 : 7;
+      const sparkCountPerPop = level === 2 ? 9 : 5;
 
       for (let s = 0; s < sparkCountPerPop; s += 1) {
         const tip = tips[s % tips.length];
         const wx = this.carX + tip.x * cosY + tip.z * sinY;
         const wy = this.carY + tip.y;
         const wz = this.carZ - tip.x * sinY + tip.z * cosY;
-        const ejectSpd = (level === 2 ? 11.5 : 8.2) + Math.random() * 7.5;
-        const spreadX = (Math.random() - 0.5) * 3.2;
-        const spreadY = 0.6 + Math.random() * 2.4;
-        const spreadZ = (Math.random() - 0.5) * 3.2;
+        const ejectSpd = (level === 2 ? 9.5 : 7.0) + Math.random() * 5.8;
+        const spreadX = (Math.random() - 0.5) * 2.2;
+        const spreadY = 0.4 + Math.random() * 1.8;
+        const spreadZ = (Math.random() - 0.5) * 2.2;
         this.emitBackfireSpark(
           wx,
           wy,
@@ -13226,8 +14062,8 @@ export class Driving3DModule {
           carVelX + rearDirX * ejectSpd + spreadX,
           spreadY,
           carVelZ + rearDirZ * ejectSpd + spreadZ,
-          (level === 2 ? 0.34 : 0.25) + Math.random() * 0.22,
-          (level === 2 ? 0.21 : 0.16) + Math.random() * 0.08
+          (level === 2 ? 0.28 : 0.22) + Math.random() * 0.18,
+          (level === 2 ? 0.085 : 0.06) + Math.random() * 0.035
         );
       }
 
@@ -13252,7 +14088,7 @@ export class Driving3DModule {
     const perf = this.getAppliedPerformanceStats();
     const hasCustomExhaust = this.hasBackfireUnlocked();
     const isRaceSpec = perf.backfireLevel >= 2;
-    const throttleOn = Boolean(gas || boost || revving);
+    const throttleOn = Boolean(this.engineOn && (gas || boost || revving));
 
     if (this.backfireCooldown > 0) {
       this.backfireCooldown = Math.max(0, this.backfireCooldown - dt);
@@ -13271,11 +14107,19 @@ export class Driving3DModule {
       if (absFwd >= gThresholds[g]) gearIdx = g;
     }
 
+    if (!this.engineOn) {
+      this.backfireThrottleHold = 0;
+      this.backfirePrevThrottle = false;
+      this.backfirePrevBoost = false;
+      this.backfirePrevGear = gearIdx;
+      return;
+    }
+
     // Continuous Nitrous / Boost blue afterburner jet (works on all exhausts, much larger with upgrades)
     if (boost && (gas || revving || this.forwardSpeed > 2.5)) {
-      const targetJet = hasCustomExhaust ? (isRaceSpec ? 1.15 : 0.92) : 0.65;
+      const targetJet = hasCustomExhaust ? (isRaceSpec ? 1.05 : 0.85) : 0.60;
       this.backfireFlashPower = Math.max(this.backfireFlashPower, targetJet);
-      this.backfireFlashLength = Math.max(this.backfireFlashLength, hasCustomExhaust ? (isRaceSpec ? 1.45 : 1.12) : 0.88);
+      this.backfireFlashLength = Math.max(this.backfireFlashLength, hasCustomExhaust ? (isRaceSpec ? 0.94 : 0.74) : 0.56);
       this.backfireIsBlueJet = !hasCustomExhaust || Math.random() < 0.65;
     }
 
@@ -13372,8 +14216,8 @@ export class Driving3DModule {
       }
     }
 
-    // Smooth, crisp flame visibility decay (longer hold than before so flames read clearly!)
-    const decayRate = 6.4;
+    // Smooth, crisp flame visibility decay
+    const decayRate = 6.8;
     if (this.backfireFlashPower > 0.001) {
       this.backfireFlashPower = Math.max(0, this.backfireFlashPower - decayRate * dt);
     } else {
@@ -13389,21 +14233,21 @@ export class Driving3DModule {
       if (active) {
         const u = this.backfireFlameMat.uniforms;
         u.uTime.value = this.backfireTime;
-        u.uIntensity.value = Math.min(1.4, this.backfireFlashPower);
+        u.uIntensity.value = Math.min(1.25, this.backfireFlashPower);
         u.uRaceSpec.value = isRaceSpec ? 1.0 : 0.0;
         u.uBlueJet.value = this.backfireIsBlueJet ? 1.0 : 0.0;
-        u.uLenScale.value = Math.max(0.32, this.backfireFlashLength * (0.48 + 0.62 * Math.min(1.2, this.backfireFlashPower)));
-        u.uRadScale.value = 0.88 + 0.45 * Math.min(1.2, this.backfireFlashPower);
+        u.uLenScale.value = Math.max(0.32, this.backfireFlashLength * (0.48 + 0.56 * Math.min(1.1, this.backfireFlashPower)));
+        u.uRadScale.value = 0.78 + 0.26 * Math.min(1.1, this.backfireFlashPower);
       }
     }
 
     if (this.backfireRearGlowMesh && this.backfireRearGlowMat) {
       this.backfireRearGlowMesh.visible = active;
       if (active) {
-        const flicker = 0.84 + 0.28 * Math.sin(this.backfireTime * 84);
-        this.backfireRearGlowMat.opacity = Math.min(0.88, this.backfireFlashPower * 0.56 * flicker);
+        const flicker = 0.84 + 0.26 * Math.sin(this.backfireTime * 84);
+        this.backfireRearGlowMat.opacity = Math.min(0.42, this.backfireFlashPower * 0.34 * flicker);
         this.backfireRearGlowMat.color.setHex(this.backfireIsBlueJet ? 0x4caeff : 0xff8b2c);
-        const s = 0.85 + Math.min(1.2, this.backfireFlashPower) * 0.55;
+        const s = 0.75 + Math.min(1.1, this.backfireFlashPower) * 0.42;
         this.backfireRearGlowMesh.scale.set(s, s, 1);
       } else {
         this.backfireRearGlowMat.opacity = 0;
@@ -13898,6 +14742,23 @@ export class Driving3DModule {
     this.updateWorldStreaming(true);
   }
 
+  extractCustomTrafficLightMeshes(clone) {
+    const headMeshes = [];
+    const tailMeshes = [];
+    clone.traverse((obj) => {
+      if (!obj.isMesh || !obj.material) return;
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      const matLabel = mats.map((m) => m?.name || '').join(' ');
+      const label = `${obj.name || ''} ${matLabel}`;
+      if (/head|front_light|anteriori|faro|material\.004/i.test(label)) {
+        headMeshes.push(obj);
+      } else if (/tail|rear_light|brake|posteriori|material\.005/i.test(label)) {
+        tailMeshes.push(obj);
+      }
+    });
+    return { headMeshes, tailMeshes };
+  }
+
   rebuildTrafficInstances() {
     this.clearTrafficPool();
     if (!this.scene || !this.THREE) return;
@@ -13928,13 +14789,20 @@ export class Driving3DModule {
         }
       });
       holder.add(clone);
+      holder.updateMatrixWorld(true);
+      const bounds = new this.THREE.Box3().setFromObject(clone);
+      const { headMeshes, tailMeshes } = this.extractCustomTrafficLightMeshes(clone);
+      const riggedLights = this.attachTrafficLightsToGroup(holder, { bounds, headMeshes, tailMeshes });
 
       const shadow = new this.THREE.Mesh(shadowGeo, shadowMat);
       shadow.rotation.x = -Math.PI / 2;
       shadow.position.y = 0.025;
       holder.add(shadow);
 
-      const tc = this.createTrafficStateEntry(sp, holder, 0, { shadowMeshes });
+      const tc = this.createTrafficStateEntry(sp, holder, 0, {
+        ...riggedLights,
+        shadowMeshes
+      });
       this.scene.add(holder);
       this.trafficCars.push(tc);
     });
@@ -14447,6 +15315,20 @@ export class Driving3DModule {
       this.customWheelMeshes = [];
       this.heroLivreaMats = [];
       this.heroRimMats = [];
+      this.heroHeadlightMats = [];
+      this.heroTaillightMats = [];
+      this.heroBrakeLightMats = [];
+      this.heroReverseLightMats = [];
+      if (Array.isArray(this._clonedHeroLightMats)) {
+        this._clonedHeroLightMats.forEach((m) => m?.dispose?.());
+        this._clonedHeroLightMats = [];
+      }
+      if (this.bmwDashDisplayGroup) {
+        this.bmwDashDisplayGroup.parent?.remove?.(this.bmwDashDisplayGroup);
+        this.disposeObject3D(this.bmwDashDisplayGroup, false);
+        this.bmwDashDisplayGroup = null;
+      }
+      this.dashHitMeshes = [];
       if (st.template && this.carBodyGroup) {
         this.carBodyGroup.remove(st.template);
       }
@@ -14562,6 +15444,8 @@ export class Driving3DModule {
       this.resolveHeroCustomsTargets();
       this.syncBackfireRigPositions();
       this.syncUnderglowRigPositions();
+      this.mountBmwDashDisplay();
+      this.syncHeroVehicleLights({ isBraking: false, isReversing: this.gearMode === 'R' });
       if (this.customsAppliedState?.customized) {
         this.applyCustomsConfigToHeroCar(this.customsAppliedState);
       }
@@ -14639,13 +15523,20 @@ export class Driving3DModule {
           }
         });
         holder.add(clone);
+        holder.updateMatrixWorld(true);
+        const bounds = new this.THREE.Box3().setFromObject(clone);
+        const { headMeshes, tailMeshes } = this.extractCustomTrafficLightMeshes(clone);
+        const riggedLights = this.attachTrafficLightsToGroup(holder, { bounds, headMeshes, tailMeshes });
 
         const shadow = new this.THREE.Mesh(sharedShadow.geo, sharedShadow.mat);
         shadow.rotation.x = -Math.PI / 2;
         shadow.position.y = 0.025;
         holder.add(shadow);
 
-        const tc = this.createTrafficStateEntry(sp, holder, st.rotY, { shadowMeshes });
+        const tc = this.createTrafficStateEntry(sp, holder, st.rotY, {
+          ...riggedLights,
+          shadowMeshes
+        });
         this.scene.add(holder);
         this.trafficCars.push(tc);
       });
@@ -15532,6 +16423,10 @@ export class Driving3DModule {
       this.customSteerWheelObj = null;
       this._customCarHasInterior = false;
       this._interiorEyeOffset = { x: -0.19, y: 1.14, z: 0.05 };
+      this.heroHeadlightMats = [];
+      this.heroTaillightMats = [];
+      this.heroBrakeLightMats = [];
+      this.heroReverseLightMats = [];
       if (this.bmwPaintMat) {
         const finish = PAINT_FINISHES[this.paintIndex];
         this.registerSurfaceTarget('car', 'body', 'Hero Car Body', this.bmwPaintMat, {
@@ -15540,6 +16435,8 @@ export class Driving3DModule {
           metalness: finish.metalness
         });
       }
+      this.mountBmwDashDisplay();
+      this.syncHeroVehicleLights({ isBraking: false, isReversing: this.gearMode === 'R' });
       this.syncInteriorCameraVisuals(CAMERA_MODES[this.cameraModeIndex] === 'interior');
       this.rebuildRemotePlayerMeshes();
     } else if (slot === 'road') {
@@ -19083,6 +19980,21 @@ export class Driving3DModule {
       if (!e.repeat) {
         this.cycleCameraMode();
       }
+    } else if (e.code === 'KeyT') {
+      if (!this.isOnFoot && !e.repeat) {
+        e.preventDefault();
+        this.toggleFrontCam();
+      }
+    } else if (e.code === 'KeyO') {
+      if (!this.isOnFoot && !e.repeat) {
+        e.preventDefault();
+        this.toggleHeroHeadlights();
+      }
+    } else if (e.code === 'KeyI') {
+      if (!this.isOnFoot && !e.repeat) {
+        e.preventDefault();
+        this.toggleEngineIgnition();
+      }
     } else if (e.code === 'KeyH') {
       e.preventDefault();
       this.toggleHudDock();
@@ -19915,6 +20827,9 @@ export class Driving3DModule {
       this.camBtnEl.textContent = CAMERA_LABELS[nextMode];
     }
     this.syncInteriorCameraVisuals(nextMode === 'interior');
+    if (nextMode === 'interior' && this.statusBadgeEl && !this.swapDrawerOpen) {
+      this.statusBadgeEl.textContent = '3D Dash Screen Active · Click Screen or [T] Front Cam · [O] Lights · [I] Engine';
+    }
   }
 
   syncTouchControlsVisibility() {
@@ -20038,6 +20953,49 @@ export class Driving3DModule {
 
   renderFrame() {
     if (!this.renderer || !this.scene || !this.camera || this.isContextLost) return;
+    if (
+      this.frontCamEnabled &&
+      !this.isOnFoot &&
+      !this.isInsideBuilding &&
+      !this.isInCustomsGarage &&
+      this.playerCar &&
+      this.carBodyGroup &&
+      this.ensureFrontCamResources()
+    ) {
+      this.carBodyGroup.updateMatrixWorld(true);
+      this._frontCamWorldPos = this._frontCamWorldPos || new this.THREE.Vector3();
+      this._frontCamWorldLook = this._frontCamWorldLook || new this.THREE.Vector3();
+      this._frontCamWorldPos.set(0, 0.50, -2.28);
+      this.carBodyGroup.localToWorld(this._frontCamWorldPos);
+      this._frontCamWorldLook.set(0, 0.44, -18.0);
+      this.carBodyGroup.localToWorld(this._frontCamWorldLook);
+      this.frontBumperCam.position.copy(this._frontCamWorldPos);
+      this.frontBumperCam.lookAt(this._frontCamWorldLook);
+      this.frontBumperCam.updateMatrixWorld(true);
+
+      const prevTarget = this.renderer.getRenderTarget();
+      const prevDashVis = this.bmwDashDisplayGroup ? this.bmwDashDisplayGroup.visible : false;
+      const prevRainVis = this.rainLines ? this.rainLines.visible : false;
+      if (this.bmwDashDisplayGroup) this.bmwDashDisplayGroup.visible = false;
+      if (this.rainLines) this.rainLines.visible = false;
+      if (this.skyDomeMesh) {
+        this.skyDomeMesh.position.set(this.frontBumperCam.position.x, 0, this.frontBumperCam.position.z);
+      }
+
+      try {
+        this.renderer.setRenderTarget(this.frontCamRt);
+        this.renderer.clear();
+        this.renderer.render(this.scene, this.frontBumperCam);
+      } finally {
+        this.renderer.setRenderTarget(prevTarget);
+        if (this.bmwDashDisplayGroup) this.bmwDashDisplayGroup.visible = prevDashVis;
+        if (this.rainLines) this.rainLines.visible = prevRainVis;
+        if (this.skyDomeMesh) {
+          this.skyDomeMesh.position.set(this.camera.position.x, 0, this.camera.position.z);
+        }
+      }
+    }
+
     if (this.renderer.shadowMap.enabled && !this.renderer.shadowMap.autoUpdate) {
       const shadowStride = Math.max(
         this._perfTier >= 1 ? 2 : 1,
@@ -20372,6 +21330,9 @@ export class Driving3DModule {
         gu.uTime.value = this._cinematicTime;
         gu.uNear.value = this.camera.near;
         gu.uFar.value = this.camera.far;
+        if (gu.uRoadNormalView) {
+          gu.uRoadNormalView.value.set(0, 1, 0).transformDirection(this.camera.matrixWorldInverse).normalize();
+        }
         const gtaOn = (aoLvl > 0 || ssrLvl > 0 || volLvl > 0);
         this.gtaFxPass.enabled = gtaOn;
         if (this._sceneBlitPass) {
@@ -20408,7 +21369,9 @@ export class Driving3DModule {
           ? 0.00065
           : (0.00095 + speedRatio * 0.00085 + (boosting ? 0.00035 : 0));
         if (cu.uMotionBlur) {
-          cu.uMotionBlur.value = this.isInCustomsGarage ? 0.0 : ((egFrame?.motionBlur ?? 0) * (0.45 + 0.55 * speedRatio));
+          cu.uMotionBlur.value = (this.isInCustomsGarage || this.isOnFoot)
+            ? 0.0
+            : ((egFrame?.motionBlur ?? 0) * Math.max(0, (speedRatio - 0.16) / 0.84));
         }
         if (cu.uLensFlare) {
           cu.uLensFlare.value = egFrame?.lensFlare ? 1.0 : 0.0;
@@ -20942,14 +21905,11 @@ export class Driving3DModule {
         this.carBodyGroup.rotation.x *= Math.exp(-8 * dt);
         this.playerCar.updateMatrixWorld(true);
       }
-      if (this.bmwTailMat) this.bmwTailMat.emissiveIntensity = 2.2;
-      if (this.bmwReverseMat) this.bmwReverseMat.emissiveIntensity = 0.0;
-      if (this.taillightGlowLight) {
-        this.taillightGlowLight.intensity = 1.4;
-      }
+      this.syncHeroVehicleLights({ isBraking: true, isReversing: false });
+      this.updateDashDisplayCanvas();
       if (this.speedEl) this.speedEl.textContent = '0';
       const garagePerf = this.getAppliedPerformanceStats();
-      this.engineRpm = 0.14;
+      this.engineRpm = this.engineOn ? 0.14 : 0.0;
       this.isRevving = false;
       this.isBurnout = false;
       this.isDonut = false;
@@ -20962,10 +21922,11 @@ export class Driving3DModule {
         slip: 0,
         isRefueling: false,
         outOfFuel: false,
+        engineOff: !this.engineOn,
         exhaustLevel: garagePerf.exhaustLevel,
         turboLevel: garagePerf.turboLevel,
         maxSpeedRef: garagePerf.maxFwd,
-        rpmOverride: 0.14
+        rpmOverride: this.engineRpm
       });
       this.updateBackfireVfx(dt);
       this.updateUnderglowVfx(dt);
@@ -20999,9 +21960,8 @@ export class Driving3DModule {
       this.steerAngle = 0;
 
       // Keep parked car taillights calm
-      if (this.bmwTailMat) this.bmwTailMat.emissiveIntensity = 1.1;
-      if (this.bmwReverseMat) this.bmwReverseMat.emissiveIntensity = 0.0;
-      if (this.taillightGlowLight) this.taillightGlowLight.intensity = 0.65;
+      this.syncHeroVehicleLights({ isBraking: false, isReversing: false });
+      this.updateDashDisplayCanvas();
 
       if (this.activeShopMode) {
         this.footSpeed = 0;
@@ -21304,6 +22264,7 @@ export class Driving3DModule {
         slip: 0,
         isRefueling: this.isRefueling,
         outOfFuel: false,
+        engineOff: !this.engineOn,
         exhaustLevel: footPerf.exhaustLevel,
         turboLevel: footPerf.turboLevel,
         maxSpeedRef: footPerf.maxFwd
@@ -21490,20 +22451,25 @@ export class Driving3DModule {
         }
         this.sessionRefuelSpent = 0;
       }
-      const maxFwd = boost ? perf.maxBoostFwd : perf.maxFwd;
+      const engineRunning = Boolean(this.engineOn && this.fuel > 0);
+      const gasThrottle = engineRunning ? gas : false;
+      const gasThrottleLevel = engineRunning ? gasLevel : 0;
+      const boostThrottle = engineRunning ? boost : false;
+
+      const maxFwd = boostThrottle ? perf.maxBoostFwd : perf.maxFwd;
       const maxRev = -12.0;
       const raceGridHold = this.raceState === 'cutscene' || this.raceState === 'countdown';
-      const revHold = Boolean(((this.keys.rev || this.touch.rev || this.gamepad?.rev) || (raceGridHold && (gas || boost))) && this.fuel > 0);
+      const revHold = Boolean(((this.keys.rev || this.touch.rev || this.gamepad?.rev) || (raceGridHold && (gasThrottle || boostThrottle))) && engineRunning);
       const steerAbs = Math.abs((steerLeft ? 1 : 0) - (steerRight ? 1 : 0) + (this.gamepad?.steer || 0));
 
       // Burnout & Donut detection
-      const gasBrakeBurnout = !raceGridHold && Boolean((gas || boost) && brake && this.speed < 8.5 && this.fuel > 0);
-      const handbrakeBurnout = !raceGridHold && Boolean((gas || boost) && handbrake && this.speed < 4.8 && this.fuel > 0);
+      const gasBrakeBurnout = !raceGridHold && Boolean((gasThrottle || boostThrottle) && brake && this.speed < 8.5 && engineRunning);
+      const handbrakeBurnout = !raceGridHold && Boolean((gasThrottle || boostThrottle) && handbrake && this.speed < 4.8 && engineRunning);
       const powerDonutTrigger = !raceGridHold && Boolean(
-        (gas || boost) &&
+        (gasThrottle || boostThrottle) &&
         steerAbs > 0.35 &&
         this.speed < 11.5 &&
-        this.fuel > 0 &&
+        engineRunning &&
         (brake || handbrake || perf.tuneProfile === 'drift' || perf.tuneProfile === 'gymkhana')
       );
 
@@ -21521,7 +22487,7 @@ export class Driving3DModule {
         this.reverseHoldTimer = 0;
         this.isParked = false;
         this.hasMovedFromSpawn = true;
-        const targetBurnoutCreep = boost ? 3.2 : 0.0;
+        const targetBurnoutCreep = boostThrottle ? 3.2 : 0.0;
         const clampRate = this.forwardSpeed > targetBurnoutCreep ? 18.0 : 4.5;
         this.forwardSpeed += (targetBurnoutCreep - this.forwardSpeed) * (1 - Math.exp(-clampRate * dt));
       } else if (this.isDonut) {
@@ -21531,7 +22497,7 @@ export class Driving3DModule {
         this.hasMovedFromSpawn = true;
         const targetDonutFwd = Math.min(7.4, Math.max(3.8, 5.2 * (perf.donutYawBoost || 1)));
         this.forwardSpeed += (targetDonutFwd - this.forwardSpeed) * (1 - Math.exp(-5.5 * dt));
-      } else if (revHold && !gas && !brake && !boost) {
+      } else if (revHold && !gasThrottle && !brake && !boostThrottle) {
         this.reverseHoldTimer = 0;
         if (Math.abs(this.forwardSpeed) < 3.2) {
           this.forwardSpeed *= Math.exp(-6.5 * dt);
@@ -21544,7 +22510,7 @@ export class Driving3DModule {
           else this.forwardSpeed -= Math.sign(this.forwardSpeed) * decel;
         }
 
-        if (gas || boost) {
+        if (gasThrottle || boostThrottle) {
           this.reverseHoldTimer = 0;
           if (this.forwardSpeed < -0.5) {
             isBrakingLights = true;
@@ -21554,8 +22520,8 @@ export class Driving3DModule {
             this.hasMovedFromSpawn = true;
             const speedFrac = Math.min(1, Math.max(0, this.forwardSpeed / Math.max(1, maxFwd)));
             const torqueCurve = 1.18 - 0.62 * Math.pow(speedFrac, 1.35);
-            const throttleAmt = boost ? 1 : gasLevel;
-            const accel = boost
+            const throttleAmt = boostThrottle ? 1 : gasThrottleLevel;
+            const accel = boostThrottle
               ? (15.2 * perf.boostAccelMult * (1.12 - 0.50 * Math.pow(speedFrac, 1.35)))
               : (10.2 * perf.accelMult * throttleAmt * torqueCurve);
             this.forwardSpeed = Math.min(maxFwd, this.forwardSpeed + accel * dt);
@@ -21565,7 +22531,7 @@ export class Driving3DModule {
           if (this.forwardSpeed > 0.45) {
             this.forwardSpeed = Math.max(0, this.forwardSpeed - 29 * perf.brakeMult * brakeLevel * dt);
             this.reverseHoldTimer = 0;
-          } else if (this.fuel > 0) {
+          } else if (engineRunning) {
             this.reverseHoldTimer += dt;
             if (this.reverseHoldTimer >= 0.14 || this.forwardSpeed < -0.2) {
               this.isParked = false;
@@ -21575,7 +22541,12 @@ export class Driving3DModule {
               this.forwardSpeed = 0;
             }
           } else {
-            this.forwardSpeed = 0;
+            if (this.forwardSpeed < -0.05) {
+              this.forwardSpeed = Math.min(0, this.forwardSpeed + 26 * perf.brakeMult * brakeLevel * dt);
+            } else {
+              this.forwardSpeed = 0;
+              this.isParked = true;
+            }
           }
         } else {
           this.reverseHoldTimer = 0;
@@ -21590,10 +22561,10 @@ export class Driving3DModule {
         }
       }
 
-      if ((Math.abs(this.forwardSpeed) > 0.3 || this.isRevving) && this.fuel > 0) {
+      if (this.engineOn && (Math.abs(this.forwardSpeed) > 0.3 || this.isRevving) && this.fuel > 0) {
         const absSpd = Math.abs(this.forwardSpeed);
         const revBurn = this.isRevving ? 0.14 : 0;
-        const burnRate = boost ? (0.34 * perf.boostFuelScale) : (0.09 + revBurn + (absSpd / Math.max(36, perf.maxFwd)) * 0.08);
+        const burnRate = boostThrottle ? (0.34 * perf.boostFuelScale) : (0.09 + revBurn + (absSpd / Math.max(36, perf.maxFwd)) * 0.08);
         this.fuel = Math.max(0, this.fuel - burnRate * dt);
         if (this.fuel <= 20 && !this.lowFuelWarned) {
           this.lowFuelWarned = true;
@@ -21603,14 +22574,14 @@ export class Driving3DModule {
 
     this.speed = Math.abs(this.forwardSpeed);
     if (this.forwardSpeed < -0.35 && !this.isBurnout && !this.isDonut) this.gearMode = 'R';
-    else if (this.forwardSpeed > 0.35 || gas || boost || this.isBurnout || this.isDonut) this.gearMode = 'D';
+    else if (this.forwardSpeed > 0.35 || (this.engineOn && (gas || boost)) || this.isBurnout || this.isDonut) this.gearMode = 'D';
     else if (this.isParked && this.speed <= 0.35) this.gearMode = 'P';
     else this.gearMode = 'D';
 
     // Virtual Engine RPM & Redline Bounce (powers Audio, Backfire, Rev-Smoke & Rear Wheelspin)
     let targetRpm = 0.15;
-    if (this.fuel <= 0.1) {
-      targetRpm = 0.05;
+    if (!this.engineOn || this.fuel <= 0.1) {
+      targetRpm = 0.0;
     } else if (this.isRevving) {
       const limiterWave = 0.92 + 0.075 * Math.sin(this._cinematicTime * 48.0);
       targetRpm = this.engineRpm > 0.87 ? limiterWave : 1.0;
@@ -21625,9 +22596,9 @@ export class Driving3DModule {
     this.engineRpm += (targetRpm - this.engineRpm) * (1 - Math.exp(-rpmRate * dt));
 
     // Rear wheel spin override for burnouts, donuts, and rev-launch
-    if (this.isBurnout || this.isDonut) {
+    if (this.engineOn && (this.isBurnout || this.isDonut)) {
       this.rearWheelSpinSpeed = 28 + this.engineRpm * 24;
-    } else if (this.isRevving && this.engineRpm > 0.45) {
+    } else if (this.engineOn && this.isRevving && this.engineRpm > 0.45) {
       this.rearWheelSpinSpeed = (this.engineRpm - 0.38) * 32;
     } else {
       this.rearWheelSpinSpeed *= Math.exp(-7.5 * dt);
@@ -22033,25 +23004,21 @@ export class Driving3DModule {
       this.frontWheelSteerPivots[i].rotation.y = visualFrontSteer;
     }
 
-    if (this.bmwTailMat) {
-      this.bmwTailMat.emissiveIntensity = (isBrakingLights || this.isParked) ? 2.45 : 1.25;
-    }
-    if (this.bmwReverseMat) {
-      this.bmwReverseMat.emissiveIntensity = this.gearMode === 'R' ? 2.1 : 0.0;
-    }
-    if (this.taillightGlowLight) {
-      this.taillightGlowLight.intensity = (isBrakingLights || this.isParked) ? 1.5 : 0.7;
-    }
+    this.syncHeroVehicleLights({ isBraking: isBrakingLights, isReversing: this.gearMode === 'R' });
+    this.updateDashDisplayCanvas();
 
+    const activeGasAudio = Boolean(this.engineOn && (gas || boost || this.isRevving));
+    const activeBoostAudio = Boolean(this.engineOn && boost);
     if (this.driveAudio) {
       this.driveAudio.update({
         speed: this.forwardSpeed,
-        throttle: gas || boost || this.isRevving,
-        boost,
+        throttle: activeGasAudio,
+        boost: activeBoostAudio,
         isReverse: this.gearMode === 'R',
         slip: Math.min(1, tireSlipRatio),
         isRefueling: this.isRefueling,
         outOfFuel: this.fuel <= 0.1,
+        engineOff: !this.engineOn,
         exhaustLevel: perf.exhaustLevel,
         turboLevel: perf.turboLevel,
         maxSpeedRef: perf.maxFwd,
@@ -22060,7 +23027,13 @@ export class Driving3DModule {
     }
 
     // Shop-gated Exhaust Backfire & Underbody Underglow VFX
-    this.evaluateBackfireTriggers(dt, { gas, boost, brake, handbrake, revving: this.isRevving });
+    this.evaluateBackfireTriggers(dt, {
+      gas: Boolean(this.engineOn && gas),
+      boost: activeBoostAudio,
+      brake,
+      handbrake,
+      revving: this.isRevving
+    });
     this.updateBackfireVfx(dt);
     this.updateUnderglowVfx(dt);
 
@@ -22231,6 +23204,7 @@ export class Driving3DModule {
     const trafficVisRad = (this._qualityProfile?.trafficVisRadius || 220) * (this._effectiveGraphics?.drawDistance || 1.0) * (this._perfTier >= 2 ? 0.82 : 1.0);
     const trafficVisSq = trafficVisRad * trafficVisRad;
     const maxActiveTraffic = Math.max(4, Math.round(this.trafficCars.length * (this._effectiveGraphics?.trafficDensity ?? 1.0)));
+    const isNotDay = this.isNotDaySky();
 
     for (let i = 0; i < this.trafficCars.length; i += 1) {
       const tc = this.trafficCars[i];
@@ -22245,6 +23219,14 @@ export class Driving3DModule {
       }
 
       if (tc.isPolice && tc.copState === 'chasing') {
+        if (tc.mesh?.visible) {
+          this.updateTrafficVehicleLights(tc, {
+            isNotDay,
+            braking: Boolean(tc.isBraking),
+            turnSig: 0,
+            blinkPhase: 0
+          });
+        }
         continue;
       }
 
@@ -22524,15 +23506,43 @@ export class Driving3DModule {
       tc.mesh.rotation.y = tc.yaw + (tc.avoidYaw || 0) + (tc.extraRotY || 0);
       tc.mesh.rotation.x = tc.pitch || 0;
 
-      if (inVisRange && tc.tailMeshes && tc.tailIdleMat && tc.tailBrakeMat) {
-        const braking = targetSpeed < tc.currentSpeed - 0.5 || tc.currentSpeed < 1.5;
-        if (braking !== tc.isBraking) {
-          tc.isBraking = braking;
-          const nextMat = braking ? tc.tailBrakeMat : tc.tailIdleMat;
-          for (let tm = 0; tm < tc.tailMeshes.length; tm += 1) {
-            tc.tailMeshes[tm].material = nextMat;
+      if (inVisRange) {
+        const braking = Boolean(
+          stoppedBySignal ||
+          tc.hitTimer > 0.1 ||
+          targetSpeed < tc.currentSpeed - 0.45 ||
+          tc.currentSpeed < 1.2
+        );
+        let turnSig = 0;
+        const avoidDelta = (tc.targetAvoidOffset || 0) - (tc.avoidOffset || 0);
+        if (Math.abs(avoidDelta) > 0.14) {
+          turnSig = avoidDelta > 0 ? 1 : -1;
+        } else if (tc.routeType === 'curve' && tc.curveRef && tc.curveLength > 12) {
+          const len = tc.curveLength;
+          const uNext = ((((tc.s + tc.dir * 9.0) % len) + len) % len) / len;
+          const nextTan = tc.curveRef.getTangentAt(uNext);
+          const nLen = Math.hypot(nextTan.x, nextTan.z) || 1;
+          const nextFwdX = (nextTan.x / nLen) * tc.dir;
+          const nextFwdZ = (nextTan.z / nLen) * tc.dir;
+          const turnDot = nextFwdX * (-tc.fwdZ) + nextFwdZ * tc.fwdX;
+          if (turnDot > 0.11) turnSig = 1;
+          else if (turnDot < -0.11) turnSig = -1;
+        } else if (tc.routeType === 'linear' && (i % 3) !== 0) {
+          for (let ci = 0; ci < CROSS_NODES.length; ci += 1) {
+            const c = CROSS_NODES[ci];
+            const distToNode = (c - tc.pos) * tc.dir;
+            if (distToNode > 6.0 && distToNode < 28.0) {
+              turnSig = (i % 3 === 1) ? -1 : 1;
+              break;
+            }
           }
         }
+        this.updateTrafficVehicleLights(tc, {
+          isNotDay,
+          braking,
+          turnSig,
+          blinkPhase: this._cinematicTime * 8.2 + (tc.turnSignalPhase || i * 1.13)
+        });
       }
 
       const dx = tc.x - focusX;
@@ -23079,9 +24089,9 @@ export class Driving3DModule {
       this._vecA.copy(this._camLocalA).applyMatrix4(this.playerCar.matrixWorld);
       this._vecB.copy(this._camLocalB).applyMatrix4(this.playerCar.matrixWorld);
     } else if (mode === 'chase') {
-      // Roomy, calm third-person chase framing pulled farther behind the car
-      const targetChaseDist = 5.75 + speedRatio * 0.45 + (boostingNow && this.forwardSpeed > 2 ? 0.22 : 0) - inwardAmt * 0.16 + Math.min(0.14, Math.max(-0.14, -this.longAccelSmoothed * 0.008));
-      const targetChaseH = 1.98 + speedRatio * 0.04 - this.camLookPitchOffset * 1.9;
+      // Tighter, grounded third-person chase camera framing
+      const targetChaseDist = 4.15 + speedRatio * 0.36 + (boostingNow && this.forwardSpeed > 2 ? 0.18 : 0) - inwardAmt * 0.14 + Math.min(0.12, Math.max(-0.12, -this.longAccelSmoothed * 0.006));
+      const targetChaseH = 1.66 + speedRatio * 0.04 - this.camLookPitchOffset * 1.65;
       this.camDistSmoothed += (targetChaseDist - this.camDistSmoothed) * (1 - Math.exp(-4.8 * dt));
       this.camHeightSmoothed += (targetChaseH - this.camHeightSmoothed) * (1 - Math.exp(-4.5 * dt));
 
@@ -23091,9 +24101,9 @@ export class Driving3DModule {
         this.carZ - fwdZ * this.camDistSmoothed + rightZ * (breathX + shakeX)
       );
       this._vecB.set(
-        this.carX + fwdX * 9.5,
-        0.86 + cy + this.camLookPitchOffset * 2.2 + breathY * 0.45,
-        this.carZ + fwdZ * 9.5
+        this.carX + fwdX * 8.2,
+        0.82 + cy + this.camLookPitchOffset * 2.0 + breathY * 0.45,
+        this.carZ + fwdZ * 8.2
       );
     } else if (mode === 'bumper') {
       const bYaw = this.carYaw + this.camLookYawOffset;
@@ -23243,14 +24253,27 @@ export class Driving3DModule {
     const sharedMatSet = keepSharedTextures
       ? new Set([
           this._trafficShadowMat,
+          this._trafficHeadOnMat,
+          this._trafficHeadOffMat,
           this._trafficTailIdleMat,
+          this._trafficTailDayMat,
           this._trafficTailBrakeMat,
+          this._trafficSignalOnMat,
+          this._trafficSignalOffMat,
+          this._trafficBeamMat,
+          this._trafficPoolMat,
           ...(this._trafficSharedBodyMats || [])
         ].filter(Boolean))
       : null;
 
     root.traverse((obj) => {
-      if (obj.geometry && (!keepSharedTextures || obj.geometry !== this._trafficShadowGeo) && typeof obj.geometry.dispose === 'function') {
+      const isSharedGeo = keepSharedTextures && (
+        obj.geometry === this._trafficShadowGeo ||
+        obj.geometry === this._trafficTurnLampGeo ||
+        obj.geometry === this._trafficBeamGeo ||
+        obj.geometry === this._trafficPoolGeo
+      );
+      if (obj.geometry && !isSharedGeo && typeof obj.geometry.dispose === 'function') {
         obj.geometry.dispose();
       }
       if (obj.material) {
@@ -23389,13 +24412,53 @@ export class Driving3DModule {
       this._aiSharedBeamAssets.mat?.dispose?.();
       this._aiSharedBeamAssets = null;
     }
+    if (this._trafficHeadOnMat) {
+      this._trafficHeadOnMat.dispose();
+      this._trafficHeadOnMat = null;
+    }
+    if (this._trafficHeadOffMat) {
+      this._trafficHeadOffMat.dispose();
+      this._trafficHeadOffMat = null;
+    }
     if (this._trafficTailIdleMat) {
       this._trafficTailIdleMat.dispose();
       this._trafficTailIdleMat = null;
     }
+    if (this._trafficTailDayMat) {
+      this._trafficTailDayMat.dispose();
+      this._trafficTailDayMat = null;
+    }
     if (this._trafficTailBrakeMat) {
       this._trafficTailBrakeMat.dispose();
       this._trafficTailBrakeMat = null;
+    }
+    if (this._trafficSignalOnMat) {
+      this._trafficSignalOnMat.dispose();
+      this._trafficSignalOnMat = null;
+    }
+    if (this._trafficSignalOffMat) {
+      this._trafficSignalOffMat.dispose();
+      this._trafficSignalOffMat = null;
+    }
+    if (this._trafficTurnLampGeo) {
+      this._trafficTurnLampGeo.dispose();
+      this._trafficTurnLampGeo = null;
+    }
+    if (this._trafficBeamGeo) {
+      this._trafficBeamGeo.dispose();
+      this._trafficBeamGeo = null;
+    }
+    if (this._trafficBeamMat) {
+      this._trafficBeamMat.dispose();
+      this._trafficBeamMat = null;
+    }
+    if (this._trafficPoolGeo) {
+      this._trafficPoolGeo.dispose();
+      this._trafficPoolGeo = null;
+    }
+    if (this._trafficPoolMat) {
+      this._trafficPoolMat.dispose();
+      this._trafficPoolMat = null;
     }
 
     if (this.dracoLoader) {
@@ -23431,6 +24494,31 @@ export class Driving3DModule {
       this.fxaaPass = null;
     }
     this._composerDepthTex = null;
+    if (this.frontCamRt) {
+      this.frontCamRt.dispose();
+      this.frontCamRt = null;
+    }
+    this.frontBumperCam = null;
+    if (this.dashUiTexture) {
+      this.dashUiTexture.dispose();
+      this.dashUiTexture = null;
+    }
+    this.dashUiCanvas = null;
+    this.dashUiCtx = null;
+    this.bmwDashDisplayGroup = null;
+    this.dashHitMeshes = [];
+    this.dashScreenBgMesh = null;
+    this.dashScreenBgMat = null;
+    this.dashScreenUiMat = null;
+    this.fallbackNavScreenMesh = null;
+    if (Array.isArray(this._clonedHeroLightMats)) {
+      this._clonedHeroLightMats.forEach((m) => m?.dispose?.());
+      this._clonedHeroLightMats = [];
+    }
+    this.heroHeadlightMats = [];
+    this.heroTaillightMats = [];
+    this.heroBrakeLightMats = [];
+    this.heroReverseLightMats = [];
     if (this.carCubeRt) {
       this.carCubeRt.dispose();
       this.carCubeRt = null;
@@ -23589,7 +24677,9 @@ export class Driving3DModule {
     this.customWheelMeshes = [];
     this.bmwPaintMat = null;
     this.bmwRimMat = null;
+    this.bmwHeadMat = null;
     this.bmwTailMat = null;
+    this.bmwBrakeMat = null;
     this.bmwReverseMat = null;
     this.towerWallMat = null;
     this.wheels = [];
@@ -24478,6 +25568,8 @@ export class Driving3DModule {
           obj.material = remoteRimMat;
         } else if (this.bmwTailMat && obj.material === this.bmwTailMat) {
           obj.material = brakeMat;
+        } else if (this.bmwBrakeMat && obj.material === this.bmwBrakeMat) {
+          obj.material = brakeMat;
         } else if (this.bmwReverseMat && obj.material === this.bmwReverseMat) {
           obj.material = reverseMat;
         }
@@ -25115,22 +26207,32 @@ export class Driving3DModule {
     const THREE = this.THREE;
     this.heroLivreaMats = [];
     this.heroRimMats = [];
+    this.heroHeadlightMats = [];
+    this.heroTaillightMats = [];
+    this.heroBrakeLightMats = [];
+    this.heroReverseLightMats = [];
     const st = this.slots.car;
     if (!THREE || !st?.isCustom || !st.template || !this.carBodyGroup) return;
 
     const livreaMeshes = [];
     const seenLivrea = new Set();
     const seenRim = new Set();
+    const seenHead = new Set();
+    const seenTail = new Set();
+    const seenBrake = new Set();
+    const seenReverse = new Set();
 
     st.template.traverse((obj) => {
       if (!obj.isMesh || !obj.material) return;
-      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      const isArrayMat = Array.isArray(obj.material);
+      const mats = isArrayMat ? obj.material : [obj.material];
       const meshName = obj.name || '';
       let meshHasLivrea = false;
 
-      mats.forEach((mat) => {
+      mats.forEach((mat, matIdx) => {
         if (!mat) return;
         const matName = mat.name || '';
+        const combo = `${meshName} ${matName}`;
         if (/livrea/i.test(matName) || /livrea/i.test(meshName)) {
           meshHasLivrea = true;
           if (!seenLivrea.has(mat)) {
@@ -25144,12 +26246,49 @@ export class Driving3DModule {
             this.heroRimMats.push(mat);
           }
         }
+
+        if (/vetro|glass|vetri|display|dial|interior|int_/i.test(combo)) return;
+
+        if (/retro_light|reverse|revers/i.test(combo)) {
+          let revMat = obj.userData?._clonedReverseMat || null;
+          if (!revMat) {
+            revMat = mat.clone();
+            obj.userData._clonedReverseMat = revMat;
+            this._clonedHeroLightMats.push(revMat);
+            if (isArrayMat) obj.material[matIdx] = revMat;
+            else obj.material = revMat;
+          }
+          if (!seenReverse.has(revMat)) {
+            seenReverse.add(revMat);
+            this.heroReverseLightMats.push(revMat);
+          }
+        } else if (/brake_light|posteriori_ts/i.test(combo)) {
+          if (!seenBrake.has(mat)) {
+            seenBrake.add(mat);
+            this.heroBrakeLightMats.push(mat);
+          }
+        } else if (/posteriori|rear_light|taillight|tail_light|rear_lamp/i.test(combo)) {
+          if (!seenTail.has(mat)) {
+            seenTail.add(mat);
+            this.heroTaillightMats.push(mat);
+          }
+        } else if (/fanali_anteri|headlight|head_light|dettaglio_faro|anteri/i.test(combo)) {
+          if (/dettaglio_faro/i.test(matName)) {
+            mat.userData._isDettaglioFaro = true;
+          }
+          if (!seenHead.has(mat)) {
+            seenHead.add(mat);
+            this.heroHeadlightMats.push(mat);
+          }
+        }
       });
 
       if (meshHasLivrea) {
         livreaMeshes.push(obj);
       }
     });
+
+    this.syncHeroVehicleLights({ isBraking: false, isReversing: this.gearMode === 'R' });
 
     if (livreaMeshes.length === 0) return;
 
@@ -25511,11 +26650,11 @@ export class Driving3DModule {
         const fwdZ = -Math.cos(this.carYaw);
         this.camera.fov = 57;
         this.camera.updateProjectionMatrix();
-        this.camDistSmoothed = 5.75;
-        this.camHeightSmoothed = 1.98;
-        this.camera.position.set(this.carX - fwdX * 5.75, 1.98 + this.carY, this.carZ - fwdZ * 5.75);
-        this._camLookPos?.set(this.carX + fwdX * 9.5, 0.86 + this.carY, this.carZ + fwdZ * 9.5);
-        this.camera.lookAt(this.carX + fwdX * 9.5, 0.86 + this.carY, this.carZ + fwdZ * 9.5);
+        this.camDistSmoothed = 4.15;
+        this.camHeightSmoothed = 1.66;
+        this.camera.position.set(this.carX - fwdX * 4.15, 1.66 + this.carY, this.carZ - fwdZ * 4.15);
+        this._camLookPos?.set(this.carX + fwdX * 8.2, 0.82 + this.carY, this.carZ + fwdZ * 8.2);
+        this.camera.lookAt(this.carX + fwdX * 8.2, 0.82 + this.carY, this.carZ + fwdZ * 8.2);
       }
     }
     this.syncInteriorCameraVisuals(CAMERA_MODES[this.cameraModeIndex] === 'interior');
@@ -26696,9 +27835,11 @@ export class Driving3DModule {
     if (this._windUniforms?.uWindStrength) {
       this._windUniforms.uWindStrength.value = eg.windFoliage ? 1.0 : 0.0;
     }
-    if (this.heroHeadlightBeamMat?.uniforms?.uAlpha) {
-      this.heroHeadlightBeamMat.uniforms.uAlpha.value = (eg.volumetricLevel >= 2 ? 0.145 : 0.11) * nightFactor;
-    }
+    this.syncHeroVehicleLights({
+      isBraking: Boolean(this.keys?.brake || this.keys?.handbrake),
+      isReversing: this.gearMode === 'R',
+      presetOverride: activePreset
+    });
 
     if (!eg.carProbeEnabled && this.carCubeRt) {
       this._applyHeroCarEnvMap(null);
@@ -28236,6 +29377,7 @@ export class Driving3DModule {
           if (obj.userData?.editTarget === 'body') obj.material = paintMat;
           else if (this.bmwRimMat && obj.material === this.bmwRimMat) obj.material = rimMat;
           else if (this.bmwTailMat && obj.material === this.bmwTailMat) obj.material = brakeMat;
+          else if (this.bmwBrakeMat && obj.material === this.bmwBrakeMat) obj.material = brakeMat;
         });
         ai.glBrakeMats.push(brakeMat);
         ai.ownedMaterials.push(paintMat, rimMat, brakeMat);

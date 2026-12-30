@@ -183,6 +183,7 @@ export class DriveAudioSynth {
     slip = 0,
     isRefueling = false,
     outOfFuel = false,
+    engineOff = false,
     exhaustLevel = 0,
     turboLevel = 0,
     maxSpeedRef = 36,
@@ -198,10 +199,11 @@ export class DriveAudioSynth {
 
     const absSpeed = Math.max(0, Math.abs(speed));
     const speedScale = Math.max(1, maxSpeedRef / 36);
+    const engineSilent = Boolean(outOfFuel || engineOff);
 
     // Simulate smooth 5-speed automatic transmission RPM curve or explicit rev/burnout RPM
     let rpmNorm = 0.14;
-    if (!outOfFuel) {
+    if (!engineSilent) {
       if (typeof rpmOverride === 'number' && Number.isFinite(rpmOverride)) {
         rpmNorm = Math.max(0.14, Math.min(1.0, rpmOverride));
       } else if (isReverse) {
@@ -226,14 +228,14 @@ export class DriveAudioSynth {
     const exhBoost = Math.max(0, Math.min(2, exhaustLevel));
     const turbBoost = Math.max(0, Math.min(2, turboLevel));
     const revving = rpmNorm > 0.36;
-    const baseFreq = outOfFuel
+    const baseFreq = engineSilent
       ? 24
       : (46 + rpmNorm * (boost ? 156 : 126) + (isReverse ? 18 : 0) + exhBoost * 3.8);
-    const cutoff = outOfFuel
+    const cutoff = engineSilent
       ? 90
       : (150 + rpmNorm * ((throttle || revving) ? 1240 : 640) + (boost ? 340 : 0) + exhBoost * ((throttle || revving) ? 240 : 95));
-    const engineVol = outOfFuel
-      ? 0.002
+    const engineVol = engineSilent
+      ? 0.0
       : (0.062 + ((throttle || revving) ? 0.068 : 0.015) + rpmNorm * 0.062 + exhBoost * 0.014);
 
     this.engOscMain.frequency.setTargetAtTime(baseFreq, now, 0.036);

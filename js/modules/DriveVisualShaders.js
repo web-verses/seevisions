@@ -225,19 +225,23 @@ float _coastalSun = smoothstep(145.0, 260.0, vWetRoadXZ.x); // Beachfront sun-bl
 float _ruralDust = (1.0 - smoothstep(-340.0, -210.0, vWetRoadXZ.x)); // Countryside west
 float _downtownOil = (1.0 - smoothstep(45.0, 155.0, length(vWetRoadXZ))) * (1.0 - uRoadVariant * 0.5);
 
-// 2. Rectangular repaved asphalt patches & joint seams
+// 2. Rectangular repaved asphalt patches & joint seams (anti-aliased to prevent shimmering)
 vec2 _patchCell = floor(vWetRoadXZ * vec2(0.065, 0.055));
 vec2 _patchF = fract(vWetRoadXZ * vec2(0.065, 0.055));
 float _patchId = _roadHash(_patchCell);
-float _hasPatch = step(0.68, _patchId) * _wear;
-float _patchBox = step(0.08, _patchF.x) * step(_patchF.x, 0.92) * step(0.10, _patchF.y) * step(_patchF.y, 0.90);
-float _patchEdge = _hasPatch * _patchBox * (1.0 - step(0.11, _patchF.x) * step(_patchF.x, 0.89) * step(0.13, _patchF.y) * step(_patchF.y, 0.87));
+float _hasPatch = smoothstep(0.66, 0.70, _patchId) * _wear;
+float _patchBoxX = smoothstep(0.072, 0.088, _patchF.x) * (1.0 - smoothstep(0.912, 0.928, _patchF.x));
+float _patchBoxY = smoothstep(0.092, 0.108, _patchF.y) * (1.0 - smoothstep(0.892, 0.908, _patchF.y));
+float _patchBox = _patchBoxX * _patchBoxY;
+float _patchInnerX = smoothstep(0.102, 0.118, _patchF.x) * (1.0 - smoothstep(0.882, 0.898, _patchF.x));
+float _patchInnerY = smoothstep(0.122, 0.138, _patchF.y) * (1.0 - smoothstep(0.862, 0.878, _patchF.y));
+float _patchEdge = _hasPatch * _patchBox * (1.0 - _patchInnerX * _patchInnerY);
 float _patchTone = mix(1.0, mix(0.74, 1.18, fract(_patchId * 7.3)), _hasPatch * _patchBox);
 
 // 3. Snaking shiny tar crack repairs
 float _crackWarp = _roadNoise(vWetRoadXZ * 0.24) * 2.1;
 float _crackWave = abs(sin(vWetRoadXZ.x * 0.31 + _crackWarp) + cos(vWetRoadXZ.y * 0.27 - _crackWarp * 0.8));
-float _tarSnake = (1.0 - smoothstep(0.0, 0.042, _crackWave)) * smoothstep(0.32, 0.78, _coarseAge) * _wear;
+float _tarSnake = (1.0 - smoothstep(0.0, 0.048, _crackWave)) * smoothstep(0.32, 0.78, _coarseAge) * _wear;
 
 // 4. Tire-polished wheel grooves + sandy curb shoulders on marked roads
 float _tireTracks = 0.0;
@@ -253,8 +257,9 @@ if (uHasMarkings > 0.5) {
 }
 
 vec3 _roadCol = max(diffuseColor.rgb, vec3(0.0));
-// Aggregate contrast + Florida sun/coral warmth
-_roadCol *= mix(0.90, 1.11, _fineGrain * (0.35 + 0.65 * _wear));
+// Aggregate contrast + Florida sun/coral warmth (attenuated gently at grazing distance to avoid pixel fizz)
+float _grainAtten = 1.0 - smoothstep(32.0, 95.0, length(vWetRoadXZ - cameraPosition.xz));
+_roadCol *= mix(0.92, 1.09, mix(0.5, _fineGrain, _grainAtten) * (0.35 + 0.65 * _wear));
 _roadCol = mix(_roadCol, _roadCol * vec3(1.13, 1.12, 1.09) + vec3(0.012, 0.011, 0.009), _coastalSun * 0.55 * _wear);
 _roadCol = mix(_roadCol, _roadCol * vec3(1.06, 1.03, 0.96), _ruralDust * 0.45 * _wear);
 _roadCol *= mix(1.0, 0.87, _downtownOil * 0.45 * _wear);
@@ -286,15 +291,16 @@ float _tarShiny = clamp(_tarSnake + _patchEdge * 0.5, 0.0, 1.0);
 roughnessFactor = mix(roughnessFactor, max(0.32, roughnessFactor * 0.72), _tireTracks * 0.65);
 roughnessFactor = mix(roughnessFactor, 0.22, _tarShiny * 0.82);
 roughnessFactor = mix(roughnessFactor, 0.42, _paintAlpha * 0.55);
-roughnessFactor = clamp(mix(roughnessFactor, 0.07, clamp(uRoadWetness * 0.32 + _puddleW * 0.78, 0.0, 0.96)), 0.05, 1.0);`
+roughnessFactor = clamp(mix(roughnessFactor, 0.10, clamp(uRoadWetness * 0.32 + _puddleW * 0.78, 0.0, 0.96)), 0.08, 1.0);`
       )
       .replace(
         '#include <normal_fragment_maps>',
         `#include <normal_fragment_maps>
 if (uRoadWetness > 0.25 && _puddleW > 0.2) {
+  float _rippleFade = 1.0 - smoothstep(14.0, 46.0, length(vWetRoadXZ - cameraPosition.xz));
   vec2 _rc = fract(vWetRoadXZ * 0.55) - 0.5;
   float _rd = length(_rc);
-  float _ring = sin(_rd * 28.0 - uRoadRainTime * 11.0) * (1.0 - smoothstep(0.05, 0.45, _rd)) * (uRoadWetness * 0.035);
+  float _ring = sin(_rd * 26.0 - uRoadRainTime * 9.0) * (1.0 - smoothstep(0.05, 0.45, _rd)) * (uRoadWetness * 0.016) * _rippleFade;
   vec3 _nPerturb = normal + vec3(_rc.x * _ring, 0.0, _rc.y * _ring);
   float _nPerturbLen2 = dot(_nPerturb, _nPerturb);
   normal = _nPerturbLen2 > 0.000001 ? (_nPerturb * inversesqrt(_nPerturbLen2)) : normal;
@@ -302,7 +308,7 @@ if (uRoadWetness > 0.25 && _puddleW > 0.2) {
       );
   };
 
-  mat.customProgramCacheKey = () => 'corelite_miami_road_v4';
+  mat.customProgramCacheKey = () => 'corelite_miami_road_v5';
   return mat;
 }
 

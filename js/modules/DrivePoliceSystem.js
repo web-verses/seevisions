@@ -147,22 +147,45 @@ export function buildPoliceCruiserGroup(THREE, assets) {
     grp.add(shadow);
   }
 
+  const headMeshes = [];
   const tailMeshes = [];
+  const turnLeftMeshes = [];
+  const turnRightMeshes = [];
+  const turnGeo = new THREE.BoxGeometry(0.14, 0.09, 0.07);
+  const turnOffMat = assets.turnOffMat || tailIdleMat;
   [-0.64, 0.64].forEach((lx) => {
     const frontLamp = new THREE.Mesh(headLampGeo, headMat);
     frontLamp.position.set(lx, 0.58, -2.12);
     grp.add(frontLamp);
+    headMeshes.push(frontLamp);
 
     const rearLamp = new THREE.Mesh(rearLampGeo, tailIdleMat);
     rearLamp.position.set(lx, 0.6, 2.12);
     grp.add(rearLamp);
     tailMeshes.push(rearLamp);
+
+    const frontBlinker = new THREE.Mesh(turnGeo, turnOffMat);
+    frontBlinker.position.set(lx < 0 ? -0.84 : 0.84, 0.58, -2.11);
+    grp.add(frontBlinker);
+
+    const rearBlinker = new THREE.Mesh(turnGeo, turnOffMat);
+    rearBlinker.position.set(lx < 0 ? -0.84 : 0.84, 0.6, 2.125);
+    grp.add(rearBlinker);
+
+    if (lx < 0) {
+      turnLeftMeshes.push(frontBlinker, rearBlinker);
+    } else {
+      turnRightMeshes.push(frontBlinker, rearBlinker);
+    }
   });
 
   return {
     group: grp,
     grp,
+    headMeshes,
     tailMeshes,
+    turnLeftMeshes,
+    turnRightMeshes,
     shadowMeshes: isSoftwareGl ? [] : [chassis, cabin],
     policeRedMat: redLightMat,
     policeBlueMat: blueLightMat
