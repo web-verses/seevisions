@@ -22,15 +22,15 @@ export const CHARACTER_MODELS = [
     irisLabel: 'Iris · Default'
   },
   {
-    id: 'hawaiian_set',
-    name: 'Hawaiian Set',
+    id: 'bad_for_business',
+    name: 'Bad for Business',
     price: 140,
-    tagline: 'Tropical Hawaiian 3D set (irishawaian / Resort)',
-    swatch: ['#ff5ea8', '#34f5a8'],
-    taleelUrl: 'assets/ntaleel.glb',
-    irisUrl: 'assets/irishawaian.glb',
-    taleelLabel: 'Taleel · Resort',
-    irisLabel: 'Iris · irishawaian'
+    tagline: 'Sharp evening formal 3D set (Dress & Suit)',
+    swatch: ['#181c2b', '#ff3e9d'],
+    taleelUrl: 'assets/taleeldress.glb',
+    irisUrl: 'assets/irisdress.glb',
+    taleelLabel: 'Taleel · Bad for Business',
+    irisLabel: 'Iris · Bad for Business'
   }
 ];
 
@@ -50,8 +50,7 @@ export const CHARACTER_OUTFITS = [
 ];
 
 export function getAvatarModelSpec(modelId) {
-  const normalizedId = modelId === 'hawaiian_resort_model' ? 'hawaiian_set' : modelId;
-  return CHARACTER_MODELS.find((m) => m.id === normalizedId) || CHARACTER_MODELS[0];
+  return CHARACTER_MODELS.find((m) => m.id === modelId) || CHARACTER_MODELS[0];
 }
 
 export function resolveAvatarModelUrl(modelSpec, isIris = false) {
@@ -84,7 +83,6 @@ export function loadSavedOutfitState() {
     const parsed = JSON.parse(raw);
     const validFitIds = new Set(CHARACTER_OUTFITS.map((o) => o.id));
     const validModelIds = new Set(CHARACTER_MODELS.map((m) => m.id));
-    const mapModelId = (id) => (id === 'hawaiian_resort_model' ? 'hawaiian_set' : id);
     const normalizeTarget = (entry) => {
       const ownedSet = new Set(
         (Array.isArray(entry?.owned) ? entry.owned : []).filter((id) => validFitIds.has(id))
@@ -94,12 +92,10 @@ export function loadSavedOutfitState() {
 
       const ownedModelSet = new Set(
         (Array.isArray(entry?.ownedModels) ? entry.ownedModels : [])
-          .map(mapModelId)
           .filter((id) => validModelIds.has(id))
       );
       ownedModelSet.add('default_avatar');
-      const mappedEqModel = mapModelId(entry?.equippedModel);
-      const eqModel = ownedModelSet.has(mappedEqModel) ? mappedEqModel : 'default_avatar';
+      const eqModel = ownedModelSet.has(entry?.equippedModel) ? entry.equippedModel : 'default_avatar';
 
       return {
         owned: Array.from(ownedSet),

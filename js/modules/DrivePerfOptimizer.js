@@ -900,38 +900,55 @@ export async function loadGltfCached(THREE, gltfLoader, url, opts = {}) {
   if (!entryPromise) {
     const tStart = performance.now();
     const activeQp = getQualityProfile();
+    const fallbackUrl = /^assets\//i.test(key)
+      ? `https://raw.githubusercontent.com/web-verses/seevisions/main/${key.split('/').map((seg) => encodeURIComponent(seg)).join('/')}`
+      : '';
     entryPromise = new Promise((resolve, reject) => {
+      const handleLoaded = (gltf) => {
+        const loadMs = Math.round(performance.now() - tStart);
+        const stats = optimizeLoadedObject3D(THREE, gltf?.scene, {
+          maxTexSize,
+          dataTexSize,
+          maxAnisotropy,
+          cullSmallShadows: true,
+          simplifyPhysicalMaterials: simplifyPhysicalMaterials ?? Boolean(activeQp?.simplifyPhysicalMaterials),
+          stripSecondaryMaps: stripSecondaryMaps ?? Boolean(activeQp?.stripSecondaryMaps),
+          stripDataMaps: stripDataMaps ?? false
+        });
+        driveDiagnostics.recordAssetLoad({
+          url: key,
+          label: label || key.split('/').pop(),
+          kind: 'GLB',
+          loadMs,
+          textures: stats.textures,
+          downscaled: stats.downscaledTextures,
+          estVramMB: Number((stats.estVramBytes / (1024 * 1024)).toFixed(2)),
+          triangles: stats.triangles
+        });
+        resolve({
+          scene: gltf.scene,
+          animations: gltf.animations || [],
+          stats
+        });
+      };
+
       gltfLoader.load(
-        url,
-        (gltf) => {
-          const loadMs = Math.round(performance.now() - tStart);
-          const stats = optimizeLoadedObject3D(THREE, gltf?.scene, {
-            maxTexSize,
-            dataTexSize,
-            maxAnisotropy,
-            cullSmallShadows: true,
-            simplifyPhysicalMaterials: simplifyPhysicalMaterials ?? Boolean(activeQp?.simplifyPhysicalMaterials),
-            stripSecondaryMaps: stripSecondaryMaps ?? Boolean(activeQp?.stripSecondaryMaps),
-            stripDataMaps: stripDataMaps ?? false
-          });
-          driveDiagnostics.recordAssetLoad({
-            url: key,
-            label: label || key.split('/').pop(),
-            kind: 'GLB',
-            loadMs,
-            textures: stats.textures,
-            downscaled: stats.downscaledTextures,
-            estVramMB: Number((stats.estVramBytes / (1024 * 1024)).toFixed(2)),
-            triangles: stats.triangles
-          });
-          resolve({
-            scene: gltf.scene,
-            animations: gltf.animations || [],
-            stats
-          });
-        },
+        encodeURI(url),
+        handleLoaded,
         undefined,
         (err) => {
+          if (fallbackUrl && fallbackUrl !== encodeURI(url)) {
+            gltfLoader.load(
+              fallbackUrl,
+              handleLoaded,
+              undefined,
+              () => {
+                gltfCache.delete(key);
+                reject(err);
+              }
+            );
+            return;
+          }
           gltfCache.delete(key);
           reject(err);
         }

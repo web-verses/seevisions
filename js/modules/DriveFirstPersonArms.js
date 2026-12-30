@@ -325,13 +325,13 @@ export class DriveFirstPersonArms {
         return false;
       }
 
-      this._setupModel(gltf.scene, scene);
-      if (this.ready && this.activeOutfitSpec) {
+      const modelReady = this._setupModel(gltf.scene, scene);
+      if (modelReady && this.activeOutfitSpec) {
         applyOutfitToCharacterRig(this, this.activeOutfitSpec);
       }
 
       // Load and bake Idle, Walking, Fast Run, and Paired Kiss FBX clips onto Mixamo skeleton
-      if (fbxLoader && this.ready && !this.disposed) {
+      if (fbxLoader && modelReady && !this.disposed) {
         const loadFbx = (fbxUrl, label) => {
           if (!fbxUrl) return Promise.resolve(null);
           return loadFbxCached(fbxLoader, fbxUrl, label);
@@ -383,6 +383,7 @@ export class DriveFirstPersonArms {
             if (clip) {
               this.idleClip = clip;
               this.idleAction = this.idleMixer.clipAction(clip);
+              this.idleAction.reset();
               this.idleAction.setLoop(THREE.LoopRepeat);
               this.idleAction.setEffectiveWeight(1);
               this.idleAction.play();
@@ -397,6 +398,7 @@ export class DriveFirstPersonArms {
             if (clip) {
               this.walkClip = clip;
               this.walkAction = this.idleMixer.clipAction(clip);
+              this.walkAction.reset();
               this.walkAction.setLoop(THREE.LoopRepeat);
               this.walkAction.setEffectiveWeight(0);
               this.walkAction.play();
@@ -411,6 +413,7 @@ export class DriveFirstPersonArms {
             if (clip) {
               this.runClip = clip;
               this.runAction = this.idleMixer.clipAction(clip);
+              this.runAction.reset();
               this.runAction.setLoop(THREE.LoopRepeat);
               this.runAction.setEffectiveWeight(0);
               this.runAction.play();
@@ -457,14 +460,36 @@ export class DriveFirstPersonArms {
           } else if (kissRes.status === 'rejected') {
             console.warn('Could not load Kiss FBX animation:', kissRes.reason);
           }
+
+          if (this.idleClipLoaded && this.idleMixer) {
+            this._setClipWeights(1, 0, 0, 1, 1);
+            this.idleMixer.update(0.001);
+            this.rigRoot.updateMatrixWorld(true);
+          }
         }
       }
 
+      if (modelReady && !this.disposed) {
+        this.ready = true;
+        if (this.activeOutfitSpec) {
+          applyOutfitToCharacterRig(this, this.activeOutfitSpec);
+        }
+      }
       this.loading = false;
+      if (!this._outfitSwapInFlight && this._queuedOutfitApply && !this.disposed) {
+        const queued = this._queuedOutfitApply;
+        this._queuedOutfitApply = null;
+        void this.applyOutfit(queued.outfitSpec, queued.avatarModelSpec);
+      }
       return this.ready;
     } catch (err) {
       this.loading = false;
-      console.warn('Could not load Taleel rigged character GLB:', err);
+      if (!this._outfitSwapInFlight && this._queuedOutfitApply && !this.disposed) {
+        const queued = this._queuedOutfitApply;
+        this._queuedOutfitApply = null;
+        void this.applyOutfit(queued.outfitSpec, queued.avatarModelSpec);
+      }
+      console.warn('Could not load rigged character GLB:', err);
       return false;
     }
   }
@@ -580,9 +605,9 @@ export class DriveFirstPersonArms {
     this.sides.right = this._buildSideRig('Right');
 
     if (!this.sides.left || !this.sides.right) {
-      console.warn('character___rigged.glb missing expected mixamorig arm bones.');
+      console.warn('Avatar GLB missing expected mixamorig arm bones.');
       this.ready = false;
-      return;
+      return false;
     }
 
     const pL = new THREE.Vector3();
@@ -603,7 +628,7 @@ export class DriveFirstPersonArms {
     this._calibrateHandFrame(this.sides.right);
 
     scene.add(this.rigRoot);
-    this.ready = true;
+    return true;
   }
 
   _buildSideRig(sideName) {
@@ -900,6 +925,7 @@ export class DriveFirstPersonArms {
           nm.includes('avatarhead') ||
           nm.includes('haircut') ||
           nm.includes('hair') ||
+          nm.includes('glasses') ||
           nm.includes('earring') ||
           nm.includes('eyeball') ||
           nm.includes('cornea') ||
@@ -923,67 +949,105 @@ export class DriveFirstPersonArms {
     if (avatarModelSpec) {
       this.activeAvatarModelSpec = avatarModelSpec;
     }
-    const specToApply = this.activeOutfitSpec || getOutfitSpec('original_fit');
-    let targetUrl = resolveAvatarModelUrl(this.activeAvatarModelSpec, Boolean(this.isIris));
-    if (!avatarModelSpec && specToApply?.modelPreset === 'alt_rig') {
-      targetUrl = this.altModelUrl || (this.isIris ? DEFAULT_CHARACTER_URL : DEFAULT_IRIS_URL);
+
+    if (this.loading || this._outfitSwapInFlight) {
+      this._queuedOutfitApply = {
+        outfitSpec: this.activeOutfitSpec,
+        avatarModelSpec: this.activeAvatarModelSpec
+      };
+      return false;
     }
 
-    if (this._gltfLoaderRef && this._sceneRef && targetUrl && this.activeModelUrl !== targetUrl && !this.loading) {
-      const sceneRef = this._sceneRef;
-      const gltfLoader = this._gltfLoaderRef;
-      const fbxLoader = this._fbxLoaderRef;
-      const fbxUrls = { ...this._fbxUrls };
-      const savedVisible = Boolean(this.rigRoot?.visible);
+    this._outfitSwapInFlight = true;
+    try {
+      while (!this.disposed) {
+        this._queuedOutfitApply = null;
+        const specToApply = this.activeOutfitSpec || getOutfitSpec('original_fit');
+        let targetUrl = resolveAvatarModelUrl(this.activeAvatarModelSpec, Boolean(this.isIris));
+        if (!this.activeAvatarModelSpec && specToApply?.modelPreset === 'alt_rig') {
+          targetUrl = this.altModelUrl || (this.isIris ? DEFAULT_CHARACTER_URL : DEFAULT_IRIS_URL);
+        }
 
-      this.ready = false;
-      this.hasInitializedTargets = false;
-      if (this.idleMixer) {
-        try { this.idleMixer.stopAllAction(); } catch (_err) {}
-        this.idleMixer = null;
+        if (this._gltfLoaderRef && this._sceneRef && targetUrl && this.activeModelUrl !== targetUrl) {
+          const sceneRef = this._sceneRef;
+          const gltfLoader = this._gltfLoaderRef;
+          const fbxLoader = this._fbxLoaderRef;
+          const fbxUrls = { ...this._fbxUrls };
+          const savedVisible = Boolean(this.rigRoot?.visible);
+
+          this.ready = false;
+          this.hasInitializedTargets = false;
+          this.walkBlend = 0;
+          this.runBlend = 0;
+          if (this.idleMixer) {
+            try { this.idleMixer.stopAllAction(); } catch (_err) {}
+            this.idleMixer = null;
+          }
+          this.idleAction = null;
+          this.idleClip = null;
+          this.walkAction = null;
+          this.walkClip = null;
+          this.runAction = null;
+          this.runClip = null;
+          this.shortKissAction = null;
+          this.shortKissClip = null;
+          this.kissAction = null;
+          this.kissClip = null;
+          this.idleClipLoaded = false;
+          this.walkClipLoaded = false;
+          this.runClipLoaded = false;
+          this.shortKissClipLoaded = false;
+          this.kissClipLoaded = false;
+          this.kissActive = false;
+          this.kissBlend = 0;
+          if (this._outfitTorsoGroup?.parent) this._outfitTorsoGroup.parent.remove(this._outfitTorsoGroup);
+          if (this._outfitHeadGroup?.parent) this._outfitHeadGroup.parent.remove(this._outfitHeadGroup);
+          this._outfitTorsoGroup = null;
+          this._outfitHeadGroup = null;
+          if (this.modelRoot) {
+            this.modelRoot.traverse((obj) => {
+              if (!obj.isMesh || !obj.material) return;
+              const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+              mats.forEach((m) => m?.dispose?.());
+            });
+            if (this.modelRoot.parent) this.modelRoot.parent.remove(this.modelRoot);
+          }
+          this.modelRoot = null;
+          this.skinnedMeshes = [];
+          this.morphTargets = [];
+          this.hasFacialMorphs = false;
+          this._morphValues.clear();
+          this._morphZeroed = true;
+          this.bones = {};
+          this.restLocalQuats.clear();
+          this.restLocalPositions.clear();
+          this.restWorldQuats.clear();
+          this.sides = { left: null, right: null };
+
+          await this.load(gltfLoader, sceneRef, targetUrl, fbxLoader, fbxUrls.idle, fbxUrls.walk, fbxUrls.run, {
+            skeletonUtils: this._skeletonUtilsRef,
+            shortKissUrl: fbxUrls.shortKiss,
+            kissUrl: fbxUrls.kiss
+          });
+          if (this.rigRoot) this.rigRoot.visible = savedVisible;
+        }
+
+        if (this._queuedOutfitApply && !this.disposed) {
+          if (this._queuedOutfitApply.outfitSpec) this.activeOutfitSpec = this._queuedOutfitApply.outfitSpec;
+          if (this._queuedOutfitApply.avatarModelSpec) this.activeAvatarModelSpec = this._queuedOutfitApply.avatarModelSpec;
+          continue;
+        }
+
+        if (this.ready && specToApply) {
+          applyOutfitToCharacterRig(this, specToApply);
+          return true;
+        }
+        return false;
       }
-      this.idleAction = null;
-      this.walkAction = null;
-      this.runAction = null;
-      this.shortKissAction = null;
-      this.kissAction = null;
-      this.idleClipLoaded = false;
-      this.walkClipLoaded = false;
-      this.runClipLoaded = false;
-      this.shortKissClipLoaded = false;
-      this.kissClipLoaded = false;
-      this.kissActive = false;
-      this.kissBlend = 0;
-      if (this._outfitTorsoGroup?.parent) this._outfitTorsoGroup.parent.remove(this._outfitTorsoGroup);
-      if (this._outfitHeadGroup?.parent) this._outfitHeadGroup.parent.remove(this._outfitHeadGroup);
-      this._outfitTorsoGroup = null;
-      this._outfitHeadGroup = null;
-      if (this.modelRoot?.parent) this.modelRoot.parent.remove(this.modelRoot);
-      this.modelRoot = null;
-      this.skinnedMeshes = [];
-      this.morphTargets = [];
-      this.hasFacialMorphs = false;
-      this._morphValues.clear();
-      this._morphZeroed = true;
-      this.bones = {};
-      this.restLocalQuats.clear();
-      this.restLocalPositions.clear();
-      this.restWorldQuats.clear();
-      this.sides = { left: null, right: null };
-
-      await this.load(gltfLoader, sceneRef, targetUrl, fbxLoader, fbxUrls.idle, fbxUrls.walk, fbxUrls.run, {
-        skeletonUtils: this._skeletonUtilsRef,
-        shortKissUrl: fbxUrls.shortKiss,
-        kissUrl: fbxUrls.kiss
-      });
-      if (this.rigRoot) this.rigRoot.visible = savedVisible;
+      return false;
+    } finally {
+      this._outfitSwapInFlight = false;
     }
-
-    if (this.ready && specToApply) {
-      applyOutfitToCharacterRig(this, specToApply);
-      return true;
-    }
-    return false;
   }
 
   // Applies a world-space Euler offset onto a bone's current orientation (preserving world axis convention:
@@ -1539,21 +1603,26 @@ export class DriveFirstPersonArms {
 
     if (boutiquePreviewTarget === 'taleel' && boutiqueStandPos) {
       this.currentMode = 'foot_tp';
-      this._updateThirdPersonFoot(dt, {
-        ...state,
-        playerX: boutiqueStandPos.x,
-        playerY: boutiqueStandPos.y,
-        playerZ: boutiqueStandPos.z,
-        playerYaw: boutiqueStandYaw,
-        footSpeed: 0,
-        isSprinting: false,
-        isRefueling: false,
-        isAiming: false,
-        equippedWeaponId: null
-      });
-      this._syncPhoneAttachment();
-      this._syncFoodAttachment();
-      this._syncWeaponAttachment();
+      this._setHeadHidden(false);
+      this.walkBlend = 0;
+      this.runBlend = 0;
+      this.kissBlend = 0;
+      this.modelRoot.scale.setScalar(1.0);
+      this.modelRoot.rotation.set(0, Math.PI, 0);
+      this.rigRoot.position.set(boutiqueStandPos.x, boutiqueStandPos.y, boutiqueStandPos.z);
+      this._euler.set(0, boutiqueStandYaw, 0, 'YXZ');
+      this.rigRoot.quaternion.setFromEuler(this._euler);
+      if (this.idleMixer && this.idleClipLoaded) {
+        this._setClipWeights(1, 0, 0, 1, 1);
+        this.idleMixer.update(dt);
+        this.modelRoot.position.set(0, 0, 0);
+      } else {
+        this._resetAllBonesToRest();
+      }
+      this.rigRoot.updateMatrixWorld(true);
+      this._hideAllHeldWeapons();
+      if (this.phoneGroup) this.phoneGroup.visible = false;
+      if (this.foodPropGroup) this.foodPropGroup.visible = false;
       this._updateFacialBlendShapes(dt, true);
       return;
     }
@@ -2763,6 +2832,9 @@ export class DriveIrisPassenger extends DriveFirstPersonArms {
 
     if (boutiquePreviewTarget === 'iris' && boutiqueStandPos) {
       this._setHeadHidden(false);
+      this.walkBlend = 0;
+      this.runBlend = 0;
+      this.kissBlend = 0;
       this.rigRoot.visible = true;
       this.modelRoot.scale.setScalar(0.95);
       this.modelRoot.rotation.set(0, Math.PI, 0);
@@ -2778,6 +2850,7 @@ export class DriveIrisPassenger extends DriveFirstPersonArms {
       }
       this.rigRoot.updateMatrixWorld(true);
       this._hideAllHeldWeapons?.();
+      if (this.foodPropGroup) this.foodPropGroup.visible = false;
       this._updateFacialBlendShapes(dt, true);
       return;
     }

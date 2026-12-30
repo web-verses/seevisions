@@ -760,6 +760,8 @@ export class DriveWorldBuilder {
       'rigged_arms.glb',
       'taleelhawaian.glb',
       'irishawaian.glb',
+      'taleeldress.glb',
+      'irisdress.glb',
       'miami_style_condominium.glb',
       'the_vizcayne_miami.glb'
     ]);

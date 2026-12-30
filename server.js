@@ -72,6 +72,8 @@ const NON_WORLD_ROOT_MODELS = new Set([
   'rigged_arms.glb',
   'taleelhawaian.glb',
   'irishawaian.glb',
+  'taleeldress.glb',
+  'irisdress.glb',
   'zack.glb',
   'glock_18c.glb',
   'glock-18__moonlit_whispers.glb',

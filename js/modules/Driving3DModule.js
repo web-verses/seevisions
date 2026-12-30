@@ -18966,6 +18966,8 @@ export class Driving3DModule {
           'niris.glb',
           'taleelhawaian.glb',
           'irishawaian.glb',
+          'taleeldress.glb',
+          'irisdress.glb',
           'rigged_arms.glb',
           'dodge_charger_srt_police.glb',
           'police car1.glb'
@@ -20355,8 +20357,8 @@ export class Driving3DModule {
     const modelTitle = document.createElement('span');
     modelTitle.className = 'driving-interior-section-title';
     modelTitle.innerHTML = isPartner
-      ? 'Neon Threads Clothing · Iris <span class="boutique-heart-icon">&#9829;</span> (Default &amp; Hawaiian Set)'
-      : 'Neon Threads Clothing · Taleel (Default &amp; Hawaiian Set)';
+      ? 'Neon Threads Clothing · Iris <span class="boutique-heart-icon">&#9829;</span> (Default &amp; Bad for Business)'
+      : 'Neon Threads Clothing · Taleel (Default &amp; Bad for Business)';
     modelSec.appendChild(modelTitle);
 
     const modelGrid = document.createElement('div');
@@ -20369,7 +20371,7 @@ export class Driving3DModule {
       const roleLabel = isPartner ? mSpec.irisLabel : mSpec.taleelLabel;
       let statusLabel = '';
       if (isEquipped) statusLabel = 'ACTIVE SET';
-      else if (isOwned) statusLabel = mSpec.id === 'default_avatar' ? 'Switch to Default' : 'Equip Hawaiian Set';
+      else if (isOwned) statusLabel = mSpec.id === 'default_avatar' ? 'Switch to Default' : 'Equip Bad for Business';
       else statusLabel = this.formatCurrency(mSpec.price);
 
       const card = document.createElement('button');
@@ -20380,7 +20382,7 @@ export class Driving3DModule {
       card.innerHTML = `
         <div class="driving-shop-item-head">
           <span class="driving-shop-item-name">
-            <span class="boutique-type-badge is-model">${mSpec.id === 'hawaiian_set' ? 'HAWAIIAN' : 'DEFAULT'}</span>
+            <span class="boutique-type-badge is-model">${mSpec.id === 'bad_for_business' ? 'BAD FOR BUSINESS' : 'DEFAULT'}</span>
             ${mSpec.name}
           </span>
           <span class="driving-shop-item-price${isEquipped ? ' is-equipped-badge' : ''}">${statusLabel}</span>
@@ -20839,11 +20841,11 @@ export class Driving3DModule {
       <div class="boutique-preselect-grid">
         <button type="button" class="boutique-preselect-btn" data-gp-item="preselect:taleel" data-preselect-target="taleel">
           <span class="boutique-preselect-name">View as Taleel</span>
-          <span class="boutique-preselect-meta">Default &amp; Hawaiian Set (taleelhawaian)</span>
+          <span class="boutique-preselect-meta">Default &amp; Bad for Business</span>
         </button>
         <button type="button" class="boutique-preselect-btn is-iris" data-gp-item="preselect:iris" data-preselect-target="iris">
           <span class="boutique-preselect-name">View as Iris ♥</span>
-          <span class="boutique-preselect-meta">Default &amp; Hawaiian Set (irishawaian)</span>
+          <span class="boutique-preselect-meta">Default &amp; Bad for Business</span>
         </button>
       </div>
       <div class="shop-overlay-foot">
@@ -21026,11 +21028,11 @@ export class Driving3DModule {
         <span class="shop-overlay-cash">${this.formatCurrency(this.cash)}</span>
       </div>
       <div class="boutique-locked-pill ${target === 'iris' ? 'is-iris' : ''}">
-        Viewing: ${target === 'iris' ? 'Iris ♥ (irishawaian / Default)' : 'Taleel (taleelhawaian / Default)'} · Preview Locked
+        Viewing: ${target === 'iris' ? 'Iris ♥ (Bad for Business / Default)' : 'Taleel (Bad for Business / Default)'} · Preview Locked
       </div>
       <div class="shop-item-list">
         <div class="boutique-section-kicker">
-          <span>Outfits (Default &amp; Hawaiian Set)</span>
+          <span>Outfits (Default &amp; Bad for Business)</span>
           <span class="boutique-type-badge is-model">3D SETS</span>
         </div>
         ${CHARACTER_MODELS.map((m) => {
@@ -21042,7 +21044,7 @@ export class Driving3DModule {
           return `
             <div class="shop-row-card ${isPreview || isEquipped ? 'is-selected' : ''}" data-gp-row="model:${m.id}">
               <div class="shop-row-head">
-                <span class="shop-row-title"><span class="boutique-type-badge is-model">${m.id === 'hawaiian_set' ? 'HAWAIIAN' : 'DEFAULT'}</span> ${m.name}</span>
+                <span class="shop-row-title"><span class="boutique-type-badge is-model">${m.id === 'bad_for_business' ? 'BAD FOR BUSINESS' : 'DEFAULT'}</span> ${m.name}</span>
                 <span class="shop-row-price">${priceStr}</span>
               </div>
               <div class="shop-row-sub">${roleLabel} · ${m.tagline}</div>
@@ -21052,7 +21054,7 @@ export class Driving3DModule {
                   isEquipped
                     ? '<button type="button" class="shop-btn-mini is-primary" disabled>Active Outfit</button>'
                     : isOwned
-                      ? `<button type="button" class="shop-btn-mini is-primary" data-gp-item="model:${m.id}" data-stand-model-buy="${m.id}">${m.id === 'default_avatar' ? 'Switch to Default' : 'Equip Hawaiian Set'}</button>`
+                      ? `<button type="button" class="shop-btn-mini is-primary" data-gp-item="model:${m.id}" data-stand-model-buy="${m.id}">${m.id === 'default_avatar' ? 'Switch to Default' : 'Equip Bad for Business'}</button>`
                       : `<button type="button" class="shop-btn-mini is-primary" data-gp-item="model:${m.id}" data-stand-model-buy="${m.id}">Buy &amp; Equip (${this.formatCurrency(m.price)})</button>`
                 }
               </div>
