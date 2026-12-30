@@ -14,6 +14,7 @@
    ========================================================================== */
 
 import { getQualityProfile } from './DrivePerfOptimizer.js?v=1';
+import { attachMiamiRoadShader } from './DriveVisualShaders.js?v=1';
 
 export const HIGHWAY_WIDTH = 20.4;
 export const TRACK_WIDTH = 16.8;
@@ -535,9 +536,9 @@ export function getCountrysideTerrainY(x, z, highwayIndex = null, bridgeSamples 
 }
 
 export function createCountrysideTextures(THREE, maxAnisotropy = 4) {
-  // 1. 4-Lane Divided Interstate Highway Asphalt Texture
+  // 1. 4-Lane Divided Interstate Highway Asphalt Base Texture (without painted lines)
   const highwayAsphaltTex = createCanvasTex(THREE, 512, 512, (ctx, w, h) => {
-    ctx.fillStyle = '#181c26';
+    ctx.fillStyle = '#191d28';
     ctx.fillRect(0, 0, w, h);
 
     // Subtle open-road asphalt aggregate noise
@@ -549,13 +550,13 @@ export function createCountrysideTextures(THREE, maxAnisotropy = 4) {
     }
 
     // Dark worn tire tracks in all 4 lanes
-    ctx.fillStyle = 'rgba(8, 10, 16, 0.24)';
+    ctx.fillStyle = 'rgba(8, 10, 16, 0.22)';
     [0.18, 0.36, 0.64, 0.82].forEach((u) => {
       ctx.fillRect(w * u - 14, 0, 28, h);
     });
 
     // Paved outer rumble shoulders
-    ctx.fillStyle = 'rgba(30, 34, 46, 0.55)';
+    ctx.fillStyle = 'rgba(30, 34, 46, 0.48)';
     ctx.fillRect(0, 0, w * 0.075, h);
     ctx.fillRect(w * 0.925, 0, w * 0.075, h);
     for (let y = 0; y < h; y += 16) {
@@ -563,24 +564,31 @@ export function createCountrysideTextures(THREE, maxAnisotropy = 4) {
       ctx.fillRect(w * 0.03, y, w * 0.03, 6);
       ctx.fillRect(w * 0.94, y, w * 0.03, 6);
     }
+  }, { maxAnisotropy, repeatX: 1, repeatY: 1 });
+
+  // 1b. Transparent Highway Markings Overlay Texture (never wiped out by asphalt swaps)
+  const highwayMarkingsTex = createCanvasTex(THREE, 512, 512, (ctx, w, h) => {
+    ctx.clearRect(0, 0, w, h);
 
     // Solid white outer fog lines
-    ctx.fillStyle = '#dde5f2';
+    ctx.fillStyle = 'rgba(221, 229, 242, 0.95)';
     ctx.fillRect(w * 0.085, 0, 6, h);
     ctx.fillRect(w * 0.915 - 6, 0, 6, h);
 
     // Dashed white lane dividers (between lane 1 & 2 on each side)
-    ctx.fillStyle = 'rgba(232, 238, 248, 0.85)';
+    ctx.fillStyle = 'rgba(232, 238, 248, 0.9)';
     for (let y = 18; y < h; y += 84) {
       ctx.fillRect(w * 0.275 - 3, y, 6, 42);
       ctx.fillRect(w * 0.725 - 3, y, 6, 42);
     }
 
     // Double yellow center divider flanking the concrete Jersey median
-    ctx.fillStyle = '#f2b830';
+    ctx.fillStyle = 'rgba(242, 184, 48, 0.96)';
     ctx.fillRect(w * 0.465 - 3, 0, 5, h);
     ctx.fillRect(w * 0.535 - 2, 0, 5, h);
-  }, { maxAnisotropy, repeatX: 1, repeatY: 1 });
+  }, { maxAnisotropy, wrap: false });
+  highwayMarkingsTex.wrapS = THREE.ClampToEdgeWrapping;
+  highwayMarkingsTex.wrapT = THREE.RepeatWrapping;
 
   // 2. Natural Meadow Grass & Loam Ground Texture + Bump
   const meadowTex = createCanvasTex(THREE, 512, 512, (ctx, w, h) => {
@@ -759,6 +767,7 @@ export function createCountrysideTextures(THREE, maxAnisotropy = 4) {
 
   return {
     highwayAsphaltTex,
+    highwayMarkingsTex,
     meadowTex,
     meadowBumpTex,
     grassBladeTex,
@@ -869,15 +878,27 @@ export function buildCountrysideHighways(moduleRef, root, curbMat, texPack, opts
   const highwayIndex = opts.highwayIndex || createCountrysideHighwayIndex(THREE);
   const bridgeMergePts = Array.isArray(opts.bridgeMergePts) ? opts.bridgeMergePts : [];
 
-  const highwayRoadMat = new THREE.MeshStandardMaterial({
-    map: texPack.highwayAsphaltTex,
-    roughnessMap: moduleRef.roadRoughnessTex || null,
-    bumpMap: moduleRef.roadBumpTex || null,
-    bumpScale: 0.026,
-    roughness: 0.94,
-    metalness: 0.02,
-    envMapIntensity: 0.1
-  });
+  const highwayRoadMat = attachMiamiRoadShader(
+    THREE,
+    new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: texPack.highwayAsphaltTex,
+      roughnessMap: moduleRef.roadRoughnessTex || null,
+      bumpMap: moduleRef.roadBumpTex || null,
+      bumpScale: 0.026,
+      roughness: 0.94,
+      metalness: 0.02,
+      envMapIntensity: 0.24
+    }),
+    moduleRef._roadWeatherUniforms,
+    {
+      hasMarkings: true,
+      markingsMap: texPack.highwayMarkingsTex,
+      markingsRepeatY: 1.0,
+      roadVariant: 0.8
+    }
+  );
+  highwayRoadMat.userData._defaultAsphaltMap = texPack.highwayAsphaltTex;
 
   const barrierConcreteMat = new THREE.MeshStandardMaterial({
     color: 0x5c6374,
@@ -885,15 +906,31 @@ export function buildCountrysideHighways(moduleRef, root, curbMat, texPack, opts
     metalness: 0.06
   });
 
-  const junctionMat = new THREE.MeshStandardMaterial({
-    color: 0x161922,
-    roughness: 0.94,
-    metalness: 0.02,
-    envMapIntensity: 0.1,
-    polygonOffset: true,
-    polygonOffsetFactor: -1,
-    polygonOffsetUnits: -1
-  });
+  const junctionDefaultMap = moduleRef.intersectionRoadTex || texPack.highwayAsphaltTex;
+  const junctionMat = attachMiamiRoadShader(
+    THREE,
+    new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: junctionDefaultMap,
+      roughnessMap: moduleRef.roadRoughnessTex || null,
+      bumpMap: moduleRef.roadBumpTex || null,
+      bumpScale: 0.022,
+      roughness: 0.94,
+      metalness: 0.02,
+      envMapIntensity: 0.22,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1
+    }),
+    moduleRef._roadWeatherUniforms,
+    {
+      hasMarkings: false,
+      roadVariant: 0.7
+    }
+  );
+  junctionMat.userData._defaultAsphaltMap = junctionDefaultMap;
+
+  moduleRef.registerExtraRoadAsphaltMaterials?.([highwayRoadMat, junctionMat]);
 
   const addBarrierRun = (pts) => {
     if (pts.length <= 6) return;
@@ -1002,9 +1039,9 @@ export function buildCountrysideCircuit(moduleRef, root, curbMat, texPack, highw
   const cSpec = highwayIndex.circuitSpec;
   const trackLength = highwayIndex.trackLength;
 
-  // 1. FIA Racing Tarmac Texture (dark weathered grip surface + crisp outer white track limits + rubbered racing groove)
+  // 1. FIA Racing Tarmac Base Texture (without painted lines)
   const circuitAsphaltTex = createCanvasTex(THREE, 512, 512, (ctx, w, h) => {
-    ctx.fillStyle = '#151821';
+    ctx.fillStyle = '#171a24';
     ctx.fillRect(0, 0, w, h);
 
     for (let i = 0; i < 6500; i += 1) {
@@ -1015,38 +1052,68 @@ export function buildCountrysideCircuit(moduleRef, root, curbMat, texPack, highw
     }
 
     // Rubbered-in racing grooves
-    ctx.fillStyle = 'rgba(6, 7, 12, 0.28)';
+    ctx.fillStyle = 'rgba(6, 7, 12, 0.24)';
     ctx.fillRect(w * 0.28, 0, w * 0.14, h);
     ctx.fillRect(w * 0.58, 0, w * 0.14, h);
 
     // Trackside green-slate runoff strips
-    ctx.fillStyle = 'rgba(24, 30, 42, 0.6)';
+    ctx.fillStyle = 'rgba(24, 30, 42, 0.5)';
     ctx.fillRect(0, 0, w * 0.055, h);
     ctx.fillRect(w * 0.945, 0, w * 0.055, h);
-
-    // Crisp FIA white boundary lines
-    ctx.fillStyle = '#edf2ff';
-    ctx.fillRect(w * 0.06, 0, 7, h);
-    ctx.fillRect(w * 0.94 - 7, 0, 7, h);
   }, { maxAnisotropy: moduleRef.maxAnisotropy || 4, repeatX: 1, repeatY: 1 });
 
-  const trackMat = new THREE.MeshStandardMaterial({
-    map: circuitAsphaltTex,
-    roughnessMap: moduleRef.roadRoughnessTex || null,
-    bumpMap: moduleRef.roadBumpTex || null,
-    bumpScale: 0.022,
-    roughness: 0.90,
-    metalness: 0.03,
-    envMapIntensity: 0.12
-  });
+  // 1b. FIA Racing Tarmac Transparent Boundary Lines Overlay
+  const circuitMarkingsTex = createCanvasTex(THREE, 512, 512, (ctx, w, h) => {
+    ctx.clearRect(0, 0, w, h);
+    ctx.fillStyle = 'rgba(237, 242, 255, 0.95)';
+    ctx.fillRect(w * 0.06, 0, 7, h);
+    ctx.fillRect(w * 0.94 - 7, 0, 7, h);
+  }, { maxAnisotropy: moduleRef.maxAnisotropy || 4, wrap: false });
+  circuitMarkingsTex.wrapS = THREE.ClampToEdgeWrapping;
+  circuitMarkingsTex.wrapT = THREE.RepeatWrapping;
 
-  const spurRoadMat = new THREE.MeshStandardMaterial({
-    color: 0x1b202b,
-    roughnessMap: moduleRef.roadRoughnessTex || null,
-    roughness: 0.94,
-    metalness: 0.02,
-    envMapIntensity: 0.1
-  });
+  const trackMat = attachMiamiRoadShader(
+    THREE,
+    new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: circuitAsphaltTex,
+      roughnessMap: moduleRef.roadRoughnessTex || null,
+      bumpMap: moduleRef.roadBumpTex || null,
+      bumpScale: 0.022,
+      roughness: 0.90,
+      metalness: 0.03,
+      envMapIntensity: 0.24
+    }),
+    moduleRef._roadWeatherUniforms,
+    {
+      hasMarkings: true,
+      markingsMap: circuitMarkingsTex,
+      markingsRepeatY: 1.0,
+      roadVariant: 0.4
+    }
+  );
+  trackMat.userData._defaultAsphaltMap = circuitAsphaltTex;
+
+  const spurDefaultMap = moduleRef.intersectionRoadTex || texPack.highwayAsphaltTex;
+  const spurRoadMat = attachMiamiRoadShader(
+    THREE,
+    new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: spurDefaultMap,
+      roughnessMap: moduleRef.roadRoughnessTex || null,
+      bumpMap: moduleRef.roadBumpTex || null,
+      bumpScale: 0.022,
+      roughness: 0.94,
+      metalness: 0.02,
+      envMapIntensity: 0.22
+    }),
+    moduleRef._roadWeatherUniforms,
+    {
+      hasMarkings: false,
+      roadVariant: 0.55
+    }
+  );
+  spurRoadMat.userData._defaultAsphaltMap = spurDefaultMap;
 
   // Closed circuit ribbon & embankment
   const trackRibbon = new THREE.Mesh(
@@ -1103,14 +1170,32 @@ export function buildCountrysideCircuit(moduleRef, root, curbMat, texPack, highw
 
   // Flared Paddock Apron adjacent to east side of start straight (-614, 2.58, -110)
   const [padX, padY, padZ] = cSpec.paddockCenter;
-  const apronMat = new THREE.MeshStandardMaterial({
-    color: 0x1b2130,
-    roughness: 0.90,
-    metalness: 0.04
-  });
+  const apronDefaultMap = moduleRef.intersectionRoadTex || texPack.highwayAsphaltTex;
+  const apronMat = attachMiamiRoadShader(
+    THREE,
+    new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: apronDefaultMap,
+      roughnessMap: moduleRef.roadRoughnessTex || null,
+      bumpMap: moduleRef.roadBumpTex || null,
+      bumpScale: 0.022,
+      roughness: 0.90,
+      metalness: 0.04,
+      envMapIntensity: 0.22
+    }),
+    moduleRef._roadWeatherUniforms,
+    {
+      hasMarkings: false,
+      roadVariant: 0.6
+    }
+  );
+  apronMat.userData._defaultAsphaltMap = apronDefaultMap;
+  moduleRef.registerExtraRoadAsphaltMaterials?.([trackMat, spurRoadMat, apronMat]);
+
   const apron = new THREE.Mesh(new THREE.BoxGeometry(28, 0.22, 34), apronMat);
   apron.position.set(padX, padY - 0.08, padZ);
   apron.receiveShadow = !moduleRef.isSoftwareGl;
+  apron.userData = { editSlot: 'road', editTarget: 'asphalt' };
   root.add(apron);
 
   // Paddock Race Timing Booth & Neon Trim

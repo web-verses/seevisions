@@ -9,6 +9,7 @@
 import {
   AccountService,
   WORLD_BUILDER_ADMIN_EMAIL,
+  WORLD_ROAD_STYLE_KEY,
   createEmptyWorldLayout,
   normalizeWorldLayout
 } from '../services/AccountService.js?v=35';
@@ -37,6 +38,19 @@ import {
   getQualityProfile,
   loadGltfCached
 } from './DrivePerfOptimizer.js?v=1';
+import {
+  DEFAULT_MIAMI_ROAD_STYLE,
+  MIAMI_ROAD_PRESETS,
+  sanitizeRoadAsphaltStyle,
+  attachMiamiRoadShader,
+  attachBuildingWeatherShader,
+  attachParallaxWindowShader
+} from './DriveVisualShaders.js?v=1';
+import {
+  TEXTURE_PATTERNS,
+  generateProceduralPbrSet,
+  readFileAsDataUrl
+} from './DriveTextureLibrary.js?v=38';
 
 export const BUILDER_PALETTE = [
   // --- Signature & City Buildings ---
@@ -588,10 +602,13 @@ export class DriveWorldBuilder {
     this.authNoticeEl = null;
     this.precisionBadgeEl = null;
     this.archPack = null;
+    this._builderPbrSets = null;
+    this._builderRoadMats = null;
     this._boundAccountUnsub = null;
     this._publishedUnsub = null;
     this._gizmoSnapshotBeforeDrag = null;
     this._matUndoSnapshot = null;
+    this._roadUndoSnapshot = null;
     this._pendingAttachPromises = new Set();
   }
 
@@ -1410,6 +1427,17 @@ export class DriveWorldBuilder {
     }
     this.thumbService?.dispose?.();
     disposeBuilderAssetTextureCache();
+    if (this._builderPbrSets) {
+      Object.values(this._builderPbrSets).forEach((set) => {
+        if (!set || typeof set !== 'object') return;
+        ['map', 'bumpMap', 'roughnessMap'].forEach((prop) => set[prop]?.dispose?.());
+      });
+      this._builderPbrSets = null;
+    }
+    if (this._builderRoadMats) {
+      Object.values(this._builderRoadMats).forEach((mat) => mat?.dispose?.());
+      this._builderRoadMats = null;
+    }
     if (typeof this._boundAccountUnsub === 'function') {
       this._boundAccountUnsub();
       this._boundAccountUnsub = null;
@@ -2295,14 +2323,263 @@ export class DriveWorldBuilder {
     }
   }
 
+  getGlobalRoadStyle() {
+    const saved = this.layout?.overrides?.[WORLD_ROAD_STYLE_KEY];
+    if (saved) return sanitizeRoadAsphaltStyle(saved);
+    return sanitizeRoadAsphaltStyle(this.host?.getGlobalRoadAsphaltStyle?.() || DEFAULT_MIAMI_ROAD_STYLE);
+  }
+
+  applyGlobalRoadStyleToHost({ forceDefault = false } = {}) {
+    const saved = this.layout?.overrides?.[WORLD_ROAD_STYLE_KEY];
+    if (saved) {
+      this.host?.applyGlobalRoadAsphaltStyle?.(saved, { persistStudio: false });
+    } else if (forceDefault || !this.host?.textureEdits?.['road:asphalt']) {
+      this.host?.applyGlobalRoadAsphaltStyle?.(DEFAULT_MIAMI_ROAD_STYLE, { persistStudio: false });
+    }
+  }
+
+  setGlobalRoadStyle(rawStyle, { commit = false, beforeLayout = null, rebuildUi = false } = {}) {
+    const clean = sanitizeRoadAsphaltStyle(rawStyle);
+    if (!this.layout.overrides || typeof this.layout.overrides !== 'object') {
+      this.layout.overrides = {};
+    }
+    if (beforeLayout) {
+      this.undoStack.push(beforeLayout);
+      if (this.undoStack.length > 40) this.undoStack.shift();
+      this.redoStack = [];
+    }
+    this.layout.overrides[WORLD_ROAD_STYLE_KEY] = clean;
+    this.host?.applyGlobalRoadAsphaltStyle?.(clean, { persistStudio: false });
+    if (commit) {
+      this.markDirtyAndSaveDraft();
+    }
+    if (rebuildUi) {
+      this.syncInspectorValues();
+    }
+    return clean;
+  }
+
+  resetGlobalRoadStyle({ commit = true } = {}) {
+    const before = cloneLayout(this.layout);
+    this._roadUndoSnapshot = null;
+    if (this.layout?.overrides && this.layout.overrides[WORLD_ROAD_STYLE_KEY]) {
+      delete this.layout.overrides[WORLD_ROAD_STYLE_KEY];
+    }
+    this.undoStack.push(before);
+    if (this.undoStack.length > 40) this.undoStack.shift();
+    this.redoStack = [];
+    this.host?.applyGlobalRoadAsphaltStyle?.(DEFAULT_MIAMI_ROAD_STYLE, { persistStudio: false });
+    if (commit) {
+      this.markDirtyAndSaveDraft();
+    }
+    this.syncInspectorValues();
+    this.setStatus('Restored Global Miami Realistic Mix road style.');
+  }
+
+  async readCompressedRoadImage(file) {
+    const rawUrl = await readFileAsDataUrl(file);
+    if (rawUrl.length <= 210000) return rawUrl;
+    return new Promise((resolve) => {
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const maxDim = 512;
+          const scale = Math.min(1, maxDim / Math.max(img.width || 512, img.height || 512));
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.max(64, Math.round((img.width || 512) * scale));
+          canvas.height = Math.max(64, Math.round((img.height || 512) * scale));
+          const ctx = canvas.getContext('2d');
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          resolve(canvas.toDataURL('image/jpeg', 0.82));
+        } catch (_err) {
+          resolve(rawUrl);
+        }
+      };
+      img.onerror = () => resolve(rawUrl);
+      img.src = rawUrl;
+    });
+  }
+
+  renderGlobalRoadCardHtml(roadStyle) {
+    const hasCustomSaved = Boolean(this.layout?.overrides?.[WORLD_ROAD_STYLE_KEY]);
+    const roadPatterns = [
+      { id: 'default', label: 'Miami Realistic Asphalt' },
+      ...(TEXTURE_PATTERNS || []).filter((p) => p.id !== 'default')
+    ];
+    return `
+      <div class="builder-mat-box builder-road-box">
+        <div class="builder-parts-head">
+          <span class="builder-parts-title">Global Miami Roads (All Map)</span>
+          ${hasCustomSaved ? `<button type="button" class="builder-act-btn" id="btn-broad-reset" title="Restore Miami Realistic Mix default">Reset</button>` : ''}
+        </div>
+        <div class="builder-road-note">Updates streets, highways, raceway &amp; lots together without hiding lane lines.</div>
+        <div class="builder-mat-presets">
+          ${MIAMI_ROAD_PRESETS.map((pr) => {
+            const isSel = !roadStyle.customDataUrl && roadStyle.presetId === pr.id;
+            return `<button type="button" class="builder-mat-swatch${isSel ? ' is-active' : ''}" data-road-preset="${pr.id}" title="${pr.label}"><span class="builder-mat-dot" style="background:${pr.swatch}"></span>${pr.label}</button>`;
+          }).join('')}
+        </div>
+        <div class="builder-mat-row">
+          <label class="builder-color-pill" title="Asphalt Tint Color"><input type="color" id="input-broad-color" value="${roadStyle.color}"></label>
+          <select id="select-broad-pattern" class="builder-mini-select builder-mat-pattern" title="Road Surface Pattern">
+            ${roadPatterns.map((opt) => `<option value="${opt.id}"${!roadStyle.customDataUrl && roadStyle.pattern === opt.id ? ' selected' : ''}>${opt.label}</option>`).join('')}
+          </select>
+          <button type="button" class="builder-act-btn" id="btn-broad-upload" title="Upload custom asphalt image texture">${roadStyle.customDataUrl ? 'Img ✓' : 'Img'}</button>
+          <input type="file" id="input-broad-file" accept="image/*" style="display:none" />
+        </div>
+        <div class="builder-mat-sliders">
+          <label class="builder-mat-slider"><span>Wear</span><input type="range" id="range-broad-wear" min="0" max="1" step="0.02" value="${roadStyle.wear}"><b id="val-broad-wear">${roadStyle.wear.toFixed(2)}</b></label>
+          <label class="builder-mat-slider"><span>Rough</span><input type="range" id="range-broad-rough" min="0.08" max="1" step="0.02" value="${roadStyle.roughness}"><b id="val-broad-rough">${roadStyle.roughness.toFixed(2)}</b></label>
+          <label class="builder-mat-slider"><span>Tile</span><input type="range" id="range-broad-tile" min="0.5" max="6" step="0.5" value="${roadStyle.repeat}"><b id="val-broad-tile">${roadStyle.repeat.toFixed(1)}x</b></label>
+        </div>
+      </div>
+    `;
+  }
+
+  bindGlobalRoadEvents(initialStyle) {
+    if (!this.inspectorBodyEl || !this.inspectorBodyEl.querySelector('.builder-road-box')) return;
+    let curStyle = { ...initialStyle };
+
+    const readRoadFromControls = () => ({
+      ...curStyle,
+      presetId: curStyle.presetId || 'custom',
+      color: this.inspectorBodyEl.querySelector('#input-broad-color')?.value || curStyle.color,
+      pattern: this.inspectorBodyEl.querySelector('#select-broad-pattern')?.value || 'default',
+      wear: parseFloat(this.inspectorBodyEl.querySelector('#range-broad-wear')?.value ?? curStyle.wear),
+      roughness: parseFloat(this.inspectorBodyEl.querySelector('#range-broad-rough')?.value ?? curStyle.roughness),
+      repeat: parseFloat(this.inspectorBodyEl.querySelector('#range-broad-tile')?.value ?? curStyle.repeat)
+    });
+
+    const updateLabels = (st) => {
+      const wEl = this.inspectorBodyEl?.querySelector('#val-broad-wear');
+      const rEl = this.inspectorBodyEl?.querySelector('#val-broad-rough');
+      const tEl = this.inspectorBodyEl?.querySelector('#val-broad-tile');
+      if (wEl) wEl.textContent = Number(st.wear).toFixed(2);
+      if (rEl) rEl.textContent = Number(st.roughness).toFixed(2);
+      if (tEl) tEl.textContent = `${Number(st.repeat).toFixed(1)}x`;
+    };
+
+    const beginRoadEdit = () => {
+      if (!this._roadUndoSnapshot) {
+        this._roadUndoSnapshot = cloneLayout(this.layout);
+      }
+    };
+
+    const commitRoadEdit = (st, rebuildUi = false) => {
+      const before = this._roadUndoSnapshot || cloneLayout(this.layout);
+      this._roadUndoSnapshot = null;
+      curStyle = this.setGlobalRoadStyle(st, { commit: true, beforeLayout: before, rebuildUi });
+    };
+
+    this.inspectorBodyEl.querySelectorAll('[data-road-preset]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        const pr = MIAMI_ROAD_PRESETS.find((x) => x.id === btn.dataset.roadPreset);
+        if (!pr) return;
+        const before = cloneLayout(this.layout);
+        this._roadUndoSnapshot = null;
+        this.setGlobalRoadStyle({
+          presetId: pr.id,
+          color: pr.color,
+          pattern: pr.pattern,
+          roughness: pr.roughness,
+          wear: pr.wear,
+          repeat: pr.repeat,
+          customDataUrl: '',
+          customName: ''
+        }, { commit: true, beforeLayout: before, rebuildUi: true });
+        this.setStatus(`Applied "${pr.label}" across all roads & lots (lane markings preserved).`);
+        e.currentTarget.blur();
+      });
+    });
+
+    this.inspectorBodyEl.querySelector('#btn-broad-reset')?.addEventListener('click', (e) => {
+      this.resetGlobalRoadStyle({ commit: true });
+      e.currentTarget.blur();
+    });
+
+    const roadColorEl = this.inspectorBodyEl.querySelector('#input-broad-color');
+    roadColorEl?.addEventListener('input', () => {
+      beginRoadEdit();
+      curStyle.presetId = 'custom';
+      const st = readRoadFromControls();
+      this.setGlobalRoadStyle(st, { commit: false });
+    });
+    roadColorEl?.addEventListener('change', () => {
+      curStyle.presetId = 'custom';
+      const st = readRoadFromControls();
+      commitRoadEdit(st, true);
+    });
+
+    const roadPatternEl = this.inspectorBodyEl.querySelector('#select-broad-pattern');
+    roadPatternEl?.addEventListener('change', () => {
+      const before = cloneLayout(this.layout);
+      this._roadUndoSnapshot = null;
+      curStyle.presetId = 'custom';
+      curStyle.customDataUrl = '';
+      curStyle.customName = '';
+      const st = readRoadFromControls();
+      this.setGlobalRoadStyle(st, { commit: true, beforeLayout: before, rebuildUi: true });
+      roadPatternEl.blur();
+    });
+
+    const uploadBtn = this.inspectorBodyEl.querySelector('#btn-broad-upload');
+    const fileInp = this.inspectorBodyEl.querySelector('#input-broad-file');
+    uploadBtn?.addEventListener('click', (e) => {
+      fileInp?.click();
+      e.currentTarget.blur();
+    });
+    fileInp?.addEventListener('change', async (e) => {
+      const file = e.target?.files?.[0];
+      if (!file) return;
+      try {
+        const dataUrl = await this.readCompressedRoadImage(file);
+        const before = cloneLayout(this.layout);
+        this._roadUndoSnapshot = null;
+        this.setGlobalRoadStyle({
+          ...readRoadFromControls(),
+          presetId: 'custom_image',
+          pattern: 'default',
+          color: '#ffffff',
+          customDataUrl: dataUrl,
+          customName: file.name
+        }, { commit: true, beforeLayout: before, rebuildUi: true });
+        this.setStatus(`Applied custom road texture "${file.name}" across all asphalt.`);
+      } catch (err) {
+        console.warn('Builder road image load failed:', err);
+        this.setStatus('Could not read that road texture image.');
+      }
+      fileInp.value = '';
+    });
+
+    ['#range-broad-wear', '#range-broad-rough', '#range-broad-tile'].forEach((sel) => {
+      const sl = this.inspectorBodyEl.querySelector(sel);
+      sl?.addEventListener('input', () => {
+        beginRoadEdit();
+        curStyle.presetId = 'custom';
+        const st = readRoadFromControls();
+        updateLabels(st);
+        this.setGlobalRoadStyle(st, { commit: false });
+      });
+      sl?.addEventListener('change', () => {
+        curStyle.presetId = 'custom';
+        const st = readRoadFromControls();
+        updateLabels(st);
+        commitRoadEdit(st, true);
+      });
+    });
+  }
+
   syncInspectorValues() {
     if (!this.inspectorBodyEl) return;
+    const roadStyle = this.getGlobalRoadStyle();
     if (!this.selectedRef || !this.selectedRef.group) {
       this.inspectorBodyEl.innerHTML = `
         <div class="builder-empty-msg">
           Click &amp; drag any building, kit piece, road, or prop right across the ground, or select a part with <b>Parts (G)</b> / <b>Alt+Click</b>.
         </div>
+        ${this.renderGlobalRoadCardHtml(roadStyle)}
       `;
+      this.bindGlobalRoadEvents(roadStyle);
       return;
     }
 
@@ -2443,6 +2720,8 @@ export class DriveWorldBuilder {
           </div>
         </div>
       ` : ''}
+
+      ${(kind === 'road' || String(id).startsWith('road:')) ? this.renderGlobalRoadCardHtml(roadStyle) : ''}
     `;
 
     this.inspectorBodyEl.querySelectorAll('[data-bprop]').forEach((inp) => {
@@ -2695,6 +2974,10 @@ export class DriveWorldBuilder {
         e.currentTarget.blur();
       });
     });
+
+    if (kind === 'road' || String(id).startsWith('road:')) {
+      this.bindGlobalRoadEvents(roadStyle);
+    }
   }
 
   // --------------------------------------------------------------------------
@@ -3322,6 +3605,7 @@ export class DriveWorldBuilder {
       this.setStatus('Reset local world to Stock City.');
     }
     this.applyLayout({ rebuildMinimap: true });
+    this.applyGlobalRoadStyleToHost({ forceDefault: true });
     this.syncAuthAndPublishUI();
   }
 
@@ -3386,7 +3670,10 @@ export class DriveWorldBuilder {
     // 3. Rebuild custom roads + custom road physics elevation segments
     this.rebuildCustomRoads();
 
-    // 4. Refresh minimap & HUD lists
+    // 4. Apply global Miami road asphalt style (including newly built custom roads & lots)
+    this.applyGlobalRoadStyleToHost();
+
+    // 5. Refresh minimap & HUD lists
     if (rebuildMinimap) {
       host.buildMinimapStaticLayer?.();
     }
@@ -3524,7 +3811,9 @@ export class DriveWorldBuilder {
     const THREE = this.getTHREE();
     if (!THREE) return null;
     if (!this.archPack) {
-      this.archPack = createArchitectureAssetPack(THREE, this.host?.maxAnisotropy || 4);
+      this.archPack = createArchitectureAssetPack(THREE, this.host?.maxAnisotropy || 4, {
+        windowUniforms: this.host?._roadWeatherUniforms
+      });
     }
     return this.archPack;
   }
@@ -3603,36 +3892,165 @@ export class DriveWorldBuilder {
   createBuilderMaterials() {
     const THREE = this.getTHREE();
     const host = this.host;
+    const aniso = host?.maxAnisotropy || 4;
+    if (!this._builderPbrSets) {
+      this._builderPbrSets = {
+        shop: generateProceduralPbrSet(THREE, 'brick_red', { maxAnisotropy: aniso, repeatX: 2, repeatY: 2 }),
+        block: generateProceduralPbrSet(THREE, 'concrete_clean', { maxAnisotropy: aniso, repeatX: 2, repeatY: 2 }),
+        stucco: generateProceduralPbrSet(THREE, 'stucco_pastel', { maxAnisotropy: aniso, repeatX: 2, repeatY: 2 })
+      };
+    }
+    const pbr = this._builderPbrSets;
+
+    if (!this._builderRoadMats) {
+      const roadMat = attachMiamiRoadShader(
+        THREE,
+        new THREE.MeshStandardMaterial({
+          color: 0xffffff,
+          map: host?.roadTexture || null,
+          roughnessMap: host?.roadRoughnessTex || null,
+          bumpMap: host?.roadBumpTex || null,
+          bumpScale: 0.032,
+          roughness: 0.90,
+          metalness: 0.02
+        }),
+        host?._roadWeatherUniforms,
+        {
+          hasMarkings: true,
+          markingsMap: host?.roadMarkingsTex || null,
+          markingsRepeatY: 2.0,
+          roadVariant: 0.1
+        }
+      );
+      roadMat.userData._defaultAsphaltMap = host?.roadTexture || null;
+      roadMat.userData._defaultMapRepeatX = 1;
+      roadMat.userData._defaultMapRepeatY = 2;
+
+      const intersectionMat = attachMiamiRoadShader(
+        THREE,
+        new THREE.MeshStandardMaterial({
+          color: 0xffffff,
+          map: host?.intersectionRoadTex || host?.roadTexture || null,
+          roughnessMap: host?.roadRoughnessTex || null,
+          bumpMap: host?.roadBumpTex || null,
+          bumpScale: 0.026,
+          roughness: 0.90,
+          metalness: 0.02
+        }),
+        host?._roadWeatherUniforms,
+        {
+          hasMarkings: false,
+          roadVariant: 0.25
+        }
+      );
+      intersectionMat.userData._defaultAsphaltMap = host?.intersectionRoadTex || host?.roadTexture || null;
+      intersectionMat.userData._defaultMapRepeatX = 2;
+      intersectionMat.userData._defaultMapRepeatY = 2;
+
+      const lotAsphaltMat = attachMiamiRoadShader(
+        THREE,
+        new THREE.MeshStandardMaterial({
+          color: 0xffffff,
+          map: host?.intersectionRoadTex || host?.roadTexture || null,
+          roughnessMap: host?.roadRoughnessTex || null,
+          bumpMap: host?.roadBumpTex || null,
+          bumpScale: 0.024,
+          roughness: 0.90,
+          metalness: 0.02
+        }),
+        host?._roadWeatherUniforms,
+        {
+          hasMarkings: false,
+          roadVariant: 0.65
+        }
+      );
+      lotAsphaltMat.userData._defaultAsphaltMap = host?.intersectionRoadTex || host?.roadTexture || null;
+      lotAsphaltMat.userData._defaultMapRepeatX = 2;
+      lotAsphaltMat.userData._defaultMapRepeatY = 2;
+
+      this._builderRoadMats = { roadMat, intersectionMat, lotAsphaltMat };
+    }
+    host?.registerExtraRoadAsphaltMaterials?.([
+      this._builderRoadMats.roadMat,
+      this._builderRoadMats.intersectionMat,
+      this._builderRoadMats.lotAsphaltMat
+    ]);
+
+    const buildingWindowMat = attachParallaxWindowShader(
+      new THREE.MeshStandardMaterial({
+        color: 0x243448,
+        roughness: 0.14,
+        metalness: 0.72
+      }),
+      host?._roadWeatherUniforms,
+      {
+        cellW: 2.2,
+        cellH: 2.2,
+        roomDepth: 0.85,
+        hasSpandrel: true,
+        litChance: 0.68
+      }
+    );
+    buildingWindowMat.userData = { ...(buildingWindowMat.userData || {}), dayNightExempt: true };
+
     return {
       poleMat: new THREE.MeshStandardMaterial({ color: 0x303954, roughness: 0.42, metalness: 0.65 }),
       lampGlowMat: new THREE.MeshBasicMaterial({ color: new THREE.Color(0xffe6b0).multiplyScalar(2.4), toneMapped: false }),
-      trimMat: new THREE.MeshStandardMaterial({ color: 0x424e76, roughness: 0.44, metalness: 0.34 }),
-      shopMat: new THREE.MeshStandardMaterial({ color: 0x2e3758, roughness: 0.58, metalness: 0.2 }),
-      blockMat: new THREE.MeshStandardMaterial({ color: 0x262e4b, roughness: 0.64, metalness: 0.18 }),
+      trimMat: attachBuildingWeatherShader(new THREE.MeshStandardMaterial({
+        color: 0x8c97b0,
+        map: pbr.block.map,
+        roughnessMap: pbr.block.roughnessMap,
+        bumpMap: pbr.block.bumpMap,
+        bumpScale: 0.022,
+        roughness: 0.56,
+        metalness: 0.16
+      }), { isStucco: false, panelScale: 2.4, grimeHeight: 1.4, strength: 0.75 }),
+      shopMat: attachBuildingWeatherShader(new THREE.MeshStandardMaterial({
+        color: 0x76829e,
+        map: pbr.shop.map,
+        roughnessMap: pbr.shop.roughnessMap,
+        bumpMap: pbr.shop.bumpMap,
+        bumpScale: 0.032,
+        roughness: 0.80,
+        metalness: 0.06
+      }), { isStucco: false, panelScale: 3.0, grimeHeight: 2.0, strength: 0.9 }),
+      blockMat: attachBuildingWeatherShader(new THREE.MeshStandardMaterial({
+        color: 0x6c7894,
+        map: pbr.stucco.map,
+        roughnessMap: pbr.stucco.roughnessMap,
+        bumpMap: pbr.stucco.bumpMap,
+        bumpScale: 0.03,
+        roughness: 0.76,
+        metalness: 0.08
+      }), { isStucco: true, panelScale: 3.6, grimeHeight: 2.2, strength: 0.9 }),
       neonPinkMat: new THREE.MeshBasicMaterial({ color: new THREE.Color(0xff52c4).multiplyScalar(1.65), toneMapped: false }),
       neonCyanMat: new THREE.MeshBasicMaterial({ color: new THREE.Color(0x38f2e8).multiplyScalar(1.65), toneMapped: false }),
       neonAquaMat: new THREE.MeshBasicMaterial({ color: new THREE.Color(0x2ff2da).multiplyScalar(1.65), toneMapped: false }),
       neonSunsetMat: new THREE.MeshBasicMaterial({ color: new THREE.Color(0xffa64d).multiplyScalar(1.65), toneMapped: false }),
-      windowWarmMat: new THREE.MeshBasicMaterial({ color: new THREE.Color(0xf7be6e).multiplyScalar(1.6), toneMapped: false }),
+      windowWarmMat: new THREE.MeshStandardMaterial({
+        color: 0xf7be6e,
+        emissive: 0xd99b4e,
+        emissiveIntensity: 0.76,
+        roughness: 0.18,
+        metalness: 0.25
+      }),
+      buildingWindowMat,
       palmTrunkMat: new THREE.MeshStandardMaterial({ color: 0x32283a, roughness: 0.85, metalness: 0.05 }),
       palmLeafMat: new THREE.MeshStandardMaterial({ color: 0x1d5448, roughness: 0.55, metalness: 0.08 }),
-      concreteMat: new THREE.MeshStandardMaterial({ color: 0x67728a, roughness: 0.72, metalness: 0.12 }),
+      concreteMat: attachBuildingWeatherShader(new THREE.MeshStandardMaterial({
+        color: 0x76829b,
+        map: pbr.block.map,
+        roughnessMap: pbr.block.roughnessMap,
+        bumpMap: pbr.block.bumpMap,
+        bumpScale: 0.025,
+        roughness: 0.74,
+        metalness: 0.1
+      }), { isStucco: false, panelScale: 3.2, grimeHeight: 1.8, strength: 0.82 }),
       pumpMat: new THREE.MeshStandardMaterial({ color: 0xc2cde2, roughness: 0.3, metalness: 0.68 }),
       greenScreenMat: new THREE.MeshBasicMaterial({ color: new THREE.Color(0x5effb2).multiplyScalar(1.5), toneMapped: false }),
-      roadMat: new THREE.MeshStandardMaterial({
-        map: host?.roadTexture || null,
-        roughnessMap: host?.roadRoughnessTex || null,
-        bumpMap: host?.roadBumpTex || null,
-        bumpScale: 0.032,
-        roughness: 0.94,
-        metalness: 0.02
-      }),
-      intersectionMat: new THREE.MeshStandardMaterial({
-        color: 0xffffff,
-        map: host?.intersectionRoadTex || host?.roadTexture || null,
-        roughness: 0.94,
-        metalness: 0.02
-      }),
+      roadMat: this._builderRoadMats.roadMat,
+      intersectionMat: this._builderRoadMats.intersectionMat,
+      lotAsphaltMat: this._builderRoadMats.lotAsphaltMat,
       sidewalkMat: new THREE.MeshStandardMaterial({
         color: 0xd0c6b6,
         map: host?.miamiSidewalkPaverSet?.map || null,
@@ -3737,11 +4155,22 @@ export class DriveWorldBuilder {
       const w = item.w || 20;
       const l = item.l || 20;
       const h = item.h || 38;
-      const glassMat = new THREE.MeshStandardMaterial({
-        color: accentHex || '#2a4572',
-        roughness: 0.16,
-        metalness: 0.78
-      });
+      const glassMat = attachParallaxWindowShader(
+        new THREE.MeshStandardMaterial({
+          color: accentHex || '#2a4572',
+          roughness: 0.14,
+          metalness: 0.78
+        }),
+        this.host?._roadWeatherUniforms,
+        {
+          cellW: 3.0,
+          cellH: 3.4,
+          roomDepth: 0.9,
+          hasSpandrel: true,
+          litChance: 0.52
+        }
+      );
+      glassMat.userData = { ...(glassMat.userData || {}), dayNightExempt: true };
       const base = new THREE.Mesh(new THREE.BoxGeometry(w + 1.4, 3.8, l + 1.4), mats.concreteMat);
       base.position.y = 1.9;
       grp.add(base);
@@ -4082,8 +4511,10 @@ export class DriveWorldBuilder {
     }
 
     if (type === 'asphalt_lot') {
-      const pad = new THREE.Mesh(new THREE.BoxGeometry(wid, 0.08, len), mats.concreteMat);
-      pad.material = new THREE.MeshStandardMaterial({ color: 0x171b27, roughness: 0.92, metalness: 0.04 });
+      const pad = new THREE.Mesh(
+        new THREE.BoxGeometry(wid, 0.08, len),
+        mats.lotAsphaltMat || mats.intersectionMat
+      );
       pad.position.y = 0.025;
       pad.receiveShadow = !this.host?.isSoftwareGl;
       grp.add(pad);

@@ -434,7 +434,7 @@ function getDistrictMats(THREE, moduleRef, mats) {
       transparent: true,
       opacity: 0.88
     });
-    const warmWindowMat = mats.windowWarmMat || new THREE.MeshStandardMaterial({
+    const warmWindowMat = mats.buildingWindowMat || mats.windowWarmMat || new THREE.MeshStandardMaterial({
       color: 0xffe4a8,
       emissive: 0xffb347,
       emissiveIntensity: 0.75,

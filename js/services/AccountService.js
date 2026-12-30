@@ -20,6 +20,7 @@ const WALLET_MIRROR_STORY_ID = 'corelite_wallet';
 export const WORLD_BUILDER_ADMIN_EMAIL = 'jamesboom9o1@gmail.com';
 export const WORLD_LAYOUT_LOCAL_KEY = 'corelite_world_layout_draft_v1';
 export const WORLD_LAYOUT_CACHE_KEY = 'corelite_world_layout_published_v1';
+export const WORLD_ROAD_STYLE_KEY = '__global_road_asphalt';
 
 export function createEmptyWorldLayout() {
   return {
@@ -36,6 +37,31 @@ function clampFinite(val, min, max, fallback = 0) {
   const n = Number(val);
   if (!Number.isFinite(n)) return fallback;
   return Math.max(min, Math.min(max, Math.round(n * 1000) / 1000));
+}
+
+function sanitizeGlobalRoadStyle(rawRoad) {
+  if (!rawRoad || typeof rawRoad !== 'object' || Array.isArray(rawRoad)) return null;
+  const presetId = String(rawRoad.presetId || 'miami_realistic').trim().slice(0, 32) || 'miami_realistic';
+  const colorRaw = String(rawRoad.color || '').trim();
+  const color = /^#[0-9a-fA-F]{6}$/.test(colorRaw) ? colorRaw.toLowerCase() : '#ffffff';
+  const pattern = String(rawRoad.pattern || 'default').trim().slice(0, 32) || 'default';
+  const roughness = Math.round(clampFinite(rawRoad.roughness, 0.08, 1.0, 0.9) * 100) / 100;
+  const wear = Math.round(clampFinite(rawRoad.wear, 0.0, 1.0, 0.72) * 100) / 100;
+  const repeat = Math.round(clampFinite(rawRoad.repeat, 0.5, 6.0, 1.0) * 10) / 10;
+  const rawUrl = String(rawRoad.customDataUrl || '').trim();
+  const customDataUrl = /^data:image\/(?:png|jpeg|jpg|webp);base64,/i.test(rawUrl) && rawUrl.length <= 240000
+    ? rawUrl
+    : '';
+  const customName = customDataUrl ? String(rawRoad.customName || 'Custom Road').trim().slice(0, 64) : '';
+  return {
+    presetId,
+    color,
+    pattern,
+    roughness,
+    wear,
+    repeat,
+    ...(customDataUrl ? { customDataUrl, customName } : {})
+  };
 }
 
 export function normalizeWorldLayout(raw) {
@@ -116,6 +142,11 @@ function sanitizePartEdits(rawMap) {
       const [rawKey, ov] = entries[i];
       const key = String(rawKey || '').trim().slice(0, 128);
       if (!key || !ov || typeof ov !== 'object') continue;
+      if (key === WORLD_ROAD_STYLE_KEY) {
+        const cleanRoad = sanitizeGlobalRoadStyle(ov);
+        if (cleanRoad) overrides[key] = cleanRoad;
+        continue;
+      }
       const partEdits = sanitizePartEdits(ov.partEdits);
       const mat = sanitizeMatEdit(ov.mat);
       overrides[key] = {

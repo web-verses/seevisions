@@ -8160,6 +8160,22 @@ html.is-mobile-device .driving-heat-star svg {
   color: #9effd2;
 }
 
+.builder-road-box {
+  margin-top: 0.32rem;
+  border-color: rgba(82, 236, 255, 0.28);
+  background: linear-gradient(180deg, rgba(11, 19, 34, 0.94), rgba(8, 13, 24, 0.94));
+}
+
+.builder-road-note {
+  font-size: 0.59rem;
+  line-height: 1.32;
+  color: rgba(186, 212, 245, 0.78);
+}
+
+.builder-road-box .builder-mat-presets .builder-mat-swatch:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+}
+
 @media (max-width: 960px) {
   .builder-overlay {
     grid-template-columns: 238px 1fr 246px;

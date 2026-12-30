@@ -22,6 +22,13 @@ import {
   readFileAsDataUrl,
   createAaaSkyShaderMaterial
 } from './DriveTextureLibrary.js?v=38';
+import {
+  DEFAULT_MIAMI_ROAD_STYLE,
+  sanitizeRoadAsphaltStyle,
+  attachMiamiRoadShader,
+  attachBuildingWeatherShader,
+  attachParallaxWindowShader
+} from './DriveVisualShaders.js?v=1';
 import { DriveAudioSynth } from './DriveAudioSynth.js?v=32';
 import { DriveRadioSynth } from './DriveRadioSynth.js?v=2';
 import { DrivePhoneSystem } from './DrivePhoneSystem.js?v=6';
@@ -486,7 +493,13 @@ export class Driving3DModule {
     this._autoExposure = { current: 0.86, target: 0.86, bloomSurge: 0, wasInterior: false };
     this._weatherWetness = 0.05;
     this._windUniforms = { uWindTime: { value: 0 }, uWindStrength: { value: 1.0 }, uSunGlow: { value: 0.2 } };
-    this._roadWeatherUniforms = { uRoadWetness: { value: 0.05 }, uRoadRainTime: { value: 0 } };
+    this._roadWeatherUniforms = {
+      uRoadWetness: { value: 0.05 },
+      uRoadRainTime: { value: 0 },
+      uRoadWear: { value: DEFAULT_MIAMI_ROAD_STYLE.wear },
+      uNightWindowWeight: { value: 1.0 }
+    };
+    this._activeGlobalRoadStyle = { ...DEFAULT_MIAMI_ROAD_STYLE };
     this._shadowFrustumHalf = 26;
     this._fpsLastRenderMs = 0;
     this.graphicsPanelEl = null;
@@ -3056,7 +3069,15 @@ export class Driving3DModule {
                     <span>Tile Repeat</span>
                     <span id="val-surface-repeat" class="driving-slider-val">1.0x</span>
                   </span>
-                  <input type="range" id="range-surface-repeat" class="driving-range" min="1" max="12" step="0.5" value="1">
+                  <input type="range" id="range-surface-repeat" class="driving-range" min="0.5" max="12" step="0.5" value="1">
+                </label>
+
+                <label class="driving-slider-field is-hidden" id="field-surface-wear">
+                  <span class="driving-slider-head">
+                    <span>Miami Wear</span>
+                    <span id="val-surface-wear" class="driving-slider-val">0.72</span>
+                  </span>
+                  <input type="range" id="range-surface-wear" class="driving-range" min="0" max="1" step="0.02" value="0.72">
                 </label>
               </div>
               <span class="driving-pick-hint">Tip: Click directly on any car part, road section, or building in the 3D scene to select it.</span>
@@ -3947,6 +3968,7 @@ export class Driving3DModule {
     const roughRangeEl = document.getElementById('range-surface-roughness');
     const metalRangeEl = document.getElementById('range-surface-metalness');
     const repeatRangeEl = document.getElementById('range-surface-repeat');
+    const wearRangeEl = document.getElementById('range-surface-wear');
     const surfaceUploadBtn = document.getElementById('btn-surface-upload');
     const surfaceResetBtn = document.getElementById('btn-surface-reset');
 
@@ -4194,7 +4216,10 @@ export class Driving3DModule {
         colorHex: colorInputEl ? colorInputEl.value : cur.colorHex,
         roughness: roughRangeEl ? parseFloat(roughRangeEl.value) : cur.roughness,
         metalness: metalRangeEl ? parseFloat(metalRangeEl.value) : cur.metalness,
-        repeat: repeatRangeEl ? parseFloat(repeatRangeEl.value) : cur.repeat
+        repeat: repeatRangeEl ? parseFloat(repeatRangeEl.value) : cur.repeat,
+        ...(this.activeSlot === 'road' && target === 'asphalt' && wearRangeEl
+          ? { wear: parseFloat(wearRangeEl.value) }
+          : {})
       };
       if (patternSelectEl && document.activeElement === patternSelectEl && next.patternId !== 'default') {
         next.customName = '';
@@ -4221,6 +4246,9 @@ export class Driving3DModule {
             next.roughness = entry.defaults.roughness;
             next.metalness = entry.defaults.metalness;
             next.repeat = 1;
+            if (this.activeSlot === 'road' && target === 'asphalt') {
+              next.wear = DEFAULT_MIAMI_ROAD_STYLE.wear;
+            }
           }
         }
         this.applySurfaceEdit(this.activeSlot, target, next, { persist: true });
@@ -4238,7 +4266,7 @@ export class Driving3DModule {
         pushSurfaceEditFromUI(true);
       });
     }
-    [roughRangeEl, metalRangeEl, repeatRangeEl].forEach((el) => {
+    [roughRangeEl, metalRangeEl, repeatRangeEl, wearRangeEl].forEach((el) => {
       if (!el) return;
       el.addEventListener('input', () => {
         pushSurfaceEditFromUI(false);
@@ -4968,6 +4996,7 @@ export class Driving3DModule {
       roughness: entry?.defaults?.roughness ?? 0.5,
       metalness: entry?.defaults?.metalness ?? 0.1,
       repeat: 1,
+      ...(key === 'road:asphalt' ? { wear: this._roadWeatherUniforms?.uRoadWear?.value ?? DEFAULT_MIAMI_ROAD_STYLE.wear } : {}),
       customName: '',
       customDataUrl: ''
     };
@@ -4977,9 +5006,11 @@ export class Driving3DModule {
     const rEl = document.getElementById('val-surface-roughness');
     const mEl = document.getElementById('val-surface-metalness');
     const repEl = document.getElementById('val-surface-repeat');
+    const wEl = document.getElementById('val-surface-wear');
     if (rEl) rEl.textContent = Number(edit.roughness ?? 0.5).toFixed(2);
     if (mEl) mEl.textContent = Number(edit.metalness ?? 0.1).toFixed(2);
     if (repEl) repEl.textContent = `${Number(edit.repeat ?? 1).toFixed(1)}x`;
+    if (wEl) wEl.textContent = Number(edit.wear ?? this._roadWeatherUniforms?.uRoadWear?.value ?? 0.72).toFixed(2);
   }
 
   syncSurfaceEditorUI() {
@@ -4989,6 +5020,8 @@ export class Driving3DModule {
     const roughRangeEl = document.getElementById('range-surface-roughness');
     const metalRangeEl = document.getElementById('range-surface-metalness');
     const repeatRangeEl = document.getElementById('range-surface-repeat');
+    const wearFieldEl = document.getElementById('field-surface-wear');
+    const wearRangeEl = document.getElementById('range-surface-wear');
     const uploadBtn = document.getElementById('btn-surface-upload');
 
     const targets = this.getTargetsForSlot(this.activeSlot);
@@ -5006,6 +5039,9 @@ export class Driving3DModule {
     }
 
     const edit = this.getEffectiveSurfaceEdit(this.activeSlot, this.activeTextureTarget);
+    const isRoadAsphalt = this.activeSlot === 'road' && this.activeTextureTarget === 'asphalt';
+    if (wearFieldEl) wearFieldEl.classList.toggle('is-hidden', !isRoadAsphalt);
+    if (wearRangeEl) wearRangeEl.value = String(edit.wear ?? this._roadWeatherUniforms?.uRoadWear?.value ?? 0.72);
     if (patternSelectEl) patternSelectEl.value = edit.customDataUrl ? 'default' : (edit.patternId || 'default');
     if (colorInputEl) colorInputEl.value = /^#[0-9a-f]{6}$/i.test(edit.colorHex) ? edit.colorHex : '#ffffff';
     if (roughRangeEl) roughRangeEl.value = String(edit.roughness ?? 0.5);
@@ -5295,36 +5331,52 @@ export class Driving3DModule {
     const ctx = canvas.getContext('2d');
     if (isMobileTex) ctx.scale(0.5, 0.5);
 
-    ctx.fillStyle = '#10131e';
+    // Pure Florida limestone/charcoal asphalt aggregate (lane markings rendered via separate overlay!)
+    ctx.fillStyle = '#1b1f2b';
     ctx.fillRect(0, 0, 512, 512);
 
-    const speckleCount = isMobileTex ? 1600 : 4200;
+    const speckleCount = isMobileTex ? 1800 : 4800;
     for (let i = 0; i < speckleCount; i += 1) {
       const x = (i * 97) % 512;
       const y = (i * 233) % 512;
-      ctx.fillStyle = i % 3 === 0 ? 'rgba(48, 58, 86, 0.26)' : 'rgba(5, 7, 12, 0.42)';
+      ctx.fillStyle = i % 3 === 0 ? 'rgba(130, 142, 168, 0.12)' : 'rgba(6, 8, 14, 0.28)';
       ctx.fillRect(x, y, 2, 3);
     }
 
-    const laneTrackPx = [70, 124, 178, 232, 280, 334, 388, 442];
-    laneTrackPx.forEach((lx) => {
-      const grad = ctx.createLinearGradient(lx - 18, 0, lx + 18, 0);
-      grad.addColorStop(0, 'rgba(7, 9, 15, 0)');
-      grad.addColorStop(0.5, 'rgba(5, 6, 11, 0.5)');
-      grad.addColorStop(1, 'rgba(7, 9, 15, 0)');
-      ctx.fillStyle = grad;
-      ctx.fillRect(lx - 18, 0, 36, 512);
-    });
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(1, 2);
+    tex.anisotropy = maxAnisotropy;
+    return tex;
+  }
 
-    ctx.fillStyle = 'rgba(220, 228, 246, 0.6)';
+  createRoadMarkingsOverlayTexture(maxAnisotropy) {
+    const THREE = this.THREE;
+    const isMobileTex = Boolean(this._qualityProfile?.mobile);
+    const sz = isMobileTex ? 256 : 512;
+    const canvas = document.createElement('canvas');
+    canvas.width = sz;
+    canvas.height = sz;
+    const ctx = canvas.getContext('2d');
+    if (isMobileTex) ctx.scale(0.5, 0.5);
+
+    // Transparent overlay so changing/uploading asphalt texture NEVER erases lane lines
+    ctx.clearRect(0, 0, 512, 512);
+
+    // Crisp outer white edge lines
+    ctx.fillStyle = 'rgba(224, 232, 248, 0.86)';
     ctx.fillRect(14, 0, 7, 512);
     ctx.fillRect(491, 0, 7, 512);
 
-    ctx.fillStyle = 'rgba(242, 176, 72, 0.92)';
+    // Double yellow Miami centerlines
+    ctx.fillStyle = 'rgba(244, 180, 62, 0.96)';
     ctx.fillRect(247, 0, 5, 512);
     ctx.fillRect(260, 0, 5, 512);
 
-    ctx.fillStyle = 'rgba(224, 232, 248, 0.72)';
+    // Dashed white lane dividers
+    ctx.fillStyle = 'rgba(228, 236, 250, 0.88)';
     for (let y = 10; y < 512; y += 64) {
       ctx.fillRect(132, y, 5, 32);
       ctx.fillRect(375, y, 5, 32);
@@ -5334,7 +5386,6 @@ export class Driving3DModule {
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.wrapS = THREE.ClampToEdgeWrapping;
     tex.wrapT = THREE.RepeatWrapping;
-    tex.repeat.set(1, 2);
     tex.anisotropy = maxAnisotropy;
     return tex;
   }
@@ -5345,12 +5396,12 @@ export class Driving3DModule {
     canvas.width = 256;
     canvas.height = 256;
     const ctx = canvas.getContext('2d');
-    ctx.fillStyle = '#10131e';
+    ctx.fillStyle = '#1b1f2b';
     ctx.fillRect(0, 0, 256, 256);
-    for (let i = 0; i < 2200; i += 1) {
+    for (let i = 0; i < 2400; i += 1) {
       const x = (i * 97) % 256;
       const y = (i * 193) % 256;
-      ctx.fillStyle = i % 3 === 0 ? 'rgba(48, 58, 86, 0.24)' : 'rgba(5, 7, 12, 0.4)';
+      ctx.fillStyle = i % 3 === 0 ? 'rgba(130, 142, 168, 0.12)' : 'rgba(6, 8, 14, 0.28)';
       ctx.fillRect(x, y, 2, 2);
     }
     const tex = new THREE.CanvasTexture(canvas);
@@ -5388,7 +5439,7 @@ export class Driving3DModule {
     }
 
     const roughnessTex = new THREE.CanvasTexture(roughCanvas);
-    roughnessTex.wrapS = THREE.ClampToEdgeWrapping;
+    roughnessTex.wrapS = THREE.RepeatWrapping;
     roughnessTex.wrapT = THREE.RepeatWrapping;
     roughnessTex.repeat.set(1, 2);
     roughnessTex.anisotropy = maxAnisotropy;
@@ -5712,18 +5763,90 @@ export class Driving3DModule {
     this.createdTextureSets.delete(key);
   }
 
+  registerExtraRoadAsphaltMaterials(matOrList) {
+    const entry = this.surfaceMaterials.get('road:asphalt');
+    if (!entry) return;
+    const list = Array.isArray(matOrList) ? matOrList : [matOrList];
+    let added = false;
+    list.forEach((mat) => {
+      if (!mat) return;
+      if (!mat.userData) mat.userData = {};
+      if (mat.userData._defaultAsphaltMap === undefined) {
+        mat.userData._defaultAsphaltMap = mat.map || null;
+      }
+      if (!entry.materials.includes(mat)) {
+        entry.materials.push(mat);
+        added = true;
+      }
+    });
+    if (added) {
+      const activeEdit = this.textureEdits['road:asphalt'];
+      if (activeEdit) {
+        this.applySurfaceEdit('road', 'asphalt', activeEdit, { persist: false });
+      }
+    }
+  }
+
+  getGlobalRoadAsphaltStyle() {
+    return sanitizeRoadAsphaltStyle(this._activeGlobalRoadStyle || DEFAULT_MIAMI_ROAD_STYLE);
+  }
+
+  async applyGlobalRoadAsphaltStyle(rawStyle, { persistStudio = false } = {}) {
+    const style = sanitizeRoadAsphaltStyle(rawStyle);
+    this._activeGlobalRoadStyle = { ...style };
+    if (this._roadWeatherUniforms?.uRoadWear) {
+      this._roadWeatherUniforms.uRoadWear.value = style.wear;
+    }
+    const ok = await this.applySurfaceEdit('road', 'asphalt', {
+      slot: 'road',
+      target: 'asphalt',
+      presetId: style.presetId,
+      patternId: style.pattern,
+      colorHex: style.color,
+      roughness: style.roughness,
+      metalness: 0.02,
+      repeat: style.repeat,
+      wear: style.wear,
+      customName: style.customName || '',
+      customDataUrl: style.customDataUrl || ''
+    }, { persist: persistStudio });
+
+    if (this.swapDrawerOpen && this.activeSlot === 'road' && this.activeTextureTarget === 'asphalt') {
+      this.syncSurfaceEditorUI();
+    }
+    return ok;
+  }
+
   async applySurfaceEdit(slot, target, edit, { persist = true } = {}) {
     const key = `${slot}:${target}`;
     const entry = this.surfaceMaterials.get(key);
     if (!entry) return false;
 
-    const repeat = Math.max(1, Number(edit.repeat) || 1);
+    const repeat = Math.max(0.5, Number(edit.repeat) || 1);
     const colorHex = /^#[0-9a-f]{6}$/i.test(edit.colorHex || '') ? edit.colorHex : entry.defaults.colorHex;
     const roughness = Math.max(0.04, Math.min(1, Number.isFinite(edit.roughness) ? edit.roughness : entry.defaults.roughness));
     const metalness = Math.max(0, Math.min(1, Number.isFinite(edit.metalness) ? edit.metalness : entry.defaults.metalness));
     const patternId = edit.patternId || 'default';
     const customDataUrl = edit.customDataUrl || '';
     const customName = edit.customName || '';
+    const isRoadAsphalt = slot === 'road' && target === 'asphalt';
+    const wearVal = isRoadAsphalt && Number.isFinite(Number(edit.wear))
+      ? Math.max(0, Math.min(1, Number(edit.wear)))
+      : (this._roadWeatherUniforms?.uRoadWear?.value ?? DEFAULT_MIAMI_ROAD_STYLE.wear);
+
+    if (isRoadAsphalt && this._roadWeatherUniforms?.uRoadWear) {
+      this._roadWeatherUniforms.uRoadWear.value = wearVal;
+      this._activeGlobalRoadStyle = sanitizeRoadAsphaltStyle({
+        presetId: edit.presetId || (patternId === 'default' && !customDataUrl ? 'custom' : 'custom'),
+        color: colorHex,
+        pattern: patternId,
+        roughness,
+        wear: wearVal,
+        repeat,
+        customDataUrl,
+        customName
+      });
+    }
 
     this.disposeCreatedTextureSet(key);
 
@@ -5731,6 +5854,7 @@ export class Driving3DModule {
     let nextRoughMap = entry.defaults.roughnessMap;
     let nextBumpMap = entry.defaults.bumpMap;
     let nextBumpScale = entry.defaults.bumpScale;
+    let usePerMatDefaultMap = false;
 
     if (customDataUrl) {
       try {
@@ -5741,8 +5865,8 @@ export class Driving3DModule {
           isEquirect: false
         });
         nextMap = tex;
-        nextRoughMap = null;
-        nextBumpMap = null;
+        nextRoughMap = isRoadAsphalt ? entry.defaults.roughnessMap : null;
+        nextBumpMap = isRoadAsphalt ? entry.defaults.bumpMap : null;
         this.createdTextureSets.set(key, { map: tex });
       } catch (err) {
         console.warn('Could not load custom surface image:', err);
@@ -5759,8 +5883,9 @@ export class Driving3DModule {
       nextBumpScale = 0.032;
       this.createdTextureSets.set(key, pbrSet);
     } else {
+      usePerMatDefaultMap = true;
       if (nextMap) {
-        if (repeat > 1 && this.THREE) {
+        if (repeat !== 1 && this.THREE) {
           nextMap.wrapS = this.THREE.RepeatWrapping;
           nextMap.wrapT = this.THREE.RepeatWrapping;
           nextMap.needsUpdate = true;
@@ -5786,7 +5911,17 @@ export class Driving3DModule {
       if (mat.color) mat.color.set(colorHex);
       if (typeof mat.roughness === 'number') mat.roughness = roughness;
       if (typeof mat.metalness === 'number') mat.metalness = metalness;
-      if ('map' in mat) mat.map = nextMap;
+      if ('map' in mat) {
+        const resolvedMap = usePerMatDefaultMap && mat.userData?._defaultAsphaltMap !== undefined
+          ? mat.userData._defaultAsphaltMap
+          : nextMap;
+        if (usePerMatDefaultMap && resolvedMap && resolvedMap !== nextMap && resolvedMap.repeat) {
+          const baseRx = mat.userData?._defaultMapRepeatX || 1;
+          const baseRy = mat.userData?._defaultMapRepeatY || 1;
+          resolvedMap.repeat.set(baseRx * repeat, baseRy * repeat);
+        }
+        mat.map = resolvedMap;
+      }
       if ('roughnessMap' in mat) mat.roughnessMap = nextRoughMap;
       if ('bumpMap' in mat) {
         mat.bumpMap = nextBumpMap;
@@ -5804,6 +5939,7 @@ export class Driving3DModule {
       roughness,
       metalness,
       repeat,
+      ...(isRoadAsphalt ? { wear: wearVal } : {}),
       customName,
       customDataUrl
     };
@@ -5820,6 +5956,11 @@ export class Driving3DModule {
     const entry = this.surfaceMaterials.get(key);
     this.disposeCreatedTextureSet(key);
     delete this.textureEdits[key];
+
+    if (slot === 'road' && target === 'asphalt' && this._roadWeatherUniforms?.uRoadWear) {
+      this._roadWeatherUniforms.uRoadWear.value = DEFAULT_MIAMI_ROAD_STYLE.wear;
+      this._activeGlobalRoadStyle = { ...DEFAULT_MIAMI_ROAD_STYLE };
+    }
 
     if (entry) {
       const d = entry.defaults;
@@ -5838,7 +5979,13 @@ export class Driving3DModule {
         if (mat.color) mat.color.set(d.colorHex);
         if (typeof mat.roughness === 'number') mat.roughness = d.roughness;
         if (typeof mat.metalness === 'number') mat.metalness = d.metalness;
-        if ('map' in mat) mat.map = d.map;
+        if ('map' in mat) {
+          const restoredMap = mat.userData?._defaultAsphaltMap !== undefined ? mat.userData._defaultAsphaltMap : d.map;
+          if (restoredMap && restoredMap !== d.map && restoredMap.repeat) {
+            restoredMap.repeat.set(mat.userData?._defaultMapRepeatX || 1, mat.userData?._defaultMapRepeatY || 1);
+          }
+          mat.map = restoredMap;
+        }
         if ('roughnessMap' in mat) mat.roughnessMap = d.roughnessMap;
         if ('bumpMap' in mat) {
           mat.bumpMap = d.bumpMap;
@@ -6034,6 +6181,7 @@ export class Driving3DModule {
     const maxAnisotropy = Math.min(qp.maxAnisotropy, renderer.capabilities.getMaxAnisotropy() || 1);
     this.maxAnisotropy = maxAnisotropy;
     this.roadTexture = this.createRoadAsphaltTexture(maxAnisotropy);
+    this.roadMarkingsTex = this.createRoadMarkingsOverlayTexture(maxAnisotropy);
     this.intersectionRoadTex = this.createIntersectionAsphaltTexture(maxAnisotropy);
     const { roughnessTex, bumpTex } = this.createRoadRoughnessAndBump(maxAnisotropy);
     this.roadRoughnessTex = roughnessTex;
@@ -7640,29 +7788,54 @@ export class Driving3DModule {
     this.roadChunkLength = DEFAULT_SEGMENT_LENGTH;
     this.clearSlotSurfaceEntries('road', true);
 
-    const roadMat = this._attachWetRoadShader(new THREE.MeshStandardMaterial({
-      map: this.roadTexture,
-      roughnessMap: this.roadRoughnessTex,
-      bumpMap: this.roadBumpTex,
-      bumpScale: 0.036,
-      roughness: 0.94,
-      metalness: 0.02,
-      envMapIntensity: 0.35
-    }));
+    const roadMat = attachMiamiRoadShader(
+      THREE,
+      new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        map: this.roadTexture,
+        roughnessMap: this.roadRoughnessTex,
+        bumpMap: this.roadBumpTex,
+        bumpScale: 0.036,
+        roughness: 0.90,
+        metalness: 0.02,
+        envMapIntensity: 0.35
+      }),
+      this._roadWeatherUniforms,
+      {
+        hasMarkings: true,
+        markingsMap: this.roadMarkingsTex,
+        markingsRepeatY: 2.0,
+        roadVariant: 0.0
+      }
+    );
+    roadMat.userData._defaultAsphaltMap = this.roadTexture;
+    roadMat.userData._defaultMapRepeatX = 1;
+    roadMat.userData._defaultMapRepeatY = 2;
 
-    const intersectionMat = this._attachWetRoadShader(new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      map: this.intersectionRoadTex || null,
-      roughnessMap: this.roadRoughnessTex,
-      bumpMap: this.roadBumpTex,
-      bumpScale: 0.026,
-      roughness: 0.94,
-      metalness: 0.02,
-      envMapIntensity: 0.35,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
-      polygonOffsetUnits: -1
-    }));
+    const intersectionMat = attachMiamiRoadShader(
+      THREE,
+      new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        map: this.intersectionRoadTex || null,
+        roughnessMap: this.roadRoughnessTex,
+        bumpMap: this.roadBumpTex,
+        bumpScale: 0.026,
+        roughness: 0.90,
+        metalness: 0.02,
+        envMapIntensity: 0.35,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1
+      }),
+      this._roadWeatherUniforms,
+      {
+        hasMarkings: false,
+        roadVariant: 0.25
+      }
+    );
+    intersectionMat.userData._defaultAsphaltMap = this.intersectionRoadTex || null;
+    intersectionMat.userData._defaultMapRepeatX = 2;
+    intersectionMat.userData._defaultMapRepeatY = 2;
 
     if (!this.miamiSidewalkPaverSet) {
       this.miamiSidewalkPaverSet = createMiamiSidewalkPaverSet(THREE, this.maxAnisotropy || 4);
@@ -7692,7 +7865,7 @@ export class Driving3DModule {
 
     this.registerSurfaceTarget('road', 'asphalt', 'Road Asphalt', [roadMat, intersectionMat], {
       colorHex: '#ffffff',
-      roughness: 0.94,
+      roughness: 0.9,
       metalness: 0.02
     });
     this.registerSurfaceTarget('road', 'sidewalk', 'Sidewalks', sidewalkMat, {
@@ -9035,7 +9208,7 @@ export class Driving3DModule {
       const winFrame1 = new THREE.Mesh(new THREE.BoxGeometry(0.18, 1.62, 2.18), arch.mats.fasciaWhiteMat);
       winFrame1.position.set(bMinX - 0.02, 1.9, lotCz + rz);
       grp.add(winFrame1);
-      const win1 = new THREE.Mesh(new THREE.BoxGeometry(0.2, 1.4, 1.96), mats.windowWarmMat);
+      const win1 = new THREE.Mesh(new THREE.BoxGeometry(0.2, 1.4, 1.96), mats.buildingWindowMat || mats.windowWarmMat);
       win1.position.set(bMinX - 0.04, 1.9, lotCz + rz);
       grp.add(win1);
 
@@ -9050,7 +9223,7 @@ export class Driving3DModule {
       const winFrame2 = new THREE.Mesh(new THREE.BoxGeometry(0.18, 1.62, 2.18), arch.mats.fasciaWhiteMat);
       winFrame2.position.set(bMinX - 0.02, 5.65, lotCz + rz);
       grp.add(winFrame2);
-      const win2 = new THREE.Mesh(new THREE.BoxGeometry(0.2, 1.4, 1.96), idx === 2 ? mats.neonCyanMat : mats.windowWarmMat);
+      const win2 = new THREE.Mesh(new THREE.BoxGeometry(0.2, 1.4, 1.96), idx === 2 ? mats.neonCyanMat : (mats.buildingWindowMat || mats.windowWarmMat));
       win2.position.set(bMinX - 0.04, 5.65, lotCz + rz);
       grp.add(win2);
 
@@ -9252,7 +9425,7 @@ export class Driving3DModule {
     kioskNeon.position.set(-kioskDir * 3.8, 4.82, 0);
     kiosk.add(kioskNeon);
 
-    const kioskGlass = new THREE.Mesh(new THREE.BoxGeometry(0.18, 2.2, 11.4), mats.windowWarmMat);
+    const kioskGlass = new THREE.Mesh(new THREE.BoxGeometry(0.18, 2.2, 11.4), mats.buildingWindowMat || mats.windowWarmMat);
     kioskGlass.position.set(-kioskDir * 3.22, 1.45, 0);
     kiosk.add(kioskGlass);
 
@@ -10603,6 +10776,9 @@ export class Driving3DModule {
   updateCityStreetLightsForSky(preset) {
     const nightFactor = this.getDayNightFactor(preset);
     const isLit = nightFactor > 0.08;
+    if (this._roadWeatherUniforms?.uNightWindowWeight) {
+      this._roadWeatherUniforms.uNightWindowWeight.value = nightFactor;
+    }
 
     if (this.cityStreetBulbMat) {
       if (nightFactor > 0.05) {
@@ -10711,34 +10887,56 @@ export class Driving3DModule {
       polygonOffset: true,
       polygonOffsetFactor: -1
     });
-    const motelMat = new THREE.MeshStandardMaterial({
-      color: 0x2c3454,
-      emissive: 0x232444,
-      emissiveIntensity: 0.44,
-      roughness: 0.62,
-      metalness: 0.18
-    });
-    const shopMat = new THREE.MeshStandardMaterial({
-      color: 0x2e3758,
-      emissive: 0x1e2b48,
-      emissiveIntensity: 0.44,
-      roughness: 0.58,
-      metalness: 0.2
-    });
-    const blockMat = new THREE.MeshStandardMaterial({
-      color: 0x262e4b,
-      emissive: 0x1c2440,
-      emissiveIntensity: 0.44,
-      roughness: 0.64,
-      metalness: 0.18
-    });
-    const trimMat = new THREE.MeshStandardMaterial({
-      color: 0x424e76,
-      emissive: 0x263252,
-      emissiveIntensity: 0.38,
-      roughness: 0.44,
-      metalness: 0.34
-    });
+    if (!this._sceneryPbrCache) {
+      const aniso = this.maxAnisotropy || 4;
+      this._sceneryPbrCache = {
+        motel: generateProceduralPbrSet(THREE, 'stucco_pastel', { maxAnisotropy: aniso, repeatX: 2, repeatY: 2 }),
+        shop: generateProceduralPbrSet(THREE, 'brick_red', { maxAnisotropy: aniso, repeatX: 2, repeatY: 2 }),
+        block: generateProceduralPbrSet(THREE, 'concrete_clean', { maxAnisotropy: aniso, repeatX: 2, repeatY: 2 })
+      };
+    }
+    const scPbr = this._sceneryPbrCache;
+
+    const motelMat = attachBuildingWeatherShader(new THREE.MeshStandardMaterial({
+      color: 0x8692ac,
+      map: scPbr.motel.map,
+      roughnessMap: scPbr.motel.roughnessMap,
+      bumpMap: scPbr.motel.bumpMap,
+      bumpScale: 0.032,
+      roughness: 0.78,
+      metalness: 0.06
+    }), { isStucco: true, panelScale: 3.4, grimeHeight: 1.9, strength: 0.9 });
+
+    const shopMat = attachBuildingWeatherShader(new THREE.MeshStandardMaterial({
+      color: 0x76829e,
+      map: scPbr.shop.map,
+      roughnessMap: scPbr.shop.roughnessMap,
+      bumpMap: scPbr.shop.bumpMap,
+      bumpScale: 0.034,
+      roughness: 0.80,
+      metalness: 0.06
+    }), { isStucco: false, panelScale: 3.0, grimeHeight: 2.0, strength: 0.92 });
+
+    const blockMat = attachBuildingWeatherShader(new THREE.MeshStandardMaterial({
+      color: 0x6c7894,
+      map: scPbr.block.map,
+      roughnessMap: scPbr.block.roughnessMap,
+      bumpMap: scPbr.block.bumpMap,
+      bumpScale: 0.028,
+      roughness: 0.76,
+      metalness: 0.08
+    }), { isStucco: false, panelScale: 3.6, grimeHeight: 2.2, strength: 0.9 });
+
+    const trimMat = attachBuildingWeatherShader(new THREE.MeshStandardMaterial({
+      color: 0x8c97b0,
+      map: scPbr.block.map,
+      roughnessMap: scPbr.block.roughnessMap,
+      bumpMap: scPbr.block.bumpMap,
+      bumpScale: 0.022,
+      roughness: 0.56,
+      metalness: 0.16
+    }), { isStucco: false, panelScale: 2.4, grimeHeight: 1.4, strength: 0.75 });
+
     if (!this.miamiSidewalkPaverSet) {
       this.miamiSidewalkPaverSet = createMiamiSidewalkPaverSet(THREE, this.maxAnisotropy || 4);
     }
@@ -10755,30 +10953,53 @@ export class Driving3DModule {
     if (sidewalkTargetEntry && !sidewalkTargetEntry.materials.includes(sidewalkMat)) {
       sidewalkTargetEntry.materials.push(sidewalkMat);
     }
-    const lotAsphaltMat = this._attachWetRoadShader(new THREE.MeshStandardMaterial({ color: 0x181b26, roughness: 0.92, metalness: 0.02, envMapIntensity: 0.3 }));
+
+    const lotAsphaltMat = attachMiamiRoadShader(
+      THREE,
+      new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        map: this.intersectionRoadTex || null,
+        roughnessMap: this.roadRoughnessTex || null,
+        bumpMap: this.roadBumpTex || null,
+        bumpScale: 0.024,
+        roughness: 0.90,
+        metalness: 0.02,
+        envMapIntensity: 0.28
+      }),
+      this._roadWeatherUniforms,
+      {
+        hasMarkings: false,
+        roadVariant: 0.65
+      }
+    );
+    lotAsphaltMat.userData._defaultAsphaltMap = this.intersectionRoadTex || null;
+    lotAsphaltMat.userData._defaultMapRepeatX = 2;
+    lotAsphaltMat.userData._defaultMapRepeatY = 2;
+    this.registerExtraRoadAsphaltMaterials([lotAsphaltMat]);
+
     const curbConcreteMat = new THREE.MeshStandardMaterial({ color: 0x5c6782, roughness: 0.76, metalness: 0.08 });
     const safetyYellowMat = new THREE.MeshStandardMaterial({ color: 0xe6a62c, roughness: 0.45, metalness: 0.22 });
     const pumpBodyMat = new THREE.MeshStandardMaterial({ color: 0xbec9dd, roughness: 0.28, metalness: 0.68 });
 
     this.registerSurfaceTarget('buildings', 'motel', 'Motel Buildings', motelMat, {
-      colorHex: '#2c3454',
-      roughness: 0.62,
-      metalness: 0.18
+      colorHex: '#8692ac',
+      roughness: 0.78,
+      metalness: 0.06
     });
     this.registerSurfaceTarget('buildings', 'trim', 'Balconies & Trim', trimMat, {
-      colorHex: '#424e76',
-      roughness: 0.44,
-      metalness: 0.34
+      colorHex: '#8c97b0',
+      roughness: 0.56,
+      metalness: 0.16
     });
     this.registerSurfaceTarget('buildings', 'shop', 'Corner Shops', shopMat, {
-      colorHex: '#2e3758',
-      roughness: 0.58,
-      metalness: 0.2
+      colorHex: '#76829e',
+      roughness: 0.80,
+      metalness: 0.06
     });
     this.registerSurfaceTarget('buildings', 'block', 'Apartment Blocks', blockMat, {
-      colorHex: '#262e4b',
-      roughness: 0.64,
-      metalness: 0.18
+      colorHex: '#6c7894',
+      roughness: 0.76,
+      metalness: 0.08
     });
     this.registerSurfaceTarget('buildings', 'poles', 'Streetlight Poles', poleMat, {
       colorHex: '#303954',
@@ -10806,10 +11027,29 @@ export class Driving3DModule {
       color: new THREE.Color(0x5effb2).multiplyScalar(1.5),
       toneMapped: false
     });
-    const windowWarmMat = new THREE.MeshBasicMaterial({
-      color: new THREE.Color(0xf7be6e).multiplyScalar(1.65),
-      toneMapped: false
+    const windowWarmMat = new THREE.MeshStandardMaterial({
+      color: 0xf7be6e,
+      emissive: 0xd99b4e,
+      emissiveIntensity: 0.78,
+      roughness: 0.18,
+      metalness: 0.25
     });
+    const buildingWindowMat = attachParallaxWindowShader(
+      new THREE.MeshStandardMaterial({
+        color: 0x243448,
+        roughness: 0.14,
+        metalness: 0.72
+      }),
+      this._roadWeatherUniforms,
+      {
+        cellW: 2.2,
+        cellH: 2.2,
+        roomDepth: 0.85,
+        hasSpandrel: true,
+        litChance: 0.68
+      }
+    );
+    buildingWindowMat.userData = { ...(buildingWindowMat.userData || {}), dayNightExempt: true };
 
     const palmTrunkMat = new THREE.MeshStandardMaterial({ color: 0x2e2838, roughness: 0.84, metalness: 0.05 });
     const palmLeafMat = this._attachPalmWindShader(new THREE.MeshStandardMaterial({
@@ -10843,7 +11083,9 @@ export class Driving3DModule {
       polygonOffsetFactor: -1
     });
 
-    const archPack = createArchitectureAssetPack(THREE, this.maxAnisotropy);
+    const archPack = createArchitectureAssetPack(THREE, this.maxAnisotropy, {
+      windowUniforms: this._roadWeatherUniforms
+    });
     const landmarkAssets = createCityLandmarkAssets(THREE, this.maxAnisotropy || 4);
 
     const mats = {
@@ -10864,6 +11106,7 @@ export class Driving3DModule {
       neonAquaMat,
       neonSunsetMat,
       windowWarmMat,
+      buildingWindowMat,
       palmTrunkMat,
       palmLeafMat,
       amberPoolMat,
@@ -23015,6 +23258,7 @@ export class Driving3DModule {
 
     [
       'roadTexture',
+      'roadMarkingsTex',
       'intersectionRoadTex',
       'roadRoughnessTex',
       'roadBumpTex',
@@ -23035,6 +23279,14 @@ export class Driving3DModule {
         this[prop] = null;
       }
     });
+
+    if (this._sceneryPbrCache) {
+      Object.values(this._sceneryPbrCache).forEach((set) => {
+        if (!set || typeof set !== 'object') return;
+        ['map', 'bumpMap', 'roughnessMap'].forEach((prop) => set[prop]?.dispose?.());
+      });
+      this._sceneryPbrCache = null;
+    }
 
     if (this.countryTexPack) {
       Object.values(this.countryTexPack).forEach((tex) => tex?.dispose?.());
