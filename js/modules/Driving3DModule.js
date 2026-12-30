@@ -784,6 +784,7 @@ export class Driving3DModule {
     this._fullMapTransform = null;
     this._fullMapFocusIdx = 0;
     this._settingsMenuAudio = null;
+    this._settingsMenuAudioFadeRaf = null;
     this.mirrorRtLeft = null;
     this.mirrorRtRight = null;
     this.mirrorRtRear = null;
@@ -2043,7 +2044,12 @@ export class Driving3DModule {
       isSoundEnabled: () => this.context?.engine?.settingsManager?.getAll?.()?.soundEnabled !== false
     });
     this.driveRadio = new DriveRadioSynth({
-      isSoundEnabled: () => (this.context?.engine?.settingsManager?.getAll?.()?.soundEnabled !== false) && !this.settingsPanelOpen,
+      isSoundEnabled: () => (
+        (this.context?.engine?.settingsManager?.getAll?.()?.soundEnabled !== false) &&
+        !this.settingsPanelOpen &&
+        !this.fullMapOpen &&
+        !this.pauseMenuOpen
+      ),
       getAudioContext: () => this.driveAudio?.ctx || null
     });
     this.policeSystem = new DrivePoliceSystem({
@@ -2837,7 +2843,7 @@ export class Driving3DModule {
     this.isTriggerHeld = false;
     clearTimeout(this._toastTimer);
     this._toastTimer = null;
-    this.stopSettingsMenuMusic();
+    this.stopSettingsMenuMusic(true);
     this.fullMapOpen = false;
     this.settingsPanelOpen = false;
     this.stopIrisGiftExchange();
@@ -3054,24 +3060,6 @@ export class Driving3DModule {
           <div class="driving-vital-bar">
             <div class="driving-vital-fill" id="driving-thirst-fill"></div>
           </div>
-        </div>
-      </div>
-
-      <div class="driving-low-fuel-widget is-hidden" id="driving-low-fuel-widget" role="status" aria-live="polite">
-        <div class="low-fuel-widget-top">
-          <span class="low-fuel-widget-brand">LOW FUEL</span>
-          <span class="low-fuel-on-e-badge" id="low-fuel-on-e-badge">ON E</span>
-        </div>
-        <div class="low-fuel-gauge-row">
-          <span class="low-fuel-letter is-e">E</span>
-          <div class="low-fuel-gauge-track">
-            <div class="low-fuel-gauge-fill" id="low-fuel-gauge-fill"></div>
-          </div>
-          <span class="low-fuel-letter">F</span>
-        </div>
-        <div class="low-fuel-widget-sub">
-          <span id="low-fuel-pct-text">0% LEFT</span>
-          <span id="low-fuel-tip-text">Pull by Gas Pump [F]</span>
         </div>
       </div>
 
@@ -3388,13 +3376,13 @@ export class Driving3DModule {
         </div>
       </section>
 
-      <section class="driving-settings-panel is-hidden" id="driving-settings-panel" role="dialog" aria-modal="true" aria-label="Game Settings and Map">
+      <section class="driving-settings-panel is-hidden" id="driving-settings-panel" role="dialog" aria-modal="true" aria-label="Full Screen Map and Settings">
         <div class="settings-top-switcher">
-          <div class="settings-top-tabs" role="tablist" aria-label="Settings or Map View">
+          <div class="settings-top-tabs" role="tablist" aria-label="Full Screen Map or Settings">
+            <button type="button" class="settings-top-tab" id="btn-top-tab-map" data-settings-top="map">Full Screen Map</button>
             <button type="button" class="settings-top-tab is-active" id="btn-top-tab-settings" data-settings-top="settings">Settings</button>
-            <button type="button" class="settings-top-tab" id="btn-top-tab-map" data-settings-top="map">Map</button>
           </div>
-          <span class="settings-l1r1-hint">PS5 L1 / R1 Swap Settings &harr; Map</span>
+          <span class="settings-l1r1-hint">PS5 L1 / R1 Switch Map &harr; Settings</span>
         </div>
 
         <div class="settings-panel-header">
@@ -3403,6 +3391,8 @@ export class Driving3DModule {
             <h2 class="pause-panel-title" id="settings-header-title">Settings</h2>
           </div>
           <div class="settings-header-actions">
+            <span class="fullmap-pin-chip is-empty is-hidden" id="fullmap-pin-chip">No Custom Pin</span>
+            <button type="button" class="driving-btn driving-btn-sm is-hidden" id="btn-fullmap-clear-pin">Clear Pin</button>
             <button type="button" class="driving-btn driving-btn-sm" id="btn-settings-back">Back to Pause</button>
             <button type="button" class="driving-btn driving-btn-sm driving-btn-enter" id="btn-settings-close">Close</button>
           </div>
@@ -3573,11 +3563,12 @@ export class Driving3DModule {
               <span class="settings-block-title">Controls Guide</span>
               <div class="settings-controls-grid">
                 <div><strong>Tab / PS5 Options</strong><span>Pause Menu</span></div>
-                <div><strong>T</strong><span>Focus Car OS Screen (D-Pad/Cross inside OS)</span></div>
+                <div><strong>T / PS5 L1 (In-Car)</strong><span>Toggle Car OS Focus Camera</span></div>
                 <div><strong>P / PS5 D-Pad Up</strong><span>Open 3D Phone (Mechanic in Contacts)</span></div>
                 <div><strong>PS5 Touchpad</strong><span>Expand Full City Map &amp; Legend</span></div>
                 <div><strong>G / PS5 Triangle</strong><span>Exit / Get in Car</span></div>
-                <div><strong>C / PS5 L3</strong><span>Cycle Camera View (In-Car &amp; On-Foot)</span></div>
+                <div><strong>Shift / PS5 L3 (On-Foot)</strong><span>Run / Sprint</span></div>
+                <div><strong>C / PS5 L3 (Car) / R3 (Foot)</strong><span>Cycle Camera View</span></div>
                 <div><strong>U</strong><span>Hide / Show HUD UI</span></div>
               </div>
             </div>
@@ -3599,44 +3590,29 @@ export class Driving3DModule {
             </div>
           </div>
 
-          <div class="driving-settings-pane is-map-pane is-hidden" id="settings-pane-map"></div>
-        </div>
-      </section>
-
-      <section class="driving-fullmap-overlay is-hidden" id="driving-fullmap-overlay" role="dialog" aria-modal="true" aria-label="Full City Map and Places Legend">
-        <header class="fullmap-header">
-          <div class="fullmap-header-left">
-            <h2 class="fullmap-title">Vice City &amp; Starlight Key &mdash; Map &amp; Legend</h2>
-            <span class="fullmap-sub">Click or tap anywhere on the map to set a GPS waypoint, or pick a location from the legend</span>
-          </div>
-          <div class="fullmap-header-actions">
-            <span class="fullmap-pin-chip is-empty" id="fullmap-pin-chip">No Custom Pin</span>
-            <button type="button" class="driving-btn driving-btn-sm" id="btn-fullmap-clear-pin">Clear Pin</button>
-            <button type="button" class="driving-btn driving-btn-sm driving-btn-enter" id="btn-fullmap-close">Close Map</button>
-          </div>
-        </header>
-        <div id="driving-fullmap-host" style="flex:1 1 auto;min-height:0;display:flex;flex-direction:column;">
-          <div id="driving-map-shared-root" style="flex:1 1 auto;min-height:0;display:flex;flex-direction:column;gap:0.55rem;">
-            <div class="fullmap-layout">
-              <div class="fullmap-canvas-wrap" id="driving-fullmap-canvas-wrap">
-                <canvas class="fullmap-canvas" id="driving-fullmap-canvas" width="1280" height="720"></canvas>
-                <span class="fullmap-canvas-hint">Click anywhere on map to drop custom GPS pin &middot; Syncs to HUD &amp; Car OS</span>
+          <div class="driving-settings-pane is-map-pane is-hidden" id="settings-pane-map">
+            <div id="driving-map-shared-root" style="flex:1 1 auto;min-height:0;display:flex;flex-direction:column;gap:0.55rem;">
+              <div class="fullmap-layout">
+                <div class="fullmap-canvas-wrap" id="driving-fullmap-canvas-wrap">
+                  <canvas class="fullmap-canvas" id="driving-fullmap-canvas" width="1280" height="720"></canvas>
+                  <span class="fullmap-canvas-hint">Click anywhere on map to drop custom GPS pin &middot; Syncs to HUD &amp; Car OS</span>
+                </div>
+                <aside class="fullmap-legend-panel" aria-label="Map Legend">
+                  <div class="fullmap-legend-head">
+                    <span>All Places Legend</span>
+                    <button type="button" class="driving-btn driving-btn-sm" id="btn-sharedmap-clear-pin" style="padding:0.18rem 0.5rem;min-height:24px;font-size:0.66rem;">Clear Pin</button>
+                  </div>
+                  <div class="fullmap-legend-keys">
+                    <span class="fullmap-legend-key-dot"><i style="background:#52ecff"></i>You</span>
+                    <span class="fullmap-legend-key-dot"><i style="background:#3ea6ff"></i>Custom Pin</span>
+                    <span class="fullmap-legend-key-dot"><i style="background:#ff3ecf"></i>Mission</span>
+                    <span class="fullmap-legend-key-dot"><i style="background:#f2b950"></i>Motel/Landmarks</span>
+                    <span class="fullmap-legend-key-dot"><i style="background:#c47dff"></i>Customs</span>
+                    <span class="fullmap-legend-key-dot"><i style="background:#ff9f43"></i>Food/Club</span>
+                  </div>
+                  <div class="fullmap-legend-list" id="driving-fullmap-legend-list"></div>
+                </aside>
               </div>
-              <aside class="fullmap-legend-panel" aria-label="Map Legend">
-                <div class="fullmap-legend-head">
-                  <span>All Places Legend</span>
-                  <button type="button" class="driving-btn driving-btn-sm" id="btn-sharedmap-clear-pin" style="padding:0.18rem 0.5rem;min-height:24px;font-size:0.66rem;">Clear Pin</button>
-                </div>
-                <div class="fullmap-legend-keys">
-                  <span class="fullmap-legend-key-dot"><i style="background:#52ecff"></i>You</span>
-                  <span class="fullmap-legend-key-dot"><i style="background:#3ea6ff"></i>Custom Pin</span>
-                  <span class="fullmap-legend-key-dot"><i style="background:#ff3ecf"></i>Mission</span>
-                  <span class="fullmap-legend-key-dot"><i style="background:#f2b950"></i>Motel/Landmarks</span>
-                  <span class="fullmap-legend-key-dot"><i style="background:#c47dff"></i>Customs</span>
-                  <span class="fullmap-legend-key-dot"><i style="background:#ff9f43"></i>Food/Club</span>
-                </div>
-                <div class="fullmap-legend-list" id="driving-fullmap-legend-list"></div>
-              </aside>
             </div>
           </div>
         </div>
@@ -4130,11 +4106,6 @@ export class Driving3DModule {
         this.cashReadoutEl.blur();
       });
     }
-    this.lowFuelWidgetEl = document.getElementById('driving-low-fuel-widget');
-    this.lowFuelOnEBadgeEl = document.getElementById('low-fuel-on-e-badge');
-    this.lowFuelGaugeFillEl = document.getElementById('low-fuel-gauge-fill');
-    this.lowFuelPctTextEl = document.getElementById('low-fuel-pct-text');
-    this.lowFuelTipTextEl = document.getElementById('low-fuel-tip-text');
     this.vitalsHudEl = document.getElementById('driving-vitals-hud');
     this.hungerRowEl = document.getElementById('driving-hunger-row');
     this.hungerValEl = document.getElementById('driving-hunger-val');
@@ -4239,8 +4210,7 @@ export class Driving3DModule {
     this.settingsHeaderTitleEl = document.getElementById('settings-header-title');
     this.settingsHeaderKickerEl = document.getElementById('settings-header-kicker');
     this.settingsMapPaneEl = document.getElementById('settings-pane-map');
-    this.fullMapOverlayEl = document.getElementById('driving-fullmap-overlay');
-    this.fullMapHostEl = document.getElementById('driving-fullmap-host');
+    this.fullMapClearBtnEl = document.getElementById('btn-fullmap-clear-pin');
     this.mapSharedRootEl = document.getElementById('driving-map-shared-root');
     this.fullMapCanvas = document.getElementById('driving-fullmap-canvas');
     this.fullMapCtx = this.fullMapCanvas ? this.fullMapCanvas.getContext('2d') : null;
@@ -4399,10 +4369,6 @@ export class Driving3DModule {
         tab.blur();
       });
     });
-
-    document.getElementById('btn-fullmap-close')?.addEventListener('click', () => {
-      this.closeFullScreenMap();
-    });
     [
       document.getElementById('btn-fullmap-clear-pin'),
       document.getElementById('btn-sharedmap-clear-pin')
@@ -4543,8 +4509,7 @@ export class Driving3DModule {
     // Pause Menu & Settings bindings
     document.getElementById('btn-pause-resume')?.addEventListener('click', () => this.togglePauseMenu(false));
     document.getElementById('btn-pause-settings')?.addEventListener('click', () => {
-      this.togglePauseMenu(false);
-      this.toggleSettingsPanel(true, this.settingsActiveTab || 'sky');
+      this.toggleSettingsPanel(true, this.settingsActiveTab || 'sky', 'settings');
     });
     document.getElementById('btn-pause-studio')?.addEventListener('click', () => {
       this.togglePauseMenu(false);
@@ -4580,7 +4545,6 @@ export class Driving3DModule {
     });
     document.getElementById('btn-settings-close')?.addEventListener('click', () => this.toggleSettingsPanel(false));
     document.getElementById('btn-settings-back')?.addEventListener('click', () => {
-      this.toggleSettingsPanel(false);
       this.togglePauseMenu(true);
     });
     document.getElementById('btn-settings-wheel')?.addEventListener('click', () => {
@@ -5428,9 +5392,13 @@ export class Driving3DModule {
     if (next === this.pauseMenuOpen) return;
     if (next) {
       if (this.isPhoneOpen) this.closePhone();
-      if (this.fullMapOpen) this.closeFullScreenMap();
       if (this.weaponWheelOpen) this.closeWeaponWheel(false);
-      if (this.settingsPanelOpen) this.toggleSettingsPanel(false);
+      if (this.settingsPanelOpen || this.fullMapOpen) {
+        this.settingsPanelOpen = false;
+        this.fullMapOpen = false;
+        this.settingsPanelEl?.classList.add('is-hidden');
+        this.settingsPanelEl?.classList.remove('is-map-mode');
+      }
       if (this.wheelPanelOpen) this.toggleWheelPanel(false);
       if (this.graphicsPanelOpen) this.closeGraphicsModal();
       if (this.diagPanelOpen) this.closeDiagnosticsModal();
@@ -5451,6 +5419,7 @@ export class Driving3DModule {
     this.pauseMenuOpen = next;
     this.pausePanelEl?.classList.toggle('is-hidden', !next);
     this._syncPauseMenuFocus();
+    this.syncPauseMenuMusic();
     this.syncTouchControlsVisibility();
   }
 
@@ -5462,36 +5431,104 @@ export class Driving3DModule {
     });
   }
 
+  _fadeSettingsMenuAudioTo(targetVol, durationMs = 520, pauseOnEnd = false) {
+    if (this._settingsMenuAudioFadeRaf) {
+      cancelAnimationFrame(this._settingsMenuAudioFadeRaf);
+      this._settingsMenuAudioFadeRaf = null;
+    }
+    const audio = this._settingsMenuAudio;
+    if (!audio) return;
+    const clampedTarget = Math.max(0, Math.min(1, targetVol));
+    if (durationMs <= 0) {
+      audio.volume = clampedTarget;
+      if (pauseOnEnd && clampedTarget <= 0.001) {
+        try { audio.pause(); } catch (_err) {}
+      }
+      return;
+    }
+    const startVol = Math.max(0, Math.min(1, Number(audio.volume || 0)));
+    const startTime = performance.now();
+    const step = (now) => {
+      if (!this._settingsMenuAudio) {
+        this._settingsMenuAudioFadeRaf = null;
+        return;
+      }
+      const t = Math.min(1, (now - startTime) / durationMs);
+      const ease = 0.5 - 0.5 * Math.cos(Math.PI * t);
+      this._settingsMenuAudio.volume = Math.max(0, Math.min(1, startVol + (clampedTarget - startVol) * ease));
+      if (t < 1) {
+        this._settingsMenuAudioFadeRaf = requestAnimationFrame(step);
+      } else {
+        this._settingsMenuAudioFadeRaf = null;
+        this._settingsMenuAudio.volume = clampedTarget;
+        if (pauseOnEnd && clampedTarget <= 0.001) {
+          try { this._settingsMenuAudio.pause(); } catch (_err) {}
+        }
+      }
+    };
+    this._settingsMenuAudioFadeRaf = requestAnimationFrame(step);
+  }
+
+  syncPauseMenuMusic() {
+    const shouldPlay = Boolean(
+      this.isActive &&
+      (this.pauseMenuOpen || this.settingsPanelOpen || this.fullMapOpen)
+    );
+    if (shouldPlay) {
+      this.startSettingsMenuMusic();
+    } else {
+      this.stopSettingsMenuMusic(false);
+    }
+  }
+
   startSettingsMenuMusic() {
     const soundEnabled = this.context?.engine?.settingsManager?.getAll?.()?.soundEnabled !== false;
-    if (!soundEnabled) return;
+    if (!soundEnabled) {
+      this.stopSettingsMenuMusic(true);
+      return;
+    }
     if (!this._settingsMenuAudio) {
       const audio = new Audio('assets/menu.mp3');
       audio.loop = true;
-      audio.volume = 0.4;
+      audio.volume = 0;
       audio.preload = 'auto';
       audio.addEventListener('error', () => {
         if (!audio.dataset.fallbackTried) {
           audio.dataset.fallbackTried = '1';
           audio.src = './assets/menu.mp3';
-          audio.play().catch(() => {});
+          audio.volume = 0;
+          audio.play().then(() => {
+            this._fadeSettingsMenuAudioTo(0.42, 650, false);
+          }).catch(() => {});
         }
       });
       this._settingsMenuAudio = audio;
     }
-    try {
-      this._settingsMenuAudio.currentTime = 0;
-    } catch (_err) {}
-    this._settingsMenuAudio.volume = 0.4;
-    this._settingsMenuAudio.play().catch(() => {});
+    const audio = this._settingsMenuAudio;
+    if (audio.paused) {
+      audio.volume = 0;
+      audio.play().catch(() => {});
+    }
+    this._fadeSettingsMenuAudioTo(0.42, 650, false);
   }
 
-  stopSettingsMenuMusic() {
+  stopSettingsMenuMusic(immediate = false) {
     if (!this._settingsMenuAudio) return;
-    try {
-      this._settingsMenuAudio.pause();
-      this._settingsMenuAudio.currentTime = 0;
-    } catch (_err) {}
+    if (immediate) {
+      if (this._settingsMenuAudioFadeRaf) {
+        cancelAnimationFrame(this._settingsMenuAudioFadeRaf);
+        this._settingsMenuAudioFadeRaf = null;
+      }
+      try {
+        this._settingsMenuAudio.pause();
+        this._settingsMenuAudio.volume = 0;
+        this._settingsMenuAudio.currentTime = 0;
+      } catch (_err) {}
+      return;
+    }
+    if (!this._settingsMenuAudio.paused || this._settingsMenuAudio.volume > 0.005) {
+      this._fadeSettingsMenuAudioTo(0, 480, true);
+    }
   }
 
   toggleSettingsPanel(forceState, tabId = null, topMode = null) {
@@ -5503,28 +5540,32 @@ export class Driving3DModule {
       } else {
         this.settingsTopMode = 'settings';
       }
-      if (this.pauseMenuOpen) this.togglePauseMenu(false);
-      if (this.fullMapOpen) this.closeFullScreenMap();
+      if (this.pauseMenuOpen) {
+        this.pauseMenuOpen = false;
+        this.pausePanelEl?.classList.add('is-hidden');
+        this._syncPauseMenuFocus();
+      }
       if (this.isPhoneOpen) this.closePhone();
+      if (this.weaponWheelOpen) this.closeWeaponWheel(false);
       if (document.pointerLockElement && typeof document.exitPointerLock === 'function') {
         try { document.exitPointerLock(); } catch (_err) {}
       }
       this.isPointerLocked = false;
+      this.footDragging = false;
       this.resetInputs?.();
       this.settingsPanelOpen = true;
+      this.fullMapOpen = this.settingsTopMode === 'map';
       this.settingsPanelEl?.classList.remove('is-hidden');
       this.selectSettingsTab(this.settingsActiveTab || 'sky');
       this.selectSettingsTopMode(this.settingsTopMode);
       this.syncSkyEditorUI();
-      this.startSettingsMenuMusic();
+      this.syncPauseMenuMusic();
     } else {
       this.settingsPanelOpen = false;
+      this.fullMapOpen = false;
       this.settingsPanelEl?.classList.add('is-hidden');
       this.settingsPanelEl?.classList.remove('is-map-mode');
-      this.stopSettingsMenuMusic();
-      if (this.fullMapHostEl && this.mapSharedRootEl && this.mapSharedRootEl.parentElement !== this.fullMapHostEl) {
-        this.fullMapHostEl.appendChild(this.mapSharedRootEl);
-      }
+      this.syncPauseMenuMusic();
     }
     this.syncTouchControlsVisibility();
   }
@@ -5536,8 +5577,11 @@ export class Driving3DModule {
       btn.classList.toggle('is-active', btn.dataset.settingsTop === nextMode);
     });
     const isMap = nextMode === 'map';
+    this.fullMapOpen = Boolean(this.settingsPanelOpen && isMap);
     this.settingsPanelEl?.classList.toggle('is-map-mode', isMap);
     this.settingsTabsBarEl?.classList.toggle('is-hidden', isMap);
+    this.fullMapPinChipEl?.classList.toggle('is-hidden', !isMap);
+    this.fullMapClearBtnEl?.classList.toggle('is-hidden', !isMap);
     if (this.settingsHeaderTitleEl) {
       this.settingsHeaderTitleEl.textContent = isMap ? 'City Map & Legend' : 'Settings';
     }
@@ -5555,13 +5599,11 @@ export class Driving3DModule {
     if (this.settingsMapPaneEl) {
       this.settingsMapPaneEl.classList.toggle('is-hidden', !isMap);
       if (isMap) {
-        this.mountSharedMapInto(this.settingsMapPaneEl);
         this.renderFullScreenMap(true);
         this.renderFullMapLegend();
-      } else if (this.fullMapHostEl && this.mapSharedRootEl && this.mapSharedRootEl.parentElement !== this.fullMapHostEl) {
-        this.fullMapHostEl.appendChild(this.mapSharedRootEl);
       }
     }
+    this.syncTouchControlsVisibility();
   }
 
   selectSettingsTab(tabId) {
@@ -5589,38 +5631,25 @@ export class Driving3DModule {
   }
 
   toggleFullScreenMap(forceState = null) {
-    const next = typeof forceState === 'boolean' ? forceState : !this.fullMapOpen;
+    const isCurrentlyMap = Boolean(this.settingsPanelOpen && this.settingsTopMode === 'map');
+    const next = typeof forceState === 'boolean' ? forceState : !isCurrentlyMap;
     if (next) this.openFullScreenMap();
     else this.closeFullScreenMap();
   }
 
   openFullScreenMap() {
     if (!this.isActive || this.isInCustomsGarage || this.isInsideBuilding || this.activeShopMode || this.raceState === 'lobby') return;
-    if (this.isPhoneOpen) this.closePhone();
-    if (this.pauseMenuOpen) this.togglePauseMenu(false);
-    if (this.settingsPanelOpen) this.toggleSettingsPanel(false);
-    if (this.weaponWheelOpen) this.closeWeaponWheel(false);
-    if (document.pointerLockElement && typeof document.exitPointerLock === 'function') {
-      try { document.exitPointerLock(); } catch (_err) {}
+    if (this.settingsPanelOpen && this.settingsTopMode !== 'map') {
+      this.selectSettingsTopMode('map');
+    } else {
+      this.toggleSettingsPanel(true, this.settingsActiveTab || 'sky', 'map');
     }
-    this.isPointerLocked = false;
-    this.footDragging = false;
-    this.resetInputs?.();
-
-    this.fullMapOpen = true;
-    this.mountSharedMapInto(this.fullMapHostEl);
-    this.fullMapOverlayEl?.classList.remove('is-hidden');
-    this.renderFullScreenMap(true);
-    this.renderFullMapLegend();
-    this.syncTouchControlsVisibility();
     this.playInteractionAudio?.('tap');
   }
 
   closeFullScreenMap() {
-    if (!this.fullMapOpen) return;
-    this.fullMapOpen = false;
-    this.fullMapOverlayEl?.classList.add('is-hidden');
-    this.syncTouchControlsVisibility();
+    if (!this.fullMapOpen && !(this.settingsPanelOpen && this.settingsTopMode === 'map')) return;
+    this.toggleSettingsPanel(false);
     this.playInteractionAudio?.('tap');
   }
 
@@ -5677,7 +5706,7 @@ export class Driving3DModule {
         this.playerWaypoint &&
         Math.hypot(this.playerWaypoint.x - poi.x, this.playerWaypoint.z - poi.z) < 8
       );
-      const isGpFocused = this.fullMapOpen && idx === (this._fullMapFocusIdx || 0);
+      const isGpFocused = (this.fullMapOpen || (this.settingsPanelOpen && this.settingsTopMode === 'map')) && idx === (this._fullMapFocusIdx || 0);
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = `fullmap-legend-item${isSelected ? ' is-selected' : ''}${isGpFocused ? ' is-gp-focus' : ''}`;
@@ -14031,6 +14060,21 @@ export class Driving3DModule {
     ctx.textAlign = 'left';
     ctx.fillText('Tap map to drop GPS pin', 20, h - 19);
 
+    const mapFuelPct = Math.max(0, Math.min(100, Math.round(this.fuel || 0)));
+    if (mapFuelPct <= 20) {
+      ctx.fillStyle = 'rgba(214, 30, 56, 0.94)';
+      ctx.beginPath();
+      ctx.roundRect(w - 178, h - 32, 168, 24, 8);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255, 195, 205, 0.85)';
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '900 11px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(mapFuelPct <= 0.1 ? 'EMPTY · ON E [F]' : `LOW FUEL · ON E (${mapFuelPct}%)`, w - 94, h - 20);
+    }
+
     // Map viewport hitbox for click-to-drop-waypoint anywhere below header
     this.osHitboxes.push({ x: 0, y: 58, w, h: h - 58, action: 'mapDropPin', arg: null });
   }
@@ -14046,6 +14090,8 @@ export class Driving3DModule {
     const lightsOn = this.areHeroHeadlightsOn();
     const engOn = Boolean(this.engineOn);
     const fuelPct = Math.max(0, Math.min(100, Math.round(this.fuel || 0)));
+    const isLowFuel = fuelPct <= 20;
+    const lowFuelBlink = isLowFuel ? Math.floor(nowMs / 460) % 2 : 0;
     const clockStr = formatCycleClock(this.timeOfDayHours);
     const radioState = this.driveRadio?.getState?.() || {
       enabled: true,
@@ -14073,6 +14119,8 @@ export class Driving3DModule {
       gear,
       mph,
       fuelPct,
+      lowFuelBlink,
+      this.nearbyPump ? 1 : 0,
       clockStr,
       radioState.enabled ? 1 : 0,
       radioState.station?.freq || '',
@@ -14146,7 +14194,7 @@ export class Driving3DModule {
     ctx.beginPath();
     ctx.roundRect(fuelBarX, fuelBarY, fuelBarW, fuelBarH, 6);
     ctx.fill();
-    ctx.fillStyle = fuelPct <= 20 ? '#ff465c' : (this.isRefueling ? '#58c8ff' : '#35eb9b');
+    ctx.fillStyle = isLowFuel ? '#ff465c' : (this.isRefueling ? '#58c8ff' : '#35eb9b');
     if (fuelPct > 0) {
       ctx.beginPath();
       ctx.roundRect(fuelBarX + 2, fuelBarY + 2, Math.max(6, (fuelBarW - 4) * (fuelPct / 100)), fuelBarH - 4, 4);
@@ -14155,12 +14203,75 @@ export class Driving3DModule {
     ctx.fillStyle = '#ffffff';
     ctx.font = 'bold 11px system-ui, sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText(fuelPct <= 20 ? `ON E (${fuelPct}%)` : `FUEL ${fuelPct}%`, fuelBarX + fuelBarW * 0.5, fuelBarY + fuelBarH * 0.5);
+    ctx.fillText(isLowFuel ? `ON E (${fuelPct}%)` : `FUEL ${fuelPct}%`, fuelBarX + fuelBarW * 0.5, fuelBarY + fuelBarH * 0.5);
 
     ctx.textAlign = 'right';
     ctx.fillStyle = engOn ? '#80ddff' : '#ff687c';
     ctx.font = 'bold 16px system-ui, sans-serif';
     ctx.fillText(`${mph} MPH · ${gear}${engOn ? '' : ' OFF'}`, w - 18, 27);
+
+    const drawDashLowFuelWidget = (wy, wh) => {
+      const wx = 20;
+      const ww = w - 40;
+      const wGrad = ctx.createLinearGradient(wx, wy, wx + ww, wy);
+      wGrad.addColorStop(0, lowFuelBlink ? 'rgba(130, 14, 34, 0.96)' : 'rgba(94, 12, 28, 0.95)');
+      wGrad.addColorStop(1, 'rgba(34, 8, 18, 0.96)');
+      ctx.fillStyle = wGrad;
+      ctx.beginPath();
+      ctx.roundRect(wx, wy, ww, wh, 12);
+      ctx.fill();
+      ctx.strokeStyle = lowFuelBlink ? '#ff647c' : '#ff983c';
+      ctx.lineWidth = 2.4;
+      ctx.stroke();
+
+      const badgeW = fuelPct <= 0.1 ? 116 : 74;
+      const badgeH = Math.max(22, wh - 14);
+      const badgeX = wx + 10;
+      const badgeY = wy + (wh - badgeH) * 0.5;
+      ctx.fillStyle = lowFuelBlink ? '#ff2a4d' : '#ff4d40';
+      ctx.beginPath();
+      ctx.roundRect(badgeX, badgeY, badgeW, badgeH, 8);
+      ctx.fill();
+
+      ctx.fillStyle = '#ffffff';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = '900 14px system-ui, sans-serif';
+      ctx.fillText(fuelPct <= 0.1 ? 'EMPTY · ON E' : 'ON E', badgeX + badgeW * 0.5, badgeY + badgeH * 0.5 + 0.5);
+
+      const textX = badgeX + badgeW + 12;
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#ffe5e9';
+      ctx.font = wh >= 44 ? '900 15px system-ui, sans-serif' : '900 13px system-ui, sans-serif';
+      ctx.fillText('LOW FUEL WARNING', textX, wy + wh * (wh >= 44 ? 0.35 : 0.34));
+
+      ctx.fillStyle = '#ffb5bf';
+      ctx.font = wh >= 44 ? '700 12px system-ui, sans-serif' : '700 11px system-ui, sans-serif';
+      const tipText = this.nearbyPump ? 'Press [F] or Square to Refuel Now' : 'Pull by Gas Pump [F] to Refuel';
+      ctx.fillText(`${fuelPct}% LEFT · ${tipText}`, textX, wy + wh * (wh >= 44 ? 0.72 : 0.73));
+
+      const barRightPad = 14;
+      const efW = 142;
+      const efH = 12;
+      const efX = wx + ww - barRightPad - efW;
+      const efY = wy + wh * 0.5 - efH * 0.5 + 4;
+      ctx.fillStyle = '#ff9cb0';
+      ctx.font = '900 10px system-ui, sans-serif';
+      ctx.textAlign = 'left';
+      ctx.fillText('E', efX - 11, efY + efH * 0.5);
+      ctx.textAlign = 'right';
+      ctx.fillStyle = 'rgba(220, 232, 255, 0.7)';
+      ctx.fillText('F', efX + efW + 10, efY + efH * 0.5);
+
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
+      ctx.beginPath();
+      ctx.roundRect(efX, efY, efW, efH, 6);
+      ctx.fill();
+      ctx.fillStyle = lowFuelBlink ? '#ff3a5c' : '#ff9a3d';
+      ctx.beginPath();
+      ctx.roundRect(efX + 2, efY + 2, Math.max(8, (efW - 4) * (fuelPct / 100)), efH - 4, 4);
+      ctx.fill();
+    };
 
     const actions = this.getOsActionsList();
     const isFocusedBtn = (action, arg = null) => {
@@ -14212,10 +14323,10 @@ export class Driving3DModule {
       ];
       const padX = 18;
       const gapX = 14;
-      const gapY = 14;
+      const gapY = isLowFuel ? 10 : 14;
       const tileW = (w - padX * 2 - gapX) / 2;
-      const tileH = 88;
-      const startY = 110;
+      const tileH = isLowFuel ? 72 : 88;
+      const startY = isLowFuel ? 104 : 110;
       tiles.forEach((t, i) => {
         const col = i % 2;
         const row = Math.floor(i / 2);
@@ -14233,19 +14344,23 @@ export class Driving3DModule {
 
         ctx.fillStyle = t.dot;
         ctx.beginPath();
-        ctx.arc(tx + 26, ty + 32, 7, 0, Math.PI * 2);
+        ctx.arc(tx + 26, ty + tileH * 0.36, 7, 0, Math.PI * 2);
         ctx.fill();
 
         ctx.textAlign = 'left';
         ctx.fillStyle = '#ffffff';
         ctx.font = '800 17px system-ui, sans-serif';
-        ctx.fillText(t.label, tx + 44, ty + 33);
+        ctx.fillText(t.label, tx + 44, ty + tileH * 0.37);
         ctx.fillStyle = 'rgba(235, 244, 255, 0.78)';
         ctx.font = '600 13px system-ui, sans-serif';
-        ctx.fillText(t.sub, tx + 44, ty + 59);
+        ctx.fillText(t.sub, tx + 44, ty + tileH * 0.70);
 
         this.osHitboxes.push({ x: tx, y: ty, w: tileW, h: tileH, action: t.action, arg: null });
       });
+
+      if (isLowFuel) {
+        drawDashLowFuelWidget(264, 38);
+      }
     } else if (this.osScreen === 'media') {
       // Media & Radio App
       const backFocused = isFocusedBtn('goHome');
@@ -14277,9 +14392,10 @@ export class Driving3DModule {
       this.osHitboxes.push({ x: w - 134, y: 60, w: 116, h: 36, action: 'closeOs', arg: null });
 
       const radAccent = radioState.station?.accent || '#4be8ff';
+      const mediaCardH = isLowFuel ? 152 : 186;
       ctx.fillStyle = 'rgba(15, 24, 44, 0.9)';
       ctx.beginPath();
-      ctx.roundRect(18, 106, w - 36, 186, 13);
+      ctx.roundRect(18, 104, w - 36, mediaCardH, 13);
       ctx.fill();
       ctx.strokeStyle = radioState.enabled ? radAccent : 'rgba(255,255,255,0.18)';
       ctx.lineWidth = 1.6;
@@ -14288,23 +14404,23 @@ export class Driving3DModule {
       ctx.textAlign = 'left';
       ctx.fillStyle = radioState.enabled ? radAccent : '#7b879e';
       ctx.font = '800 24px system-ui, sans-serif';
-      ctx.fillText(radioState.station?.freq || '94.7', 34, 138);
+      ctx.fillText(radioState.station?.freq || '94.7', 34, 134);
 
       ctx.fillStyle = radioState.enabled ? '#f2f7ff' : '#7b879e';
       ctx.font = 'bold 17px system-ui, sans-serif';
       const trackSuffix = radioState.trackCount > 0 ? ` · ${Number(radioState.trackIndex || 0) + 1}/${radioState.trackCount}` : '';
-      ctx.fillText(`${radioState.station?.name || 'MIAMI 808'}${trackSuffix}`, 102, 137);
+      ctx.fillText(`${radioState.station?.name || 'MIAMI 808'}${trackSuffix}`, 102, 133);
 
       ctx.fillStyle = radioState.enabled ? '#9ab6de' : '#6c768b';
       ctx.font = 'bold 12px system-ui, sans-serif';
-      ctx.fillText(`${radioState.enabled ? (radioState.acousticMode || 'IN-CAR CLEAR') : 'RADIO OFF'} · VOL ${volPct}%`, 34, 165);
+      ctx.fillText(`${radioState.enabled ? (radioState.acousticMode || 'IN-CAR CLEAR') : 'RADIO OFF'} · VOL ${volPct}%`, 34, 160);
 
       const bars = this.driveRadio?.getVisualizerBars?.(12) || [];
       const eqBaseX = w - 202;
-      const eqBaseY = 172;
+      const eqBaseY = 166;
       for (let i = 0; i < 12; i += 1) {
         const val = radioState.enabled ? (bars[i] ?? 0.16) : 0.08;
-        const bh = Math.max(4, Math.round(val * 40));
+        const bh = Math.max(4, Math.round(val * 38));
         ctx.fillStyle = radioState.enabled ? radAccent : 'rgba(130,145,175,0.35)';
         ctx.beginPath();
         ctx.roundRect(eqBaseX + i * 13, eqBaseY - bh, 8, bh, 3);
@@ -14322,8 +14438,8 @@ export class Driving3DModule {
       const rPadX = 28;
       const rGap = 8;
       const rW = (w - rPadX * 2 - rGap * 5) / 6;
-      const rY = 194;
-      const rH = 74;
+      const rY = isLowFuel ? 184 : 194;
+      const rH = isLowFuel ? 60 : 74;
       radioButtons.forEach((b, i) => {
         const bx = rPadX + i * (rW + rGap);
         const focused = isFocusedBtn(b.action);
@@ -14340,8 +14456,12 @@ export class Driving3DModule {
         ctx.fillText(b.label, bx + rW * 0.5, rY + rH * 0.5);
         this.osHitboxes.push({ x: bx, y: rY, w: rW, h: rH, action: b.action, arg: null });
       });
+
+      if (isLowFuel) {
+        drawDashLowFuelWidget(264, 38);
+      }
     } else {
-      // Car OS Home Screen with App Tiles: Maps, Media, Settings + Focus/Exit bar
+      // Car OS Home Screen with App Tiles: Maps, Media, Settings + Low Fuel ON E Widget (when low) + Focus/Exit bar
       const dest = this.playerWaypoint || this.waypoint;
       const appCards = [
         {
@@ -14370,8 +14490,8 @@ export class Driving3DModule {
       const cardPadX = 20;
       const cardGap = 14;
       const cardW = (w - cardPadX * 2 - cardGap * 2) / 3;
-      const cardY = 66;
-      const cardH = 166;
+      const cardY = isLowFuel ? 58 : 66;
+      const cardH = isLowFuel ? 128 : 166;
 
       appCards.forEach((app, idx) => {
         const cx = cardPadX + idx * (cardW + cardGap);
@@ -14387,16 +14507,17 @@ export class Driving3DModule {
 
         // App icon emblem
         const iconCx = cx + cardW * 0.5;
-        const iconCy = cardY + 56;
+        const iconSize = isLowFuel ? 42 : 52;
+        const iconCy = cardY + (isLowFuel ? 38 : 56);
         ctx.fillStyle = app.accent;
         ctx.beginPath();
-        ctx.roundRect(iconCx - 26, iconCy - 26, 52, 52, 14);
+        ctx.roundRect(iconCx - iconSize * 0.5, iconCy - iconSize * 0.5, iconSize, iconSize, 13);
         ctx.fill();
 
         ctx.fillStyle = '#07101c';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.font = '900 22px system-ui, sans-serif';
+        ctx.font = isLowFuel ? '900 18px system-ui, sans-serif' : '900 22px system-ui, sans-serif';
         if (app.arg === 'maps') {
           ctx.fillText('📍', iconCx, iconCy + 1);
         } else if (app.arg === 'media') {
@@ -14406,23 +14527,27 @@ export class Driving3DModule {
         }
 
         ctx.fillStyle = '#ffffff';
-        ctx.font = '800 18px system-ui, sans-serif';
-        ctx.fillText(app.title, iconCx, cardY + 114);
+        ctx.font = isLowFuel ? '800 16px system-ui, sans-serif' : '800 18px system-ui, sans-serif';
+        ctx.fillText(app.title, iconCx, cardY + (isLowFuel ? 82 : 114));
 
         ctx.fillStyle = 'rgba(224, 238, 255, 0.78)';
         ctx.font = '600 11px system-ui, sans-serif';
         const subClip = app.sub.length > 24 ? `${app.sub.slice(0, 22)}..` : app.sub;
-        ctx.fillText(subClip, iconCx, cardY + 140);
+        ctx.fillText(subClip, iconCx, cardY + (isLowFuel ? 108 : 140));
 
         this.osHitboxes.push({ x: cx, y: cardY, w: cardW, h: cardH, action: 'openApp', arg: app.arg });
       });
 
+      if (isLowFuel) {
+        drawDashLowFuelWidget(194, 52);
+      }
+
       // Bottom Focus / Exit OS bar
       const closeFocused = isFocusedBtn('closeOs');
       const barW = 240;
-      const barH = 42;
+      const barH = isLowFuel ? 36 : 42;
       const barX = (w - barW) * 0.5;
-      const barY = 250;
+      const barY = isLowFuel ? 254 : 250;
       ctx.fillStyle = this.osCamActive ? '#246fb8' : '#18243e';
       ctx.beginPath();
       ctx.roundRect(barX, barY, barW, barH, 11);
@@ -14432,8 +14557,8 @@ export class Driving3DModule {
       ctx.stroke();
       ctx.fillStyle = '#ffffff';
       ctx.textAlign = 'center';
-      ctx.font = 'bold 15px system-ui, sans-serif';
-      ctx.fillText(this.osCamActive ? 'EXIT CAR OS [T / O]' : 'FOCUS CAR OS [T]', barX + barW * 0.5, barY + barH * 0.5);
+      ctx.font = 'bold 14px system-ui, sans-serif';
+      ctx.fillText(this.osCamActive ? 'EXIT CAR OS [T / L1]' : 'FOCUS CAR OS [T / L1]', barX + barW * 0.5, barY + barH * 0.5);
       this.osHitboxes.push({ x: barX, y: barY, w: barW, h: barH, action: 'closeOs', arg: null });
     }
 
@@ -14441,7 +14566,7 @@ export class Driving3DModule {
       ctx.fillStyle = 'rgba(130, 224, 255, 0.84)';
       ctx.font = 'bold 11px system-ui, sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText('PS5: D-Pad/Stick Move · Cross Select · Circle Back/Exit', w * 0.5, h - 10);
+      ctx.fillText('PS5: D-Pad/Stick Move · Cross Select · L1 Exit Cam · Circle Back', w * 0.5, h - 10);
     }
 
     this.dashUiTexture.needsUpdate = true;
@@ -21964,16 +22089,11 @@ export class Driving3DModule {
       this.toggleCrewPanel(false);
       return;
     }
-    if (this.fullMapOpen) {
+    if (this.fullMapOpen || this.settingsPanelOpen) {
       if (e.code === 'Escape') {
         e.preventDefault();
-        this.closeFullScreenMap();
+        this.toggleSettingsPanel(false);
       }
-      return;
-    }
-    if (this.settingsPanelOpen && e.code === 'Escape') {
-      e.preventDefault();
-      this.toggleSettingsPanel(false);
       return;
     }
     if (this.raceState === 'lobby' && e.code === 'Escape') {
@@ -22595,37 +22715,9 @@ export class Driving3DModule {
     };
 
     // PS5 DualSense / Standard Gamepad context actions
-    if (this.fullMapOpen) {
+    if (this.settingsPanelOpen || this.fullMapOpen) {
       zeroMovementInputs();
-      navigateLegendList();
-      if (justPressed(1) || justPressed(9)) {
-        this.closeFullScreenMap();
-      }
-    } else if (this.pauseMenuOpen) {
-      zeroMovementInputs();
-      const items = Array.from(this.pausePanelEl?.querySelectorAll('[data-pause-item]') || []).filter((el) => !el.disabled && !el.closest('.is-hidden'));
-      const stickY = axes[1] || 0;
-      const moveUp = justPressed(12) || (pressed(12) && this._gpMenuCooldown <= 0) || (stickY < -0.58 && this._gpMenuCooldown <= 0);
-      const moveDown = justPressed(13) || (pressed(13) && this._gpMenuCooldown <= 0) || (stickY > 0.58 && this._gpMenuCooldown <= 0);
-      if (items.length) {
-        if (moveUp) {
-          this._pauseMenuFocusIdx = ((this._pauseMenuFocusIdx || 0) - 1 + items.length) % items.length;
-          this._gpMenuCooldown = justPressed(12) ? 0.22 : 0.16;
-          this._syncPauseMenuFocus();
-        } else if (moveDown) {
-          this._pauseMenuFocusIdx = ((this._pauseMenuFocusIdx || 0) + 1) % items.length;
-          this._gpMenuCooldown = justPressed(13) ? 0.22 : 0.16;
-          this._syncPauseMenuFocus();
-        } else if (justPressed(0)) {
-          items[Math.max(0, Math.min(items.length - 1, this._pauseMenuFocusIdx || 0))]?.click?.();
-        }
-      }
-      if (justPressed(1) || justPressed(9)) {
-        this.togglePauseMenu(false);
-      }
-    } else if (this.settingsPanelOpen) {
-      zeroMovementInputs();
-      // L1 (4) and R1 (5) swap between Settings and Map views
+      // L1 (4) and R1 (5) swap between Full Screen Map and Settings screens cleanly
       if (justPressed(4) || justPressed(5)) {
         this.selectSettingsTopMode(this.settingsTopMode === 'map' ? 'settings' : 'map');
       }
@@ -22649,6 +22741,28 @@ export class Driving3DModule {
       }
       if (justPressed(1) || justPressed(9)) {
         this.toggleSettingsPanel(false);
+      }
+    } else if (this.pauseMenuOpen) {
+      zeroMovementInputs();
+      const items = Array.from(this.pausePanelEl?.querySelectorAll('[data-pause-item]') || []).filter((el) => !el.disabled && !el.closest('.is-hidden'));
+      const stickY = axes[1] || 0;
+      const moveUp = justPressed(12) || (pressed(12) && this._gpMenuCooldown <= 0) || (stickY < -0.58 && this._gpMenuCooldown <= 0);
+      const moveDown = justPressed(13) || (pressed(13) && this._gpMenuCooldown <= 0) || (stickY > 0.58 && this._gpMenuCooldown <= 0);
+      if (items.length) {
+        if (moveUp) {
+          this._pauseMenuFocusIdx = ((this._pauseMenuFocusIdx || 0) - 1 + items.length) % items.length;
+          this._gpMenuCooldown = justPressed(12) ? 0.22 : 0.16;
+          this._syncPauseMenuFocus();
+        } else if (moveDown) {
+          this._pauseMenuFocusIdx = ((this._pauseMenuFocusIdx || 0) + 1) % items.length;
+          this._gpMenuCooldown = justPressed(13) ? 0.22 : 0.16;
+          this._syncPauseMenuFocus();
+        } else if (justPressed(0)) {
+          items[Math.max(0, Math.min(items.length - 1, this._pauseMenuFocusIdx || 0))]?.click?.();
+        }
+      }
+      if (justPressed(1) || justPressed(9)) {
+        this.togglePauseMenu(false);
       }
     } else if (this.raceState === 'lobby') {
       if (justPressed(1) || justPressed(9)) {
@@ -22943,9 +23057,10 @@ export class Driving3DModule {
         this.phoneSystem?.markDirty();
       }
 
-      // L3(10) -> Press Left Stick down to cycle camera view on foot (matches in-car L3)
+      // L3(10) -> Press Left Stick down to Run / Sprint on foot
       if (justPressed(10)) {
-        this.cycleCameraMode();
+        this.gamepad.sprint = !this.gamepad.sprint;
+        this.syncFootSprintUI();
       }
 
       // Square(2) -> Interact / Enter Building / Talk / Gun Wall / Clothing Stand / Refuel (unless L2 Partner Heart menu is active)
@@ -23021,7 +23136,10 @@ export class Driving3DModule {
         }
       }
 
-      if (justPressed(0)) {
+      if (justPressed(4)) {
+        // Second press of L1 toggles Car OS focus cam off cleanly
+        this.toggleOsCamera(false);
+      } else if (justPressed(0)) {
         const actions = this.getOsActionsList();
         const item = actions[Math.max(0, Math.min(actions.length - 1, this.osMenuFocusIdx || 0))];
         if (item) this.handleOsAction(item.action, item.arg);
@@ -24226,29 +24344,6 @@ export class Driving3DModule {
       this.fuelReadoutEl.classList.toggle('is-refueling', this.isRefueling);
     }
 
-    const showLowFuelWidget = Boolean(
-      !this.isInCustomsGarage &&
-      !this.isInsideBuilding &&
-      this.fuel <= 20
-    );
-    if (this.lowFuelWidgetEl) {
-      this.lowFuelWidgetEl.classList.toggle('is-hidden', !showLowFuelWidget);
-      if (showLowFuelWidget) {
-        if (this.lowFuelOnEBadgeEl) {
-          this.lowFuelOnEBadgeEl.textContent = this.fuel <= 0.1 ? 'EMPTY · ON E' : 'ON E';
-        }
-        if (this.lowFuelGaugeFillEl) {
-          this.lowFuelGaugeFillEl.style.width = `${Math.max(4, rounded)}%`;
-        }
-        if (this.lowFuelPctTextEl) {
-          this.lowFuelPctTextEl.textContent = `${rounded}% LEFT`;
-        }
-        if (this.lowFuelTipTextEl) {
-          this.lowFuelTipTextEl.textContent = this.nearbyPump ? 'Press [F] to Refuel' : 'Pull by Gas Pump [F]';
-        }
-      }
-    }
-
     const storyInst = this.isStoryInstance();
     const storyLocked = this.isStoryWalletLocked();
     const isOnlineWallet = !storyInst || (!storyLocked && this.wallet?.activeMode === 'online');
@@ -24504,7 +24599,7 @@ export class Driving3DModule {
   }
 
   updatePhysics(dt) {
-    if (this.worldBuilder?.isActive || this.pauseMenuOpen || this.settingsPanelOpen) {
+    if (this.worldBuilder?.isActive || this.pauseMenuOpen || this.settingsPanelOpen || this.fullMapOpen) {
       this.forwardSpeed = 0;
       this.lateralSpeed = 0;
       this.speed = 0;
@@ -25773,7 +25868,7 @@ export class Driving3DModule {
   updateWorld(dt) {
     this._worldFrame = (this._worldFrame + 1) & 0x7fffffff;
     this.updateWorldStreaming(false);
-    if (this.pauseMenuOpen || this.settingsPanelOpen) {
+    if (this.pauseMenuOpen || this.settingsPanelOpen || this.fullMapOpen) {
       return;
     }
     this.applyDayNightStep(dt);
@@ -27256,7 +27351,7 @@ export class Driving3DModule {
       this.rearCamRt = null;
     }
     this.rearBumperCam = null;
-    this.stopSettingsMenuMusic();
+    this.stopSettingsMenuMusic(true);
     if (this.mirrorRtLeft) {
       this.mirrorRtLeft.dispose();
       this.mirrorRtLeft = null;
