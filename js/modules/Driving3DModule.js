@@ -2146,60 +2146,75 @@ export class Driving3DModule {
       return;
     }
 
-    this.bindInputs();
-    this.wheelFfb?.reconnectExistingHid?.();
-    if (this.isStoryInstance(config)) {
-      this.cleanupDriveMultiplayerListeners();
-      MultiplayerService.leaveDrive?.();
-      this.clearAllRemotePlayers();
-      this.netConnected = false;
-      this.updateOnlineBadge();
-    } else {
-      this.initDriveMultiplayer(config, myToken);
-    }
+    try {
+      this.bindInputs();
+      this.wheelFfb?.reconnectExistingHid?.();
+      if (this.isStoryInstance(config)) {
+        this.cleanupDriveMultiplayerListeners();
+        MultiplayerService.leaveDrive?.();
+        this.clearAllRemotePlayers();
+        this.netConnected = false;
+        this.updateOnlineBadge();
+      } else {
+        this.initDriveMultiplayer(config, myToken);
+      }
 
-    // Stop story menu music as soon as 3D enters warmup
-    const audioMod = this.context?.engine?.moduleManager?.getModule?.('audio');
-    audioMod?.setMusic?.('none');
-    audioMod?.stopChannel?.('music', true);
+      // Stop story menu music as soon as 3D enters warmup
+      const audioMod = this.context?.engine?.moduleManager?.getModule?.('audio');
+      audioMod?.setMusic?.('none');
+      audioMod?.stopChannel?.('music', true);
 
-    if (this.fadeLabelEl) {
-      this.fadeLabelEl.textContent = 'Preparing GPU textures & shaders...';
-    }
-    this.refreshDayNightAppearance();
-    this.updateWorldStreaming(true);
+      if (this.fadeLabelEl) {
+        this.fadeLabelEl.textContent = 'Preparing GPU textures & shaders...';
+      }
+      this.refreshDayNightAppearance();
+      this.updateWorldStreaming(true);
 
-    driveDiagnostics.markStep('running_live');
-    this.lastTime = performance.now();
-    this.handleResize();
-    this.updatePhysics(0.016);
-    this.updateWorld(0.016);
-    this.updateCamera(0.016);
-    this.updateFirstPersonArms(0.016);
-    this.renderFrame();
+      driveDiagnostics.markStep('running_live');
+      this.lastTime = performance.now();
+      this.handleResize();
+      this.updatePhysics(0.016);
+      this.updateWorld(0.016);
+      this.updateCamera(0.016);
+      this.updateFirstPersonArms(0.016);
+      this.renderFrame();
 
-    // Yield 2 animation frames while the black curtain remains opaque so initial GPU texture uploads & shaders finish before fade-out
-    await new Promise((resolve) => {
-      requestAnimationFrame(() => {
-        if (!this.isActive || this.launchToken !== myToken) {
-          resolve();
-          return;
-        }
-        this.handleResize();
-        this.renderFrame();
-        requestAnimationFrame(resolve);
+      // Yield 2 animation frames while the black curtain remains opaque so initial GPU texture uploads & shaders finish before fade-out
+      await new Promise((resolve) => {
+        requestAnimationFrame(() => {
+          if (!this.isActive || this.launchToken !== myToken) {
+            resolve();
+            return;
+          }
+          try {
+            this.handleResize();
+            this.renderFrame();
+          } catch (rafErr) {
+            console.warn('Warmup frame render warning:', rafErr);
+          }
+          requestAnimationFrame(resolve);
+        });
       });
-    });
-    if (!this.isActive || this.launchToken !== myToken) return;
+      if (!this.isActive || this.launchToken !== myToken) return;
 
-    this.scheduleNextFrame();
-    this.playInteractionAudio('choice');
-    this.revealDriveCurtain();
-    const urlDiag = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('diag') === '1';
-    if (urlDiag) {
-      this.openDiagnosticsModal();
-    } else if (driveDiagnostics.previousInterrupted) {
-      this.showPickupToast('Last session closed early — check Perf & Crash in 3D Studio (or F8) for details.', 'warning');
+      this.scheduleNextFrame();
+      this.playInteractionAudio('choice');
+      this.revealDriveCurtain();
+      const urlDiag = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('diag') === '1';
+      if (urlDiag) {
+        this.openDiagnosticsModal();
+      } else if (driveDiagnostics.previousInterrupted) {
+        this.showPickupToast('Last session closed early — check Perf & Crash in 3D Studio (or F8) for details.', 'warning');
+      }
+    } catch (err) {
+      driveDiagnostics.recordError('launch_warmup', err?.message || String(err));
+      console.error('3D Drive post-init/warmup failed:', err);
+      if (this.isActive && this.launchToken === myToken) {
+        if (this.renderer && this.scene && this.camera) {
+          this.scheduleNextFrame();
+        }
+        this.revealDriveCurtain();
+      }
     }
   }
 
@@ -5734,11 +5749,7 @@ export class Driving3DModule {
     this.syncTrafficFleetUI();
     this.syncCityBuildingsUI();
 
-    if (isSkyTab) {
-      this.syncSkyEditorUI();
-    } else {
-      this.syncSurfaceEditorUI();
-    }
+    this.syncSurfaceEditorUI();
   }
 
   createRoadAsphaltTexture(maxAnisotropy) {
@@ -6526,6 +6537,7 @@ export class Driving3DModule {
       gl &&
       (gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float'))
     );
+    this._supportsFloatTarget = supportsFloatTarget;
     const eg = resolveEffectiveGraphics(qp, gs, { supportsFloatTarget, isSoftwareGl: this.isSoftwareGl });
     this._effectiveGraphics = eg;
     this._shadowFrustumHalf = eg.shadowFrustumHalf;
@@ -12681,7 +12693,7 @@ export class Driving3DModule {
       this.frontBumperCam.rotation.order = 'YXZ';
     }
     if (!this.frontCamRt) {
-      const rtType = (!this.isSoftwareGl && this.renderer.capabilities?.isWebGL2)
+      const rtType = this._supportsFloatTarget
         ? THREE.HalfFloatType
         : THREE.UnsignedByteType;
       this.frontCamRt = new THREE.WebGLRenderTarget(512, 256, {
@@ -13292,7 +13304,7 @@ export class Driving3DModule {
       this.mirrorCamRight = new THREE.PerspectiveCamera(48, 192 / 128, 0.25, 130);
       this.mirrorCamRear = new THREE.PerspectiveCamera(42, 256 / 128, 0.25, 145);
     }
-    const rtType = (this.renderer.capabilities?.isWebGL2) ? THREE.HalfFloatType : THREE.UnsignedByteType;
+    const rtType = this._supportsFloatTarget ? THREE.HalfFloatType : THREE.UnsignedByteType;
     const makeRt = (w, h, label) => {
       const rt = new THREE.WebGLRenderTarget(w, h, {
         type: rtType,
@@ -22015,6 +22027,8 @@ export class Driving3DModule {
         this.renderer.setRenderTarget(this.frontCamRt);
         this.renderer.clear();
         this.renderer.render(this.scene, this.frontBumperCam);
+      } catch (frontErr) {
+        console.warn('Front cam RT pass skipped:', frontErr);
       } finally {
         this.renderer.setRenderTarget(prevTarget);
         if (this.bmwDashDisplayGroup) this.bmwDashDisplayGroup.visible = prevDashVis;
@@ -22067,6 +22081,8 @@ export class Driving3DModule {
           this.renderer.clear();
           this.renderer.render(this.scene, mv.cam);
         }
+      } catch (mirrorErr) {
+        console.warn('Mirror RT pass skipped:', mirrorErr);
       } finally {
         this.renderer.setRenderTarget(prevTarget);
         if (this.bmwDashDisplayGroup) this.bmwDashDisplayGroup.visible = prevDashVis;
@@ -25647,6 +25663,7 @@ export class Driving3DModule {
       this.fxaaPass = null;
     }
     this._composerDepthTex = null;
+    this._supportsFloatTarget = false;
     if (this.frontCamRt) {
       this.frontCamRt.dispose();
       this.frontCamRt = null;
@@ -28926,6 +28943,7 @@ export class Driving3DModule {
       this.gl &&
       (this.gl.getExtension('EXT_color_buffer_float') || this.gl.getExtension('EXT_color_buffer_half_float'))
     );
+    this._supportsFloatTarget = supportsFloatTarget;
     const eg = resolveEffectiveGraphics(qp, gs, { supportsFloatTarget, isSoftwareGl: this.isSoftwareGl });
     this._effectiveGraphics = eg;
     this._shadowFrustumHalf = eg.shadowFrustumHalf;

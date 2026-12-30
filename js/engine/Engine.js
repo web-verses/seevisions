@@ -16,7 +16,7 @@ import { RelationshipModule } from '../modules/RelationshipModule.js';
 import { ExplorationModule } from '../modules/ExplorationModule.js';
 import { EconomyModule } from '../modules/EconomyModule.js';
 import { AudioModule } from '../modules/AudioModule.js';
-import { Driving3DModule } from '../modules/Driving3DModule.js?v=59';
+import { Driving3DModule } from '../modules/Driving3DModule.js?v=60';
 import { AccountService } from '../services/AccountService.js?v=34';
 import {
   initMobileViewportLock,
