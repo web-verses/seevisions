@@ -754,8 +754,13 @@ export class DrivePoliceSystem {
     tc.chaseSpeed = 0;
     tc.chaseSteerYaw = 0;
     tc.hitTimer = 0;
-    if (tc.policeRedMat) tc.policeRedMat.emissiveIntensity = 0.12;
-    if (tc.policeBlueMat) tc.policeBlueMat.emissiveIntensity = 0.12;
+    tc.isBraking = false;
+    if (tc.policeRedMat) tc.policeRedMat.emissiveIntensity = 0.14;
+    if (tc.policeBlueMat) tc.policeBlueMat.emissiveIntensity = 0.14;
+    if (tc.policeRedHalosGroup) tc.policeRedHalosGroup.visible = false;
+    if (tc.policeBlueHalosGroup) tc.policeBlueHalosGroup.visible = false;
+    if (tc.policeRedPool) tc.policeRedPool.visible = false;
+    if (tc.policeBluePool) tc.policeBluePool.visible = false;
 
     if (tc.routeType === 'curve' && tc.curveRef) {
       const len = tc.curveLength || 1;
@@ -913,16 +918,32 @@ export class DrivePoliceSystem {
       tc.mesh.rotation.x = 0;
     }
 
-    const strobe = Math.sin(this.flashClock * 16 + (tc._strobeSeed || 0));
-    if (tc.policeRedMat) tc.policeRedMat.emissiveIntensity = strobe > 0 ? 3.4 : 0.15;
-    if (tc.policeBlueMat) tc.policeBlueMat.emissiveIntensity = strobe <= 0 ? 3.4 : 0.15;
+    const strobePhase = (this.flashClock * 4.2 + (tc._strobeSeed || 0)) % 1.0;
+    const redOn = strobePhase < 0.44 && (strobePhase < 0.16 || strobePhase > 0.24);
+    const blueOn = strobePhase >= 0.5 && (strobePhase < 0.66 || strobePhase > 0.74);
+    if (tc.policeRedMat) tc.policeRedMat.emissiveIntensity = redOn ? 4.4 : 0.14;
+    if (tc.policeBlueMat) tc.policeBlueMat.emissiveIntensity = blueOn ? 4.4 : 0.14;
+    if (tc.policeRedHalosGroup) tc.policeRedHalosGroup.visible = redOn;
+    if (tc.policeBlueHalosGroup) tc.policeBlueHalosGroup.visible = blueOn;
+    if (tc.policeRedPool) tc.policeRedPool.visible = redOn;
+    if (tc.policeBluePool) tc.policeBluePool.visible = blueOn;
 
-    if (tc.tailMeshes && tc.tailIdleMat && tc.tailBrakeMat) {
-      const braking = goalSpeed < tc.currentSpeed - 2.0;
+    const braking = goalSpeed < tc.currentSpeed - 1.5 || (tc.hitTimer || 0) > 0.1;
+    tc.isBraking = braking;
+    if (typeof host.updateTrafficVehicleLights === 'function') {
+      host.updateTrafficVehicleLights(tc, {
+        isNotDay: host.isNotDaySky?.() ?? true,
+        forceHeadlightsOn: true,
+        braking,
+        turnSig: 0,
+        blinkPhase: 0
+      });
+    } else if (tc.tailMeshes && tc.tailIdleMat && tc.tailBrakeMat) {
       const nextMat = braking ? tc.tailBrakeMat : tc.tailIdleMat;
       for (let m = 0; m < tc.tailMeshes.length; m += 1) {
         tc.tailMeshes[m].material = nextMat;
       }
+      if (tc.brakeHalosGroup) tc.brakeHalosGroup.visible = braking;
     }
   }
 
@@ -1062,8 +1083,12 @@ export class DrivePoliceSystem {
         if (c.copState === 'chasing' || c.copState === 'searching') {
           this._snapCruiserBackToTraffic(c, host);
         } else {
-          if (c.policeRedMat) c.policeRedMat.emissiveIntensity = 0.12;
-          if (c.policeBlueMat) c.policeBlueMat.emissiveIntensity = 0.12;
+          if (c.policeRedMat) c.policeRedMat.emissiveIntensity = 0.14;
+          if (c.policeBlueMat) c.policeBlueMat.emissiveIntensity = 0.14;
+          if (c.policeRedHalosGroup) c.policeRedHalosGroup.visible = false;
+          if (c.policeBlueHalosGroup) c.policeBlueHalosGroup.visible = false;
+          if (c.policeRedPool) c.policeRedPool.visible = false;
+          if (c.policeBluePool) c.policeBluePool.visible = false;
         }
       }
       return;
