@@ -45,12 +45,12 @@ import {
   attachMiamiRoadShader,
   attachBuildingWeatherShader,
   attachParallaxWindowShader
-} from './DriveVisualShaders.js?v=1';
+} from './DriveVisualShaders.js?v=2';
 import {
   TEXTURE_PATTERNS,
   generateProceduralPbrSet,
   readFileAsDataUrl
-} from './DriveTextureLibrary.js?v=38';
+} from './DriveTextureLibrary.js?v=39';
 
 export const BUILDER_PALETTE = [
   // --- Signature & City Buildings ---
@@ -1115,6 +1115,12 @@ export class DriveWorldBuilder {
       if (ch.isMesh && ch.material) {
         const cloned = ch.material.clone ? ch.material.clone() : ch.material;
         if (cloned) {
+          if (cloned.userData) {
+            delete cloned.userData._miamiRoadCfg;
+            delete cloned.userData._miamiRoadAttached;
+            delete cloned.userData._bldgWeatherAttached;
+            delete cloned.userData._parallaxWinAttached;
+          }
           cloned.transparent = true;
           cloned.opacity = Math.min(0.62, Number.isFinite(cloned.opacity) ? cloned.opacity : 0.62);
           cloned.depthWrite = false;

@@ -726,7 +726,7 @@ export function createAaaSkyShaderMaterial(THREE, preset, overrides = {}) {
         vec2 off = vec2(hash21(id + 17.3), hash21(id + 91.7)) - 0.5;
         float d = length(gv - off * 0.62);
         float twinkle = 0.72 + 0.28 * sin(uTime * (1.5 + rnd * 3.5) + rnd * 40.0);
-        return star * smoothstep(0.16, 0.01, d) * twinkle * (0.45 + 0.55 * fract(rnd * 37.0));
+        return star * (1.0 - smoothstep(0.01, 0.16, d)) * twinkle * (0.45 + 0.55 * fract(rnd * 37.0));
       }
 
       void main() {
@@ -816,7 +816,12 @@ export function createAaaSkyShaderMaterial(THREE, preset, overrides = {}) {
           sky = mix(sky, uHorizonColor, clamp(-y * 5.0, 0.0, 1.0));
         }
 
-        gl_FragColor = vec4(sky, 1.0);
+        vec3 safeSky = vec3(
+          (sky.r >= 0.0 && sky.r <= 32.0) ? sky.r : (sky.r > 32.0 ? 32.0 : 0.0),
+          (sky.g >= 0.0 && sky.g <= 32.0) ? sky.g : (sky.g > 32.0 ? 32.0 : 0.0),
+          (sky.b >= 0.0 && sky.b <= 32.0) ? sky.b : (sky.b > 32.0 ? 32.0 : 0.0)
+        );
+        gl_FragColor = vec4(safeSky, 1.0);
       }
     `
   });

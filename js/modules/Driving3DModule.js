@@ -21,14 +21,14 @@ import {
   loadTextureFromDataUrl,
   readFileAsDataUrl,
   createAaaSkyShaderMaterial
-} from './DriveTextureLibrary.js?v=38';
+} from './DriveTextureLibrary.js?v=39';
 import {
   DEFAULT_MIAMI_ROAD_STYLE,
   sanitizeRoadAsphaltStyle,
   attachMiamiRoadShader,
   attachBuildingWeatherShader,
   attachParallaxWindowShader
-} from './DriveVisualShaders.js?v=1';
+} from './DriveVisualShaders.js?v=2';
 import { DriveAudioSynth } from './DriveAudioSynth.js?v=32';
 import { DriveRadioSynth } from './DriveRadioSynth.js?v=2';
 import { DrivePhoneSystem } from './DrivePhoneSystem.js?v=6';
@@ -38,7 +38,7 @@ import {
   buildShopBuilding,
   buildRestaurantBuilding,
   buildDetailedMidriseTower
-} from './DriveArchitectureBuilder.js?v=5';
+} from './DriveArchitectureBuilder.js?v=6';
 import {
   createCityLandmarkAssets,
   buildConstructionZone,
@@ -77,7 +77,7 @@ import {
   buildCountrysideHighways,
   buildCountrysideLandscapeAndVegetation,
   buildCountrysideCircuit
-} from './DriveCountrysideBuilder.js?v=6';
+} from './DriveCountrysideBuilder.js?v=7';
 import {
   CUSTOMS_BODY_COLORS,
   CUSTOMS_FINISHES,
@@ -132,7 +132,7 @@ import {
 import { DrivePedestrianSpawner } from './DrivePedestrians.js?v=3';
 import { DriveRideShareController } from './DriveRideShare.js?v=1';
 import { DriveBusController } from './DriveBusSystem.js?v=1';
-import { DriveWorldBuilder } from './DriveWorldBuilder.js?v=9';
+import { DriveWorldBuilder } from './DriveWorldBuilder.js?v=10';
 import {
   DriveWeaponsSystem,
   WEAPON_CATALOG,
@@ -478,6 +478,9 @@ export class Driving3DModule {
 
     this.renderer = null;
     this.composer = null;
+    this._sceneRt = null;
+    this._sceneRenderPass = null;
+    this._sceneBlitPass = null;
     this._composerDepthTex = null;
     this.gtaFxPass = null;
     this.dofPass = null;
@@ -6306,7 +6309,7 @@ export class Driving3DModule {
         const pp = await this.ensurePostProcessing();
         if (!this.isActive || this.renderer !== renderer) return;
 
-        const dpr = renderer.getPixelRatio();
+        const dpr = renderer.getPixelRatio() || 1;
         const effW = Math.max(1, Math.round(width * dpr));
         const effH = Math.max(1, Math.round(height * dpr));
         const depthTex = new THREE.DepthTexture(effW, effH, THREE.UnsignedIntType);
@@ -6314,18 +6317,135 @@ export class Driving3DModule {
         depthTex.magFilter = THREE.NearestFilter;
         this._composerDepthTex = depthTex;
 
-        const composerRt = new THREE.WebGLRenderTarget(width, height, {
+        // Dedicated scene render target owns depthTex exclusively; ping-pong composer targets
+        // intentionally carry NO depthBuffer/depthTexture to eliminate WebGL2 read+write feedback loops.
+        const sceneRt = new THREE.WebGLRenderTarget(effW, effH, {
           type: THREE.HalfFloatType,
+          minFilter: THREE.LinearFilter,
+          magFilter: THREE.LinearFilter,
           depthBuffer: true,
+          stencilBuffer: false,
           depthTexture: depthTex
         });
+        sceneRt.texture.name = 'DriveScene.rt';
+        this._sceneRt = sceneRt;
+
+        const composerRt = new THREE.WebGLRenderTarget(width, height, {
+          type: THREE.HalfFloatType,
+          minFilter: THREE.LinearFilter,
+          magFilter: THREE.LinearFilter,
+          depthBuffer: false,
+          stencilBuffer: false
+        });
         const composer = new pp.EffectComposer(renderer, composerRt);
-        composer.addPass(new pp.RenderPass(scene, camera));
+        composer._width = width;
+        composer._height = height;
+        composer._pixelRatio = dpr;
+
+        const sceneRenderPass = {
+          enabled: true,
+          needsSwap: false,
+          clear: true,
+          clearDepth: true,
+          renderToScreen: false,
+          setSize(fw, fh) {
+            const rw = Math.max(1, Math.round(fw));
+            const rh = Math.max(1, Math.round(fh));
+            if (sceneRt.width !== rw || sceneRt.height !== rh) {
+              sceneRt.setSize(rw, rh);
+              if (depthTex.image && (depthTex.image.width !== rw || depthTex.image.height !== rh)) {
+                depthTex.image.width = rw;
+                depthTex.image.height = rh;
+                depthTex.needsUpdate = true;
+              }
+            }
+          },
+          render(rend) {
+            const prevAutoClear = rend.autoClear;
+            try {
+              scene.updateMatrixWorld();
+              rend.autoClear = true;
+              rend.setRenderTarget(sceneRt);
+              rend.clear(true, true, false);
+              rend.render(scene, camera);
+            } finally {
+              rend.autoClear = prevAutoClear;
+            }
+          },
+          dispose() {
+            sceneRt.dispose();
+            depthTex.dispose();
+          }
+        };
+        composer.addPass(sceneRenderPass);
+        this._sceneRenderPass = sceneRenderPass;
+
+        const blitQuadGeo = new THREE.PlaneGeometry(2, 2);
+        const blitQuadCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+        const blitMat = new THREE.ShaderMaterial({
+          depthTest: false,
+          depthWrite: false,
+          blending: THREE.NoBlending,
+          uniforms: {
+            tDiffuse: { value: sceneRt.texture }
+          },
+          vertexShader: /* glsl */`
+            varying vec2 vUv;
+            void main() {
+              vUv = uv;
+              gl_Position = vec4(position.xy, 0.0, 1.0);
+            }
+          `,
+          fragmentShader: /* glsl */`
+            uniform sampler2D tDiffuse;
+            varying vec2 vUv;
+            float _safeCh(float x, float maxV) {
+              return (x >= 0.0 && x <= maxV) ? x : (x > maxV ? maxV : 0.0);
+            }
+            vec3 _safeRgb(vec3 c, float maxV) {
+              return vec3(_safeCh(c.r, maxV), _safeCh(c.g, maxV), _safeCh(c.b, maxV));
+            }
+            void main() {
+              vec4 s = texture2D(tDiffuse, vUv);
+              gl_FragColor = vec4(_safeRgb(s.rgb, 64.0), clamp(_safeCh(s.a, 1.0), 0.0, 1.0));
+            }
+          `
+        });
+        const blitScene = new THREE.Scene();
+        const blitQuad = new THREE.Mesh(blitQuadGeo, blitMat);
+        blitQuad.frustumCulled = false;
+        blitScene.add(blitQuad);
+
+        const gtaEnabledInit = (eg.aoLevel > 0 || eg.ssrLevel > 0 || eg.volumetricLevel > 0);
+        const sceneBlitPass = {
+          enabled: !gtaEnabledInit,
+          needsSwap: true,
+          clear: false,
+          renderToScreen: false,
+          setSize() {},
+          render(rend, writeBuf) {
+            const prevAutoClear = rend.autoClear;
+            rend.autoClear = false;
+            try {
+              blitMat.uniforms.tDiffuse.value = sceneRt.texture;
+              rend.setRenderTarget(this.renderToScreen ? null : writeBuf);
+              rend.render(blitScene, blitQuadCam);
+            } finally {
+              rend.autoClear = prevAutoClear;
+            }
+          },
+          dispose() {
+            blitQuadGeo.dispose();
+            blitMat.dispose();
+          }
+        };
+        composer.addPass(sceneBlitPass);
+        this._sceneBlitPass = sceneBlitPass;
 
         const gtaQuadGeo = new THREE.PlaneGeometry(2, 2);
         const gtaQuadCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
         const gtaFxUniforms = {
-          tDiffuse: { value: null },
+          tDiffuse: { value: sceneRt.texture },
           tDepth: { value: depthTex },
           uTexelSize: { value: new THREE.Vector2(1 / effW, 1 / effH) },
           uNear: { value: camera.near },
@@ -6377,14 +6497,23 @@ export class Driving3DModule {
             uniform float uTime;
             varying vec2 vUv;
 
+            float _safeCh(float x, float maxV) {
+              return (x >= 0.0 && x <= maxV) ? x : (x > maxV ? maxV : 0.0);
+            }
+
+            vec3 _safeRgb(vec3 c, float maxV) {
+              return vec3(_safeCh(c.r, maxV), _safeCh(c.g, maxV), _safeCh(c.b, maxV));
+            }
+
             vec3 getViewPos(vec2 uv, float rawD) {
               vec4 clip = vec4(uv * 2.0 - 1.0, rawD * 2.0 - 1.0, 1.0);
               vec4 view = uInvProj * clip;
-              return view.xyz / max(abs(view.w), 0.0001);
+              float denom = abs(view.w) > 0.0001 ? view.w : (view.w >= 0.0 ? 0.0001 : -0.0001);
+              return view.xyz / denom;
             }
 
             float sampleDepth(vec2 uv) {
-              return texture2D(tDepth, clamp(uv, vec2(0.001), vec2(0.999))).x;
+              return clamp(texture2D(tDepth, clamp(uv, vec2(0.001), vec2(0.999))).x, 0.0, 1.0);
             }
 
             float puddleMask(vec2 xz) {
@@ -6395,7 +6524,7 @@ export class Driving3DModule {
 
             void main() {
               vec4 baseCol = texture2D(tDiffuse, vUv);
-              vec3 col = max(baseCol.rgb, vec3(0.0));
+              vec3 col = _safeRgb(baseCol.rgb, 64.0);
               float d = sampleDepth(vUv);
               bool isSky = d >= 0.9994;
 
@@ -6486,8 +6615,8 @@ export class Driving3DModule {
                         vec3 sceneVp = getViewPos(rUv, sceneD);
                         float deltaZ = sceneVp.z - mVp.z;
                         if (deltaZ > 0.04 && deltaZ < 2.4 && sceneD < 0.9994) {
-                          vec2 edgeFade = smoothstep(vec2(0.0), vec2(0.12), rUv) * smoothstep(vec2(1.0), vec2(0.88), rUv);
-                          hitCol = max(texture2D(tDiffuse, rUv).rgb, vec3(0.0));
+                          vec2 edgeFade = smoothstep(vec2(0.0), vec2(0.12), rUv) * (vec2(1.0) - smoothstep(vec2(0.88), vec2(1.0), rUv));
+                          hitCol = _safeRgb(texture2D(tDiffuse, rUv).rgb, 64.0);
                           hitW = edgeFade.x * edgeFade.y;
                           break;
                         }
@@ -6530,12 +6659,12 @@ export class Driving3DModule {
                     }
                     decay *= 0.88;
                   }
-                  float shaft = (illumination / float(rayTaps)) * uSunWeight * smoothstep(1.15, 0.05, rayDist);
+                  float shaft = (illumination / float(rayTaps)) * uSunWeight * (1.0 - smoothstep(0.05, 1.15, rayDist));
                   col += uSunColor * shaft * (uVolumetricLevel > 1.5 ? 0.24 : 0.14);
                 }
               }
 
-              gl_FragColor = vec4(max(col, vec3(0.0)), baseCol.a);
+              gl_FragColor = vec4(_safeRgb(col, 64.0), clamp(_safeCh(baseCol.a, 1.0), 0.0, 1.0));
             }
           `
         });
@@ -6544,24 +6673,22 @@ export class Driving3DModule {
         gtaFxQuad.frustumCulled = false;
         gtaFxScene.add(gtaFxQuad);
         const gtaFxPass = {
-          enabled: (eg.aoLevel > 0 || eg.ssrLevel > 0 || eg.volumetricLevel > 0),
+          enabled: gtaEnabledInit,
           needsSwap: true,
           clear: false,
           renderToScreen: false,
           uniforms: gtaFxUniforms,
-          setSize(w, h) {
-            const curDpr = renderer.getPixelRatio() || 1;
-            const fw = Math.max(1, Math.round(w * curDpr));
-            const fh = Math.max(1, Math.round(h * curDpr));
-            gtaFxUniforms.uTexelSize.value.set(1 / fw, 1 / fh);
+          setSize(fw, fh) {
+            const pxW = Math.max(1, Math.round(fw));
+            const pxH = Math.max(1, Math.round(fh));
+            gtaFxUniforms.uTexelSize.value.set(1 / pxW, 1 / pxH);
           },
-          render(rend, writeBuf, readBuf) {
-            if (!readBuf?.texture) return;
+          render(rend, writeBuf) {
             const prevAutoClear = rend.autoClear;
             rend.autoClear = false;
             try {
-              gtaFxUniforms.tDiffuse.value = readBuf.texture;
-              gtaFxUniforms.tDepth.value = readBuf.depthTexture || depthTex;
+              gtaFxUniforms.tDiffuse.value = sceneRt.texture;
+              gtaFxUniforms.tDepth.value = depthTex;
               rend.setRenderTarget(this.renderToScreen ? null : writeBuf);
               rend.render(gtaFxScene, gtaQuadCam);
             } finally {
@@ -6619,7 +6746,7 @@ export class Driving3DModule {
           blending: THREE.NoBlending,
           uniforms: {
             tDiffuse: { value: null },
-            tDepth: { value: null },
+            tDepth: { value: depthTex },
             uTexelSize: sharedDofUniforms.uTexelSize,
             uNear: sharedDofUniforms.uNear,
             uFar: sharedDofUniforms.uFar,
@@ -6643,8 +6770,16 @@ export class Driving3DModule {
             uniform float uHighlightBoost;
             varying vec2 vUv;
 
+            float _safeCh(float x, float maxV) {
+              return (x >= 0.0 && x <= maxV) ? x : (x > maxV ? maxV : 0.0);
+            }
+
+            vec3 _safeRgb(vec3 c, float maxV) {
+              return vec3(_safeCh(c.r, maxV), _safeCh(c.g, maxV), _safeCh(c.b, maxV));
+            }
+
             float getViewDist(vec2 uv) {
-              float d = texture2D(tDepth, clamp(uv, vec2(0.001), vec2(0.999))).x;
+              float d = clamp(texture2D(tDepth, clamp(uv, vec2(0.001), vec2(0.999))).x, 0.0, 1.0);
               float z = d * 2.0 - 1.0;
               return (2.0 * uNear * uFar) / max(0.0001, (uFar + uNear - z * (uFar - uNear)));
             }
@@ -6653,7 +6788,8 @@ export class Driving3DModule {
               float farBegin = max(uFocusDist + 6.0, uFarStart);
               float rawFar = smoothstep(farBegin, max(farBegin + 24.0, uFarEnd), dist);
               float farCoc = rawFar > 0.0001 ? pow(rawFar, 1.35) : 0.0;
-              float nearCoc = smoothstep(max(0.45, uFocusDist * 0.40), 0.18, dist) * uNearBlurScale;
+              float nearLim = max(0.45, uFocusDist * 0.40);
+              float nearCoc = (1.0 - smoothstep(0.18, nearLim, dist)) * uNearBlurScale;
               return clamp(max(farCoc, nearCoc), 0.0, 1.0);
             }
 
@@ -6672,7 +6808,7 @@ export class Driving3DModule {
               for (int i = 0; i < 4; i++) {
                 float d = getViewDist(uvs[i]);
                 float c = calcCoc(d);
-                vec3 col = max(texture2D(tDiffuse, uvs[i]).rgb, vec3(0.0));
+                vec3 col = _safeRgb(texture2D(tDiffuse, uvs[i]).rgb, 64.0);
                 float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
                 float specBoost = 1.0 + smoothstep(0.75, 2.4, luma) * uHighlightBoost * c;
                 float w = mix(0.04, 1.0, smoothstep(0.02, 0.28, c));
@@ -6681,9 +6817,9 @@ export class Driving3DModule {
                 wAccum += w;
               }
 
-              vec3 outRgb = rgbAccum / max(wAccum, 0.0001);
-              float outCoc = cocAccum / max(wAccum, 0.0001);
-              gl_FragColor = vec4(outRgb, clamp(outCoc, 0.0, 1.0));
+              vec3 outRgb = _safeRgb(rgbAccum / max(wAccum, 0.0001), 64.0);
+              float outCoc = clamp(cocAccum / max(wAccum, 0.0001), 0.0, 1.0);
+              gl_FragColor = vec4(outRgb, outCoc);
             }
           `
         });
@@ -6704,15 +6840,25 @@ export class Driving3DModule {
             uniform float uMaxBlur;
             varying vec2 vUv;
 
+            float _safeCh(float x, float maxV) {
+              return (x >= 0.0 && x <= maxV) ? x : (x > maxV ? maxV : 0.0);
+            }
+
+            vec3 _safeRgb(vec3 c, float maxV) {
+              return vec3(_safeCh(c.r, maxV), _safeCh(c.g, maxV), _safeCh(c.b, maxV));
+            }
+
             void main() {
               vec4 center = texture2D(tCocTex, vUv);
-              if (center.a < 0.015) {
-                gl_FragColor = center;
+              vec3 centerRgb = _safeRgb(center.rgb, 64.0);
+              float centerA = clamp(_safeCh(center.a, 1.0), 0.0, 1.0);
+              if (centerA < 0.015) {
+                gl_FragColor = vec4(centerRgb, centerA);
                 return;
               }
 
               // Quarter-resolution 12-tap Golden-Angle Poisson bokeh disk (1/16th pixel cost)
-              vec2 rad = uQuarterTexelSize * (uMaxBlur * 0.20 * (0.25 + 0.75 * center.a));
+              vec2 rad = uQuarterTexelSize * (uMaxBlur * 0.20 * (0.25 + 0.75 * centerA));
               vec2 disk[12];
               disk[0]  = vec2( 0.289,  0.000);
               disk[1]  = vec2(-0.301,  0.277);
@@ -6727,19 +6873,20 @@ export class Driving3DModule {
               disk[10] = vec2(-0.168, -0.946);
               disk[11] = vec2( 0.728, -0.655);
 
-              float centerW = mix(0.06, 1.0, smoothstep(0.02, 0.28, center.a));
-              vec3 accum = center.rgb * centerW;
+              float centerW = mix(0.06, 1.0, smoothstep(0.02, 0.28, centerA));
+              vec3 accum = centerRgb * centerW;
               float totalW = centerW;
 
               for (int i = 0; i < 12; i++) {
                 vec2 tapUv = clamp(vUv + disk[i] * rad, vec2(0.002), vec2(0.998));
                 vec4 tap = texture2D(tCocTex, tapUv);
-                float w = mix(0.03, 1.0, smoothstep(0.02, 0.26, tap.a));
-                accum += tap.rgb * w;
+                float tapA = clamp(_safeCh(tap.a, 1.0), 0.0, 1.0);
+                float w = mix(0.03, 1.0, smoothstep(0.02, 0.26, tapA));
+                accum += _safeRgb(tap.rgb, 64.0) * w;
                 totalW += w;
               }
 
-              gl_FragColor = vec4(max(accum / max(totalW, 0.0001), vec3(0.0)), center.a);
+              gl_FragColor = vec4(_safeRgb(accum / max(totalW, 0.0001), 64.0), centerA);
             }
           `
         });
@@ -6750,7 +6897,7 @@ export class Driving3DModule {
           blending: THREE.NoBlending,
           uniforms: {
             tDiffuse: { value: null },
-            tDepth: { value: null },
+            tDepth: { value: depthTex },
             tBokeh: { value: dofBlurRt.texture },
             uNear: sharedDofUniforms.uNear,
             uFar: sharedDofUniforms.uFar,
@@ -6776,8 +6923,16 @@ export class Driving3DModule {
             uniform float uDofEnabled;
             varying vec2 vUv;
 
+            float _safeCh(float x, float maxV) {
+              return (x >= 0.0 && x <= maxV) ? x : (x > maxV ? maxV : 0.0);
+            }
+
+            vec3 _safeRgb(vec3 c, float maxV) {
+              return vec3(_safeCh(c.r, maxV), _safeCh(c.g, maxV), _safeCh(c.b, maxV));
+            }
+
             float getViewDist(vec2 uv) {
-              float d = texture2D(tDepth, clamp(uv, vec2(0.001), vec2(0.999))).x;
+              float d = clamp(texture2D(tDepth, clamp(uv, vec2(0.001), vec2(0.999))).x, 0.0, 1.0);
               float z = d * 2.0 - 1.0;
               return (2.0 * uNear * uFar) / max(0.0001, (uFar + uNear - z * (uFar - uNear)));
             }
@@ -6786,28 +6941,31 @@ export class Driving3DModule {
               float farBegin = max(uFocusDist + 6.0, uFarStart);
               float rawFar = smoothstep(farBegin, max(farBegin + 24.0, uFarEnd), dist);
               float farCoc = rawFar > 0.0001 ? pow(rawFar, 1.35) : 0.0;
-              float nearCoc = smoothstep(max(0.45, uFocusDist * 0.40), 0.18, dist) * uNearBlurScale;
+              float nearLim = max(0.45, uFocusDist * 0.40);
+              float nearCoc = (1.0 - smoothstep(0.18, nearLim, dist)) * uNearBlurScale;
               return clamp(max(farCoc, nearCoc), 0.0, 1.0);
             }
 
             void main() {
               vec4 sharpCol = texture2D(tDiffuse, vUv);
+              vec3 sharpRgb = _safeRgb(sharpCol.rgb, 64.0);
+              float sharpA = clamp(_safeCh(sharpCol.a, 1.0), 0.0, 1.0);
               if (uDofEnabled < 0.5) {
-                gl_FragColor = sharpCol;
+                gl_FragColor = vec4(sharpRgb, sharpA);
                 return;
               }
               float centerDist = getViewDist(vUv);
               float centerCoc = calcCoc(centerDist);
               if (centerCoc < 0.025) {
-                gl_FragColor = sharpCol;
+                gl_FragColor = vec4(sharpRgb, sharpA);
                 return;
               }
-              vec3 bokehCol = texture2D(tBokeh, vUv).rgb;
+              vec3 bokehCol = _safeRgb(texture2D(tBokeh, vUv).rgb, 64.0);
               float blendAmt = smoothstep(0.025, 0.90, centerCoc) * clamp(uMaxBlend, 0.0, 0.92);
-              vec3 outRgb = mix(max(sharpCol.rgb, vec3(0.0)), bokehCol, blendAmt);
+              vec3 outRgb = mix(sharpRgb, bokehCol, blendAmt);
               float farPolish = smoothstep(uFarStart * 1.45, uFarEnd * 1.05, centerDist) * 0.035;
               outRgb = mix(outRgb, outRgb * vec3(0.975, 0.988, 1.025), farPolish);
-              gl_FragColor = vec4(max(outRgb, vec3(0.0)), sharpCol.a);
+              gl_FragColor = vec4(_safeRgb(outRgb, 64.0), sharpA);
             }
           `
         });
@@ -6835,10 +6993,9 @@ export class Driving3DModule {
           clear: false,
           renderToScreen: false,
           uniforms: sharedDofUniforms,
-          setSize(w, h) {
-            const curDpr = renderer.getPixelRatio() || 1;
-            const fullW = Math.max(1, Math.round(w * curDpr));
-            const fullH = Math.max(1, Math.round(h * curDpr));
+          setSize(fw, fh) {
+            const fullW = Math.max(1, Math.round(fw));
+            const fullH = Math.max(1, Math.round(fh));
             const qW = Math.max(160, Math.floor(fullW * 0.25));
             const qH = Math.max(90, Math.floor(fullH * 0.25));
             dofCocRt.setSize(qW, qH);
@@ -6852,7 +7009,7 @@ export class Driving3DModule {
             rend.autoClear = false;
             try {
               cocMat.uniforms.tDiffuse.value = readBuf.texture;
-              cocMat.uniforms.tDepth.value = readBuf.depthTexture || null;
+              cocMat.uniforms.tDepth.value = depthTex;
               rend.setRenderTarget(dofCocRt);
               rend.render(cocScene, quadCam);
 
@@ -6861,7 +7018,7 @@ export class Driving3DModule {
               rend.render(bokehScene, quadCam);
 
               compositeMat.uniforms.tDiffuse.value = readBuf.texture;
-              compositeMat.uniforms.tDepth.value = readBuf.depthTexture || null;
+              compositeMat.uniforms.tDepth.value = depthTex;
               compositeMat.uniforms.tBokeh.value = dofBlurRt.texture;
               rend.setRenderTarget(this.renderToScreen ? null : writeBuf);
               rend.render(compositeScene, quadCam);
@@ -6929,6 +7086,14 @@ export class Driving3DModule {
             uniform mat4 uInvViewProj;
             varying vec2 vUv;
 
+            float _safeCh(float x, float maxV) {
+              return (x >= 0.0 && x <= maxV) ? x : (x > maxV ? maxV : 0.0);
+            }
+
+            vec3 _safeRgb(vec3 c, float maxV) {
+              return vec3(_safeCh(c.r, maxV), _safeCh(c.g, maxV), _safeCh(c.b, maxV));
+            }
+
             void main() {
               vec2 delta = vUv - vec2(0.5);
               float dist = length(delta);
@@ -6940,27 +7105,28 @@ export class Driving3DModule {
               vec2 uvR = clamp(vUv + dir * caOffset, vec2(0.001), vec2(0.999));
               vec2 uvB = clamp(vUv - dir * caOffset, vec2(0.001), vec2(0.999));
 
-              float r = texture2D(tDiffuse, uvR).r;
+              float r = _safeCh(texture2D(tDiffuse, uvR).r, 64.0);
               vec4 centerSample = texture2D(tDiffuse, vUv);
-              float g = centerSample.g;
-              float b = texture2D(tDiffuse, uvB).b;
-              vec3 col = max(vec3(0.0), vec3(r, g, b));
+              float g = _safeCh(centerSample.g, 64.0);
+              float b = _safeCh(texture2D(tDiffuse, uvB).b, 64.0);
+              vec3 col = vec3(r, g, b);
 
               // Camera & Velocity Motion Blur (keeps center car crisp via radial protection)
               if (uMotionBlur > 0.02) {
-                float d = texture2D(tDepth, vUv).x;
+                float d = clamp(texture2D(tDepth, vUv).x, 0.0, 1.0);
                 vec4 currClip = vec4(vUv * 2.0 - 1.0, d * 2.0 - 1.0, 1.0);
                 vec4 worldH = uInvViewProj * currClip;
                 vec4 prevClip = uPrevViewProj * worldH;
-                vec2 prevUv = (prevClip.xy / max(abs(prevClip.w), 0.0001)) * 0.5 + 0.5;
+                float pDenom = abs(prevClip.w) > 0.0001 ? prevClip.w : (prevClip.w >= 0.0 ? 0.0001 : -0.0001);
+                vec2 prevUv = (prevClip.xy / pDenom) * 0.5 + 0.5;
                 float centerKeep = smoothstep(0.14, 0.44, dist);
                 vec2 vel = clamp((vUv - prevUv) * (0.42 * uMotionBlur) * centerKeep, vec2(-0.024), vec2(0.024));
                 if (dot(vel, vel) > 0.0000008) {
                   vec3 mbAccum = col * 0.36;
-                  mbAccum += max(texture2D(tDiffuse, clamp(vUv - vel * 0.45, vec2(0.001), vec2(0.999))).rgb, vec3(0.0)) * 0.24;
-                  mbAccum += max(texture2D(tDiffuse, clamp(vUv + vel * 0.45, vec2(0.001), vec2(0.999))).rgb, vec3(0.0)) * 0.24;
-                  mbAccum += max(texture2D(tDiffuse, clamp(vUv - vel * 0.90, vec2(0.001), vec2(0.999))).rgb, vec3(0.0)) * 0.08;
-                  mbAccum += max(texture2D(tDiffuse, clamp(vUv + vel * 0.90, vec2(0.001), vec2(0.999))).rgb, vec3(0.0)) * 0.08;
+                  mbAccum += _safeRgb(texture2D(tDiffuse, clamp(vUv - vel * 0.45, vec2(0.001), vec2(0.999))).rgb, 64.0) * 0.24;
+                  mbAccum += _safeRgb(texture2D(tDiffuse, clamp(vUv + vel * 0.45, vec2(0.001), vec2(0.999))).rgb, 64.0) * 0.24;
+                  mbAccum += _safeRgb(texture2D(tDiffuse, clamp(vUv - vel * 0.90, vec2(0.001), vec2(0.999))).rgb, 64.0) * 0.08;
+                  mbAccum += _safeRgb(texture2D(tDiffuse, clamp(vUv + vel * 0.90, vec2(0.001), vec2(0.999))).rgb, 64.0) * 0.08;
                   col = mbAccum;
                 }
               }
@@ -6978,8 +7144,8 @@ export class Driving3DModule {
                 wts[2] = 0.18;
                 for (int i = 0; i < 3; i++) {
                   float dx = offs[i] * uTexelSize.x;
-                  vec3 sL = max(texture2D(tDiffuse, clamp(vec2(vUv.x - dx, vUv.y), vec2(0.001), vec2(0.999))).rgb, vec3(0.0));
-                  vec3 sR = max(texture2D(tDiffuse, clamp(vec2(vUv.x + dx, vUv.y), vec2(0.001), vec2(0.999))).rgb, vec3(0.0));
+                  vec3 sL = _safeRgb(texture2D(tDiffuse, clamp(vec2(vUv.x - dx, vUv.y), vec2(0.001), vec2(0.999))).rgb, 64.0);
+                  vec3 sR = _safeRgb(texture2D(tDiffuse, clamp(vec2(vUv.x + dx, vUv.y), vec2(0.001), vec2(0.999))).rgb, 64.0);
                   vec3 brightL = max(sL - vec3(0.92), vec3(0.0));
                   vec3 brightR = max(sR - vec3(0.92), vec3(0.0));
                   flareAccum += (brightL + brightR) * wts[i];
@@ -6999,14 +7165,14 @@ export class Driving3DModule {
               col = max(vec3(0.0), mix(lumaVec, col, 1.06 + uSpeedRatio * 0.05));
 
               // Soft cinema lens vignette
-              float vig = smoothstep(1.36, 0.32, dist * 1.44);
+              float vig = 1.0 - smoothstep(0.32, 1.36, dist * 1.44);
               col *= mix(1.0 - uVignette, 1.0, vig);
 
               // Micro film-grain dither scaled by user preference
               float dither = fract(sin(dot(vUv + vec2(uTime * 0.013, uTime * 0.027), vec2(12.9898, 78.233))) * 43758.5453);
               col += (dither - 0.5) * (0.002 + 0.014 * uFilmGrain);
 
-              gl_FragColor = vec4(max(col, vec3(0.0)), centerSample.a);
+              gl_FragColor = vec4(_safeRgb(col, 64.0), clamp(_safeCh(centerSample.a, 1.0), 0.0, 1.0));
             }
           `
         };
@@ -7033,6 +7199,10 @@ export class Driving3DModule {
       } catch (ppErr) {
         console.warn('Cinematic post-processing skipped; falling back to direct render:', ppErr);
         this.composer = null;
+        this._sceneRt = null;
+        this._sceneRenderPass = null;
+        this._sceneBlitPass = null;
+        this._composerDepthTex = null;
         this.gtaFxPass = null;
         this.dofPass = null;
         this.bloomPass = null;
@@ -7712,9 +7882,9 @@ export class Driving3DModule {
         .replace('#include <common>', '#include <common>\nuniform float uRoadWetness;\nuniform float uRoadRainTime;\nvarying vec2 vWetRoadXZ;\nfloat _roadPuddle(vec2 xz) {\n  float n1 = sin(xz.x * 0.17 + xz.y * 0.11) * cos(xz.x * 0.09 - xz.y * 0.21);\n  float n2 = sin(xz.x * 0.43 - xz.y * 0.37) * 0.48;\n  return smoothstep(-0.08, 0.54, n1 + n2);\n}')
         .replace('#include <color_fragment>', '#include <color_fragment>\nfloat _puddleW = _roadPuddle(vWetRoadXZ) * clamp(uRoadWetness, 0.0, 1.0);\ndiffuseColor.rgb *= mix(1.0, 0.58, _puddleW * 0.85);')
         .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.07, clamp(uRoadWetness * 0.32 + _puddleW * 0.78, 0.0, 0.96));')
-        .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\nif (uRoadWetness > 0.25 && _puddleW > 0.2) {\n  vec2 rc = fract(vWetRoadXZ * 0.55) - 0.5;\n  float rd = length(rc);\n  float ring = sin(rd * 28.0 - uRoadRainTime * 11.0) * smoothstep(0.45, 0.05, rd) * (uRoadWetness * 0.035);\n  normal = normalize(normal + vec3(rc.x * ring, 0.0, rc.y * ring));\n}');
+        .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\nif (uRoadWetness > 0.25 && _puddleW > 0.2) {\n  vec2 rc = fract(vWetRoadXZ * 0.55) - 0.5;\n  float rd = length(rc);\n  float ring = sin(rd * 28.0 - uRoadRainTime * 11.0) * (1.0 - smoothstep(0.05, 0.45, rd)) * (uRoadWetness * 0.035);\n  vec3 _nP = normal + vec3(rc.x * ring, 0.0, rc.y * ring);\n  float _nPLen2 = dot(_nP, _nP);\n  normal = _nPLen2 > 0.000001 ? (_nP * inversesqrt(_nPLen2)) : normal;\n}');
     };
-    mat.customProgramCacheKey = () => 'corelite_wet_road_v1';
+    mat.customProgramCacheKey = () => 'corelite_wet_road_v2';
     return mat;
   }
 
@@ -7766,9 +7936,9 @@ export class Driving3DModule {
           float ripple = (w1 * 0.55 + w2 * 0.45 + rainRing);
           vec3 deepWater = vec3(0.02, 0.075, 0.14);
           vec3 shallowTeal = vec3(0.03, 0.16, 0.24);
-          float mainlandShore = smoothstep(320.0, 222.0, vWorldXZ.x);
+          float mainlandShore = (1.0 - smoothstep(222.0, 320.0, vWorldXZ.x));
           float islandBoxDist = max(max(442.0 - vWorldXZ.x, vWorldXZ.x - 808.0), abs(vWorldXZ.y) - 210.0);
-          float islandShore = smoothstep(82.0, 0.0, max(0.0, islandBoxDist));
+          float islandShore = (1.0 - smoothstep(0.0, 82.0, max(0.0, islandBoxDist)));
           float shoreMix = max(mainlandShore, islandShore);
           vec3 base = mix(deepWater, shallowTeal, shoreMix);
           float spec = pow(max(0.0, ripple), 5.0);
@@ -11594,8 +11764,10 @@ export class Driving3DModule {
           vUv = uv;
           vec4 worldPos = modelMatrix * vec4(position, 1.0);
           vWorldPos = worldPos.xyz;
-          vWorldNormal = normalize(mat3(modelMatrix) * normal);
-          vViewDir = normalize(cameraPosition - worldPos.xyz);
+          vec3 _hlN = mat3(modelMatrix) * normal;
+          vWorldNormal = dot(_hlN, _hlN) > 0.000001 ? normalize(_hlN) : vec3(0.0, 0.0, 1.0);
+          vec3 _hlV = cameraPosition - worldPos.xyz;
+          vViewDir = dot(_hlV, _hlV) > 0.000001 ? normalize(_hlV) : vec3(0.0, 0.0, 1.0);
           gl_Position = projectionMatrix * viewMatrix * worldPos;
         }
       `,
@@ -11611,7 +11783,7 @@ export class Driving3DModule {
           vec3 vd = dot(vViewDir, vViewDir) > 0.000001 ? normalize(vViewDir) : vec3(0.0, 0.0, 1.0);
           float edgeBase = max(0.0001, abs(dot(wn, vd)));
           float edgeFade = pow(edgeBase, 2.35);
-          float lensFade = smoothstep(1.0, 0.88, vUv.y);
+          float lensFade = (1.0 - smoothstep(0.88, 1.0, vUv.y));
           float axialT = smoothstep(0.0, 0.90, vUv.y);
           float axialFade = axialT > 0.0001 ? pow(axialT, 1.85) : 0.0;
           float mist = 0.78 + 0.22 * sin(vWorldPos.x * 1.45 + vWorldPos.z * 0.85) * cos(vWorldPos.y * 2.1 - vWorldPos.z * 0.55);
@@ -12680,8 +12852,8 @@ export class Driving3DModule {
           float density = tex.a * vAlpha;
           if (density < 0.004) discard;
 
-          float radial = smoothstep(0.52, 0.08, length(p));
-          float topLit = smoothstep(0.86, 0.14, gl_PointCoord.y + (vSeed - 0.5) * 0.12);
+          float radial = (1.0 - smoothstep(0.08, 0.52, length(p)));
+          float topLit = (1.0 - smoothstep(0.14, 0.86, gl_PointCoord.y + (vSeed - 0.5) * 0.12));
           float detail = mix(0.76, 1.08, tex.r);
           vec3 col = mix(uShadowTint, uTint, topLit * 0.72 + radial * 0.28) * detail;
           gl_FragColor = vec4(col, min(0.84, density));
@@ -12855,10 +13027,10 @@ export class Driving3DModule {
           float turb = waveA * 0.65 + waveB * 0.35;
 
           float diamonds = 0.5 + 0.5 * cos(y * 30.0 - uTime * 42.0 + vSeed * 3.0);
-          float diamondMask = smoothstep(0.68, 0.04, y) * diamonds;
+          float diamondMask = (1.0 - smoothstep(0.04, 0.68, y)) * diamonds;
 
           float reach = mix(0.45, 1.0, clamp(uIntensity, 0.0, 1.0));
-          float tipClip = smoothstep(reach, reach * 0.25, y + (turb - 0.5) * 0.18);
+          float tipClip = (1.0 - smoothstep(reach * 0.25, reach, y + (turb - 0.5) * 0.18));
           float mouthFade = smoothstep(0.0, 0.035, y);
 
           vec3 whiteHot = vec3(1.0, 0.99, 1.0);
@@ -12871,7 +13043,7 @@ export class Driving3DModule {
           col = mix(col, orangeTail, smoothstep(0.40, 0.88, y));
           col += plasmaBlue * diamondMask * 0.85;
 
-          float coreDensity = pow(clamp(radial, 0.0, 1.0), 0.58);
+          float coreDensity = pow(max(0.0001, clamp(radial, 0.0, 1.0)), 0.58);
           float alpha = tipClip * mouthFade * (0.58 + 0.42 * coreDensity) * (0.72 + 0.45 * turb) * clamp(uIntensity * 1.15, 0.0, 1.0);
           if (alpha < 0.012) discard;
 
@@ -12975,7 +13147,7 @@ export class Driving3DModule {
         void main() {
           vec2 uv = gl_PointCoord - vec2(0.5);
           float d = length(uv);
-          float glow = smoothstep(0.5, 0.04, d);
+          float glow = (1.0 - smoothstep(0.04, 0.5, d));
           float alpha = glow * vAlpha;
           if (alpha < 0.01) discard;
           vec3 hotCol = mix(vec3(1.0, 0.38, 0.04), vec3(1.0, 0.92, 0.65), glow);
@@ -19586,21 +19758,15 @@ export class Driving3DModule {
     const dpr = this.renderer.getPixelRatio() || 1;
     const effW = Math.max(1, Math.round(width * dpr));
     const effH = Math.max(1, Math.round(height * dpr));
-    [this.composer.renderTarget1, this.composer.renderTarget2].forEach((rt) => {
-      if (rt?.depthTexture?.image) {
-        if (rt.depthTexture.image.width !== effW || rt.depthTexture.image.height !== effH) {
-          rt.depthTexture.image.width = effW;
-          rt.depthTexture.image.height = effH;
-          rt.depthTexture.needsUpdate = true;
-        }
-      }
-    });
-    this._composerDepthTex = this.composer.renderTarget1?.depthTexture || this._composerDepthTex;
+    if (this._sceneRenderPass?.setSize) {
+      this._sceneRenderPass.setSize(effW, effH);
+    }
+    this._composerDepthTex = this._sceneRt?.depthTexture || this._composerDepthTex;
     if (this.gtaFxPass?.setSize) {
-      this.gtaFxPass.setSize(width, height);
+      this.gtaFxPass.setSize(effW, effH);
     }
     if (this.dofPass?.setSize) {
-      this.dofPass.setSize(width, height);
+      this.dofPass.setSize(effW, effH);
     } else if (this.dofPass?.uniforms?.uTexelSize) {
       this.dofPass.uniforms.uTexelSize.value.set(1 / effW, 1 / effH);
     }
@@ -19611,7 +19777,7 @@ export class Driving3DModule {
       if (this.cinematicPass.uniforms.uTexelSize) {
         this.cinematicPass.uniforms.uTexelSize.value.set(1 / effW, 1 / effH);
       }
-      if (this.cinematicPass.uniforms.tDepth) {
+      if (this.cinematicPass.uniforms.tDepth && this._composerDepthTex) {
         this.cinematicPass.uniforms.tDepth.value = this._composerDepthTex;
       }
     }
@@ -19695,6 +19861,9 @@ export class Driving3DModule {
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(width, height);
     if (this.composer) {
+      if (Math.abs((this.composer._pixelRatio || 1) - dpr) > 0.001) {
+        this.composer._pixelRatio = dpr;
+      }
       this.composer.setSize(width, height);
       this._syncComposerDepthTextureSizes(width, height);
     }
@@ -19890,6 +20059,10 @@ export class Driving3DModule {
         this.renderer.info.autoReset = prevAutoReset;
         console.warn('Composer render failed, falling back to direct render:', err);
         this.composer = null;
+        this._sceneRt = null;
+        this._sceneRenderPass = null;
+        this._sceneBlitPass = null;
+        this._composerDepthTex = null;
         this.gtaFxPass = null;
         this.dofPass = null;
         this.bloomPass = null;
@@ -20199,7 +20372,11 @@ export class Driving3DModule {
         gu.uTime.value = this._cinematicTime;
         gu.uNear.value = this.camera.near;
         gu.uFar.value = this.camera.far;
-        this.gtaFxPass.enabled = (aoLvl > 0 || ssrLvl > 0 || volLvl > 0);
+        const gtaOn = (aoLvl > 0 || ssrLvl > 0 || volLvl > 0);
+        this.gtaFxPass.enabled = gtaOn;
+        if (this._sceneBlitPass) {
+          this._sceneBlitPass.enabled = !gtaOn;
+        }
 
         const activePreset = AAA_SKY_PRESETS[this.atmosphereIndex] || AAA_SKY_PRESETS[0];
         const focusY = this.isOnFoot ? this.playerY : this.carY;
@@ -23229,6 +23406,12 @@ export class Driving3DModule {
     this.fbxLoader = null;
     this.rgbeLoader = null;
 
+    if (this._sceneRenderPass?.dispose) {
+      this._sceneRenderPass.dispose();
+    }
+    if (this._sceneBlitPass?.dispose) {
+      this._sceneBlitPass.dispose();
+    }
     if (this.gtaFxPass?.dispose) {
       this.gtaFxPass.dispose();
     }
@@ -23238,6 +23421,9 @@ export class Driving3DModule {
     if (this.composer) {
       this.composer.dispose();
       this.composer = null;
+      this._sceneRt = null;
+      this._sceneRenderPass = null;
+      this._sceneBlitPass = null;
       this.gtaFxPass = null;
       this.dofPass = null;
       this.bloomPass = null;
@@ -26476,7 +26662,11 @@ export class Driving3DModule {
     }
 
     if (this.gtaFxPass) {
-      this.gtaFxPass.enabled = (eg.aoLevel > 0 || eg.ssrLevel > 0 || eg.volumetricLevel > 0);
+      const gtaOn = (eg.aoLevel > 0 || eg.ssrLevel > 0 || eg.volumetricLevel > 0);
+      this.gtaFxPass.enabled = gtaOn;
+      if (this._sceneBlitPass) {
+        this._sceneBlitPass.enabled = !gtaOn;
+      }
       if (this.gtaFxPass.uniforms) {
         this.gtaFxPass.uniforms.uAoLevel.value = eg.aoLevel;
         this.gtaFxPass.uniforms.uSsrLevel.value = eg.ssrLevel;

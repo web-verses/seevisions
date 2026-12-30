@@ -5,7 +5,7 @@
    plus PBR material presets & per-part/object material override helpers.
    ========================================================================== */
 
-import { TEXTURE_PATTERNS, generateProceduralPbrSet } from './DriveTextureLibrary.js?v=38';
+import { TEXTURE_PATTERNS, generateProceduralPbrSet } from './DriveTextureLibrary.js?v=39';
 
 export const BUILDER_CUSTOM_ASSETS_PALETTE = [
   // --- 4 Signature Procedural Buildings ---

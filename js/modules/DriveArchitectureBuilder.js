@@ -9,7 +9,7 @@
 import {
   attachBuildingWeatherShader,
   attachParallaxWindowShader
-} from './DriveVisualShaders.js?v=1';
+} from './DriveVisualShaders.js?v=2';
 
 export function createCanvasTex(THREE, width, height, drawFn, {
   maxAnisotropy = 4,

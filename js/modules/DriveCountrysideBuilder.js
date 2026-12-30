@@ -14,7 +14,7 @@
    ========================================================================== */
 
 import { getQualityProfile } from './DrivePerfOptimizer.js?v=1';
-import { attachMiamiRoadShader } from './DriveVisualShaders.js?v=1';
+import { attachMiamiRoadShader } from './DriveVisualShaders.js?v=2';
 
 export const HIGHWAY_WIDTH = 20.4;
 export const TRACK_WIDTH = 16.8;

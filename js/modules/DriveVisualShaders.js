@@ -174,7 +174,7 @@ export function attachMiamiRoadShader(THREE, mat, sharedUniforms, options = {}) 
       )
       .replace(
         '#include <begin_vertex>',
-        '#include <begin_vertex>\nvec4 _wetWp = modelMatrix * vec4(transformed, 1.0);\nvWetRoadXZ = _wetWp.xz;\nvRoadRawUv = uv;'
+        '#include <begin_vertex>\nvec4 _wetWp = modelMatrix * vec4(transformed, 1.0);\nvWetRoadXZ = _wetWp.xz;\n#ifdef USE_UV\nvRoadRawUv = uv;\n#else\nvRoadRawUv = vec2(0.5);\n#endif'
       );
 
     shader.fragmentShader = shader.fragmentShader
@@ -222,7 +222,7 @@ float _puddleW = _roadPuddle(vWetRoadXZ) * clamp(uRoadWetness, 0.0, 1.0);
 float _fineGrain = _roadNoise(vWetRoadXZ * 6.5);
 float _coarseAge = _roadNoise(vWetRoadXZ * 0.045);
 float _coastalSun = smoothstep(145.0, 260.0, vWetRoadXZ.x); // Beachfront sun-bleach
-float _ruralDust = smoothstep(-210.0, -340.0, vWetRoadXZ.x); // Countryside west
+float _ruralDust = (1.0 - smoothstep(-340.0, -210.0, vWetRoadXZ.x)); // Countryside west
 float _downtownOil = (1.0 - smoothstep(45.0, 155.0, length(vWetRoadXZ))) * (1.0 - uRoadVariant * 0.5);
 
 // 2. Rectangular repaved asphalt patches & joint seams
@@ -294,7 +294,7 @@ roughnessFactor = clamp(mix(roughnessFactor, 0.07, clamp(uRoadWetness * 0.32 + _
 if (uRoadWetness > 0.25 && _puddleW > 0.2) {
   vec2 _rc = fract(vWetRoadXZ * 0.55) - 0.5;
   float _rd = length(_rc);
-  float _ring = sin(_rd * 28.0 - uRoadRainTime * 11.0) * smoothstep(0.45, 0.05, _rd) * (uRoadWetness * 0.035);
+  float _ring = sin(_rd * 28.0 - uRoadRainTime * 11.0) * (1.0 - smoothstep(0.05, 0.45, _rd)) * (uRoadWetness * 0.035);
   vec3 _nPerturb = normal + vec3(_rc.x * _ring, 0.0, _rc.y * _ring);
   float _nPerturbLen2 = dot(_nPerturb, _nPerturb);
   normal = _nPerturbLen2 > 0.000001 ? (_nPerturb * inversesqrt(_nPerturbLen2)) : normal;
@@ -302,7 +302,7 @@ if (uRoadWetness > 0.25 && _puddleW > 0.2) {
       );
   };
 
-  mat.customProgramCacheKey = () => 'corelite_miami_road_v3';
+  mat.customProgramCacheKey = () => 'corelite_miami_road_v4';
   return mat;
 }
 
@@ -395,7 +395,7 @@ roughnessFactor = clamp(roughnessFactor + (_micro - 0.5) * 0.14 + _bSplashR * 0.
       );
   };
 
-  mat.customProgramCacheKey = () => `corelite_bldg_weather_v2_${isStucco ? 's' : 'c'}_${Math.round(panelScale * 10)}_${Math.round(grimeHeight * 10)}`;
+  mat.customProgramCacheKey = () => `corelite_bldg_weather_v3_${isStucco ? 's' : 'c'}_${Math.round(panelScale * 10)}_${Math.round(grimeHeight * 10)}`;
   return mat;
 }
 
@@ -539,6 +539,6 @@ totalEmissiveRadiance = _winEmit;`
       );
   };
 
-  mat.customProgramCacheKey = () => `corelite_parallax_win_v2_${hasSpandrel ? 's' : 'p'}_${Math.round(cellW * 10)}`;
+  mat.customProgramCacheKey = () => `corelite_parallax_win_v3_${hasSpandrel ? 's' : 'p'}_${Math.round(cellW * 10)}`;
   return mat;
 }
