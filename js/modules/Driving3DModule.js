@@ -7300,8 +7300,30 @@ export class Driving3DModule {
       this.firstPersonArms.setWeaponsSystem(this.weaponsSystem);
     }
 
-    // Mobile GPUs use direct ACESFilmic WebGL rendering to avoid HalfFloat+DepthTexture framebuffer failures & context loss
-    if (supportsFloatTarget) {
+    // Mobile & low-power GPUs defer the multi-pass HalfFloat post-composer unless post-FX are active
+    if (supportsFloatTarget && (eg.canPost || !qp.skipPostComposerOnLaunch)) {
+      await this.initPostProcessingComposer({ width, height });
+    }
+  }
+
+  async initPostProcessingComposer({ width: widthArg, height: heightArg } = {}) {
+    if (!this.isActive || !this.renderer || !this.scene || !this.camera || !this.THREE) return;
+    if (this.composer || this._composerInitPending) return;
+    this._composerInitPending = true;
+    const THREE = this.THREE;
+    const renderer = this.renderer;
+    const scene = this.scene;
+    const camera = this.camera;
+    const qp = this._qualityProfile || getQualityProfile();
+    const eg = this._effectiveGraphics || resolveEffectiveGraphics(
+      qp,
+      this._graphicsSettings || getGraphicsSettings(qp),
+      { supportsFloatTarget: Boolean(this._supportsFloatTarget), isSoftwareGl: this.isSoftwareGl }
+    );
+    const preset = this.getActiveSkyPreset();
+    const width = Math.max(320, widthArg || this.canvasWrapEl?.clientWidth || window.innerWidth);
+    const height = Math.max(240, heightArg || this.canvasWrapEl?.clientHeight || window.innerHeight);
+    if (this._supportsFloatTarget) {
       try {
         const pp = await this.ensurePostProcessing();
         if (!this.isActive || this.renderer !== renderer) return;
@@ -8216,7 +8238,11 @@ export class Driving3DModule {
         this.bloomPass = null;
         this.cinematicPass = null;
         this.fxaaPass = null;
+      } finally {
+        this._composerInitPending = false;
       }
+    } else {
+      this._composerInitPending = false;
     }
   }
 
@@ -8283,8 +8309,25 @@ export class Driving3DModule {
     this.lightingRefs = { hemi, moonKey, pinkRim, cyanRim };
   }
 
+  shouldUseSceneEnvironment() {
+    if (this.isSoftwareGl) return false;
+    const qp = this._qualityProfile || {};
+    if (qp.ultraLiteFragment) return false;
+    if (!qp.dedicatedGpu && (this._perfTier || 0) >= 2) return false;
+    return true;
+  }
+
   updateSkyEnvironment() {
-    if (!this.scene || !this.pmremGenerator || !this.THREE) return;
+    if (!this.scene || !this.THREE) return;
+    if (!this.shouldUseSceneEnvironment()) {
+      this.scene.environment = null;
+      if (this.envRenderTarget) {
+        this.envRenderTarget.dispose();
+        this.envRenderTarget = null;
+      }
+      return;
+    }
+    if (!this.pmremGenerator) return;
     const THREE = this.THREE;
     let nextRt = null;
 
@@ -9120,7 +9163,7 @@ export class Driving3DModule {
     bayWater.userData = { isBaseTerrain: true };
     root.add(bayWater);
 
-    const wrapRoadGrp = (id, label, fn, cx = null, cz = null) => {
+    const wrapRoadGrp = (id, label, fn, cx = null, cz = null, streamRadius = null) => {
       const grp = new THREE.Group();
       const prevTag = this._activeBuilderTag;
       this._activeBuilderTag = id;
@@ -9133,6 +9176,9 @@ export class Driving3DModule {
       this.batchStaticGroup(grp);
       root.add(grp);
       this.worldBuilder?.registerBuiltInTarget(id, grp, { kind: 'road', label, colliderTag: id });
+      if (Number.isFinite(streamRadius) && streamRadius > 0 && cx !== null && cz !== null) {
+        this.registerStreamChunk(grp, cx, cz, streamRadius);
+      }
       return grp;
     };
 
@@ -9342,7 +9388,7 @@ export class Driving3DModule {
         wallSeg.userData = { editSlot: 'road', editTarget: 'curb' };
         grp.add(wallSeg);
       }
-    }, 216, 0);
+    }, 216, 0, 210);
 
     // Outer Miami coral-limestone perimeter sidewalks (split cleanly around bridge portals at x = -100 & west gates)
     wrapRoadGrp('road:perimeter_walks', 'Outer Perimeter Sidewalks', (grp) => {
@@ -9460,7 +9506,7 @@ export class Driving3DModule {
         highwayIndex,
         bridgeMergePts: this.bridgeMergePts
       });
-    }, -580, 0);
+    }, -580, 0, 420);
 
     const trackPoleMat = new THREE.MeshStandardMaterial({
       color: 0x262e40,
@@ -9476,9 +9522,10 @@ export class Driving3DModule {
         this.countryHighwayIndex,
         { poleMat: trackPoleMat }
       );
-    }, -740, 0);
+    }, -740, 0, 320);
 
     bridgeSpecs.forEach((bSpec) => {
+      const bridgeCz = bSpec.id.includes('north') ? -245 : 245;
       wrapRoadGrp(`road:${bSpec.id}`, bSpec.label, (grp) => {
         const bCurve = new THREE.CatmullRomCurve3(
           bSpec.pts.map(([px, py, pz]) => new THREE.Vector3(px, py, pz)),
@@ -9572,7 +9619,7 @@ export class Driving3DModule {
             grp.add(wall);
           });
         }
-      });
+      }, -255, bridgeCz, 230);
     });
 
     wrapRoadGrp('road:reflectors', 'Road Lane Reflector Studs', (grp) => {
@@ -9592,10 +9639,10 @@ export class Driving3DModule {
     };
     wrapRoadGrp('road:coastal_bridges', 'Biscayne Coastal Bridges', (grp) => {
       this.coastalBridgeCurves = buildCoastalBridgeRoads(this, grp, bridgeMats);
-    }, 330, 0);
+    }, 330, 0, 220);
     wrapRoadGrp('road:east_island', 'Starlight Key Island Roads', (grp) => {
       buildEastIslandRoadNetwork(this, grp, { roadMat, intersectionMat, sidewalkMat, groundMat });
-    }, 625, 0);
+    }, 625, 0, 280);
     wrapRoadGrp('road:skyways', 'Elevated City Skyways', (grp) => {
       this.citySkywayCurves = buildCitySkywayInfrastructure(
         this,
@@ -9622,7 +9669,10 @@ export class Driving3DModule {
   registerStreamChunk(obj, cx, cz, radius = 175, meta = {}) {
     if (!obj) return;
     obj.visible = true;
-    const effR = Math.max(radius, 185);
+    obj.userData = obj.userData || {};
+    obj.userData._isStreamChunk = true;
+    const minRad = this._qualityProfile?.constrained ? 105 : 185;
+    const effR = Math.max(radius, minRad);
     this.streamChunks.push({ obj, cx, cz, rSq: effR * effR, meta });
   }
 
@@ -9756,7 +9806,7 @@ export class Driving3DModule {
     const getOwnerGroup = (node) => {
       let cur = node;
       while (cur && cur !== groupRoot) {
-        if (cur.userData?.builderId) return cur;
+        if (cur.userData?.builderId || cur.userData?._isStreamChunk) return cur;
         cur = cur.parent;
       }
       return groupRoot;
@@ -15675,6 +15725,7 @@ export class Driving3DModule {
     }
 
     const headBeamsGroup = new THREE.Group();
+    headBeamsGroup.userData = { noBatch: true };
     headBeamsGroup.visible = this.isNotDaySky();
     const bx = halfW * 0.68;
     [-bx, bx].forEach((hx) => {
@@ -15690,6 +15741,15 @@ export class Driving3DModule {
     pool.renderOrder = 3;
     headBeamsGroup.add(pool);
     holder.add(headBeamsGroup);
+
+    [headMeshes, tailMeshes, turnLeftMeshes, turnRightMeshes].forEach((arr) => {
+      for (let i = 0; i < arr.length; i += 1) {
+        if (arr[i]) {
+          arr[i].userData = arr[i].userData || {};
+          arr[i].userData.noBatch = true;
+        }
+      }
+    });
 
     return {
       headMeshes,
@@ -15878,6 +15938,7 @@ export class Driving3DModule {
           turnLeftMeshes: builtCop.turnLeftMeshes || [],
           turnRightMeshes: builtCop.turnRightMeshes || []
         });
+        this.batchStaticGroup(builtCop.group);
         const tc = this.createTrafficStateEntry(sp, builtCop.group, 0, {
           isPolice: true,
           policeRedMat: builtCop.policeRedMat,
@@ -15933,6 +15994,7 @@ export class Driving3DModule {
       });
 
       const riggedLights = this.attachTrafficLightsToGroup(grp, { headMeshes, tailMeshes });
+      this.batchStaticGroup(grp);
       const tc = this.createTrafficStateEntry(sp, grp, 0, {
         ...riggedLights,
         shadowMeshes: this.isSoftwareGl ? [] : [chassis, cabin]
@@ -15995,6 +16057,7 @@ export class Driving3DModule {
         turnLeftMeshes: builtCop.turnLeftMeshes || [],
         turnRightMeshes: builtCop.turnRightMeshes || []
       });
+      this.batchStaticGroup(builtCop.group);
       const tc = this.createTrafficStateEntry(sp, builtCop.group, 0, {
         isPolice: true,
         policeRedMat: builtCop.policeRedMat,
@@ -17177,11 +17240,15 @@ export class Driving3DModule {
       };
     })() : null;
 
+    const isConstrainedParked = Boolean(this._qualityProfile?.constrained);
+    const isUltraLiteParked = Boolean(this._qualityProfile?.ultraLiteFragment);
     this.parkedCarSpots.forEach((spot, idx) => {
+      if (isUltraLiteParked && !spot.isPolice && (idx % 2 === 1)) return;
       let carObj;
       if (spot.isPolice && sharedPoliceAssets) {
         const builtCop = buildPoliceCruiserGroup(THREE, sharedPoliceAssets);
         const copGroup = builtCop.group;
+        this.batchStaticGroup(copGroup);
         copGroup.position.set(spot.x, spot.y || 0, spot.z);
         copGroup.rotation.y = spot.yaw || 0;
         group.add(copGroup);
@@ -17211,12 +17278,14 @@ export class Driving3DModule {
         carObj = holder;
       } else {
         const decoy = this.buildParkedDecoyCar(THREE, spot.fallbackColor || 0x264866, 0.02);
+        this.batchStaticGroup(decoy);
         decoy.position.set(spot.x, spot.y || 0, spot.z);
         decoy.rotation.y = spot.yaw || 0;
         group.add(decoy);
         carObj = decoy;
       }
-      this.registerStreamChunk(carObj, spot.x, spot.z, spot.isPolice ? 165 : 130, { isParkedCar: true });
+      const parkedRad = isConstrainedParked ? (spot.isPolice ? 120 : 85) : (spot.isPolice ? 165 : 130);
+      this.registerStreamChunk(carObj, spot.x, spot.z, parkedRad, { isParkedCar: true });
     });
 
     this.scene.add(group);
@@ -17405,8 +17474,11 @@ export class Driving3DModule {
           }
           const stats = optimizeLoadedObject3D(this.THREE, gltf.scene, {
             maxTexSize: qp.maxTexSize,
+            dataTexSize: qp.dataTexSize,
             maxAnisotropy: qp.maxAnisotropy,
-            cullSmallShadows: true
+            cullSmallShadows: true,
+            simplifyPhysicalMaterials: Boolean(qp.simplifyPhysicalMaterials),
+            stripSecondaryMaps: Boolean(qp.stripSecondaryMaps)
           });
           driveDiagnostics.recordAssetLoad({
             url: name,
@@ -17419,6 +17491,14 @@ export class Driving3DModule {
             triangles: stats.triangles
           });
           const { template, size } = this.normalizeGltfTemplate('traffic', gltf.scene);
+          const tplLights = this.extractCustomTrafficLightMeshes(template);
+          [...(tplLights.headMeshes || []), ...(tplLights.tailMeshes || [])].forEach((m) => {
+            if (m) {
+              m.userData = m.userData || {};
+              m.userData.noBatch = true;
+            }
+          });
+          this.batchStaticGroup(template);
           let storedId = id;
           if (persist) {
             storedId = await DriveGarageStore.saveTrafficPoolItem({
@@ -17475,8 +17555,11 @@ export class Driving3DModule {
           }
           const stats = optimizeLoadedObject3D(this.THREE, gltf.scene, {
             maxTexSize: qp.maxTexSize,
+            dataTexSize: qp.dataTexSize,
             maxAnisotropy: qp.maxAnisotropy,
-            cullSmallShadows: true
+            cullSmallShadows: true,
+            simplifyPhysicalMaterials: Boolean(qp.simplifyPhysicalMaterials),
+            stripSecondaryMaps: Boolean(qp.stripSecondaryMaps)
           });
           driveDiagnostics.recordAssetLoad({
             url,
@@ -17489,6 +17572,14 @@ export class Driving3DModule {
             triangles: stats.triangles
           });
           const { template, size } = this.normalizeGltfTemplate('traffic', gltf.scene);
+          const tplLights = this.extractCustomTrafficLightMeshes(template);
+          [...(tplLights.headMeshes || []), ...(tplLights.tailMeshes || [])].forEach((m) => {
+            if (m) {
+              m.userData = m.userData || {};
+              m.userData.noBatch = true;
+            }
+          });
+          this.batchStaticGroup(template);
           const item = {
             id,
             name,
@@ -17581,7 +17672,9 @@ export class Driving3DModule {
             maxTexSize: slot === 'car' ? qp.heroTexSize : qp.maxTexSize,
             dataTexSize: qp.dataTexSize,
             maxAnisotropy: qp.maxAnisotropy,
-            cullSmallShadows: true
+            cullSmallShadows: true,
+            simplifyPhysicalMaterials: Boolean(qp.simplifyPhysicalMaterials),
+            stripSecondaryMaps: slot === 'car' ? Boolean(qp.ultraLiteFragment) : Boolean(qp.stripSecondaryMaps)
           });
           driveDiagnostics.recordAssetLoad({
             url: name || `${slot}.glb`,
@@ -17660,7 +17753,9 @@ export class Driving3DModule {
             maxTexSize: slot === 'car' ? qp.heroTexSize : qp.maxTexSize,
             dataTexSize: qp.dataTexSize,
             maxAnisotropy: qp.maxAnisotropy,
-            cullSmallShadows: true
+            cullSmallShadows: true,
+            simplifyPhysicalMaterials: Boolean(qp.simplifyPhysicalMaterials),
+            stripSecondaryMaps: slot === 'car' ? Boolean(qp.ultraLiteFragment) : Boolean(qp.stripSecondaryMaps)
           });
           driveDiagnostics.recordAssetLoad({
             url,
@@ -17897,10 +17992,12 @@ export class Driving3DModule {
       st.template.traverse((obj) => {
         const name = obj.name || '';
         if (obj.isMesh && /wheel|tire|rim/i.test(name)) {
+          obj.userData.noBatch = true;
           obj.userData.isRearWheel = /rear|_r_|rr|rl|back/i.test(name) || (obj.position && obj.position.z > 0.2);
           this.customWheelMeshes.push(obj);
         }
         if (!this.customSteerWheelObj && /steer_hr|steering_wheel|steeringwheel|volant/i.test(name)) {
+          obj.userData.noBatch = true;
           this.customSteerWheelObj = obj;
           if (!obj.userData._baseSteerQuat) {
             obj.userData._baseSteerQuat = obj.quaternion.clone();
@@ -17933,6 +18030,18 @@ export class Driving3DModule {
       this.syncUnderglowRigPositions();
       this.mountBmwDashDisplay();
       this.mountBmwMirrors();
+      if (!st.template.userData._batchedStatic) {
+        st.template.userData._batchedStatic = true;
+        st.template.traverse((obj) => {
+          if (!obj.isMesh || !obj.material) return;
+          const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+          const combo = `${obj.name || ''} ${mats.map((m) => m?.name || '').join(' ')}`;
+          if (/livrea|wheel|tire|rim|steer|volant|vetro|glass|vetri|display|dial|mirror|headlight|head_light|taillight|tail_light|brake|retro|reverse|revers|posteriori|anteri|dettaglio_faro|fanali/i.test(combo)) {
+            obj.userData.noBatch = true;
+          }
+        });
+        this.batchStaticGroup(st.template);
+      }
       this.syncHeroVehicleLights({ isBraking: false, isReversing: this.gearMode === 'R' });
       if (this.customsAppliedState?.customized) {
         this.applyCustomsConfigToHeroCar(this.customsAppliedState);
@@ -17994,6 +18103,17 @@ export class Driving3DModule {
     } else if (slot === 'traffic') {
       this.clearTrafficPool();
       this.trafficIsProcedural = false;
+      if (!st.template.userData._batchedStatic) {
+        st.template.userData._batchedStatic = true;
+        const tplLights = this.extractCustomTrafficLightMeshes(st.template);
+        [...(tplLights.headMeshes || []), ...(tplLights.tailMeshes || [])].forEach((m) => {
+          if (m) {
+            m.userData = m.userData || {};
+            m.userData.noBatch = true;
+          }
+        });
+        this.batchStaticGroup(st.template);
+      }
       const sharedShadow = this.getTrafficContactShadowAssets();
       const specs = this.getTrafficSpawnSpecs();
 
@@ -18235,7 +18355,9 @@ export class Driving3DModule {
             maxTexSize: bldgMaxTex,
             dataTexSize: qp.dataTexSize,
             maxAnisotropy: qp.maxAnisotropy,
-            cullSmallShadows: true
+            cullSmallShadows: true,
+            simplifyPhysicalMaterials: Boolean(qp.simplifyPhysicalMaterials),
+            stripSecondaryMaps: Boolean(qp.stripSecondaryMaps)
           });
           driveDiagnostics.recordAssetLoad({
             url: spec.url,
@@ -18307,7 +18429,9 @@ export class Driving3DModule {
             maxTexSize: qp.maxTexSize,
             dataTexSize: qp.dataTexSize,
             maxAnisotropy: qp.maxAnisotropy,
-            cullSmallShadows: true
+            cullSmallShadows: true,
+            simplifyPhysicalMaterials: Boolean(qp.simplifyPhysicalMaterials),
+            stripSecondaryMaps: Boolean(qp.stripSecondaryMaps)
           });
           driveDiagnostics.recordAssetLoad({
             url: name,
@@ -19222,10 +19346,11 @@ export class Driving3DModule {
     }
     const nightFactor = this.getDayNightFactor(activePreset);
     const isDay = Boolean(activePreset?.isDay);
-    this.baseHemiIntensity = 1.12 + (1 - nightFactor) * 0.46 + (this._qualityProfile?.disablePinkRimLight ? 0.12 : 0);
+    const noEnvBoost = !this.shouldUseSceneEnvironment();
+    this.baseHemiIntensity = 1.12 + (1 - nightFactor) * 0.46 + (this._qualityProfile?.disablePinkRimLight ? 0.12 : 0) + (noEnvBoost ? 0.26 : 0);
     if (this.lightingRefs.moonKey) {
       this.lightingRefs.moonKey.color.setHex(activePreset.lightColor ?? 0xbad0ff);
-      this.lightingRefs.moonKey.intensity = 0.56 + (1 - nightFactor) * 1.44;
+      this.lightingRefs.moonKey.intensity = 0.56 + (1 - nightFactor) * 1.44 + (noEnvBoost ? 0.12 : 0);
     }
     if (this.lightingRefs.pinkRim) {
       this.lightingRefs.pinkRim.color.setHex(activePreset.cityBounce ?? 0xf062c9);
@@ -24002,15 +24127,15 @@ export class Driving3DModule {
       }
       const nativeDpr = window.devicePixelRatio || 1;
       const baseDpr = Math.min(nativeDpr, eg ? eg.maxDpr : qp.maxDpr);
-      const minDprFloor = qp.mobile ? 0.95 : 0.55;
+      const minDprFloor = qp.mobile ? 0.90 : 0.50;
       const isDedicated = Boolean(qp.dedicatedGpu);
       let dprMult = 1.0;
       if (tier >= 4) {
-        dprMult = qp.mobile ? 0.82 : 0.68;
+        dprMult = qp.mobile ? 0.80 : 0.65;
       } else if (tier === 3) {
-        dprMult = qp.mobile ? 0.9 : 0.78;
+        dprMult = qp.mobile ? 0.88 : 0.76;
       } else if (tier === 2) {
-        dprMult = qp.mobile ? 0.96 : 0.88;
+        dprMult = qp.mobile ? 0.95 : 0.86;
       } else if (tier === 1 && !qp.mobile && !isDedicated) {
         dprMult = 0.94;
       }
@@ -24021,6 +24146,18 @@ export class Driving3DModule {
       }
     }
     if (tier !== prevTier) {
+      const wantEnv = this.shouldUseSceneEnvironment();
+      if (!wantEnv && this.scene?.environment) {
+        this.scene.environment = null;
+        if (this.lightingRefs?.hemi) {
+          this.lightingRefs.hemi.intensity = (this.baseHemiIntensity || 1.12) + 0.24;
+        }
+      } else if (wantEnv && !this.scene?.environment && this.pmremGenerator) {
+        this.updateSkyEnvironment();
+        if (this.lightingRefs?.hemi && this.baseHemiIntensity) {
+          this.lightingRefs.hemi.intensity = this.baseHemiIntensity;
+        }
+      }
       this.updateWorldStreaming(true);
     }
   }
@@ -26381,6 +26518,12 @@ export class Driving3DModule {
     const trafficVisSq = trafficVisRad * trafficVisRad;
     const effTrafficDensity = Math.max(0.25, Math.min(1.0, (this._effectiveGraphics?.trafficDensity ?? 1.0) * (this._adaptiveTrafficScale ?? 1.0)));
     const maxActiveTraffic = Math.max(4, Math.round(this.trafficCars.length * effTrafficDensity));
+    const rawVisCap = this._qualityProfile?.maxVisibleTrafficCars;
+    const baseVisCap = Number.isFinite(rawVisCap) ? rawVisCap : Infinity;
+    const maxVisBudget = Number.isFinite(baseVisCap)
+      ? (this._perfTier >= 3 ? Math.max(4, Math.round(baseVisCap * (this._perfTier >= 4 ? 0.5 : 0.75))) : baseVisCap)
+      : Infinity;
+    let visTrafficCount = 0;
     const isNotDay = this.isNotDaySky();
     const activeHeat = (this.policeSystem?.heatStars || 0) > 0;
 
@@ -26419,8 +26562,13 @@ export class Driving3DModule {
       const preDx = tc.x - focusX;
       const preDz = tc.z - focusZ;
       const preDistSq = preDx * preDx + preDz * preDz;
-      const effectiveVisSq = tc.isPolice ? Math.max(trafficVisSq, activeHeat ? 90000 : 34000) : trafficVisSq;
-      const inVisRange = preDistSq <= effectiveVisSq;
+      const effectiveVisSq = (tc.isPolice && (activeHeat || tc.copState !== 'patrol'))
+        ? Math.max(trafficVisSq, 90000)
+        : trafficVisSq;
+      const inVisRange = preDistSq <= effectiveVisSq && (visTrafficCount < maxVisBudget || (tc.isPolice && activeHeat));
+      if (inVisRange) {
+        visTrafficCount += 1;
+      }
       if (!this._raceTrafficHidden && tc.mesh.visible !== inVisRange) {
         tc.mesh.visible = inVisRange;
       }
@@ -29530,6 +29678,7 @@ export class Driving3DModule {
       });
 
       if (meshHasLivrea) {
+        obj.userData.noBatch = true;
         livreaMeshes.push(obj);
       }
     });
@@ -31034,6 +31183,14 @@ export class Driving3DModule {
     const eg = resolveEffectiveGraphics(qp, gs, { supportsFloatTarget, isSoftwareGl: this.isSoftwareGl });
     this._effectiveGraphics = eg;
     this._shadowFrustumHalf = eg.shadowFrustumHalf;
+    if (eg.canPost && supportsFloatTarget && !this.composer && !this._composerInitPending) {
+      this.initPostProcessingComposer().then(() => {
+        if (this.isActive && this.composer) {
+          this.applyGraphicsSettings(this._graphicsSettings, { persist: false });
+        }
+      });
+    }
+    this.updateSkyEnvironment();
 
     if (this.camera) {
       const baseFar = mobileGpu ? 950 : 1600;

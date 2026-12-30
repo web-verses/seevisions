@@ -181,6 +181,9 @@ export function getQualityProfile(overrideMode = null, { gpuRenderer = null } = 
     (mobile && mode !== 'quality')
   );
 
+  const enablePostProcessing = !mobile && mode !== 'performance' && !(chromebook || lowPowerGpu);
+  const simplifyPhysicalMaterials = Boolean(mobile || constrainedDesktop || mode === 'performance');
+
   return {
     mode,
     mobile,
@@ -213,8 +216,11 @@ export function getQualityProfile(overrideMode = null, { gpuRenderer = null } = 
     disablePinkRimLight: ultraLiteFragment,
     disableHeroSpotLight: Boolean(probed.isSoftware || chromebook || lowPowerGpu || mode === 'performance'),
     disableRoadBump: ultraLiteFragment,
-    useLiteMaterials: Boolean(mobile || constrainedDesktop || mode === 'performance'),
-    enablePostProcessing: !mobile && mode !== 'performance' && !(chromebook || lowPowerGpu),
+    useLiteMaterials: simplifyPhysicalMaterials,
+    simplifyPhysicalMaterials,
+    stripSecondaryMaps: ultraLiteFragment,
+    enablePostProcessing,
+    skipPostComposerOnLaunch: !enablePostProcessing,
     enableDof: !mobile && mode !== 'performance' && !constrainedDesktop,
     enableBloom: !mobile && !constrainedDesktop && mode !== 'performance',
     enableCinematicGrade: !mobile && !constrainedDesktop && mode !== 'performance',
@@ -224,9 +230,10 @@ export function getQualityProfile(overrideMode = null, { gpuRenderer = null } = 
     deferCottonClubUntilNear: mobile || constrainedDesktop || mode === 'performance',
     deferPedestriansDelayMs: mobile ? 2600 : (constrainedDesktop ? 1800 : 350),
     deferUnownedWeapons: true,
-    pedestrianCount: mobile ? 4 : ((chromebook || lowPowerGpu || mode === 'performance') ? (mode === 'performance' ? 3 : 4) : (lowEndDesktop ? 7 : (dedicatedGpu ? 20 : 14))),
-    pedestrianVisRadius: mobile ? 68 : ((chromebook || lowPowerGpu) ? 62 : (lowEndDesktop ? 92 : 130)),
-    trafficVisRadius: mobile ? 120 : ((chromebook || lowPowerGpu || mode === 'performance') ? 105 : (dedicatedGpu ? 250 : 195)),
+    pedestrianCount: mobile ? 3 : ((chromebook || lowPowerGpu || mode === 'performance') ? (mode === 'performance' ? 2 : 3) : (lowEndDesktop ? 7 : (dedicatedGpu ? 20 : 14))),
+    pedestrianVisRadius: mobile ? 56 : ((chromebook || lowPowerGpu || mode === 'performance') ? 48 : (lowEndDesktop ? 92 : 130)),
+    trafficVisRadius: mobile ? 115 : ((chromebook || lowPowerGpu || mode === 'performance') ? 108 : (dedicatedGpu ? 250 : 195)),
+    maxVisibleTrafficCars: (chromebook || lowPowerGpu || mode === 'performance') ? 8 : (lowEndDesktop ? 16 : Infinity),
     streamRadiusScale: mobile ? (mode === 'performance' ? 0.62 : 0.72) : ((chromebook || lowPowerGpu || mode === 'performance') ? 0.60 : (lowEndDesktop ? 0.80 : (dedicatedGpu ? 1.05 : 0.95))),
     vegetationScale: mobile ? (mode === 'performance' ? 0.38 : 0.5) : ((chromebook || lowPowerGpu || mode === 'performance') ? 0.36 : (lowEndDesktop ? 0.62 : 1.0)),
     rainCount: mobile ? 100 : ((chromebook || lowPowerGpu || mode === 'performance') ? 80 : (lowEndDesktop ? 200 : 520)),
@@ -641,7 +648,14 @@ const DATA_TEXTURE_SLOTS = [
 export function optimizeLoadedObject3D(
   THREE,
   root,
-  { maxTexSize = 512, dataTexSize = null, maxAnisotropy = 2, cullSmallShadows = true } = {}
+  {
+    maxTexSize = 512,
+    dataTexSize = null,
+    maxAnisotropy = 2,
+    cullSmallShadows = true,
+    simplifyPhysicalMaterials = false,
+    stripSecondaryMaps = false
+  } = {}
 ) {
   const stats = {
     meshes: 0,
@@ -655,6 +669,51 @@ export function optimizeLoadedObject3D(
 
   const effectiveDataCap = dataTexSize || Math.min(maxTexSize, maxTexSize <= 512 ? 256 : 384);
   const seenTex = new Set();
+  const simplifiedMats = new WeakMap();
+  const simplifyMatIfNeeded = (mat) => {
+    if (!mat) return mat;
+    if (simplifyPhysicalMaterials && mat.isMeshPhysicalMaterial && THREE?.MeshStandardMaterial) {
+      let std = simplifiedMats.get(mat);
+      if (!std) {
+        std = new THREE.MeshStandardMaterial({
+          name: mat.name || '',
+          color: mat.color ? mat.color.clone() : 0xffffff,
+          map: mat.map || null,
+          roughness: typeof mat.roughness === 'number' ? mat.roughness : 0.45,
+          metalness: typeof mat.metalness === 'number' ? mat.metalness : 0.1,
+          roughnessMap: mat.roughnessMap || null,
+          metalnessMap: mat.metalnessMap || null,
+          normalMap: mat.normalMap || null,
+          aoMap: stripSecondaryMaps ? null : (mat.aoMap || null),
+          bumpMap: stripSecondaryMaps ? null : (mat.bumpMap || null),
+          emissive: mat.emissive ? mat.emissive.clone() : 0x000000,
+          emissiveMap: mat.emissiveMap || null,
+          emissiveIntensity: typeof mat.emissiveIntensity === 'number' ? mat.emissiveIntensity : 1.0,
+          transparent: Boolean(mat.transparent),
+          opacity: typeof mat.opacity === 'number' ? mat.opacity : 1.0,
+          alphaMap: mat.alphaMap || null,
+          alphaTest: typeof mat.alphaTest === 'number' ? mat.alphaTest : 0,
+          side: mat.side ?? THREE.FrontSide,
+          depthWrite: mat.depthWrite !== false,
+          depthTest: mat.depthTest !== false,
+          envMapIntensity: typeof mat.envMapIntensity === 'number' ? mat.envMapIntensity : 1.0,
+          vertexColors: Boolean(mat.vertexColors)
+        });
+        std.userData = { ...(mat.userData || {}) };
+        simplifiedMats.set(mat, std);
+      }
+      return std;
+    }
+    if (stripSecondaryMaps) {
+      let dirty = false;
+      if (mat.bumpMap) { mat.bumpMap = null; dirty = true; }
+      if (mat.aoMap) { mat.aoMap = null; dirty = true; }
+      if (mat.displacementMap) { mat.displacementMap = null; dirty = true; }
+      if (dirty) mat.needsUpdate = true;
+    }
+    return mat;
+  };
+
   root.traverse((obj) => {
     if (!obj.isMesh) return;
     stats.meshes += 1;
@@ -675,10 +734,16 @@ export function optimizeLoadedObject3D(
       }
     }
 
-    const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+    const isArrayMat = Array.isArray(obj.material);
+    const mats = isArrayMat ? obj.material : [obj.material];
     for (let mi = 0; mi < mats.length; mi += 1) {
-      const mat = mats[mi];
-      if (!mat) continue;
+      const origMat = mats[mi];
+      if (!origMat) continue;
+      const mat = simplifyMatIfNeeded(origMat);
+      if (mat !== origMat) {
+        if (isArrayMat) obj.material[mi] = mat;
+        else obj.material = mat;
+      }
       if (
         cullSmallShadows &&
         obj.castShadow &&
@@ -758,6 +823,8 @@ export async function loadGltfCached(THREE, gltfLoader, url, opts = {}) {
     maxTexSize = 512,
     dataTexSize = null,
     maxAnisotropy = 2,
+    simplifyPhysicalMaterials = null,
+    stripSecondaryMaps = null,
     label = ''
   } = opts;
   const key = normalizeAssetUrl(url);
@@ -766,6 +833,7 @@ export async function loadGltfCached(THREE, gltfLoader, url, opts = {}) {
   let entryPromise = gltfCache.get(key);
   if (!entryPromise) {
     const tStart = performance.now();
+    const activeQp = getQualityProfile();
     entryPromise = new Promise((resolve, reject) => {
       gltfLoader.load(
         url,
@@ -775,7 +843,9 @@ export async function loadGltfCached(THREE, gltfLoader, url, opts = {}) {
             maxTexSize,
             dataTexSize,
             maxAnisotropy,
-            cullSmallShadows: true
+            cullSmallShadows: true,
+            simplifyPhysicalMaterials: simplifyPhysicalMaterials ?? Boolean(activeQp?.simplifyPhysicalMaterials),
+            stripSecondaryMaps: stripSecondaryMaps ?? Boolean(activeQp?.stripSecondaryMaps)
           });
           driveDiagnostics.recordAssetLoad({
             url: key,

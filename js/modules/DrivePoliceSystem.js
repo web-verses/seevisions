@@ -171,9 +171,11 @@ export function buildPoliceCruiserGroup(THREE, assets) {
   });
   const redPod = new THREE.Mesh(podGeo, redLightMat);
   redPod.position.set(-0.29, 1.38, 0.08);
+  redPod.userData = { noBatch: true };
   grp.add(redPod);
   const bluePod = new THREE.Mesh(podGeo, blueLightMat);
   bluePod.position.set(0.29, 1.38, 0.08);
+  bluePod.userData = { noBatch: true };
   grp.add(bluePod);
 
   [[-0.86, -1.25], [0.86, -1.25], [-0.86, 1.25], [0.86, 1.25]].forEach(([wx, wz]) => {

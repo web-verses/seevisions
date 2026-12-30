@@ -847,19 +847,27 @@ export class DriveMotelRoomSystem {
     ctrlTouch.rotation.y = -0.22;
     roomGrp.add(ctrlTouch);
 
-    // 7. Interior Warm Ceiling + Bedside Lights (active near/inside Room 114 only)
-    if (!isSoftGl) {
+    if (screenMesh) screenMesh.userData = { ...(screenMesh.userData || {}), noBatch: true };
+    if (tvLed) tvLed.userData = { ...(tvLed.userData || {}), noBatch: true };
+    ps5Core.userData = { ...(ps5Core.userData || {}), noBatch: true };
+    ctrlTouch.userData = { ...(ctrlTouch.userData || {}), noBatch: true };
+
+    // 7. Interior Warm Ceiling + Bedside Lights (skip entirely when maxWorldPointLights === 0 to prevent global shader recompiles)
+    const maxPtLights = this.host?._qualityProfile?.maxWorldPointLights ?? 4;
+    if (!isSoftGl && maxPtLights > 0) {
       const roomLight = new THREE.PointLight(0xffe1b8, 2.2, 13.5, 1.5);
       roomLight.position.set(roomCx, 3.05, roomCz);
       roomLight.userData = { dayNightExempt: true };
       roomGrp.add(roomLight);
       this.roomLight = roomLight;
+      this.host?.registerStreamLight?.(roomLight, roomCx, roomCz, 28);
 
       const lampLight = new THREE.PointLight(0xffb56b, 1.45, 6.5, 1.6);
       lampLight.position.set(nsX - 0.1, 1.28, nsZ);
       lampLight.userData = { dayNightExempt: true };
       roomGrp.add(lampLight);
       this.lampLight = lampLight;
+      this.host?.registerStreamLight?.(lampLight, roomCx, roomCz, 24);
     }
 
     motelBldgGrp.add(roomGrp);
@@ -2192,8 +2200,14 @@ export class DriveMotelRoomSystem {
       this.tvCamHudBtnEl.classList.toggle('is-hidden', !showBtn);
     }
 
-    // Stream room interior lighting cleanly based on player proximity
+    // Stream room interior lighting and interior meshes cleanly based on player proximity
     const distRoom = Math.hypot(px - 33.8, pz - 25.6);
+    if (this.roomGroup) {
+      const showRoom = inside || distRoom <= 26 || this.tvCamActive || this.tvDockOpen;
+      if (this.roomGroup.visible !== showRoom) {
+        this.roomGroup.visible = showRoom;
+      }
+    }
     if (this.roomLight) {
       this.roomLight.intensity = distRoom <= 22 ? 2.15 : 0;
     }
