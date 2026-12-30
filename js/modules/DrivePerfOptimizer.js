@@ -55,13 +55,14 @@ export function detectChromebookDevice() {
   if (typeof navigator === 'undefined') return false;
   const ua = String(navigator.userAgent || '');
   const uadPlat = String(navigator.userAgentData?.platform || '');
-  return /\bCrOS\b/i.test(ua) || /chrome\s*os/i.test(uadPlat);
+  const plat = String(navigator.platform || '');
+  return /\bCrOS\b/i.test(ua) || /chrome\s*os|\bcros\b/i.test(uadPlat) || /CrOS/i.test(plat);
 }
 
 export function detectLowPowerDesktopGpu(rendererName = '') {
   const gpu = String(rendererName || '');
   if (!gpu) return false;
-  return /\b(ADL-N|N100|N200|N95|N97|Jasper Lake|Gemini Lake|Apollo Lake|Bay Trail|Braswell|Celeron|Pentium)\b|Intel\(R\)\s*(HD|UHD)\s*Graphics|Intel\(R\)\s*Graphics\s*\(ADL|Intel open-source Mesa|llvmpipe|SwiftShader|softpipe/i.test(gpu);
+  return /\b(ADL-N|N100|N200|N95|N97|N50|N5105|N6000|N4020|N4120|N4500|Jasper Lake|Gemini Lake|Apollo Lake|Bay Trail|Braswell|Celeron|Pentium|Stoney|Kabini|Mendocino)\b|Mesa Intel|Intel\(R\)\s*(HD|UHD)\s*Graphics|Intel\(R\)\s*Graphics\s*\(|Mali-|Adreno|PowerVR|Radeon\(TM\)\s*R[2-5]|Vega\s*[23]|Intel open-source Mesa|llvmpipe|SwiftShader|softpipe/i.test(gpu);
 }
 
 export function getQualityProfile(overrideMode = null, { gpuRenderer = null } = {}) {
@@ -126,28 +127,28 @@ export function getQualityProfile(overrideMode = null, { gpuRenderer = null } = 
       ? 384
       : maxTexSize;
 
-  const maxRepoBuildings = mobile
-    ? (mode === 'quality' ? 3 : (mode === 'performance' ? 1 : 2))
-    : (chromebook || lowPowerGpu)
-      ? (mode === 'quality' ? 8 : (mode === 'performance' ? 2 : 3))
-      : lowEndDesktop
-        ? (mode === 'quality' ? 10 : (mode === 'performance' ? 3 : 5))
-        : Infinity;
-
-  const desktopWideViewport = typeof window !== 'undefined' && (window.innerWidth || 0) >= 1280;
+  const desktopWideViewport = typeof window !== 'undefined' && (window.innerWidth || 0) >= 1200;
   const desktopDpr = mode === 'performance'
-    ? ((chromebook || lowPowerGpu) && desktopWideViewport ? 0.92 : 1.0)
+    ? ((chromebook || lowPowerGpu) ? 0.80 : 0.96)
     : (chromebook || lowPowerGpu)
-      ? (mode === 'quality' ? 1.15 : 1.0)
+      ? (mode === 'quality' ? 1.0 : (desktopWideViewport ? 0.86 : 0.90))
       : mode === 'quality'
         ? 1.5
-        : (lowEndDesktop ? 1.0 : 1.25);
+        : (lowEndDesktop ? 0.94 : 1.25);
 
   const mobileDpr = mode === 'performance'
     ? 1.15
     : mode === 'quality'
       ? 1.65
-      : 1.35;
+      : 1.32;
+
+  const ultraLiteFragment = Boolean(
+    probed.isSoftware ||
+    mode === 'performance' ||
+    chromebook ||
+    lowPowerGpu ||
+    (mobile && mode !== 'quality')
+  );
 
   return {
     mode,
@@ -161,7 +162,6 @@ export function getQualityProfile(overrideMode = null, { gpuRenderer = null } = 
     heroTexSize,
     dataTexSize,
     secondaryBuildingTexSize,
-    maxRepoBuildings,
     maxAnisotropy: (mobile && mode === 'performance') ? 2 : (mobile || effectivePerfDesktop) ? 4 : mode === 'quality' ? 8 : 4,
     maxDpr: mobile ? mobileDpr : desktopDpr,
     antialias: !probed.isSoftware && !ios && !mobile && mode !== 'performance' && !chromebook && !lowPowerGpu && !lowEndDesktop,
@@ -174,7 +174,11 @@ export function getQualityProfile(overrideMode = null, { gpuRenderer = null } = 
       : (effectivePerfDesktop ? 4 : (lowEndDesktop ? 3 : 1)),
     fastShadows: mobile || constrainedDesktop || mode === 'performance',
     treeCastShadows: !mobile && !constrainedDesktop && mode !== 'performance',
-    maxWorldPointLights: (mobile || constrainedDesktop || mode === 'performance') ? 2 : 4,
+    maxWorldPointLights: ultraLiteFragment ? 0 : (constrainedDesktop ? 1 : 4),
+    disableSecondaryRimLights: ultraLiteFragment,
+    disableHeroSpotLight: Boolean(probed.isSoftware || chromebook || lowPowerGpu || mode === 'performance'),
+    disableRoadBump: ultraLiteFragment,
+    useLiteMaterials: Boolean(mobile || constrainedDesktop || mode === 'performance'),
     enablePostProcessing: !mobile && mode !== 'performance' && !(chromebook || lowPowerGpu),
     enableDof: !mobile && mode !== 'performance' && !constrainedDesktop,
     enableBloom: !mobile && !constrainedDesktop && mode !== 'performance',
@@ -185,16 +189,23 @@ export function getQualityProfile(overrideMode = null, { gpuRenderer = null } = 
     deferCottonClubUntilNear: mobile || constrainedDesktop || mode === 'performance',
     deferPedestriansDelayMs: mobile ? 2600 : (constrainedDesktop ? 1800 : 350),
     deferUnownedWeapons: true,
-    pedestrianCount: mobile ? 4 : ((chromebook || lowPowerGpu || mode === 'performance') ? 6 : (lowEndDesktop ? 10 : 18)),
-    pedestrianVisRadius: mobile ? 72 : ((chromebook || lowPowerGpu) ? 88 : (lowEndDesktop ? 105 : 130)),
-    trafficVisRadius: mobile ? 135 : ((chromebook || lowPowerGpu || mode === 'performance') ? 150 : 230),
-    streamRadiusScale: mobile ? (mode === 'performance' ? 0.66 : 0.78) : ((chromebook || lowPowerGpu || mode === 'performance') ? 0.76 : (lowEndDesktop ? 0.86 : 1.0)),
-    vegetationScale: mobile ? (mode === 'performance' ? 0.42 : 0.54) : ((chromebook || lowPowerGpu || mode === 'performance') ? 0.5 : (lowEndDesktop ? 0.68 : 1.0)),
-    rainCount: mobile ? 110 : ((chromebook || lowPowerGpu || mode === 'performance') ? 150 : (lowEndDesktop ? 260 : 520)),
+    pedestrianCount: mobile ? 4 : ((chromebook || lowPowerGpu || mode === 'performance') ? 4 : (lowEndDesktop ? 8 : 18)),
+    pedestrianVisRadius: mobile ? 68 : ((chromebook || lowPowerGpu) ? 78 : (lowEndDesktop ? 98 : 130)),
+    trafficVisRadius: mobile ? 120 : ((chromebook || lowPowerGpu || mode === 'performance') ? 128 : 230),
+    streamRadiusScale: mobile ? (mode === 'performance' ? 0.62 : 0.72) : ((chromebook || lowPowerGpu || mode === 'performance') ? 0.68 : (lowEndDesktop ? 0.84 : 1.0)),
+    vegetationScale: mobile ? (mode === 'performance' ? 0.38 : 0.5) : ((chromebook || lowPowerGpu || mode === 'performance') ? 0.44 : (lowEndDesktop ? 0.66 : 1.0)),
+    rainCount: mobile ? 100 : ((chromebook || lowPowerGpu || mode === 'performance') ? 120 : (lowEndDesktop ? 240 : 520)),
     pbrSize: (mobile || effectivePerfDesktop) ? 256 : 512,
     pbrDataSize: (mobile || effectivePerfDesktop) ? 128 : 256,
-    minimapScale: mobile ? 0.75 : ((chromebook || lowPowerGpu) ? 0.75 : 1.0),
-    skipBlockingCompileOnLaunch: mobile || constrainedDesktop || mode === 'performance'
+    minimapScale: mobile ? 0.45 : ((chromebook || lowPowerGpu) ? 0.5 : 1.0),
+    skipBlockingCompileOnLaunch: mobile || constrainedDesktop || mode === 'performance',
+    maxRepoBuildings: mobile
+      ? (mode === 'quality' ? 3 : (mode === 'performance' ? 1 : 2))
+      : (chromebook || lowPowerGpu)
+        ? (mode === 'quality' ? 6 : (mode === 'performance' ? 1 : 2))
+        : lowEndDesktop
+          ? (mode === 'quality' ? 10 : (mode === 'performance' ? 3 : 5))
+          : Infinity
   };
 }
 
@@ -312,7 +323,7 @@ export function getDefaultGraphicsSettings(qualityProfile = null) {
   if (qp.mode === 'performance' || qp.chromebook || qp.lowPowerGpu) {
     const base = { ...GRAPHICS_PRESETS.mobile_low };
     base.preset = qp.mode === 'performance' ? 'mobile_low' : 'auto';
-    base.renderScale = clampNum(qp.maxDpr, 0.92, 1.15, 1.0);
+    base.renderScale = clampNum(qp.maxDpr, 0.76, 1.05, 0.86);
     base.antialias = (qp.chromebook || qp.lowPowerGpu || qp.mode === 'performance') ? 'off' : 'fxaa';
     base.shadowQuality = 'off';
     base.shadowDistance = 'short';
@@ -325,9 +336,9 @@ export function getDefaultGraphicsSettings(qualityProfile = null) {
     base.lensFlare = false;
     base.filmGrain = 0.0;
     base.windFoliage = false;
-    base.trafficDensity = 0.75;
-    base.pedestrianDensity = 0.65;
-    base.drawDistance = 0.86;
+    base.trafficDensity = 0.68;
+    base.pedestrianDensity = 0.55;
+    base.drawDistance = 0.78;
     return base;
   }
   if (qp.constrained) {

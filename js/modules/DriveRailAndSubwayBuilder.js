@@ -744,8 +744,8 @@ export class DriveRailAndSubwayController {
     this._audioBellCd = Math.max(0, this._audioBellCd - dt);
     this._audioHornCd = Math.max(0, this._audioHornCd - dt);
 
-    const tmpPos = new THREE.Vector3();
-    const tmpTan = new THREE.Vector3();
+    const tmpPos = this._tmpPos || (this._tmpPos = new THREE.Vector3());
+    const tmpTan = this._tmpTan || (this._tmpTan = new THREE.Vector3());
 
     // 1. Advance Surface Articulated Trains along Loop
     for (let ti = 0; ti < this.trains.length; ti += 1) {

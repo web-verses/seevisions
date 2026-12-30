@@ -2225,9 +2225,15 @@ export class Driving3DModule {
       this.updateWorld(0.016);
       this.updateCamera(0.016);
       this.updateFirstPersonArms(0.016);
+
+      // Pre-compile all world/chunk/vehicle WebGL shaders while curtain still hides the screen to prevent mid-drive stutters
+      await this._warmAllSceneShaders({ timeoutMs: qp.mobile ? 1150 : 1450 });
+      if (!this.isActive || this.launchToken !== myToken) return;
+      this.updateWorldStreaming(true);
+
       this.renderFrame();
 
-      // Yield 2 animation frames while the black curtain remains opaque so initial GPU texture uploads & shaders finish before fade-out
+      // Yield 2 animation frames while the black curtain remains opaque so initial GPU texture uploads finish before fade-out
       await new Promise((resolve) => {
         requestAnimationFrame(() => {
           if (!this.isActive || this.launchToken !== myToken) {
@@ -8247,15 +8253,20 @@ export class Driving3DModule {
     pinkRim.position.set(18, 10, 12);
     this.scene.add(pinkRim);
 
-    const cyanRim = new THREE.DirectionalLight(0x46e6ff, 0.24);
-    cyanRim.position.set(-16, 8, 14);
-    this.scene.add(cyanRim);
+    let cyanRim = null;
+    if (!this._qualityProfile?.disableSecondaryRimLights) {
+      cyanRim = new THREE.DirectionalLight(0x46e6ff, 0.24);
+      cyanRim.position.set(-16, 8, 14);
+      this.scene.add(cyanRim);
+    }
 
-    // Pooled PointLight rig for world street/landmark/garage lights (2 slots on constrained GPUs, 4 on desktop)
-    // Eliminates ~20 redundant per-pixel PointLight evaluations & avoids shader recompiles.
+    // Pooled PointLight rig for world street/landmark/garage lights (0 on ultra-lite/Chromebook, 1–4 on desktop)
+    // Eliminates redundant per-pixel PointLight evaluations & avoids shader recompiles.
     this.pooledWorldLights = [];
-    const worldPoolCount = this._qualityProfile?.maxWorldPointLights || 4;
-    if (!this.isSoftwareGl) {
+    const worldPoolCount = typeof this._qualityProfile?.maxWorldPointLights === 'number'
+      ? this._qualityProfile.maxWorldPointLights
+      : 4;
+    if (!this.isSoftwareGl && worldPoolCount > 0) {
       for (let i = 0; i < worldPoolCount; i += 1) {
         const pl = new THREE.PointLight(0xffffff, 0, 75, 1.35);
         pl.position.set(0, -120, 0);
@@ -8964,14 +8975,14 @@ export class Driving3DModule {
     this.roadChunkLength = DEFAULT_SEGMENT_LENGTH;
     this.clearSlotSurfaceEntries('road', true);
 
+    const skipRoadBump = Boolean(this._qualityProfile?.disableRoadBump);
     const roadMat = attachMiamiRoadShader(
       THREE,
       new THREE.MeshStandardMaterial({
         color: 0xffffff,
         map: this.roadTexture,
         roughnessMap: this.roadRoughnessTex,
-        bumpMap: this.roadBumpTex,
-        bumpScale: 0.036,
+        ...(skipRoadBump ? {} : { bumpMap: this.roadBumpTex, bumpScale: 0.036 }),
         roughness: 0.90,
         metalness: 0.02,
         envMapIntensity: 0.35
@@ -8994,8 +9005,7 @@ export class Driving3DModule {
         color: 0xffffff,
         map: this.intersectionRoadTex || null,
         roughnessMap: this.roadRoughnessTex,
-        bumpMap: this.roadBumpTex,
-        bumpScale: 0.026,
+        ...(skipRoadBump ? {} : { bumpMap: this.roadBumpTex, bumpScale: 0.026 }),
         roughness: 0.90,
         metalness: 0.02,
         envMapIntensity: 0.35,
@@ -9021,8 +9031,7 @@ export class Driving3DModule {
       color: 0xd0c6b6,
       map: this.miamiSidewalkPaverSet.map,
       roughnessMap: this.miamiSidewalkPaverSet.roughnessMap,
-      bumpMap: this.miamiSidewalkPaverSet.bumpMap,
-      bumpScale: 0.032,
+      ...(skipRoadBump ? {} : { bumpMap: this.miamiSidewalkPaverSet.bumpMap, bumpScale: 0.032 }),
       roughness: 0.74,
       metalness: 0.05
     });
@@ -13206,13 +13215,17 @@ export class Driving3DModule {
       bodyGroup.add(cone);
     });
 
-    // Single wide centered SpotLight preserves dual-cone illumination at half the per-pixel shader cost
-    const headSpot = new THREE.SpotLight(0xffe8c0, 68, 86, Math.PI * 0.30, 0.85, 1.25);
-    headSpot.position.set(0, 0.66, -2.18);
-    headSpot.target.position.set(0, 0.0, -30);
-    bodyGroup.add(headSpot);
-    bodyGroup.add(headSpot.target);
-    this.heroHeadlightSpot = headSpot;
+    if (!this.isSoftwareGl && !this._qualityProfile?.disableHeroSpotLight) {
+      // Single wide centered SpotLight preserves dual-cone illumination at half the per-pixel shader cost
+      const headSpot = new THREE.SpotLight(0xffe8c0, 68, 86, Math.PI * 0.30, 0.85, 1.25);
+      headSpot.position.set(0, 0.66, -2.18);
+      headSpot.target.position.set(0, 0.0, -30);
+      bodyGroup.add(headSpot);
+      bodyGroup.add(headSpot.target);
+      this.heroHeadlightSpot = headSpot;
+    } else {
+      this.heroHeadlightSpot = null;
+    }
 
     if (!this.isSoftwareGl && !this._qualityProfile?.constrained && this._qualityProfile?.mode !== 'performance') {
       const tailGlow = new THREE.PointLight(0xff2042, 0.7, 9.0, 1.75);
@@ -14101,7 +14114,16 @@ export class Driving3DModule {
 
   updateDashDisplayCanvas(force = false) {
     if (!this.dashUiCtx || !this.dashUiCanvas || !this.dashUiTexture) return;
+    const camModeNow = CAMERA_MODES[this.cameraModeIndex];
+    const dashVisibleNow = camModeNow === 'interior' || this.osCamActive || this.phoneCamBlend > 0.08 || this.frontCamEnabled || this.rearCamEnabled;
+    if (!force && !dashVisibleNow) {
+      return;
+    }
     const nowMs = performance.now();
+    const minCadenceMs = (this._qualityProfile?.constrained || this._perfTier >= 1) ? 145 : 85;
+    if (!force && nowMs - (this._lastDashDrawMs || 0) < minCadenceMs) {
+      return;
+    }
     const mph = Math.round(Math.abs(this.speed || 0) * 2.237);
     const gear = this.gearMode || 'P';
     const frontCamOn = Boolean(this.frontCamEnabled);
@@ -14123,8 +14145,8 @@ export class Driving3DModule {
       acousticMode: this.isOnFoot ? 'OUTSIDE MUFFLED' : 'IN-CAR CLEAR'
     };
     const volPct = Math.round(Math.max(0, Math.min(1, radioState.volume ?? 0.72)) * 100);
-    const eqTick = (radioState.enabled && this.osScreen === 'media' && (this.osCamActive || CAMERA_MODES[this.cameraModeIndex] === 'interior'))
-      ? Math.floor(nowMs / 110)
+    const eqTick = (radioState.enabled && this.osScreen === 'media' && (this.osCamActive || camModeNow === 'interior'))
+      ? Math.floor(nowMs / 140)
       : 0;
     const mapPosKey = this.osScreen === 'maps'
       ? `${Math.round(this.carX)},${Math.round(this.carZ)},${Math.round(this.carYaw * 20)},${this.playerWaypoint ? `${Math.round(this.playerWaypoint.x)},${Math.round(this.playerWaypoint.z)}` : '0'},${this.dashMapOverview ? 1 : 0}`
@@ -14153,7 +14175,7 @@ export class Driving3DModule {
       mapPosKey
     ].join('|');
 
-    if (!force && (key === this._lastDashRenderKey || nowMs - (this._lastDashDrawMs || 0) < 85)) {
+    if (!force && key === this._lastDashRenderKey) {
       return;
     }
     this._lastDashRenderKey = key;
@@ -14998,15 +15020,23 @@ export class Driving3DModule {
     const THREE = this.THREE;
     const bmw = new THREE.Group();
     const finish = PAINT_FINISHES[this.paintIndex];
+    const liteMat = Boolean(this._qualityProfile?.useLiteMaterials);
 
-    const paintMat = new THREE.MeshPhysicalMaterial({
-      color: finish.color,
-      metalness: finish.metalness,
-      roughness: finish.roughness,
-      clearcoat: 1.0,
-      clearcoatRoughness: 0.05,
-      envMapIntensity: 2.15
-    });
+    const paintMat = liteMat
+      ? new THREE.MeshStandardMaterial({
+          color: finish.color,
+          metalness: Math.min(0.88, finish.metalness),
+          roughness: Math.max(0.14, finish.roughness),
+          envMapIntensity: 1.65
+        })
+      : new THREE.MeshPhysicalMaterial({
+          color: finish.color,
+          metalness: finish.metalness,
+          roughness: finish.roughness,
+          clearcoat: 1.0,
+          clearcoatRoughness: 0.05,
+          envMapIntensity: 2.15
+        });
     this.bmwPaintMat = paintMat;
 
     const carbonMat = new THREE.MeshStandardMaterial({
@@ -15023,17 +15053,27 @@ export class Driving3DModule {
       envMapIntensity: 1.9
     });
 
-    const glassMat = new THREE.MeshPhysicalMaterial({
-      color: 0x090d18,
-      roughness: 0.04,
-      metalness: 0.18,
-      transparent: true,
-      opacity: 0.34,
-      depthWrite: false,
-      clearcoat: 1.0,
-      clearcoatRoughness: 0.04,
-      envMapIntensity: 2.4
-    });
+    const glassMat = liteMat
+      ? new THREE.MeshStandardMaterial({
+          color: 0x090d18,
+          roughness: 0.08,
+          metalness: 0.25,
+          transparent: true,
+          opacity: 0.36,
+          depthWrite: false,
+          envMapIntensity: 1.75
+        })
+      : new THREE.MeshPhysicalMaterial({
+          color: 0x090d18,
+          roughness: 0.04,
+          metalness: 0.18,
+          transparent: true,
+          opacity: 0.34,
+          depthWrite: false,
+          clearcoat: 1.0,
+          clearcoatRoughness: 0.04,
+          envMapIntensity: 2.4
+        });
 
     this.clearSlotSurfaceEntries('car', true);
     this.registerSurfaceTarget('car', 'body', 'Hero Car Body', paintMat, {
@@ -21553,6 +21593,7 @@ export class Driving3DModule {
     this.idleOrbitBlend = 0;
     this._phoneNavCooldown = 0;
     this.phoneSystem?.onOpen?.();
+    this.phoneSystem?.render?.(true);
     this.syncFootModeUI();
     this.syncPhoneHUDButton();
     if (this.statusBadgeEl) {
@@ -23563,36 +23604,78 @@ export class Driving3DModule {
     this._scheduleBackgroundShaderWarmup();
   }
 
+  async _warmAllSceneShaders({ timeoutMs = 1400 } = {}) {
+    if (this.isSoftwareGl || !this.renderer || !this.scene || !this.camera) return;
+    const savedVis = [];
+    const showObj = (obj) => {
+      if (!obj || obj.userData?.builderHidden) return;
+      savedVis.push(obj, obj.visible);
+      obj.visible = true;
+    };
+
+    try {
+      for (let i = 0; i < this.streamChunks.length; i += 1) {
+        const ch = this.streamChunks[i];
+        if (ch?.obj && !this.hasBuilderHiddenAncestor(ch.obj)) showObj(ch.obj);
+      }
+      for (let i = 0; i < (this.trafficCars?.length || 0); i += 1) {
+        if (this.trafficCars[i]?.mesh) showObj(this.trafficCars[i].mesh);
+      }
+      if (this.busSystem?.buses) {
+        for (let i = 0; i < this.busSystem.buses.length; i += 1) {
+          if (this.busSystem.buses[i]?.visuals?.group) showObj(this.busSystem.buses[i].visuals.group);
+        }
+      }
+      if (this.railSubwayController?.trains) {
+        for (let i = 0; i < this.railSubwayController.trains.length; i += 1) {
+          const cars = this.railSubwayController.trains[i]?.cars || [];
+          for (let j = 0; j < cars.length; j += 1) {
+            if (cars[j]?.mesh) showObj(cars[j].mesh);
+          }
+        }
+      }
+      if (this.railSubwayController?.subwayTrains) {
+        for (let i = 0; i < this.railSubwayController.subwayTrains.length; i += 1) {
+          if (this.railSubwayController.subwayTrains[i]?.mesh) showObj(this.railSubwayController.subwayTrains[i].mesh);
+        }
+      }
+      showObj(this.interiorCockpitGroup);
+      showObj(this.firstPersonArms?.rigRoot);
+      showObj(this.irisPassenger?.rigRoot);
+      showObj(this.phoneSystem?.phoneGroup);
+      showObj(this.rainLines);
+      showObj(this.underglowPoolMesh);
+      showObj(this.underglowTubeMesh);
+      showObj(this.backfireFlameInstanced);
+      showObj(this.backfireRearGlowMesh);
+      showObj(this.backfireSparks);
+
+      if (typeof this.renderer.compileAsync === 'function') {
+        await Promise.race([
+          this.renderer.compileAsync(this.scene, this.camera).catch(() => {}),
+          new Promise((resolve) => setTimeout(resolve, timeoutMs))
+        ]);
+      } else if (typeof this.renderer.compile === 'function') {
+        this.renderer.compile(this.scene, this.camera);
+      }
+    } catch (_err) {
+      // Never block drive launch if shader warmup throws
+    } finally {
+      for (let i = 0; i < savedVis.length; i += 2) {
+        savedVis[i].visible = savedVis[i + 1];
+      }
+    }
+  }
+
   _scheduleBackgroundShaderWarmup() {
     if (this.isSoftwareGl || !this.renderer || !this.scene || !this.camera) return;
     if (typeof this.renderer.compileAsync !== 'function') return;
     const token = this.launchToken;
     const runWarm = () => {
       if (!this.isActive || this.launchToken !== token || !this.renderer || !this.scene || !this.camera) return;
-      const targets = [
-        this.firstPersonArms?.rigRoot,
-        this.irisPassenger?.rigRoot,
-        this.phoneSystem?.phoneGroup,
-        this.rainLines,
-        this.underglowPoolMesh,
-        this.underglowTubeMesh,
-        this.backfireFlameInstanced,
-        this.backfireRearGlowMesh,
-        this.backfireSparks
-      ];
-      const prevVis = targets.map((o) => (o ? o.visible : null));
-      for (let i = 0; i < targets.length; i += 1) {
-        if (targets[i]) targets[i].visible = true;
-      }
-      this.renderer.compileAsync(this.scene, this.camera)
-        .catch(() => {})
-        .finally(() => {
-          for (let i = 0; i < targets.length; i += 1) {
-            if (targets[i] && prevVis[i] !== null) targets[i].visible = prevVis[i];
-          }
-        });
+      this.renderer.compileAsync(this.scene, this.camera).catch(() => {});
     };
-    setTimeout(runWarm, 450);
+    setTimeout(runWarm, 950);
   }
 
   getFullscreenElement() {
@@ -23840,10 +23923,19 @@ export class Driving3DModule {
     const qp = this._qualityProfile || getQualityProfile();
     const eg = this._effectiveGraphics;
 
-    this._adaptiveTrafficScale = tier >= 3 ? 0.58 : (tier >= 2 ? 0.72 : (tier >= 1 ? 0.88 : 1.0));
-    this._adaptivePedScale = tier >= 3 ? 0.55 : (tier >= 2 ? 0.7 : 1.0);
+    this._adaptiveTrafficScale = tier >= 3 ? 0.5 : (tier >= 2 ? 0.68 : (tier >= 1 ? 0.85 : 1.0));
+    this._adaptivePedScale = tier >= 3 ? 0.45 : (tier >= 2 ? 0.65 : 1.0);
     this._adaptiveBypassComposer = tier >= 3;
 
+    if (this.lightingRefs?.cyanRim) {
+      this.lightingRefs.cyanRim.visible = tier < 1 && !qp.disableSecondaryRimLights;
+    }
+    if (this.taillightGlowLight) {
+      this.taillightGlowLight.visible = tier < 1;
+    }
+    if (this.heroHeadlightSpot) {
+      this.heroHeadlightSpot.visible = tier < 2 && !qp.disableHeroSpotLight;
+    }
     if (this.bloomPass) {
       this.bloomPass.enabled = Boolean(eg ? eg.bloomEnabled : qp.enableBloom) && tier < 1;
     }
@@ -23878,9 +23970,11 @@ export class Driving3DModule {
       const baseDpr = Math.min(nativeDpr, eg ? eg.maxDpr : qp.maxDpr);
       const targetDpr = tier >= 3
         ? (qp.mobile
-          ? Math.min(nativeDpr, Math.max(1.08, baseDpr * 0.9))
-          : Math.min(nativeDpr, Math.max(0.85, baseDpr * 0.85)))
-        : baseDpr;
+          ? Math.min(nativeDpr, Math.max(1.06, baseDpr * 0.9))
+          : Math.min(nativeDpr, Math.max(0.76, baseDpr * 0.85)))
+        : (tier === 2 && !qp.mobile && (qp.chromebook || qp.lowPowerGpu))
+          ? Math.min(nativeDpr, Math.max(0.80, baseDpr * 0.92))
+          : baseDpr;
       if (Math.abs(this.renderer.getPixelRatio() - targetDpr) > 0.04) {
         this.renderer.setPixelRatio(targetDpr);
         this.handleResize();
@@ -23917,7 +24011,7 @@ export class Driving3DModule {
       const dt = Math.min(0.1, Math.max(0.001, (timestamp - this.lastTime) / 1000));
       this.lastTime = timestamp;
 
-      // Adaptive 60 FPS optimizer (mobile + Chromebook/low-end Chrome + desktop): steps down shader/RT load first without blurry resizes, then trims draw load smoothly & recovers with hysteresis
+      // Adaptive 60 FPS optimizer (mobile + Chromebook/low-end Chrome + desktop): locks 60 FPS smoothly without blurry mobile resizes
       if (!this.isSoftwareGl) {
         const pausedOrHidden = Boolean(
           this.pauseMenuOpen ||
@@ -23926,28 +24020,31 @@ export class Driving3DModule {
           this.isInCustomsGarage ||
           (typeof document !== 'undefined' && document.hidden)
         );
-        const pastWarmup = (tFrameStart - (this._driveLaunchAt || 0)) > 2600;
+        const pastWarmup = (tFrameStart - (this._driveLaunchAt || 0)) > 1800;
         if (pausedOrHidden || !pastWarmup || dt >= 0.12) {
           this._perfSampleTimer = 0;
           this._perfSampleFrames = 0;
         } else {
           this._perfSampleTimer += dt;
           this._perfSampleFrames += 1;
-          if (this._perfSampleTimer >= 1.5) {
+          if (this._perfSampleTimer >= 1.1) {
             const avgFps = this._perfSampleFrames / this._perfSampleTimer;
             const curTier = this._perfTier || 0;
+            const constrained = Boolean(this._qualityProfile?.constrained);
             this._perfHoldCooldown = Math.max(0, (this._perfHoldCooldown || 0) - this._perfSampleTimer);
 
-            const stepThreshold = curTier === 0 ? 54 : (curTier === 1 ? 48 : 39);
+            const stepThreshold = curTier === 0
+              ? (constrained ? 57 : 54)
+              : (curTier === 1 ? (constrained ? 54 : 49) : (constrained ? 50 : 40));
             if (avgFps < stepThreshold && curTier < 3) {
               this._perfRecoverTimer = 0;
-              this._perfHoldCooldown = 9.0;
+              this._perfHoldCooldown = 10.0;
               this._applyAdaptivePerfTier(curTier + 1);
-            } else if (curTier > 0 && avgFps >= 57.5 && (this._perfHoldCooldown || 0) <= 0) {
+            } else if (curTier > 0 && avgFps >= 58.5 && (this._perfHoldCooldown || 0) <= 0) {
               this._perfRecoverTimer = (this._perfRecoverTimer || 0) + this._perfSampleTimer;
-              if (this._perfRecoverTimer >= 4.5) {
+              if (this._perfRecoverTimer >= 5.5) {
                 this._perfRecoverTimer = 0;
-                this._perfHoldCooldown = 5.0;
+                this._perfHoldCooldown = 6.0;
                 this._applyAdaptivePerfTier(curTier - 1);
               }
             } else {
@@ -23981,9 +24078,11 @@ export class Driving3DModule {
       this._tickTiming = { tFrameStart, physicsMs, worldMs, armsMs };
 
       if (this.phoneSystem) {
-        this.phoneSystem.update(timestamp);
-        if ((Math.floor(timestamp / 250) !== this._lastPhoneBadgeTick)) {
-          this._lastPhoneBadgeTick = Math.floor(timestamp / 250);
+        if (this.isPhoneOpen || this.phoneCamBlend > 0.01) {
+          this.phoneSystem.update(timestamp);
+        }
+        if ((Math.floor(timestamp / 350) !== this._lastPhoneBadgeTick)) {
+          this._lastPhoneBadgeTick = Math.floor(timestamp / 350);
           const unread = this.phoneSystem.getUnreadCount();
           if (this.phoneBadgeEl) {
             this.phoneBadgeEl.classList.toggle('is-hidden', unread <= 0);
@@ -24551,9 +24650,13 @@ export class Driving3DModule {
       this.cashReadoutEl.classList.toggle('is-story', !isOnlineWallet);
       this.cashReadoutEl.classList.toggle('is-low', this.cash < 20);
       const jSaved = this.formatCurrency(this.wallet?.jointSavings || 0);
-      this.cashReadoutEl.title = storyInst
-        ? `Story Balance Locked (${cashFormatted}) · Online cash cannot be used in Story · Joint Savings: ${jSaved} / $10,000`
-        : `Online Balance (${cashFormatted}) · Joint Savings & Iris companion are in Story Mode only`;
+      const cashTitleKey = `${storyInst ? 1 : 0}|${cashFormatted}|${jSaved}`;
+      if (this._lastCashTitleKey !== cashTitleKey) {
+        this._lastCashTitleKey = cashTitleKey;
+        this.cashReadoutEl.title = storyInst
+          ? `Story Balance Locked (${cashFormatted}) · Online cash cannot be used in Story · Joint Savings: ${jSaved} / $10,000`
+          : `Online Balance (${cashFormatted}) · Joint Savings & Iris companion are in Story Mode only`;
+      }
     }
     this.syncHeldFoodUI();
 
@@ -24944,8 +25047,11 @@ export class Driving3DModule {
         this.footVelZ = 0;
         if (this.inRideShare || this.inBusRide) {
           const transitSpd = this.inBusRide ? (this.busSystem?.ridingBus?.speed || 0) : (this.rideShare?.speed || 0);
-          const rsMph = Math.round(transitSpd * 2.237);
-          if (this.speedEl) this.speedEl.textContent = String(rsMph);
+          const rsMph = String(Math.round(transitSpd * 2.237));
+          if (this.speedEl && this._lastSpeedText !== rsMph) {
+            this._lastSpeedText = rsMph;
+            this.speedEl.textContent = rsMph;
+          }
         }
         this.wheelFfb?.updateFfbTelemetry({ isPaused: true });
         this.updateFuelAndStatusUI();
@@ -25975,7 +26081,6 @@ export class Driving3DModule {
       const targetPitch = slopePitch + dynamicPitch;
       this.carBodyGroup.rotation.z += (targetRoll - this.carBodyGroup.rotation.z) * (1 - Math.exp(-7.5 * dt));
       this.carBodyGroup.rotation.x += (targetPitch - this.carBodyGroup.rotation.x) * (1 - Math.exp(-10.5 * dt));
-      this.playerCar.updateMatrixWorld(true);
     }
 
     const wheelSpinDelta = (this.forwardSpeed / 0.35) * dt;
@@ -26029,7 +26134,11 @@ export class Driving3DModule {
     this.updateUnderglowVfx(dt);
 
     if (this.speedEl) {
-      this.speedEl.textContent = String(Math.round(this.speed * 2.237));
+      const nextSpd = String(Math.round(this.speed * 2.237));
+      if (this._lastSpeedText !== nextSpd) {
+        this._lastSpeedText = nextSpd;
+        this.speedEl.textContent = nextSpd;
+      }
     }
 
     // Enter CoreLite Customs showroom automatically when driving onto the interior bay turntable pad
@@ -26098,12 +26207,26 @@ export class Driving3DModule {
     this.updateMissionAndGpsUI(false);
     if (!this.minimapCollapsed && !this.isInCustomsGarage) {
       const nowMinimapMs = performance.now();
-      const minimapInterval = (this.policeSystem?.heatStars || 0) > 0
-        ? (this._perfTier >= 2 ? 75 : 42)
-        : (this._perfTier >= 2 ? 140 : 85);
+      const constrained = Boolean(this._qualityProfile?.constrained);
+      const hasHeat = (this.policeSystem?.heatStars || 0) > 0;
+      const minimapInterval = hasHeat
+        ? ((constrained || this._perfTier >= 2) ? 90 : 48)
+        : ((constrained || this._perfTier >= 1) ? 140 : 90);
       if (nowMinimapMs - (this._lastMinimapDrawMs || 0) >= minimapInterval) {
-        this._lastMinimapDrawMs = nowMinimapMs;
-        this.renderMinimap();
+        const mmX = this.isOnFoot ? this.playerX : this.carX;
+        const mmZ = this.isOnFoot ? this.playerZ : this.carZ;
+        const mmY = this.isOnFoot ? this.playerYaw : this.carYaw;
+        const mmMoved = Math.abs(mmX - (this._lastMinimapX || 0)) > 0.35 ||
+          Math.abs(mmZ - (this._lastMinimapZ || 0)) > 0.35 ||
+          Math.abs(mmY - (this._lastMinimapYaw || 0)) > 0.015;
+        const dynamicBlips = hasHeat || Boolean(this.remotePlayers?.size) || Boolean(this.raceAiRacers?.length) || (this.rideShare && this.rideShare.state !== 'idle');
+        if (mmMoved || dynamicBlips || !this._lastMinimapDrawMs) {
+          this._lastMinimapDrawMs = nowMinimapMs;
+          this._lastMinimapX = mmX;
+          this._lastMinimapZ = mmZ;
+          this._lastMinimapYaw = mmY;
+          this.renderMinimap();
+        }
       }
     }
 
@@ -33680,12 +33803,6 @@ export class Driving3DModule {
         this.drawMinimapCarIcon(ctx, this.rideShare.x, this.rideShare.z, this.rideShare.yaw || 0, '#38f2d4', '#07101d', 2.1, Boolean(rsSnapOv.canBoard));
       }
 
-      if (this.busSystem?.buses) {
-        this.busSystem.buses.forEach((b) => {
-          this.drawMinimapCarIcon(ctx, b.x, b.z, b.yaw || 0, '#ffbf3f', '#07101d', 2.4, true);
-        });
-      }
-
       if (this.isOnFoot) {
         this.drawMinimapCarIcon(ctx, this.carX, this.carZ, this.carYaw, '#f2b950', '#07101d', 2.0, false);
       }
@@ -33787,12 +33904,6 @@ export class Driving3DModule {
       if (this.rideShare && this.rideShare.state !== 'idle') {
         const rsSnapRad = this.rideShare.getSnapshot(activeX, activeZ);
         this.drawMinimapCarIcon(ctx, this.rideShare.x, this.rideShare.z, this.rideShare.yaw || 0, '#38f2d4', '#07101d', 1.0, Boolean(rsSnapRad.canBoard));
-      }
-
-      if (this.busSystem?.buses) {
-        this.busSystem.buses.forEach((b) => {
-          this.drawMinimapCarIcon(ctx, b.x, b.z, b.yaw || 0, '#ffbf3f', '#07101d', 1.35, true);
-        });
       }
 
       if (this.isOnFoot) {

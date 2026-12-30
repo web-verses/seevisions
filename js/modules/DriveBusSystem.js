@@ -147,15 +147,18 @@ export class DriveBusController {
     const tex = new THREE.CanvasTexture(canvas);
     tex.colorSpace = THREE.SRGBColorSpace;
     this._textures.push(tex);
+    let lastLineText = '';
     const redraw = (lineText) => {
-      if (!ctx) return;
+      const nextText = String(lineText || routeText).slice(0, 24);
+      if (!ctx || nextText === lastLineText) return;
+      lastLineText = nextText;
       ctx.fillStyle = '#070c14';
       ctx.fillRect(0, 0, canvas.width, canvas.height);
       ctx.fillStyle = '#ffbf3f';
       ctx.font = '800 34px Inter, system-ui, monospace';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(String(lineText || routeText).slice(0, 24), canvas.width * 0.5, canvas.height * 0.5);
+      ctx.fillText(nextText, canvas.width * 0.5, canvas.height * 0.5);
       tex.needsUpdate = true;
     };
     redraw(routeText);

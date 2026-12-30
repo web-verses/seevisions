@@ -1033,7 +1033,13 @@ export class DrivePoliceSystem {
 
   update(dt, host) {
     if (!host || !Array.isArray(host.trafficCars)) return;
-    const cops = host.trafficCars.filter((tc) => tc && tc.isPolice);
+    const cops = this._copsScratch || (this._copsScratch = []);
+    cops.length = 0;
+    const cars = host.trafficCars;
+    for (let i = 0; i < cars.length; i += 1) {
+      const tc = cars[i];
+      if (tc && tc.isPolice) cops.push(tc);
+    }
     if (cops.length === 0) return;
 
     this.flashClock += dt;
@@ -1066,9 +1072,13 @@ export class DrivePoliceSystem {
     const py = host.isOnFoot ? host.playerY : host.carY;
     const playerInWoods = this._isInWoodsArea(px, pz);
 
-    const ranked = cops
-      .map((c) => ({ c, d: Math.hypot(c.x - px, c.z - pz) }))
-      .sort((a, b) => a.d - b.d);
+    const ranked = this._rankedScratch || (this._rankedScratch = []);
+    ranked.length = 0;
+    for (let i = 0; i < cops.length; i += 1) {
+      const c = cops[i];
+      ranked.push({ c, d: Math.hypot(c.x - px, c.z - pz) });
+    }
+    ranked.sort((a, b) => a.d - b.d);
 
     const maxDispatch = Math.min(cops.length, Math.max(1, this.heatStars));
     let nearestChaserDist = Infinity;
