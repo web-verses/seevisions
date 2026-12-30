@@ -136,18 +136,18 @@ export function getQualityProfile(overrideMode = null, { gpuRenderer = null } = 
 
   const desktopWideViewport = typeof window !== 'undefined' && (window.innerWidth || 0) >= 1280;
   const desktopDpr = mode === 'performance'
-    ? ((chromebook || lowPowerGpu) && desktopWideViewport ? 0.85 : 1.0)
+    ? ((chromebook || lowPowerGpu) && desktopWideViewport ? 0.92 : 1.0)
     : (chromebook || lowPowerGpu)
-      ? (mode === 'quality' ? 1.0 : (desktopWideViewport ? 0.88 : 0.95))
+      ? (mode === 'quality' ? 1.15 : 1.0)
       : mode === 'quality'
         ? 1.5
         : (lowEndDesktop ? 1.0 : 1.25);
 
   const mobileDpr = mode === 'performance'
-    ? 0.9
+    ? 1.15
     : mode === 'quality'
-      ? 1.15
-      : 1.0;
+      ? 1.65
+      : 1.35;
 
   return {
     mode,
@@ -162,21 +162,21 @@ export function getQualityProfile(overrideMode = null, { gpuRenderer = null } = 
     dataTexSize,
     secondaryBuildingTexSize,
     maxRepoBuildings,
-    maxAnisotropy: (mobile || effectivePerfDesktop) ? 2 : mode === 'quality' ? 8 : 4,
+    maxAnisotropy: (mobile && mode === 'performance') ? 2 : (mobile || effectivePerfDesktop) ? 4 : mode === 'quality' ? 8 : 4,
     maxDpr: mobile ? mobileDpr : desktopDpr,
     antialias: !probed.isSoftware && !ios && !mobile && mode !== 'performance' && !chromebook && !lowPowerGpu && !lowEndDesktop,
-    shadowEnabled: !(mobile && mode === 'performance'),
+    shadowEnabled: !mobile && !(effectivePerfDesktop && (chromebook || lowPowerGpu || mode === 'performance')),
     shadowRes: mobile
       ? 512
       : (effectivePerfDesktop ? 512 : 1024),
     shadowUpdateStride: mobile
-      ? (mode === 'performance' ? 4 : (mode === 'quality' ? 2 : 3))
-      : (effectivePerfDesktop ? 4 : (lowEndDesktop ? 2 : 1)),
+      ? (mode === 'quality' ? 3 : 4)
+      : (effectivePerfDesktop ? 4 : (lowEndDesktop ? 3 : 1)),
     fastShadows: mobile || constrainedDesktop || mode === 'performance',
     treeCastShadows: !mobile && !constrainedDesktop && mode !== 'performance',
     maxWorldPointLights: (mobile || constrainedDesktop || mode === 'performance') ? 2 : 4,
-    enablePostProcessing: !mobile && mode !== 'performance',
-    enableDof: !mobile && mode !== 'performance',
+    enablePostProcessing: !mobile && mode !== 'performance' && !(chromebook || lowPowerGpu),
+    enableDof: !mobile && mode !== 'performance' && !constrainedDesktop,
     enableBloom: !mobile && !constrainedDesktop && mode !== 'performance',
     enableCinematicGrade: !mobile && !constrainedDesktop && mode !== 'performance',
     loadConcurrency: mobile || constrainedDesktop ? 1 : (mode === 'performance' ? 1 : 2),
@@ -187,10 +187,10 @@ export function getQualityProfile(overrideMode = null, { gpuRenderer = null } = 
     deferUnownedWeapons: true,
     pedestrianCount: mobile ? 4 : ((chromebook || lowPowerGpu || mode === 'performance') ? 6 : (lowEndDesktop ? 10 : 18)),
     pedestrianVisRadius: mobile ? 72 : ((chromebook || lowPowerGpu) ? 88 : (lowEndDesktop ? 105 : 130)),
-    trafficVisRadius: mobile ? 130 : ((chromebook || lowPowerGpu || mode === 'performance') ? 145 : 230),
-    streamRadiusScale: mobile ? (mode === 'performance' ? 0.62 : 0.74) : ((chromebook || lowPowerGpu || mode === 'performance') ? 0.72 : (lowEndDesktop ? 0.82 : 1.0)),
-    vegetationScale: mobile ? (mode === 'performance' ? 0.35 : 0.48) : ((chromebook || lowPowerGpu || mode === 'performance') ? 0.45 : (lowEndDesktop ? 0.65 : 1.0)),
-    rainCount: mobile ? 100 : ((chromebook || lowPowerGpu || mode === 'performance') ? 160 : (lowEndDesktop ? 260 : 520)),
+    trafficVisRadius: mobile ? 135 : ((chromebook || lowPowerGpu || mode === 'performance') ? 150 : 230),
+    streamRadiusScale: mobile ? (mode === 'performance' ? 0.66 : 0.78) : ((chromebook || lowPowerGpu || mode === 'performance') ? 0.76 : (lowEndDesktop ? 0.86 : 1.0)),
+    vegetationScale: mobile ? (mode === 'performance' ? 0.42 : 0.54) : ((chromebook || lowPowerGpu || mode === 'performance') ? 0.5 : (lowEndDesktop ? 0.68 : 1.0)),
+    rainCount: mobile ? 110 : ((chromebook || lowPowerGpu || mode === 'performance') ? 150 : (lowEndDesktop ? 260 : 520)),
     pbrSize: (mobile || effectivePerfDesktop) ? 256 : 512,
     pbrDataSize: (mobile || effectivePerfDesktop) ? 128 : 256,
     minimapScale: mobile ? 0.75 : ((chromebook || lowPowerGpu) ? 0.75 : 1.0),
@@ -203,9 +203,9 @@ export const GRAPHICS_SETTINGS_KEY = 'corelite_drive_graphics_v1';
 export const GRAPHICS_PRESETS = {
   mobile_low: {
     preset: 'mobile_low',
-    renderScale: 0.85,
+    renderScale: 1.15,
     antialias: 'off',
-    shadowQuality: 'low',
+    shadowQuality: 'off',
     shadowDistance: 'short',
     aoQuality: 'off',
     reflectionQuality: 'sky',
@@ -218,9 +218,9 @@ export const GRAPHICS_PRESETS = {
     filmGrain: 0.0,
     wetRoadsMode: 'auto',
     windFoliage: false,
-    trafficDensity: 0.55,
-    pedestrianDensity: 0.45,
-    drawDistance: 0.72,
+    trafficDensity: 0.6,
+    pedestrianDensity: 0.5,
+    drawDistance: 0.76,
     fpsCap: 0
   },
   balanced: {
@@ -298,28 +298,56 @@ function clampNum(v, min, max, fallback) {
 
 export function getDefaultGraphicsSettings(qualityProfile = null) {
   const qp = qualityProfile || getQualityProfile();
-  if (qp.mobile || qp.mode === 'performance') {
+  if (qp.mobile) {
+    const base = { ...GRAPHICS_PRESETS.mobile_low };
+    base.preset = qp.mode === 'performance' ? 'mobile_low' : (qp.mode === 'quality' ? 'ultra' : 'auto');
+    base.renderScale = clampNum(qp.maxDpr, 1.1, 1.75, 1.35);
+    base.shadowQuality = qp.mode === 'quality' ? 'low' : 'off';
+    base.windFoliage = qp.mode === 'quality';
+    base.trafficDensity = qp.mode === 'performance' ? 0.6 : (qp.mode === 'quality' ? 0.85 : 0.72);
+    base.pedestrianDensity = qp.mode === 'performance' ? 0.45 : (qp.mode === 'quality' ? 0.8 : 0.6);
+    base.drawDistance = qp.mode === 'performance' ? 0.76 : (qp.mode === 'quality' ? 0.96 : 0.86);
+    return base;
+  }
+  if (qp.mode === 'performance' || qp.chromebook || qp.lowPowerGpu) {
     const base = { ...GRAPHICS_PRESETS.mobile_low };
     base.preset = qp.mode === 'performance' ? 'mobile_low' : 'auto';
-    base.renderScale = clampNum(qp.maxDpr, 0.75, 1.2, 0.95);
-    base.windFoliage = !qp.mobile || qp.mode !== 'performance';
-    base.trafficDensity = qp.mobile ? 0.65 : 0.75;
-    base.pedestrianDensity = qp.mobile ? 0.5 : 0.75;
-    base.drawDistance = qp.mobile ? 0.82 : 0.88;
+    base.renderScale = clampNum(qp.maxDpr, 0.92, 1.15, 1.0);
+    base.antialias = (qp.chromebook || qp.lowPowerGpu || qp.mode === 'performance') ? 'off' : 'fxaa';
+    base.shadowQuality = 'off';
+    base.shadowDistance = 'short';
+    base.aoQuality = 'off';
+    base.reflectionQuality = 'sky';
+    base.volumetricQuality = 'off';
+    base.dofMode = 'off';
+    base.bloomStrength = 0.0;
+    base.motionBlur = 0.0;
+    base.lensFlare = false;
+    base.filmGrain = 0.0;
+    base.windFoliage = false;
+    base.trafficDensity = 0.75;
+    base.pedestrianDensity = 0.65;
+    base.drawDistance = 0.86;
     return base;
   }
   if (qp.constrained) {
     const base = { ...GRAPHICS_PRESETS.balanced };
     base.preset = 'auto';
-    base.renderScale = clampNum(qp.maxDpr, 0.8, 1.1, 0.95);
+    base.renderScale = clampNum(qp.maxDpr, 0.95, 1.15, 1.0);
     base.shadowQuality = 'low';
     base.shadowDistance = 'short';
     base.aoQuality = 'off';
     base.reflectionQuality = 'sky';
-    base.volumetricQuality = 'low';
-    base.dofMode = 'subtle';
-    base.bloomStrength = 0.16;
-    base.motionBlur = 0.2;
+    base.volumetricQuality = 'off';
+    base.dofMode = 'off';
+    base.bloomStrength = 0.0;
+    base.motionBlur = 0.0;
+    base.lensFlare = false;
+    base.filmGrain = 0.0;
+    base.windFoliage = false;
+    base.trafficDensity = 0.8;
+    base.pedestrianDensity = 0.75;
+    base.drawDistance = 0.92;
     return base;
   }
   if (qp.mode === 'quality') {
@@ -343,9 +371,11 @@ export function sanitizeGraphicsSettings(raw = {}, fallbackProfile = null) {
   const validFps = new Set([0, 30, 60]);
 
   const fpsNum = Number(src.fpsCap);
+  const maxScaleClamp = fallbackProfile?.mobile ? 1.75 : 1.5;
+  const minScaleClamp = fallbackProfile?.mobile ? 1.05 : 0.75;
   return {
     preset: validPresets.has(src.preset) ? src.preset : defaults.preset,
-    renderScale: clampNum(src.renderScale, 0.65, 1.5, defaults.renderScale),
+    renderScale: clampNum(src.renderScale, minScaleClamp, maxScaleClamp, defaults.renderScale),
     antialias: validAA.has(src.antialias) ? src.antialias : defaults.antialias,
     shadowQuality: validShadows.has(src.shadowQuality) ? src.shadowQuality : defaults.shadowQuality,
     shadowDistance: validShadowDist.has(src.shadowDistance) ? src.shadowDistance : defaults.shadowDistance,
@@ -410,11 +440,24 @@ export function resetGraphicsSettings(qualityProfile = null) {
 export function resolveEffectiveGraphics(baseProfile, settings, { supportsFloatTarget = true, isSoftwareGl = false } = {}) {
   const qp = baseProfile || getQualityProfile();
   const gs = sanitizeGraphicsSettings(settings, qp);
-  const canPost = Boolean(!qp.mobile && !isSoftwareGl && supportsFloatTarget);
+  const needsPost = Boolean(
+    gs.antialias === 'fxaa' ||
+    gs.aoQuality !== 'off' ||
+    gs.reflectionQuality === 'wet_ssr' ||
+    gs.reflectionQuality === 'ultra' ||
+    gs.volumetricQuality !== 'off' ||
+    gs.dofMode !== 'off' ||
+    gs.bloomStrength > 0.01 ||
+    gs.motionBlur > 0.01 ||
+    gs.lensFlare ||
+    gs.filmGrain > 0.01
+  );
+  const canPost = Boolean(!qp.mobile && !isSoftwareGl && supportsFloatTarget && needsPost);
 
   const shadowMap = { off: 0, low: 512, medium: 1024, high: 2048 };
   const shadowDistMap = { short: 24, medium: 36, far: 54 };
-  const maxAllowedDpr = qp.mobile ? 1.25 : 1.5;
+  const maxAllowedDpr = qp.mobile ? 1.75 : 1.5;
+  const minAllowedDpr = qp.mobile ? 1.05 : 0.75;
 
   const shadowRes = isSoftwareGl ? 0 : (shadowMap[gs.shadowQuality] ?? 1024);
   const cappedShadowRes = qp.mobile ? Math.min(shadowRes, 1024) : shadowRes;
@@ -422,7 +465,7 @@ export function resolveEffectiveGraphics(baseProfile, settings, { supportsFloatT
   return {
     settings: gs,
     canPost,
-    maxDpr: isSoftwareGl ? 1.0 : Math.min(maxAllowedDpr, Math.max(0.65, gs.renderScale)),
+    maxDpr: isSoftwareGl ? 1.0 : Math.min(maxAllowedDpr, Math.max(minAllowedDpr, gs.renderScale)),
     shadowEnabled: !isSoftwareGl && cappedShadowRes > 0,
     shadowRes: cappedShadowRes,
     shadowFrustumHalf: shadowDistMap[gs.shadowDistance] ?? 32,
@@ -433,7 +476,7 @@ export function resolveEffectiveGraphics(baseProfile, settings, { supportsFloatT
     carProbeEnabled: canPost && (gs.reflectionQuality === 'car_probe' || gs.reflectionQuality === 'ultra'),
     volumetricLevel: canPost ? (gs.volumetricQuality === 'high' ? 2 : (gs.volumetricQuality === 'low' ? 1 : 0)) : 0,
     dofEnabled: canPost && gs.dofMode !== 'off',
-    dofMode: gs.dofMode,
+    dofMode: canPost ? gs.dofMode : 'off',
     bloomEnabled: canPost && gs.bloomStrength > 0.01,
     bloomStrength: canPost ? gs.bloomStrength : 0,
     motionBlur: canPost ? gs.motionBlur : 0,

@@ -33,6 +33,9 @@ export function getPoliceTrafficSpawnSpecs() {
     { routeType: 'linear', axis: 'z', laneCoord: -5.5, pos: -132, dir: 1, speed: 16.0, roadHalfW: 7.4, isPolice: true },
     { routeType: 'linear', axis: 'x', laneCoord: 4.0, pos: 48, dir: 1, speed: 15.5, roadHalfW: 7.4, isPolice: true },
     { routeType: 'linear', axis: 'z', laneCoord: 96.5, pos: 64, dir: 1, speed: 17.5, roadHalfW: 6.3, isPolice: true },
+    { routeType: 'linear', axis: 'x', laneCoord: 104.0, pos: -42, dir: -1, speed: 15.5, roadHalfW: 6.3, isPolice: true },
+    { routeType: 'linear', axis: 'z', laneCoord: -96.5, pos: 45, dir: -1, speed: 16.0, roadHalfW: 6.3, isPolice: true },
+    { routeType: 'linear', axis: 'x', laneCoord: -96.0, pos: 24, dir: 1, speed: 15.0, roadHalfW: 6.3, isPolice: true },
     { routeType: 'curve', curveId: 'ocean_drive', sFrac: 0.48, dir: 1, laneOffset: 3.5, speed: 18.0, roadHalfW: 6.4, isPolice: true },
     { routeType: 'curve', curveId: 'country_highway_loop', sFrac: 0.54, dir: 1, laneOffset: 5.2, speed: 24.5, roadHalfW: 8.6, isPolice: true }
   ];
@@ -51,31 +54,72 @@ export function buildPoliceCruiserGroup(THREE, assets) {
     tailIdleMat,
     tireMat,
     sharedShadow,
-    isSoftwareGl
+    isSoftwareGl,
+    useLiteTrafficMat = false
   } = assets;
 
   const grp = new THREE.Group();
   grp.name = 'PolicePatrolCruiser';
 
-  const blackMat = new THREE.MeshPhysicalMaterial({
-    color: 0x0c101b,
-    roughness: 0.22,
-    metalness: 0.62,
-    clearcoat: 0.9,
-    envMapIntensity: 1.5
-  });
-  const doorWhiteMat = new THREE.MeshPhysicalMaterial({
-    color: 0xeff3fb,
-    roughness: 0.26,
-    metalness: 0.35,
-    clearcoat: 0.85,
-    envMapIntensity: 1.35
-  });
-  const chromeMat = new THREE.MeshStandardMaterial({
+  const shared = assets.sharedPoliceParts || {};
+  const blackMat = shared.blackMat || (useLiteTrafficMat
+    ? new THREE.MeshStandardMaterial({
+        color: 0x0c101b,
+        roughness: 0.2,
+        metalness: 0.65,
+        envMapIntensity: 1.5
+      })
+    : new THREE.MeshPhysicalMaterial({
+        color: 0x0c101b,
+        roughness: 0.22,
+        metalness: 0.62,
+        clearcoat: 0.9,
+        envMapIntensity: 1.5
+      }));
+  const doorWhiteMat = shared.doorWhiteMat || (useLiteTrafficMat
+    ? new THREE.MeshStandardMaterial({
+        color: 0xeff3fb,
+        roughness: 0.24,
+        metalness: 0.4,
+        envMapIntensity: 1.35
+      })
+    : new THREE.MeshPhysicalMaterial({
+        color: 0xeff3fb,
+        roughness: 0.26,
+        metalness: 0.35,
+        clearcoat: 0.85,
+        envMapIntensity: 1.35
+      }));
+  const chromeMat = shared.chromeMat || new THREE.MeshStandardMaterial({
     color: 0xc8d2e2,
     roughness: 0.22,
     metalness: 0.9
   });
+  const decalMat = shared.decalMat || new THREE.MeshBasicMaterial({
+    map: shared.decalTex || createPoliceDecalTex(THREE),
+    transparent: true
+  });
+  const sideBandGeo = shared.sideBandGeo || new THREE.BoxGeometry(1.78, 0.56, 1.52);
+  const roofCapGeo = shared.roofCapGeo || new THREE.BoxGeometry(1.44, 0.08, 1.32);
+  const decalGeo = shared.decalGeo || new THREE.PlaneGeometry(1.25, 0.30);
+  const pushBarGeo = shared.pushBarGeo || new THREE.BoxGeometry(1.16, 0.34, 0.16);
+  const barBaseGeo = shared.barBaseGeo || new THREE.BoxGeometry(1.12, 0.09, 0.24);
+  const podGeo = shared.podGeo || new THREE.BoxGeometry(0.46, 0.11, 0.22);
+  const turnGeo = shared.turnGeo || new THREE.BoxGeometry(0.14, 0.09, 0.07);
+
+  if (assets.sharedPoliceParts && !shared.blackMat) {
+    shared.blackMat = blackMat;
+    shared.doorWhiteMat = doorWhiteMat;
+    shared.chromeMat = chromeMat;
+    shared.decalMat = decalMat;
+    shared.sideBandGeo = sideBandGeo;
+    shared.roofCapGeo = roofCapGeo;
+    shared.decalGeo = decalGeo;
+    shared.pushBarGeo = pushBarGeo;
+    shared.barBaseGeo = barBaseGeo;
+    shared.podGeo = podGeo;
+    shared.turnGeo = turnGeo;
+  }
 
   const chassis = new THREE.Mesh(trafficBodyGeo || chassisGeo, blackMat);
   chassis.position.y = 0.72;
@@ -83,18 +127,16 @@ export function buildPoliceCruiserGroup(THREE, assets) {
   grp.add(chassis);
 
   // White cruiser side doors & roof cap
-  const sideBand = new THREE.Mesh(new THREE.BoxGeometry(1.78, 0.56, 1.52), doorWhiteMat);
+  const sideBand = new THREE.Mesh(sideBandGeo, doorWhiteMat);
   sideBand.position.set(0, 0.68, 0.04);
   grp.add(sideBand);
 
-  const roofCap = new THREE.Mesh(new THREE.BoxGeometry(1.44, 0.08, 1.32), doorWhiteMat);
+  const roofCap = new THREE.Mesh(roofCapGeo, doorWhiteMat);
   roofCap.position.set(0, 1.28, 0.12);
   grp.add(roofCap);
 
-  const decalTex = createPoliceDecalTex(THREE);
-  const decalMat = new THREE.MeshBasicMaterial({ map: decalTex, transparent: true });
   [-0.905, 0.905].forEach((sx) => {
-    const badge = new THREE.Mesh(new THREE.PlaneGeometry(1.25, 0.30), decalMat);
+    const badge = new THREE.Mesh(decalGeo, decalMat);
     badge.position.set(sx, 0.72, 0.04);
     badge.rotation.y = sx > 0 ? Math.PI / 2 : -Math.PI / 2;
     grp.add(badge);
@@ -106,12 +148,12 @@ export function buildPoliceCruiserGroup(THREE, assets) {
   grp.add(cabin);
 
   // Front steel pushbar
-  const pushBar = new THREE.Mesh(new THREE.BoxGeometry(1.16, 0.34, 0.16), chromeMat);
+  const pushBar = new THREE.Mesh(pushBarGeo, chromeMat);
   pushBar.position.set(0, 0.48, -2.18);
   grp.add(pushBar);
 
   // Roof Red/Blue LED Lightbar
-  const barBase = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.09, 0.24), blackMat);
+  const barBase = new THREE.Mesh(barBaseGeo, blackMat);
   barBase.position.set(0, 1.36, 0.08);
   grp.add(barBase);
 
@@ -127,10 +169,10 @@ export function buildPoliceCruiserGroup(THREE, assets) {
     emissiveIntensity: 0.12,
     roughness: 0.18
   });
-  const redPod = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.11, 0.22), redLightMat);
+  const redPod = new THREE.Mesh(podGeo, redLightMat);
   redPod.position.set(-0.29, 1.38, 0.08);
   grp.add(redPod);
-  const bluePod = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.11, 0.22), blueLightMat);
+  const bluePod = new THREE.Mesh(podGeo, blueLightMat);
   bluePod.position.set(0.29, 1.38, 0.08);
   grp.add(bluePod);
 
@@ -151,7 +193,6 @@ export function buildPoliceCruiserGroup(THREE, assets) {
   const tailMeshes = [];
   const turnLeftMeshes = [];
   const turnRightMeshes = [];
-  const turnGeo = new THREE.BoxGeometry(0.14, 0.09, 0.07);
   const turnOffMat = assets.turnOffMat || tailIdleMat;
   [-0.64, 0.64].forEach((lx) => {
     const frontLamp = new THREE.Mesh(headLampGeo, headMat);

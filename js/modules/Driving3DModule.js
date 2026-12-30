@@ -552,6 +552,13 @@ export class Driving3DModule {
     this._perfSampleTimer = 0;
     this._perfSampleFrames = 0;
     this._perfTier = 0;
+    this._perfRecoverTimer = 0;
+    this._perfHoldCooldown = 0;
+    this._adaptiveBypassComposer = false;
+    this._adaptiveTrafficScale = 1.0;
+    this._adaptivePedScale = 1.0;
+    this._suppressKissUntilSquareReleased = false;
+    this._foodGiftCooldown = 0;
     this._cachedPerfStats = null;
     this._cachedPerfSrc = null;
     this.scene = null;
@@ -1979,6 +1986,13 @@ export class Driving3DModule {
     this._perfSampleTimer = 0;
     this._perfSampleFrames = 0;
     this._perfTier = 0;
+    this._perfRecoverTimer = 0;
+    this._perfHoldCooldown = 0;
+    this._adaptiveBypassComposer = false;
+    this._adaptiveTrafficScale = 1.0;
+    this._adaptivePedScale = 1.0;
+    this._suppressKissUntilSquareReleased = false;
+    this._foodGiftCooldown = 0;
     this._cachedPerfStats = null;
     this._cachedPerfSrc = null;
     this.trafficFleet = [];
@@ -9626,7 +9640,8 @@ export class Driving3DModule {
       const dx = fx - ch.cx;
       const dz = fz - ch.cz;
       const dSq = dx * dx + dz * dz;
-      const radScale = (this._qualityProfile?.streamRadiusScale || 1.0) * (this._effectiveGraphics?.drawDistance || 1.0) * (this._perfTier >= 2 ? 0.8 : 1.0);
+      const tierRadScale = this._perfTier >= 3 ? 0.68 : (this._perfTier >= 2 ? 0.8 : (this._perfTier >= 1 ? 0.92 : 1.0));
+      const radScale = (this._qualityProfile?.streamRadiusScale || 1.0) * (this._effectiveGraphics?.drawDistance || 1.0) * tierRadScale;
       const effRSq = ch.rSq * radScale * radScale;
       // Slight hysteresis band prevents edge pop
       const showLimit = ch.obj.visible ? effRSq * 1.48 : effRSq * 1.28;
@@ -11654,7 +11669,8 @@ export class Driving3DModule {
       y: spot.y ?? 0,
       z: spot.z,
       yaw: spot.yaw ?? 0,
-      fallbackColor: spot.fallbackColor ?? 0x264866
+      fallbackColor: spot.fallbackColor ?? 0x264866,
+      isPolice: Boolean(spot.isPolice)
     });
   }
 
@@ -12054,11 +12070,15 @@ export class Driving3DModule {
     }
 
     const lastNight = this._lastStreetLightNightFactor ?? -1;
-    if (forceHeavy || Math.abs(lastNight - nightFactor) >= 0.032) {
+    if (forceHeavy || Math.abs(lastNight - nightFactor) >= 0.045) {
       this._lastStreetLightNightFactor = nightFactor;
       this.updateCityStreetLightsForSky(preset);
     }
-    if (forceHeavy || Math.abs(((this._lastEnvSyncHour ?? -99) - this.timeOfDayHours)) >= 0.55) {
+    if (this.scene) {
+      this.scene.environmentIntensity = Math.max(0.32, 0.56 - (1 - nightFactor) * 0.14);
+    }
+    const skipLivePmrem = Boolean(this._qualityProfile?.constrained || this._perfTier >= 1);
+    if (forceHeavy || (!skipLivePmrem && Math.abs(((this._lastEnvSyncHour ?? -99) - this.timeOfDayHours)) >= 2.2)) {
       this._lastEnvSyncHour = this.timeOfDayHours;
       this._carProbeNeedsRefresh = true;
       this.updateSkyEnvironment();
@@ -15770,6 +15790,7 @@ export class Driving3DModule {
     wheelGeo.rotateZ(Math.PI / 2);
     const sharedShadow = this.getTrafficContactShadowAssets();
 
+    const sharedPoliceParts = {};
     [...this.getTrafficSpawnSpecs(), ...getPoliceTrafficSpawnSpecs()].forEach((sp, idx) => {
       if (sp.isPolice) {
         const builtCop = buildPoliceCruiserGroup(THREE, {
@@ -15784,7 +15805,9 @@ export class Driving3DModule {
           tailIdleMat: lightAssets.tailIdleMat,
           turnOffMat: lightAssets.signalOffMat,
           sharedShadow,
-          isSoftwareGl: this.isSoftwareGl
+          isSoftwareGl: this.isSoftwareGl,
+          useLiteTrafficMat,
+          sharedPoliceParts
         });
         const riggedLights = this.attachTrafficLightsToGroup(builtCop.group, {
           headMeshes: builtCop.headMeshes || [],
@@ -15870,6 +15893,7 @@ export class Driving3DModule {
   spawnPoliceTrafficCruisers() {
     if (!this.THREE || !this.scene) return;
     const THREE = this.THREE;
+    const useLiteTrafficMat = Boolean(this._qualityProfile?.constrained || this._qualityProfile?.mode === 'performance');
     const prof = new THREE.Shape();
     prof.moveTo(-2.05, 0.24);
     prof.lineTo(-2.1, 0.62);
@@ -15880,7 +15904,7 @@ export class Driving3DModule {
     prof.lineTo(2.08, 0.76);
     prof.lineTo(2.1, 0.24);
     prof.closePath();
-    const chassisGeo = new THREE.ExtrudeGeometry(prof, { depth: 1.72, bevelEnabled: true, bevelThickness: 0.08, bevelSize: 0.06, bevelSegments: 2 });
+    const chassisGeo = new THREE.ExtrudeGeometry(prof, { depth: 1.72, bevelEnabled: true, bevelThickness: 0.08, bevelSize: 0.06, bevelSegments: useLiteTrafficMat ? 1 : 2 });
     chassisGeo.center();
     chassisGeo.rotateY(-Math.PI / 2);
     const cabinGeo = new THREE.BoxGeometry(1.48, 0.38, 1.7);
@@ -15888,15 +15912,19 @@ export class Driving3DModule {
     const rearLampGeo = new THREE.BoxGeometry(0.44, 0.12, 0.08);
     const wheelGeo = new THREE.CylinderGeometry(0.32, 0.32, 0.24, 14);
     wheelGeo.rotateZ(Math.PI / 2);
-    const glassMat = new THREE.MeshPhysicalMaterial({ color: 0x0a0d18, roughness: 0.08, metalness: 0.2, clearcoat: 1.0 });
+    const glassMat = useLiteTrafficMat
+      ? new THREE.MeshStandardMaterial({ color: 0x0a0d18, roughness: 0.08, metalness: 0.35 })
+      : new THREE.MeshPhysicalMaterial({ color: 0x0a0d18, roughness: 0.08, metalness: 0.2, clearcoat: 1.0 });
     const lightAssets = this.getSharedTrafficLightAssets();
     const tireMat = new THREE.MeshStandardMaterial({ color: 0x0f1118, roughness: 0.8 });
     const sharedShadow = this.getTrafficContactShadowAssets();
+    const sharedPoliceParts = {};
 
     getPoliceTrafficSpawnSpecs().forEach((sp) => {
       const builtCop = buildPoliceCruiserGroup(THREE, {
         chassisGeo, cabinGeo, headLampGeo, rearLampGeo, wheelGeo,
-        tireMat, glassMat, headMat: lightAssets.headOnMat, tailIdleMat: lightAssets.tailIdleMat, turnOffMat: lightAssets.signalOffMat, sharedShadow, isSoftwareGl: this.isSoftwareGl
+        tireMat, glassMat, headMat: lightAssets.headOnMat, tailIdleMat: lightAssets.tailIdleMat, turnOffMat: lightAssets.signalOffMat,
+        sharedShadow, isSoftwareGl: this.isSoftwareGl, useLiteTrafficMat, sharedPoliceParts
       });
       const riggedLights = this.attachTrafficLightsToGroup(builtCop.group, {
         headMeshes: builtCop.headMeshes || [],
@@ -17048,9 +17076,52 @@ export class Driving3DModule {
     group.userData.isProcedural = fleet.length === 0;
     const sharedShadow = this.getTrafficContactShadowAssets();
 
+    const useLiteTrafficMat = Boolean(this._qualityProfile?.constrained || this._qualityProfile?.mode === 'performance');
+    const sharedPoliceAssets = this.parkedCarSpots.some((s) => s?.isPolice) ? (() => {
+      const prof = new THREE.Shape();
+      prof.moveTo(-2.05, 0.24);
+      prof.lineTo(-2.1, 0.62);
+      prof.lineTo(-1.1, 0.8);
+      prof.lineTo(-0.45, 1.24);
+      prof.lineTo(0.85, 1.24);
+      prof.lineTo(1.5, 0.82);
+      prof.lineTo(2.08, 0.76);
+      prof.lineTo(2.1, 0.24);
+      prof.closePath();
+      const chassisGeo = new THREE.ExtrudeGeometry(prof, { depth: 1.72, bevelEnabled: true, bevelThickness: 0.08, bevelSize: 0.06, bevelSegments: 1 });
+      chassisGeo.center();
+      chassisGeo.rotateY(-Math.PI / 2);
+      const wheelGeo = new THREE.CylinderGeometry(0.32, 0.32, 0.24, 14);
+      wheelGeo.rotateZ(Math.PI / 2);
+      const lightAssets = this.getSharedTrafficLightAssets();
+      return {
+        chassisGeo,
+        cabinGeo: new THREE.BoxGeometry(1.48, 0.38, 1.7),
+        headLampGeo: new THREE.BoxGeometry(0.42, 0.14, 0.08),
+        rearLampGeo: new THREE.BoxGeometry(0.44, 0.12, 0.08),
+        wheelGeo,
+        tireMat: new THREE.MeshStandardMaterial({ color: 0x0f1118, roughness: 0.8 }),
+        glassMat: new THREE.MeshStandardMaterial({ color: 0x0a0d18, roughness: 0.08, metalness: 0.35 }),
+        headMat: lightAssets.headOffMat || lightAssets.headOnMat,
+        tailIdleMat: lightAssets.tailDayMat || lightAssets.tailIdleMat,
+        turnOffMat: lightAssets.signalOffMat,
+        sharedShadow,
+        isSoftwareGl: this.isSoftwareGl,
+        useLiteTrafficMat,
+        sharedPoliceParts: {}
+      };
+    })() : null;
+
     this.parkedCarSpots.forEach((spot, idx) => {
       let carObj;
-      if (fleet.length > 0) {
+      if (spot.isPolice && sharedPoliceAssets) {
+        const builtCop = buildPoliceCruiserGroup(THREE, sharedPoliceAssets);
+        const copGroup = builtCop.group;
+        copGroup.position.set(spot.x, spot.y || 0, spot.z);
+        copGroup.rotation.y = spot.yaw || 0;
+        group.add(copGroup);
+        carObj = copGroup;
+      } else if (fleet.length > 0) {
         const item = fleet[idx % fleet.length];
         if (!item?.template) return;
         const holder = new THREE.Group();
@@ -17080,7 +17151,7 @@ export class Driving3DModule {
         group.add(decoy);
         carObj = decoy;
       }
-      this.registerStreamChunk(carObj, spot.x, spot.z, 130, { isParkedCar: true });
+      this.registerStreamChunk(carObj, spot.x, spot.z, spot.isPolice ? 165 : 130, { isParkedCar: true });
     });
 
     this.scene.add(group);
@@ -20794,6 +20865,11 @@ export class Driving3DModule {
       }
       this.syncHeldFoodUI();
     });
+    this._suppressKissUntilSquareReleased = true;
+    this._foodGiftCooldown = 0.85;
+    this._kissSquareHolding = false;
+    this._kissSquareHoldTime = 0;
+    this._kissSquareTriggeredHold = false;
     this.irisPassenger?.triggerExpression?.('smile', 2.4);
     this.showHeartPopup('Iris ♥');
     this.playIrisGiftExchange();
@@ -20868,7 +20944,9 @@ export class Driving3DModule {
       }
     }
 
-    const colliders = this.cityColliders;
+    const rayMidX = ox + dx * 48;
+    const rayMidZ = oz + dz * 48;
+    const colliders = this.getNearbyCityColliders(rayMidX, rayMidZ, 54);
     if (Array.isArray(colliders)) {
       for (let i = 0; i < colliders.length; i += 1) {
         const b = colliders[i];
@@ -21294,6 +21372,14 @@ export class Driving3DModule {
       (!eqWeapon || holdingFood)
     );
 
+    if (this._foodGiftCooldown > 0) {
+      this._foodGiftCooldown = Math.max(0, this._foodGiftCooldown - dt);
+    }
+    if (!squareDown) {
+      this._suppressKissUntilSquareReleased = false;
+    }
+    const kissBlocked = Boolean(this._suppressKissUntilSquareReleased || this._foodGiftCooldown > 0);
+
     const irisDist = canInteractBase
       ? (this.irisPassenger?.getDistanceToPlayer?.(this.playerX, this.playerZ) ?? Infinity)
       : Infinity;
@@ -21309,6 +21395,10 @@ export class Driving3DModule {
         if (justPressedSquare) {
           this.giveFoodToIris();
         }
+      } else if (kissBlocked) {
+        this._kissSquareHolding = false;
+        this._kissSquareHoldTime = 0;
+        this._kissSquareTriggeredHold = false;
       } else {
         if (justPressedSquare || (squareDown && !this._kissSquareHolding && !this._kissSquareTriggeredHold)) {
           this._kissSquareHolding = true;
@@ -21330,7 +21420,7 @@ export class Driving3DModule {
         }
       }
     } else {
-      if (this._kissSquareHolding && !this._kissSquareTriggeredHold && !holdingFood && inRange) {
+      if (!kissBlocked && this._kissSquareHolding && !this._kissSquareTriggeredHold && !holdingFood && inRange) {
         this.triggerPartnerKiss('short');
       }
       this._kissSquareHolding = false;
@@ -22478,6 +22568,8 @@ export class Driving3DModule {
     this._partnerKeyL2Held = false;
     this._partnerKeySquareHeld = false;
     this._partnerKeySquareJust = false;
+    this._suppressKissUntilSquareReleased = false;
+    this._foodGiftCooldown = 0;
     this._kissSquareHolding = false;
     this._kissSquareHoldTime = 0;
     this._kissSquareTriggeredHold = false;
@@ -23033,7 +23125,7 @@ export class Driving3DModule {
 
       // Circle(1) -> Give held food to Iris, OR holster/unequip active gun cleanly
       if (justPressed(1)) {
-        if (this.firstPersonArms?.heldFood) {
+        if ((Array.isArray(this.heldFoodItems) && this.heldFoodItems.length > 0) || this.firstPersonArms?.heldFoodItem || this.firstPersonArms?.heldFood) {
           this.giveFoodToIris();
         } else if (eqWeapon) {
           this.equipWeaponSlot(null);
@@ -23468,6 +23560,39 @@ export class Driving3DModule {
       this.lowFuelWarned = true;
       this.showPickupToast('LOW FUEL — Tank is ON E! Pull by a gas pump [F]', 'warning');
     }
+    this._scheduleBackgroundShaderWarmup();
+  }
+
+  _scheduleBackgroundShaderWarmup() {
+    if (this.isSoftwareGl || !this.renderer || !this.scene || !this.camera) return;
+    if (typeof this.renderer.compileAsync !== 'function') return;
+    const token = this.launchToken;
+    const runWarm = () => {
+      if (!this.isActive || this.launchToken !== token || !this.renderer || !this.scene || !this.camera) return;
+      const targets = [
+        this.firstPersonArms?.rigRoot,
+        this.irisPassenger?.rigRoot,
+        this.phoneSystem?.phoneGroup,
+        this.rainLines,
+        this.underglowPoolMesh,
+        this.underglowTubeMesh,
+        this.backfireFlameInstanced,
+        this.backfireRearGlowMesh,
+        this.backfireSparks
+      ];
+      const prevVis = targets.map((o) => (o ? o.visible : null));
+      for (let i = 0; i < targets.length; i += 1) {
+        if (targets[i]) targets[i].visible = true;
+      }
+      this.renderer.compileAsync(this.scene, this.camera)
+        .catch(() => {})
+        .finally(() => {
+          for (let i = 0; i < targets.length; i += 1) {
+            if (targets[i] && prevVis[i] !== null) targets[i].visible = prevVis[i];
+          }
+        });
+    };
+    setTimeout(runWarm, 450);
   }
 
   getFullscreenElement() {
@@ -23598,15 +23723,25 @@ export class Driving3DModule {
       }
     }
 
-    // Working BMW Side + Rearview Mirrors live pass
-    const mirrorsVisible = !this.isSoftwareGl &&
+    // Working BMW Side + Rearview Mirrors live pass (gated cleanly on mobile/low-end/adaptive tiers for smooth 60 FPS)
+    const qpMirror = this._qualityProfile || {};
+    const allowLiveMirrors = Boolean(
+      !this.isSoftwareGl &&
+      !qpMirror.mobile &&
+      qpMirror.mode !== 'performance' &&
+      !qpMirror.chromebook &&
+      !qpMirror.lowPowerGpu &&
+      this._perfTier < 2
+    );
+    const mirrorCadenceMs = (qpMirror.constrained || this._perfTier >= 1) ? 105 : 42;
+    const mirrorsVisible = allowLiveMirrors &&
       !this.isOnFoot &&
       !this.isInsideBuilding &&
       !this.isInCustomsGarage &&
       this.playerCar &&
       this.carBodyGroup &&
       (camModeNow === 'interior' || camModeNow === 'hood' || this.osCamActive || this.phoneCamBlend > 0.1);
-    if (mirrorsVisible && (nowFrontMs - (this._lastMirrorRenderMs || 0) >= 42) && this.ensureMirrorResources()) {
+    if (mirrorsVisible && (nowFrontMs - (this._lastMirrorRenderMs || 0) >= mirrorCadenceMs) && this.ensureMirrorResources()) {
       this._lastMirrorRenderMs = nowFrontMs;
       this.carBodyGroup.updateMatrixWorld(true);
       this._frontCamWorldPos = this._frontCamWorldPos || new this.THREE.Vector3();
@@ -23617,11 +23752,14 @@ export class Driving3DModule {
       if (this.bmwDashDisplayGroup) this.bmwDashDisplayGroup.visible = false;
       if (this.rainLines) this.rainLines.visible = false;
 
-      const mirrorViews = [
-        { cam: this.mirrorCamLeft, rt: this.mirrorRtLeft, pos: [-1.14, 0.94, -0.34], look: [-1.62, 0.88, 18.0] },
-        { cam: this.mirrorCamRight, rt: this.mirrorRtRight, pos: [1.14, 0.94, -0.34], look: [1.62, 0.88, 18.0] },
-        { cam: this.mirrorCamRear, rt: this.mirrorRtRear, pos: [0.0, 1.32, 1.15], look: [0.0, 1.12, 24.0] }
-      ];
+      const rearOnly = Boolean(qpMirror.constrained || this._perfTier >= 1);
+      const mirrorViews = rearOnly
+        ? [{ cam: this.mirrorCamRear, rt: this.mirrorRtRear, pos: [0.0, 1.32, 1.15], look: [0.0, 1.12, 24.0] }]
+        : [
+            { cam: this.mirrorCamLeft, rt: this.mirrorRtLeft, pos: [-1.14, 0.94, -0.34], look: [-1.62, 0.88, 18.0] },
+            { cam: this.mirrorCamRight, rt: this.mirrorRtRight, pos: [1.14, 0.94, -0.34], look: [1.62, 0.88, 18.0] },
+            { cam: this.mirrorCamRear, rt: this.mirrorRtRear, pos: [0.0, 1.32, 1.15], look: [0.0, 1.12, 24.0] }
+          ];
       try {
         for (let m = 0; m < mirrorViews.length; m += 1) {
           const mv = mirrorViews[m];
@@ -23654,14 +23792,21 @@ export class Driving3DModule {
 
     if (this.renderer.shadowMap.enabled && !this.renderer.shadowMap.autoUpdate) {
       const shadowStride = Math.max(
-        this._perfTier >= 1 ? 2 : 1,
+        this._perfTier >= 1 ? 4 : 1,
         this._qualityProfile?.shadowUpdateStride || 1
       );
       if (shadowStride <= 1 || (this._worldFrame % shadowStride) === 0 || this.isInCustomsGarage) {
         this.renderer.shadowMap.needsUpdate = true;
       }
     }
-    if (this.composer && !this.isSoftwareGl && this._qualityProfile?.enablePostProcessing !== false) {
+    const useComposerNow = Boolean(
+      this.composer &&
+      !this.isSoftwareGl &&
+      !this._adaptiveBypassComposer &&
+      this._effectiveGraphics?.canPost !== false &&
+      this._qualityProfile?.enablePostProcessing !== false
+    );
+    if (useComposerNow) {
       const prevAutoReset = this.renderer.info.autoReset;
       try {
         this.renderer.info.autoReset = false;
@@ -23685,6 +23830,65 @@ export class Driving3DModule {
       }
     }
     this.renderer.render(this.scene, this.camera);
+  }
+
+  _applyAdaptivePerfTier(nextTier) {
+    const tier = Math.max(0, Math.min(3, Math.round(nextTier || 0)));
+    const prevTier = this._perfTier || 0;
+    this._perfTier = tier;
+
+    const qp = this._qualityProfile || getQualityProfile();
+    const eg = this._effectiveGraphics;
+
+    this._adaptiveTrafficScale = tier >= 3 ? 0.58 : (tier >= 2 ? 0.72 : (tier >= 1 ? 0.88 : 1.0));
+    this._adaptivePedScale = tier >= 3 ? 0.55 : (tier >= 2 ? 0.7 : 1.0);
+    this._adaptiveBypassComposer = tier >= 3;
+
+    if (this.bloomPass) {
+      this.bloomPass.enabled = Boolean(eg ? eg.bloomEnabled : qp.enableBloom) && tier < 1;
+    }
+    if (this.gtaFxPass) {
+      const gtaOn = Boolean(eg && (eg.aoLevel > 0 || eg.ssrLevel > 0 || eg.volumetricLevel > 0)) && tier < 1;
+      this.gtaFxPass.enabled = gtaOn;
+      if (this._sceneBlitPass) {
+        this._sceneBlitPass.enabled = !gtaOn;
+      }
+    }
+    if (this.dofPass) {
+      this.dofPass.enabled = Boolean(eg ? eg.dofEnabled : qp.enableDof) && tier < 2;
+    }
+    if (this.cinematicPass) {
+      const cineOn = Boolean(qp.enableCinematicGrade || (eg && (eg.motionBlur > 0.01 || eg.lensFlare || eg.filmGrain > 0.01))) && tier < 2;
+      this.cinematicPass.enabled = cineOn;
+    }
+    if (this._windUniforms?.uWindStrength) {
+      this._windUniforms.uWindStrength.value = (eg?.windFoliage !== false && tier < 2) ? 1.0 : 0.0;
+    }
+    if (this.renderer) {
+      const wantShadows = Boolean(eg ? eg.shadowEnabled : qp.shadowEnabled) && tier < 2;
+      this.renderer.shadowMap.enabled = wantShadows;
+      if (this.lightingRefs?.moonKey) {
+        this.lightingRefs.moonKey.castShadow = wantShadows;
+      }
+      if (wantShadows) {
+        this.renderer.shadowMap.autoUpdate = tier === 0 && (qp.shadowUpdateStride || 1) <= 1;
+        this.renderer.shadowMap.needsUpdate = true;
+      }
+      const nativeDpr = window.devicePixelRatio || 1;
+      const baseDpr = Math.min(nativeDpr, eg ? eg.maxDpr : qp.maxDpr);
+      const targetDpr = tier >= 3
+        ? (qp.mobile
+          ? Math.min(nativeDpr, Math.max(1.08, baseDpr * 0.9))
+          : Math.min(nativeDpr, Math.max(0.85, baseDpr * 0.85)))
+        : baseDpr;
+      if (Math.abs(this.renderer.getPixelRatio() - targetDpr) > 0.04) {
+        this.renderer.setPixelRatio(targetDpr);
+        this.handleResize();
+      }
+    }
+    if (tier !== prevTier) {
+      this.updateWorldStreaming(true);
+    }
   }
 
   scheduleNextFrame() {
@@ -23713,53 +23917,38 @@ export class Driving3DModule {
       const dt = Math.min(0.1, Math.max(0.001, (timestamp - this.lastTime) / 1000));
       this.lastTime = timestamp;
 
-      // Adaptive FPS guard (mobile + Chromebook/desktop): sheds heavy passes/DPR under sustained load & recovers when headroom returns
+      // Adaptive 60 FPS optimizer (mobile + Chromebook/low-end Chrome + desktop): steps down shader/RT load first without blurry resizes, then trims draw load smoothly & recovers with hysteresis
       if (!this.isSoftwareGl) {
-        const qp = this._qualityProfile || getQualityProfile();
-        const eg = this._effectiveGraphics;
-        const pastWarmup = (tFrameStart - (this._driveLaunchAt || 0)) > 3600;
-        if (pastWarmup && dt < 0.085) {
+        const pausedOrHidden = Boolean(
+          this.pauseMenuOpen ||
+          this.settingsPanelOpen ||
+          this.fullMapOpen ||
+          this.isInCustomsGarage ||
+          (typeof document !== 'undefined' && document.hidden)
+        );
+        const pastWarmup = (tFrameStart - (this._driveLaunchAt || 0)) > 2600;
+        if (pausedOrHidden || !pastWarmup || dt >= 0.12) {
+          this._perfSampleTimer = 0;
+          this._perfSampleFrames = 0;
+        } else {
           this._perfSampleTimer += dt;
           this._perfSampleFrames += 1;
-          if (this._perfSampleTimer >= 2.4) {
+          if (this._perfSampleTimer >= 1.5) {
             const avgFps = this._perfSampleFrames / this._perfSampleTimer;
-            const tier1Fps = qp.mobile ? 42 : (qp.chromebook || qp.lowPowerGpu ? 34 : 36);
-            const tier2Fps = qp.mobile ? 28 : (qp.chromebook || qp.lowPowerGpu ? 27 : 24);
-            const recoverFps = (qp.chromebook || qp.lowPowerGpu) ? 34 : 52;
-            if (avgFps < tier1Fps && this._perfTier < 1) {
-              this._perfTier = 1;
+            const curTier = this._perfTier || 0;
+            this._perfHoldCooldown = Math.max(0, (this._perfHoldCooldown || 0) - this._perfSampleTimer);
+
+            const stepThreshold = curTier === 0 ? 54 : (curTier === 1 ? 48 : 39);
+            if (avgFps < stepThreshold && curTier < 3) {
               this._perfRecoverTimer = 0;
-              // Keep Chromebook/desktop Depth of Field enabled permanently while shedding bloom/realtime shadows first
-              if (this.dofPass && qp.mobile) this.dofPass.enabled = false;
-              if (this.bloomPass) this.bloomPass.enabled = false;
-              if (this.renderer.shadowMap.enabled) {
-                this.renderer.shadowMap.autoUpdate = false;
-              }
-            }
-            if (avgFps < tier2Fps && this._perfTier < 2) {
-              this._perfTier = 2;
-              this._perfRecoverTimer = 0;
-              const lowDpr = qp.mobile
-                ? (qp.mode === 'performance' ? 0.95 : 1.15)
-                : ((qp.chromebook || qp.lowPowerGpu) ? 0.74 : 0.9);
-              if (this.renderer.getPixelRatio() > lowDpr) {
-                this.renderer.setPixelRatio(lowDpr);
-                this.handleResize();
-              }
-              this.updateWorldStreaming(true);
-            } else if (this._perfTier > 0 && avgFps >= recoverFps) {
+              this._perfHoldCooldown = 9.0;
+              this._applyAdaptivePerfTier(curTier + 1);
+            } else if (curTier > 0 && avgFps >= 57.5 && (this._perfHoldCooldown || 0) <= 0) {
               this._perfRecoverTimer = (this._perfRecoverTimer || 0) + this._perfSampleTimer;
-              if (this._perfRecoverTimer >= 4.0) {
-                this._perfTier = 0;
+              if (this._perfRecoverTimer >= 4.5) {
                 this._perfRecoverTimer = 0;
-                const targetDpr = Math.min(window.devicePixelRatio || 1, eg ? eg.maxDpr : qp.maxDpr);
-                if (Math.abs(this.renderer.getPixelRatio() - targetDpr) > 0.05) {
-                  this.renderer.setPixelRatio(targetDpr);
-                  this.handleResize();
-                }
-                if (this.dofPass) this.dofPass.enabled = Boolean(eg ? eg.dofEnabled : qp.enableDof);
-                if (this.bloomPass) this.bloomPass.enabled = Boolean(eg ? eg.bloomEnabled : qp.enableBloom);
-                this.updateWorldStreaming(true);
+                this._perfHoldCooldown = 5.0;
+                this._applyAdaptivePerfTier(curTier - 1);
               }
             } else {
               this._perfRecoverTimer = 0;
@@ -25909,7 +26098,9 @@ export class Driving3DModule {
     this.updateMissionAndGpsUI(false);
     if (!this.minimapCollapsed && !this.isInCustomsGarage) {
       const nowMinimapMs = performance.now();
-      const minimapInterval = (this.policeSystem?.heatStars || 0) > 0 ? 42 : 85;
+      const minimapInterval = (this.policeSystem?.heatStars || 0) > 0
+        ? (this._perfTier >= 2 ? 75 : 42)
+        : (this._perfTier >= 2 ? 140 : 85);
       if (nowMinimapMs - (this._lastMinimapDrawMs || 0) >= minimapInterval) {
         this._lastMinimapDrawMs = nowMinimapMs;
         this.renderMinimap();
@@ -26015,10 +26206,12 @@ export class Driving3DModule {
     const carVelX = carFwdX * this.forwardSpeed + carRightX * this.lateralSpeed;
     const carVelZ = carFwdZ * this.forwardSpeed + carRightZ * this.lateralSpeed;
     const CROSS_NODES = [-100, 0, 100];
-    const trafficVisRad = (this._qualityProfile?.trafficVisRadius || 220) * (this._effectiveGraphics?.drawDistance || 1.0) * (this._perfTier >= 2 ? 0.82 : 1.0);
+    const trafficVisRad = (this._qualityProfile?.trafficVisRadius || 220) * (this._effectiveGraphics?.drawDistance || 1.0) * (this._perfTier >= 2 ? 0.8 : 1.0);
     const trafficVisSq = trafficVisRad * trafficVisRad;
-    const maxActiveTraffic = Math.max(4, Math.round(this.trafficCars.length * (this._effectiveGraphics?.trafficDensity ?? 1.0)));
+    const effTrafficDensity = Math.max(0.25, Math.min(1.0, (this._effectiveGraphics?.trafficDensity ?? 1.0) * (this._adaptiveTrafficScale ?? 1.0)));
+    const maxActiveTraffic = Math.max(4, Math.round(this.trafficCars.length * effTrafficDensity));
     const isNotDay = this.isNotDaySky();
+    const activeHeat = (this.policeSystem?.heatStars || 0) > 0;
 
     for (let i = 0; i < this.trafficCars.length; i += 1) {
       const tc = this.trafficCars[i];
@@ -26032,7 +26225,10 @@ export class Driving3DModule {
         tc.whooshCooldown = Math.max(0, tc.whooshCooldown - dt);
       }
 
-      if (tc.isPolice && tc.copState === 'chasing') {
+      if (tc.isPolice && (tc.copState === 'chasing' || tc.copState === 'searching')) {
+        if (!this._raceTrafficHidden && !tc.mesh.visible) {
+          tc.mesh.visible = true;
+        }
         if (tc.mesh?.visible) {
           this.updateTrafficVehicleLights(tc, {
             isNotDay,
@@ -26044,7 +26240,7 @@ export class Driving3DModule {
         continue;
       }
 
-      if (i >= maxActiveTraffic) {
+      if (!tc.isPolice && i >= maxActiveTraffic) {
         if (tc.mesh.visible) tc.mesh.visible = false;
         continue;
       }
@@ -26052,7 +26248,8 @@ export class Driving3DModule {
       const preDx = tc.x - focusX;
       const preDz = tc.z - focusZ;
       const preDistSq = preDx * preDx + preDz * preDz;
-      const inVisRange = preDistSq <= trafficVisSq;
+      const effectiveVisSq = tc.isPolice ? Math.max(trafficVisSq, activeHeat ? 90000 : 34000) : trafficVisSq;
+      const inVisRange = preDistSq <= effectiveVisSq;
       if (!this._raceTrafficHidden && tc.mesh.visible !== inVisRange) {
         tc.mesh.visible = inVisRange;
       }
@@ -30594,6 +30791,10 @@ export class Driving3DModule {
     this._qualityProfile = qp;
     this._perfTier = 0;
     this._perfRecoverTimer = 0;
+    this._perfHoldCooldown = 0;
+    this._adaptiveBypassComposer = false;
+    this._adaptiveTrafficScale = 1.0;
+    this._adaptivePedScale = 1.0;
     driveDiagnostics.refreshDeviceSummary(qp);
 
     const mappedPreset = cleanMode === 'performance'
@@ -30618,6 +30819,12 @@ export class Driving3DModule {
       ? saveGraphicsSettings(nextSettings, qp)
       : sanitizeGraphicsSettings(nextSettings, qp);
     this._graphicsSettings = gs;
+    this._perfTier = 0;
+    this._perfRecoverTimer = 0;
+    this._perfHoldCooldown = 0;
+    this._adaptiveBypassComposer = false;
+    this._adaptiveTrafficScale = 1.0;
+    this._adaptivePedScale = 1.0;
 
     const mobileGpu = Boolean(qp.mobile);
     const supportsFloatTarget = Boolean(

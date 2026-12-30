@@ -545,16 +545,16 @@ export class DrivePedestrianSpawner {
     this.rootGroup.visible = !hideAll;
     if (hideAll) return;
 
-    const drawScale = host?._effectiveGraphics?.drawDistance || 1.0;
+    const drawScale = (host?._effectiveGraphics?.drawDistance || 1.0) * (host?._perfTier >= 2 ? 0.84 : 1.0);
     const pedVisR = (host?._qualityProfile?.pedestrianVisRadius || 105) * drawScale;
     const maxVisDistSq = pedVisR * pedVisR;
-    const fullRateDistSq = host?._qualityProfile?.mobile ? (30 * 30) : (45 * 45);
+    const fullRateDistSq = (host?._qualityProfile?.mobile || host?._perfTier >= 2) ? (26 * 26) : (45 * 45);
     const carSpeed = Math.abs(host?.speed || 0);
     const carX = host?.carX || 0;
     const carZ = host?.carZ || 0;
     const playerFastCarNear = Boolean(!host?.isOnFoot && carSpeed > 16);
     const hasHeat = (host?.policeSystem?.heatStars || 0) > 0;
-    const pedDensity = Math.max(0.25, Math.min(1.0, host?._effectiveGraphics?.pedestrianDensity ?? 1.0));
+    const pedDensity = Math.max(0.2, Math.min(1.0, (host?._effectiveGraphics?.pedestrianDensity ?? 1.0) * (host?._adaptivePedScale ?? 1.0)));
     const maxActivePeds = Math.max(1, Math.round(this.peds.length * pedDensity));
 
     for (let i = 0; i < this.peds.length; i += 1) {

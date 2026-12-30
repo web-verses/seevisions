@@ -1410,7 +1410,8 @@ export function buildPoliceStationDistrict(THREE, moduleRef, root, mats) {
       y: 0.14,
       z: 149.8,
       yaw: 0,
-      fallbackColor: 0x182542
+      fallbackColor: 0x0c101b,
+      isPolice: true
     });
     moduleRef.addCityCollider(cx - 0.96, cx + 0.96, 147.6, 152.0, -0.5, 3.5);
   });
