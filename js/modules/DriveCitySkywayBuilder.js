@@ -131,21 +131,24 @@ export function getCitySkywayCorridorSpecs() {
   ];
 }
 
-function makeHighwayGantryTex(THREE, line1, line2, maxAniso = 4) {
-  return createCanvasTex(THREE, 512, 128, (ctx, w, h) => {
+function makeHighwayGantryTex(THREE, line1, line2, maxAniso = 4, isConstrained = false) {
+  const tw = isConstrained ? 256 : 512;
+  const th = isConstrained ? 64 : 128;
+  return createCanvasTex(THREE, tw, th, (ctx) => {
+    if (isConstrained) ctx.scale(0.5, 0.5);
     ctx.fillStyle = '#0c4f31';
-    ctx.fillRect(0, 0, w, h);
+    ctx.fillRect(0, 0, 512, 128);
     ctx.strokeStyle = '#e8f5ec';
     ctx.lineWidth = 6;
-    ctx.strokeRect(8, 8, w - 16, h - 16);
+    ctx.strokeRect(8, 8, 496, 112);
     ctx.fillStyle = '#ffffff';
     ctx.font = '800 38px Inter, system-ui, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(line1, w * 0.5, 44);
+    ctx.fillText(line1, 256, 44);
     ctx.fillStyle = '#b9f5d4';
     ctx.font = '700 23px Inter, system-ui, sans-serif';
-    ctx.fillText(line2, w * 0.5, 88);
+    ctx.fillText(line2, 256, 88);
   }, { maxAnisotropy: maxAniso, wrap: false });
 }
 
@@ -185,6 +188,7 @@ export function buildCitySkywayInfrastructure(host, root, roadMats, mats, landma
   host.clearCityCollidersByTag?.('skyway_pier');
   host.clearCityCollidersByTag?.('skyway_rail');
 
+  const isConstrained = Boolean(host._qualityProfile?.constrained);
   const { roadMat, curbMat } = roadMats;
   const concreteMat = landmarkAssets?.mats?.concreteWeatheredMat || curbMat;
   const steelMat = landmarkAssets?.mats?.galvanizedSteelMat || mats.poleMat;
@@ -285,22 +289,24 @@ export function buildCitySkywayInfrastructure(host, root, roadMats, mats, landma
 
   specs.forEach((spec) => {
     const curve = curveById.get(spec.id);
+    const grp = new THREE.Group();
+    const deckSegs = isConstrained ? Math.max(48, Math.round(spec.segments * 0.55)) : spec.segments;
 
     const deckRibbon = new THREE.Mesh(
-      host.createCurvedRoadRibbonGeo(curve, spec.width, spec.segments),
+      host.createCurvedRoadRibbonGeo(curve, spec.width, deckSegs),
       roadMat
     );
     deckRibbon.position.y = 0.018;
     deckRibbon.receiveShadow = !host.isSoftwareGl;
     deckRibbon.userData = { editSlot: 'road', editTarget: 'asphalt' };
-    root.add(deckRibbon);
+    grp.add(deckRibbon);
 
     const deckSoffit = new THREE.Mesh(
-      host.createCurvedEmbankmentGeo(curve, spec.width, spec.segments, { isBridge: true }),
+      host.createCurvedEmbankmentGeo(curve, spec.width, deckSegs, { isBridge: true }),
       curbMat
     );
     deckSoffit.userData = { editSlot: 'road', editTarget: 'curb' };
-    root.add(deckSoffit);
+    grp.add(deckSoffit);
 
     host.registerCurvedRoadCorridor(spec.id, curve, spec.width, false);
     const len = curve.getLength();
@@ -311,7 +317,6 @@ export function buildCitySkywayInfrastructure(host, root, roadMats, mats, landma
       host.highwayBridgeSamples.push({ x: bp.x, y: bp.y, z: bp.z, u });
     }
 
-    const grp = new THREE.Group();
     const halfW = spec.width * 0.5;
     const isMainTrunk = spec.id === 'skyway_crosstown_ew' || spec.id === 'skyway_midtown_ns';
 
@@ -357,7 +362,7 @@ export function buildCitySkywayInfrastructure(host, root, roadMats, mats, landma
     }
 
     // 2. Concrete Parapets, Steel Railings, Parapet Colliders & Highway Cobra Lamps
-    const segs = isMainTrunk ? 96 : 48;
+    const segs = isMainTrunk ? (isConstrained ? 52 : 96) : (isConstrained ? 28 : 48);
     const startPt = curve.getPointAt(0);
     const endPt = curve.getPointAt(1);
     for (let s = 0; s < segs; s += 1) {
@@ -442,7 +447,7 @@ export function buildCitySkywayInfrastructure(host, root, roadMats, mats, landma
 
         const [l1, l2] = spec.signTexts?.[gi] || ['CORELITE SKYWAY', 'EXPRESS LANES'];
         const signMat = new THREE.MeshStandardMaterial({
-          map: makeHighwayGantryTex(THREE, l1, l2, maxAniso),
+          map: makeHighwayGantryTex(THREE, l1, l2, maxAniso, isConstrained),
           emissive: 0x0b3822,
           emissiveIntensity: 0.45,
           roughness: 0.35
@@ -461,7 +466,8 @@ export function buildCitySkywayInfrastructure(host, root, roadMats, mats, landma
 
     root.add(grp);
     const midPt = curve.getPointAt(0.5);
-    host.registerStreamChunk(grp, midPt.x, midPt.z, 540);
+    const streamRad = isConstrained ? Math.max(165, Math.min(390, len * 0.52)) : Math.max(220, Math.min(540, len * 0.62));
+    host.registerStreamChunk(grp, midPt.x, midPt.z, streamRad);
     builtSkyways.push({ id: spec.id, label: spec.label, curve, width: spec.width });
   });
 

@@ -252,23 +252,33 @@ export class DriveRailAndSubwayController {
     this.railCurve = new THREE.CatmullRomCurve3(trackPts, true, 'centripetal', 0.3);
     this.railLength = this.railCurve.getLength();
 
-    const railGrp = new THREE.Group();
+    const qp = getQualityProfile();
 
-    // 1. Gravel Ballast & Bay Rail Trestle Deck + Twin Steel Rails + Timber Ties
-    const segCount = 340;
+    // 1. Gravel Ballast & Bay Rail Trestle Deck + Twin Steel Rails + Timber Ties (split across 4 regional chunks)
+    const segCount = qp.constrained ? 180 : 340;
     const roadRibbonGeo = host.createCurvedRoadRibbonGeo(this.railCurve, 3.8, segCount);
     const ballastMesh = new THREE.Mesh(roadRibbonGeo, ballastMat);
     ballastMesh.position.y = 0.015;
-    railGrp.add(ballastMesh);
+    root.add(ballastMesh);
 
-    // Steel Trestle Deck Beams over Biscayne Bay segments (x = 180..540)
+    const railRegions = {
+      west: { grp: new THREE.Group(), ties: [], rails: [], cx: -209, cz: 0, r: 210 },
+      north: { grp: new THREE.Group(), ties: [], rails: [], cx: 200, cz: -245, r: 290 },
+      south: { grp: new THREE.Group(), ties: [], rails: [], cx: 200, cz: 245, r: 290 },
+      east: { grp: new THREE.Group(), ties: [], rails: [], cx: 615, cz: 0, r: 210 }
+    };
+    const pickRegion = (px, pz) => {
+      if (px < 20 && pz >= -210 && pz <= 210) return railRegions.west;
+      if (px > 520 && pz >= -210 && pz <= 210) return railRegions.east;
+      return pz < 0 ? railRegions.north : railRegions.south;
+    };
+
     const tieDummy = new THREE.Object3D();
-    const tieXforms = [];
-    const railXforms = [];
     const tieCount = Math.floor(this.railLength / 2.2);
     for (let i = 0; i < tieCount; i += 1) {
       const u = i / tieCount;
       const pt = this.railCurve.getPointAt(u);
+      const reg = pickRegion(pt.x, pt.z);
       const tan = this.railCurve.getTangentAt(u);
       const yaw = Math.atan2(tan.x, tan.z);
       const pitch = -Math.asin(Math.max(-0.4, Math.min(0.4, tan.y)));
@@ -277,7 +287,7 @@ export class DriveRailAndSubwayController {
       tieDummy.rotation.set(pitch, yaw, 0);
       tieDummy.scale.set(1, 1, 1);
       tieDummy.updateMatrix();
-      tieXforms.push(tieDummy.matrix.clone());
+      reg.ties.push(tieDummy.matrix.clone());
 
       // Two parallel rail segments (gauge 1.54m)
       const rx = tan.z;
@@ -288,7 +298,7 @@ export class DriveRailAndSubwayController {
       [-0.78, 0.78].forEach((off) => {
         tieDummy.position.set(pt.x + nx * off, pt.y + 0.14, pt.z + nz * off);
         tieDummy.updateMatrix();
-        railXforms.push(tieDummy.matrix.clone());
+        reg.rails.push(tieDummy.matrix.clone());
       });
 
       // Bay Rail Trestle Piers where y > 0.7 over Biscayne Bay water
@@ -296,26 +306,32 @@ export class DriveRailAndSubwayController {
         const pierH = pt.y + 1.8;
         const pile = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.72, pierH, 8), concreteMat);
         pile.position.set(pt.x, (pt.y - 1.8) * 0.5, pt.z);
-        railGrp.add(pile);
+        reg.grp.add(pile);
       }
     }
 
     const tieGeo = new THREE.BoxGeometry(2.6, 0.11, 0.28);
-    const tieInst = new THREE.InstancedMesh(tieGeo, tieMat, tieXforms.length);
-    for (let i = 0; i < tieXforms.length; i += 1) tieInst.setMatrixAt(i, tieXforms[i]);
-    tieInst.instanceMatrix.needsUpdate = true;
-    tieInst.userData = { noBatch: true };
-    railGrp.add(tieInst);
-
     const railSegGeo = new THREE.BoxGeometry(0.14, 0.16, 2.35);
-    const railInst = new THREE.InstancedMesh(railSegGeo, railSteelMat, railXforms.length);
-    for (let i = 0; i < railXforms.length; i += 1) railInst.setMatrixAt(i, railXforms[i]);
-    railInst.instanceMatrix.needsUpdate = true;
-    railInst.userData = { noBatch: true };
-    railGrp.add(railInst);
-
-    root.add(railGrp);
-    host.registerStreamChunk(railGrp, 200, 0, 1100);
+    Object.values(railRegions).forEach((reg) => {
+      if (reg.ties.length > 0) {
+        const tieInst = new THREE.InstancedMesh(tieGeo, tieMat, reg.ties.length);
+        for (let i = 0; i < reg.ties.length; i += 1) tieInst.setMatrixAt(i, reg.ties[i]);
+        tieInst.instanceMatrix.needsUpdate = true;
+        tieInst.computeBoundingSphere?.();
+        tieInst.userData = { noBatch: true };
+        reg.grp.add(tieInst);
+      }
+      if (reg.rails.length > 0) {
+        const railInst = new THREE.InstancedMesh(railSegGeo, railSteelMat, reg.rails.length);
+        for (let i = 0; i < reg.rails.length; i += 1) railInst.setMatrixAt(i, reg.rails[i]);
+        railInst.instanceMatrix.needsUpdate = true;
+        railInst.computeBoundingSphere?.();
+        railInst.userData = { noBatch: true };
+        reg.grp.add(railInst);
+      }
+      root.add(reg.grp);
+      host.registerStreamChunk(reg.grp, reg.cx, reg.cz, reg.r);
+    });
 
     // 2. Six Interactive Railway Crossings (Crossbucks, Flashing Lamps, Animated Drop Gates)
     const maxAniso = host.maxAnisotropy || 4;

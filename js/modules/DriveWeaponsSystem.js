@@ -408,7 +408,9 @@ export class DriveWeaponsSystem {
           const gltf = await loadGltfCached(THREE, gltfLoader, spec.url, {
             clone: true,
             maxTexSize: profile.maxTexSize,
+            dataTexSize: profile.dataTexSize,
             maxAnisotropy: profile.maxAnisotropy,
+            stripDataMaps: Boolean(profile.ultraLiteFragment),
             label: spec.name
           });
           this._templates[spec.id] = normalizePistolGeometryRoot(THREE, gltf.scene);
@@ -484,7 +486,8 @@ export class DriveWeaponsSystem {
       root.add(flashGroup);
       muzzleFlash = flashGroup;
 
-      if (!this.moduleRef?.isSoftwareGl) {
+      const allowMuzzleLight = !this.moduleRef?.isSoftwareGl && (this.moduleRef?._qualityProfile?.maxWorldPointLights ?? 1) > 0;
+      if (allowMuzzleLight) {
         muzzleLight = new THREE.PointLight(0xffb44c, 0, 7.5, 1.8);
         muzzleLight.position.set(muzzlePt[0], muzzlePt[1] + 0.02, muzzlePt[2] - 0.05);
         root.add(muzzleLight);

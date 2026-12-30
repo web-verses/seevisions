@@ -1179,6 +1179,7 @@ export class DriveInteriorsController {
           clone: true,
           maxTexSize: profile.secondaryBuildingTexSize || profile.maxTexSize,
           dataTexSize: profile.dataTexSize,
+          stripDataMaps: Boolean(profile.ultraLiteFragment),
           maxAnisotropy: profile.maxAnisotropy,
           label: 'Cotton Club Facade'
         });
@@ -1201,24 +1202,53 @@ export class DriveInteriorsController {
       this._cottonClubInitPromise = this.ensureCottonClubFacadeAttached();
     }
 
-    // Neon Dance Floor Grid (pulsing tiles)
+    // Neon Dance Floor Grid (batched into 4 shared material groups for pulsing tiles)
     const danceColors = [0xff3ea5, 0x52ecff, 0x9b5cff, 0xf2b950];
+    const danceBuckets = danceColors.map(() => []);
     for (let ix = 0; ix < 4; ix += 1) {
       for (let iz = 0; iz < 4; iz += 1) {
-        const tileMat = new THREE.MeshBasicMaterial({
-          color: danceColors[(ix + iz) % danceColors.length],
-          transparent: true,
-          opacity: 0.45
-        });
-        tileMat.userData.dayNightExempt = true;
-        const tile = new THREE.Mesh(new THREE.PlaneGeometry(2.1, 2.1), tileMat);
-        tile.rotation.x = -Math.PI * 0.5;
-        tile.position.set(-127.0 + ix * 2.25, 0.16, -49.5 + iz * 2.25);
-        tile.userData = { noBatch: true, dayNightExempt: true };
-        grp.add(tile);
-        this._danceTiles.push({ mat: tileMat, phase: (ix + iz) * 0.85 });
+        const cIdx = (ix + iz) % danceColors.length;
+        danceBuckets[cIdx].push({ x: -127.0 + ix * 2.25, z: -49.5 + iz * 2.25 });
       }
     }
+    danceColors.forEach((hexCol, cIdx) => {
+      const tileMat = new THREE.MeshBasicMaterial({
+        color: hexCol,
+        transparent: true,
+        opacity: 0.45
+      });
+      tileMat.userData.dayNightExempt = true;
+      const pts = danceBuckets[cIdx];
+      const hw = 1.05;
+      const posArr = new Float32Array(pts.length * 12);
+      const normArr = new Float32Array(pts.length * 12);
+      const uvArr = new Float32Array(pts.length * 8);
+      const idxArr = new Uint16Array(pts.length * 6);
+      for (let i = 0; i < pts.length; i += 1) {
+        const { x, z } = pts[i];
+        const vo = i * 4;
+        const pOff = i * 12;
+        posArr.set([
+          x - hw, 0.16, z - hw,
+          x - hw, 0.16, z + hw,
+          x + hw, 0.16, z + hw,
+          x + hw, 0.16, z - hw
+        ], pOff);
+        normArr.set([0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0], pOff);
+        uvArr.set([0, 1, 0, 0, 1, 0, 1, 1], i * 8);
+        idxArr.set([vo, vo + 1, vo + 2, vo, vo + 2, vo + 3], i * 6);
+      }
+      const batchGeo = new THREE.BufferGeometry();
+      batchGeo.setAttribute('position', new THREE.BufferAttribute(posArr, 3));
+      batchGeo.setAttribute('normal', new THREE.BufferAttribute(normArr, 3));
+      batchGeo.setAttribute('uv', new THREE.BufferAttribute(uvArr, 2));
+      batchGeo.setIndex(new THREE.BufferAttribute(idxArr, 1));
+      batchGeo.computeBoundingSphere();
+      const batchTile = new THREE.Mesh(batchGeo, tileMat);
+      batchTile.userData = { noBatch: true, dayNightExempt: true };
+      grp.add(batchTile);
+      this._danceTiles.push({ mat: tileMat, phase: cIdx * 0.85 });
+    });
 
     // DJ Booth + Speaker Stacks on West side
     const djBooth = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.35, 6.2), wallMat);
@@ -1325,6 +1355,7 @@ export class DriveInteriorsController {
         clone: true,
         maxTexSize: profile.maxTexSize,
         dataTexSize: profile.dataTexSize,
+        stripDataMaps: Boolean(profile.ultraLiteFragment),
         maxAnisotropy: profile.maxAnisotropy,
         label: `NPC ${name}`
       });

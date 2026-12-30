@@ -102,6 +102,7 @@ export class DriveFirstPersonArms {
     this.hasFacialMorphs = false;
     this._morphValues = new Map();
     this._morphZeroed = true;
+    this._morphAccumDt = 0.05;
     this._isHeadHidden = false;
     this.blinkTimer = 1.1 + Math.random() * 2.2;
     this.blinkPhase = 0;
@@ -990,7 +991,7 @@ export class DriveFirstPersonArms {
   _applyWorldBoneOffset(boneName, rx, ry, rz, blend = 1.0) {
     const b = this.bones[boneName];
     if (!b || !b.parent) return;
-    b.parent.updateMatrixWorld(true);
+    b.updateWorldMatrix(true, false);
     b.getWorldQuaternion(this._q1);
     this._euler.set(rx, ry, rz, 'YXZ');
     this._q2.setFromEuler(this._euler);
@@ -1002,7 +1003,7 @@ export class DriveFirstPersonArms {
     } else {
       b.quaternion.slerp(this._q4, blend);
     }
-    b.updateMatrixWorld(true);
+    b.updateWorldMatrix(false, false);
   }
 
   _disposeFoodProp() {
@@ -1259,7 +1260,10 @@ export class DriveFirstPersonArms {
         const key = DRIVEN_FACIAL_MORPHS[m];
         const idx = dict[key];
         if (idx !== undefined) {
-          inf[idx] = valuesMap ? (valuesMap.get(key) || 0) : 0;
+          const val = valuesMap ? (valuesMap.get(key) || 0) : 0;
+          if (Math.abs((inf[idx] || 0) - val) > 0.002 || (val === 0 && inf[idx] !== 0)) {
+            inf[idx] = val;
+          }
         }
       }
     }
@@ -1272,10 +1276,14 @@ export class DriveFirstPersonArms {
         this._applyFacialMorphValues(null);
         this._morphZeroed = true;
       }
+      this._morphAccumDt = 0.05;
       return;
     }
 
-    const stepDt = Math.min(0.08, Math.max(0.001, dt || 0.016));
+    this._morphAccumDt += Math.min(0.08, Math.max(0.001, dt || 0.016));
+    if (this._morphAccumDt < 0.042 && !this._morphZeroed) return;
+    const stepDt = Math.min(0.12, this._morphAccumDt);
+    this._morphAccumDt = 0;
     this._morphZeroed = false;
 
     // 1. Natural involuntary blinking + occasional double-blink
@@ -1741,7 +1749,6 @@ export class DriveFirstPersonArms {
         this._setClipWeights(wIdle, wWalk, wRun, walkSpeedScale, runSpeedScale);
         this.idleMixer.update(dt);
         this.modelRoot.position.set(0, 0, 0);
-        this.rigRoot.updateMatrixWorld(true);
       } else {
         this._setClipWeights(1, 0, 0, 1, 1);
         this.idleMixer.update(dt);
@@ -1758,7 +1765,8 @@ export class DriveFirstPersonArms {
       const bounceY = Math.abs(Math.sin(footBobPhase)) * (0.025 + runRatio * 0.032) * moveAmp;
       const idleGroundDrop = this.idleClipLoaded ? 0 : (-0.042 * (1 - moveAmp));
       this.modelRoot.position.set(0, idleGroundDrop + bounceY, 0);
-      this.rigRoot.updateMatrixWorld(true);
+      this.rigRoot.updateWorldMatrix(true, false);
+      this.modelRoot.updateWorldMatrix(false, false);
 
       if (moveAmp > 0.01) {
         const swing = Math.sin(footBobPhase);
@@ -1776,7 +1784,6 @@ export class DriveFirstPersonArms {
             if (restQ) b.quaternion.copy(restQ);
           }
         }
-        this.rigRoot.updateMatrixWorld(true);
 
         this._applyWorldBoneOffset('mixamorigSpine', 0.05 + runRatio * 0.14, 0, swing * -0.04, 1.0);
         this._applyWorldBoneOffset('mixamorigSpine1', 0.03 + runRatio * 0.06, swing * 0.06, 0, 1.0);
@@ -1808,7 +1815,6 @@ export class DriveFirstPersonArms {
               b.quaternion.copy(idleQuats[i]).slerp(this._q1, moveAmp);
             }
           }
-          this.rigRoot.updateMatrixWorld(true);
         }
       }
     }
@@ -1829,7 +1835,7 @@ export class DriveFirstPersonArms {
         this._applyWorldBoneOffset('mixamorigSpine', -pitchClamp * 0.35 * this.aimBlend, -0.18 * this.aimBlend, 0, 1.0);
         this._applyWorldBoneOffset('mixamorigSpine1', -pitchClamp * 0.35 * this.aimBlend, -0.12 * this.aimBlend, 0, 1.0);
       }
-      this.rigRoot.updateMatrixWorld(true);
+      this.sides.right.upper.updateWorldMatrix(true, false);
       this.sides.right.upper.getWorldPosition(this._shoulderPos);
 
       const fwdX = -Math.sin(playerYaw) * Math.cos(pitchClamp);
@@ -1867,6 +1873,7 @@ export class DriveFirstPersonArms {
 
       // Left support hand meets right pistol grip when aiming (GTA 6 two-handed pistol stance!)
       if (this.aimBlend > 0.18) {
+        this.sides.left.upper.updateWorldMatrix(true, false);
         this.sides.left.upper.getWorldPosition(this._shoulderPos);
         this._gunLeftWristGoal
           .copy(this._gunWristGoal)
@@ -1882,7 +1889,7 @@ export class DriveFirstPersonArms {
         this._solveArmIK(this.sides.left, this._gunLeftWristGoal, this._qLeftGoal, this._polePos, 0.85 * this.aimBlend);
       }
     } else if (phonePoseActive || this.smoothedReachRight > 0.02 || foodPoseWeight > 0.02) {
-      this.rigRoot.updateMatrixWorld(true);
+      this.sides.right.upper.updateWorldMatrix(true, false);
       this.sides.right.upper.getWorldPosition(this._shoulderPos);
 
       const eatDip = this.eatActive ? (0.5 + 0.5 * Math.sin(this.eatTimer * 6.8)) : 0;
@@ -1989,7 +1996,8 @@ export class DriveFirstPersonArms {
       .addScaledVector(this._camRight, this.swayYaw * 0.18);
 
     this.rigRoot.quaternion.copy(this._anchorQuat);
-    this.rigRoot.updateMatrixWorld(true);
+    this.rigRoot.updateWorldMatrix(true, false);
+    this.modelRoot.updateWorldMatrix(false, false);
 
     this._resetClavicles();
 
@@ -2348,7 +2356,8 @@ export class DriveFirstPersonArms {
 
     this.rigRoot.position.set(shoulderCarX, shoulderCarY, shoulderCarZ).applyMatrix4(carBodyGroup.matrixWorld);
     this.rigRoot.quaternion.copy(this._q3);
-    this.rigRoot.updateMatrixWorld(true);
+    this.rigRoot.updateWorldMatrix(true, false);
+    this.modelRoot.updateWorldMatrix(false, false);
 
     // Pose Taleel firmly in the driver seat (legs tucked inside footwell, fixed torso)
     const chestBreath = Math.sin(this.breathTime * 2.1) * 0.014;
@@ -2482,11 +2491,12 @@ export class DriveFirstPersonArms {
   _resetClavicles() {
     if (this.sides.left?.clavicle && this.sides.left.clavicleRestQuat) {
       this.sides.left.clavicle.quaternion.copy(this.sides.left.clavicleRestQuat);
+      this.sides.left.clavicle.updateWorldMatrix(true, false);
     }
     if (this.sides.right?.clavicle && this.sides.right.clavicleRestQuat) {
       this.sides.right.clavicle.quaternion.copy(this.sides.right.clavicleRestQuat);
+      this.sides.right.clavicle.updateWorldMatrix(true, false);
     }
-    this.rigRoot.updateMatrixWorld(true);
   }
 
   _updateCarClavicles(steerAngle, phoneBlend = 0) {
@@ -2495,21 +2505,23 @@ export class DriveFirstPersonArms {
       this._euler.set(0, 0, rollAmt);
       this._q1.setFromEuler(this._euler);
       this.sides.left.clavicle.quaternion.copy(this.sides.left.clavicleRestQuat).multiply(this._q1);
+      this.sides.left.clavicle.updateWorldMatrix(true, false);
     }
     if (this.sides.right?.clavicle && this.sides.right.clavicleRestQuat) {
       const rightRoll = rollAmt * (1 - phoneBlend) - phoneBlend * 0.06;
       this._euler.set(phoneBlend * 0.08, phoneBlend * 0.06, rightRoll);
       this._q1.setFromEuler(this._euler);
       this.sides.right.clavicle.quaternion.copy(this.sides.right.clavicleRestQuat).multiply(this._q1);
+      this.sides.right.clavicle.updateWorldMatrix(true, false);
     }
-    this.rigRoot.updateMatrixWorld(true);
   }
 
   _solveArmIK(sideRig, wristTargetW, handAnatTargetQuatW, poleTargetW, wristTwistWeight = 0.72) {
     if (!sideRig) return;
     const { upper, lower, hand, upperLen: L1, lowerLen: L2, handAnatInv, anatToLowerRestQuat } = sideRig;
 
-    upper.parent.updateMatrixWorld(true);
+    upper.parent.updateWorldMatrix(true, false);
+    upper.updateWorldMatrix(false, false);
     upper.getWorldPosition(this._shoulderPos);
 
     this._dirSW.subVectors(wristTargetW, this._shoulderPos);
@@ -2559,7 +2571,8 @@ export class DriveFirstPersonArms {
 
     upper.parent.getWorldQuaternion(this._q2);
     upper.quaternion.copy(this._q2.invert().multiply(this._q1));
-    upper.updateMatrixWorld(true);
+    upper.updateWorldMatrix(false, false);
+    lower.updateWorldMatrix(false, false);
 
     // 2. Orient Lower Arm (+Y along elbow->wrist with natural pronation)
     lower.getWorldPosition(this._v5);
@@ -2598,13 +2611,14 @@ export class DriveFirstPersonArms {
 
     lower.parent.getWorldQuaternion(this._q2);
     lower.quaternion.copy(this._q2.invert().multiply(this._q1));
-    lower.updateMatrixWorld(true);
+    lower.updateWorldMatrix(false, false);
+    if (hand.parent !== lower) hand.parent.updateWorldMatrix(true, false);
 
     // 3. Orient Raw Hand Bone via calibrated anatomical-to-bone offset
     this._q4.multiplyQuaternions(handAnatTargetQuatW, handAnatInv);
     hand.parent.getWorldQuaternion(this._q2);
     hand.quaternion.copy(this._q2.invert().multiply(this._q4));
-    hand.updateMatrixWorld(true);
+    hand.updateWorldMatrix(false, false);
   }
 
   dispose() {
@@ -2863,7 +2877,8 @@ export class DriveIrisPassenger extends DriveFirstPersonArms {
       .set(passengerCarX, passengerCarY, passengerCarZ)
       .applyMatrix4(carBodyGroup.matrixWorld);
     this.rigRoot.quaternion.copy(this._q3);
-    this.rigRoot.updateMatrixWorld(true);
+    this.rigRoot.updateWorldMatrix(true, false);
+    this.modelRoot.updateWorldMatrix(false, false);
 
     // Relaxed seated posture in passenger bucket seat
     const chestBreath = Math.sin(this.breathTime * 2.0 + 0.7) * 0.014;
@@ -3077,7 +3092,6 @@ export class DriveIrisPassenger extends DriveFirstPersonArms {
       this._setClipWeights(wIdle, wWalk, wRun, walkScale, runScale);
       this.idleMixer.update(dt);
       this.modelRoot.position.set(0, 0, 0);
-      this.rigRoot.updateMatrixWorld(true);
     } else {
       this._resetAllBonesToRest();
     }
@@ -3085,7 +3099,7 @@ export class DriveIrisPassenger extends DriveFirstPersonArms {
     // If Iris is holding/eating food on foot (and not kissing), raise her right arm cleanly to mouth
     const eatFoodW = this.kissBlend < 0.05 ? Math.max(this.holdFoodBlend * 0.85, this.eatBlend) : 0;
     if (eatFoodW > 0.02) {
-      this.rigRoot.updateMatrixWorld(true);
+      this.sides.right.upper.updateWorldMatrix(true, false);
       this.sides.right.upper.getWorldPosition(this._shoulderPos);
       const eatBob = this.eatActive ? (0.5 + 0.5 * Math.sin(this.eatTimer * 6.8)) : 0;
       const iFwdX = -Math.sin(this.worldYaw);

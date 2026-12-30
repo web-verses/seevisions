@@ -385,6 +385,7 @@ function mergeSimpleGeos(THREE, geometries) {
   let totalVerts = 0;
   let totalIdx = 0;
   let includeUv = true;
+  let includeColor = true;
   for (let g = 0; g < geometries.length; g += 1) {
     const geo = geometries[g];
     const pos = geo?.attributes?.position;
@@ -392,10 +393,12 @@ function mergeSimpleGeos(THREE, geometries) {
     totalVerts += pos.count;
     totalIdx += geo.index ? geo.index.count : pos.count;
     if (!geo.attributes.uv) includeUv = false;
+    if (!geo.attributes.color || geo.attributes.color.itemSize < 3) includeColor = false;
   }
   const positions = new Float32Array(totalVerts * 3);
   const normals = new Float32Array(totalVerts * 3);
   const uvs = includeUv ? new Float32Array(totalVerts * 2) : null;
+  const colors = includeColor ? new Float32Array(totalVerts * 3) : null;
   const indices = new Uint32Array(totalIdx);
   let vOff = 0;
   let iOff = 0;
@@ -406,9 +409,25 @@ function mergeSimpleGeos(THREE, geometries) {
     if (!geo.attributes.normal) geo.computeVertexNormals();
     const norm = geo.attributes.normal;
     const uv = includeUv ? geo.attributes.uv : null;
+    const col = includeColor ? geo.attributes.color : null;
     positions.set(pos.array, vOff * 3);
     if (norm) normals.set(norm.array, vOff * 3);
     if (uv && uvs) uvs.set(uv.array, vOff * 2);
+    if (col && colors) {
+      if (col.itemSize === 3) {
+        colors.set(col.array, vOff * 3);
+      } else {
+        const arr = col.array;
+        const step = col.itemSize;
+        for (let k = 0; k < pos.count; k += 1) {
+          const sOff = k * step;
+          const dOff = (vOff + k) * 3;
+          colors[dOff] = arr[sOff];
+          colors[dOff + 1] = arr[sOff + 1];
+          colors[dOff + 2] = arr[sOff + 2];
+        }
+      }
+    }
     if (geo.index) {
       const idxArr = geo.index.array;
       for (let k = 0; k < idxArr.length; k += 1) {
@@ -427,6 +446,7 @@ function mergeSimpleGeos(THREE, geometries) {
   merged.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   merged.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
   if (uvs) merged.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  if (colors) merged.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   merged.setIndex(new THREE.BufferAttribute(indices, 1));
   merged.computeBoundingSphere();
   return merged;
@@ -833,6 +853,12 @@ export class Driving3DModule {
     this._policeGrilleStrobeGeo = null;
     this._policeTurnCornerGeo = null;
     this._policeSirenPoolGeo = null;
+    this._policeHeadPodsMergedGeo = null;
+    this._policeTailMergedGeo = null;
+    this._policeTurnLeftMergedGeo = null;
+    this._policeTurnRightMergedGeo = null;
+    this._policeRedStrobesMergedGeo = null;
+    this._policeBlueStrobesMergedGeo = null;
     this._policeAtlasHeadOnMat = null;
     this._policeAtlasHeadOffMat = null;
     this._policeAtlasTailDayMat = null;
@@ -1174,6 +1200,7 @@ export class Driving3DModule {
     this.cityStreetPoolMat = null;
     this.cityStreetPoolMeshes = [];
     this.cityStreetPointLights = [];
+    this.worldTagSprites = [];
     this.heroHeadlightBeamMat = null;
     this._dayNightMaterials = new Set();
     this._dayNightPoolMeshes = new Set();
@@ -6352,19 +6379,19 @@ export class Driving3DModule {
 
   createRoadAsphaltTexture(maxAnisotropy) {
     const THREE = this.THREE;
-    const isMobileTex = Boolean(this._qualityProfile?.mobile);
-    const sz = isMobileTex ? 256 : 512;
+    const isLiteTex = Boolean(this._qualityProfile?.constrained);
+    const sz = isLiteTex ? 256 : 512;
     const canvas = document.createElement('canvas');
     canvas.width = sz;
     canvas.height = sz;
     const ctx = canvas.getContext('2d');
-    if (isMobileTex) ctx.scale(0.5, 0.5);
+    if (isLiteTex) ctx.scale(0.5, 0.5);
 
     // Pure Florida limestone/charcoal asphalt aggregate (lane markings rendered via separate overlay!)
     ctx.fillStyle = '#1b1f2b';
     ctx.fillRect(0, 0, 512, 512);
 
-    const speckleCount = isMobileTex ? 1800 : 4800;
+    const speckleCount = isLiteTex ? 1400 : 4800;
     for (let i = 0; i < speckleCount; i += 1) {
       const x = (i * 97) % 512;
       const y = (i * 233) % 512;
@@ -6383,13 +6410,13 @@ export class Driving3DModule {
 
   createRoadMarkingsOverlayTexture(maxAnisotropy) {
     const THREE = this.THREE;
-    const isMobileTex = Boolean(this._qualityProfile?.mobile);
-    const sz = isMobileTex ? 256 : 512;
+    const isLiteTex = Boolean(this._qualityProfile?.constrained);
+    const sz = isLiteTex ? 256 : 512;
     const canvas = document.createElement('canvas');
     canvas.width = sz;
     canvas.height = sz;
     const ctx = canvas.getContext('2d');
-    if (isMobileTex) ctx.scale(0.5, 0.5);
+    if (isLiteTex) ctx.scale(0.5, 0.5);
 
     // Transparent overlay so changing/uploading asphalt texture NEVER erases lane lines
     ctx.clearRect(0, 0, 512, 512);
@@ -6421,13 +6448,17 @@ export class Driving3DModule {
 
   createIntersectionAsphaltTexture(maxAnisotropy) {
     const THREE = this.THREE;
+    const isLiteTex = Boolean(this._qualityProfile?.constrained);
+    const sz = isLiteTex ? 128 : 256;
     const canvas = document.createElement('canvas');
-    canvas.width = 256;
-    canvas.height = 256;
+    canvas.width = sz;
+    canvas.height = sz;
     const ctx = canvas.getContext('2d');
+    if (isLiteTex) ctx.scale(0.5, 0.5);
     ctx.fillStyle = '#1b1f2b';
     ctx.fillRect(0, 0, 256, 256);
-    for (let i = 0; i < 2400; i += 1) {
+    const specks = isLiteTex ? 700 : 2400;
+    for (let i = 0; i < specks; i += 1) {
       const x = (i * 97) % 256;
       const y = (i * 193) % 256;
       ctx.fillStyle = i % 3 === 0 ? 'rgba(130, 142, 168, 0.12)' : 'rgba(6, 8, 14, 0.28)';
@@ -6444,10 +6475,14 @@ export class Driving3DModule {
 
   createRoadRoughnessAndBump(maxAnisotropy) {
     const THREE = this.THREE;
+    const isLiteTex = Boolean(this._qualityProfile?.constrained);
+    const skipBump = Boolean(this._qualityProfile?.disableRoadBump);
+    const rSz = isLiteTex ? 128 : 256;
     const roughCanvas = document.createElement('canvas');
-    roughCanvas.width = 256;
-    roughCanvas.height = 256;
+    roughCanvas.width = rSz;
+    roughCanvas.height = rSz;
     const rCtx = roughCanvas.getContext('2d');
+    if (isLiteTex) rCtx.scale(0.5, 0.5);
 
     rCtx.fillStyle = '#e6e6e6';
     rCtx.fillRect(0, 0, 256, 256);
@@ -6472,6 +6507,10 @@ export class Driving3DModule {
     roughnessTex.wrapT = THREE.RepeatWrapping;
     roughnessTex.repeat.set(1, 2);
     roughnessTex.anisotropy = maxAnisotropy;
+
+    if (skipBump) {
+      return { roughnessTex, bumpTex: null };
+    }
 
     const bumpCanvas = document.createElement('canvas');
     bumpCanvas.width = 256;
@@ -7140,6 +7179,12 @@ export class Driving3DModule {
     const eg = resolveEffectiveGraphics(qp, gs, { supportsFloatTarget, isSoftwareGl: this.isSoftwareGl });
     this._effectiveGraphics = eg;
     this._shadowFrustumHalf = eg.shadowFrustumHalf;
+    if (qp.chromebook || qp.lowPowerGpu || qp.mode === 'performance') {
+      this._perfTier = 2;
+      this._adaptiveTrafficScale = 0.68;
+      this._adaptivePedScale = 0.65;
+      this._carProbeAdaptiveOff = true;
+    }
 
     const maxDpr = eg.maxDpr;
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
@@ -7152,9 +7197,9 @@ export class Driving3DModule {
     this._autoExposure = { current: startExp, target: startExp, bloomSurge: 0, wasInterior: false };
     this._weatherWetness = presetInit.rain ? 0.92 : (eg.wetRoadsMode === 'wet' ? 1.0 : 0.05);
     this._roadWeatherUniforms.uRoadWetness.value = this._weatherWetness;
-    this._windUniforms.uWindStrength.value = eg.windFoliage ? 1.0 : 0.0;
+    this._windUniforms.uWindStrength.value = (eg.windFoliage && (this._perfTier || 0) < 2) ? 1.0 : 0.0;
 
-    renderer.shadowMap.enabled = eg.shadowEnabled;
+    renderer.shadowMap.enabled = Boolean(eg.shadowEnabled) && (this._perfTier || 0) < 2;
     renderer.shadowMap.type = eg.fastShadows ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
     if (renderer.shadowMap.enabled && qp.shadowUpdateStride > 1) {
       renderer.shadowMap.autoUpdate = false;
@@ -9382,8 +9427,7 @@ export class Driving3DModule {
       color: 0xd8cebe,
       map: this.miamiSidewalkPaverSet.map,
       roughnessMap: this.miamiSidewalkPaverSet.roughnessMap,
-      bumpMap: this.miamiSidewalkPaverSet.bumpMap,
-      bumpScale: 0.032,
+      ...(this._qualityProfile?.disableRoadBump ? {} : { bumpMap: this.miamiSidewalkPaverSet.bumpMap, bumpScale: 0.032 }),
       roughness: 0.72,
       metalness: 0.05
     });
@@ -9706,7 +9750,7 @@ export class Driving3DModule {
     obj.visible = true;
     obj.userData = obj.userData || {};
     obj.userData._isStreamChunk = true;
-    const minRad = this._qualityProfile?.constrained ? 105 : 185;
+    const minRad = this._qualityProfile?.constrained ? 68 : 185;
     const effR = Math.max(radius, minRad);
     this.streamChunks.push({ obj, cx, cz, rSq: effR * effR, meta });
   }
@@ -9761,12 +9805,32 @@ export class Driving3DModule {
       const dx = fx - ch.cx;
       const dz = fz - ch.cz;
       const dSq = dx * dx + dz * dz;
-      const tierRadScale = this._perfTier >= 4 ? 0.56 : (this._perfTier >= 3 ? 0.68 : (this._perfTier >= 2 ? 0.8 : (this._perfTier >= 1 ? 0.92 : 1.0)));
+      const tierRadScale = this._perfTier >= 4 ? 0.48 : (this._perfTier >= 3 ? 0.60 : (this._perfTier >= 2 ? 0.74 : (this._perfTier >= 1 ? 0.88 : 1.0)));
       const radScale = (this._qualityProfile?.streamRadiusScale || 1.0) * (this._effectiveGraphics?.drawDistance || 1.0) * tierRadScale;
       const effRSq = ch.rSq * radScale * radScale;
       // Slight hysteresis band prevents edge pop
       const showLimit = ch.obj.visible ? effRSq * 1.48 : effRSq * 1.28;
       ch.obj.visible = dSq <= showLimit;
+    }
+
+    if (Array.isArray(this.worldTagSprites) && this.worldTagSprites.length > 0) {
+      const tagMaxSq = this._qualityProfile?.constrained ? 4225 : 13225;
+      for (let t = 0; t < this.worldTagSprites.length; t += 1) {
+        const sp = this.worldTagSprites[t];
+        if (!sp) continue;
+        if (sp.userData?.builderHidden) {
+          sp.visible = false;
+          continue;
+        }
+        if (!sp.userData._wxInit && sp.parent) {
+          sp.updateWorldMatrix(true, false);
+          sp.userData._wxInit = true;
+        }
+        const me = sp.matrixWorld.elements;
+        const dx = fx - me[12];
+        const dz = fz - me[14];
+        sp.visible = (dx * dx + dz * dz) <= tagMaxSq;
+      }
     }
 
     const pool = this.pooledWorldLights;
@@ -9864,12 +9928,12 @@ export class Driving3DModule {
       const geo = mesh.geometry;
       const pos = geo?.attributes?.position;
       if (!pos || pos.isInterleavedBufferAttribute || pos.itemSize !== 3) return false;
-      if (geo.attributes.color) return false;
-      if (geo.attributes.uv1) return false;
+      if (geo.attributes.color && (geo.attributes.color.isInterleavedBufferAttribute || geo.attributes.color.itemSize < 3)) return false;
+      if (geo.attributes.uv1 && (mat.aoMap || mat.lightMap)) return false;
       const uv = geo.attributes.uv;
       if (uv && (uv.isInterleavedBufferAttribute || uv.itemSize !== 2)) return false;
       relMat.multiplyMatrices(getInvOwner(ownerGroup), mesh.matrixWorld);
-      if (relMat.determinant() <= 0.0001) return false;
+      if (Math.abs(relMat.determinant()) <= 0.0001) return false;
       return true;
     };
 
@@ -9882,7 +9946,8 @@ export class Driving3DModule {
           const editSlot = node.userData?.editSlot || '';
           const editTarget = node.userData?.editTarget || '';
           const hasUv = Boolean(node.geometry?.attributes?.uv) ? 1 : 0;
-          const key = `${ownerGroup.uuid}|${mat.uuid}|${node.castShadow ? 1 : 0}|${node.receiveShadow ? 1 : 0}|${editSlot}|${editTarget}|${hasUv}`;
+          const hasCol = Boolean(mat.vertexColors && node.geometry?.attributes?.color) ? 1 : 0;
+          const key = `${ownerGroup.uuid}|${mat.uuid}|${node.castShadow ? 1 : 0}|${node.receiveShadow ? 1 : 0}|${editSlot}|${editTarget}|${hasUv}|${hasCol}`;
           let bucket = buckets.get(key);
           if (!bucket) {
             bucket = {
@@ -9892,6 +9957,7 @@ export class Driving3DModule {
               receiveShadow: Boolean(node.receiveShadow),
               editSlot,
               editTarget,
+              sampleName: node.name || '',
               meshes: []
             };
             buckets.set(key, bucket);
@@ -9909,18 +9975,59 @@ export class Driving3DModule {
 
     collect(groupRoot);
 
+    const swapPair = (attr, a, b) => {
+      if (!attr || attr.isInterleavedBufferAttribute) return;
+      const s = attr.itemSize;
+      const arr = attr.array;
+      for (let k = 0; k < s; k += 1) {
+        const ia = a * s + k;
+        const ib = b * s + k;
+        const tmp = arr[ia];
+        arr[ia] = arr[ib];
+        arr[ib] = tmp;
+      }
+    };
+
     buckets.forEach((bucket) => {
       if (bucket.meshes.length < 2) return;
       const owner = bucket.ownerGroup || groupRoot;
       const invOwner = getInvOwner(owner);
       const bakedGeos = [];
+      const mat = bucket.mat;
       for (let i = 0; i < bucket.meshes.length; i += 1) {
         const m = bucket.meshes[i];
         relMat.multiplyMatrices(invOwner, m.matrixWorld);
+        const det = relMat.determinant();
         const cloned = m.geometry.clone();
-        cloned.applyMatrix4(relMat);
+        if (!mat.vertexColors && cloned.attributes.color) cloned.deleteAttribute('color');
+        if (!mat.aoMap && !mat.lightMap && cloned.attributes.uv1) cloned.deleteAttribute('uv1');
+        if (cloned.attributes.uv2) cloned.deleteAttribute('uv2');
+        if (cloned.attributes.uv3) cloned.deleteAttribute('uv3');
+        if (cloned.attributes.tangent) cloned.deleteAttribute('tangent');
         if (!cloned.attributes.normal) {
           cloned.computeVertexNormals();
+        }
+        cloned.applyMatrix4(relMat);
+        if (det < 0) {
+          if (cloned.index) {
+            const idxArr = cloned.index.array;
+            for (let t = 0; t + 2 < idxArr.length; t += 3) {
+              const tmp = idxArr[t + 1];
+              idxArr[t + 1] = idxArr[t + 2];
+              idxArr[t + 2] = tmp;
+            }
+          } else {
+            const pAttr = cloned.attributes.position;
+            const nAttr = cloned.attributes.normal;
+            const uAttr = cloned.attributes.uv;
+            const cAttr = cloned.attributes.color;
+            for (let t = 0; t + 2 < pAttr.count; t += 3) {
+              swapPair(pAttr, t + 1, t + 2);
+              swapPair(nAttr, t + 1, t + 2);
+              swapPair(uAttr, t + 1, t + 2);
+              swapPair(cAttr, t + 1, t + 2);
+            }
+          }
         }
         bakedGeos.push(cloned);
       }
@@ -9929,6 +10036,7 @@ export class Driving3DModule {
         bakedGeos[i].dispose();
       }
       const batchedMesh = new THREE.Mesh(mergedGeo, bucket.mat);
+      if (bucket.sampleName) batchedMesh.name = bucket.sampleName;
       batchedMesh.castShadow = bucket.castShadow;
       batchedMesh.receiveShadow = bucket.receiveShadow;
       if (bucket.editSlot && bucket.editTarget) {
@@ -10090,6 +10198,7 @@ export class Driving3DModule {
     this.cityStreetPoolMat = null;
     this.cityStreetPoolMeshes = [];
     this.cityStreetPointLights = [];
+    this.worldTagSprites = [];
     this._dayNightMaterials?.clear();
     this._dayNightPoolMeshes?.clear();
   }
@@ -10324,14 +10433,16 @@ export class Driving3DModule {
 
   buildDetailedPalmTree(x, z, mats, { scale = 1.0, leanX = 0.22, leanZ = 0.12, baseY = 0.12 } = {}) {
     const THREE = this.THREE;
+    const isConstrained = Boolean(this._qualityProfile?.constrained);
     const palm = new THREE.Group();
     palm.position.set(x, baseY, z);
 
-    const planter = new THREE.Mesh(new THREE.CylinderGeometry(0.72, 0.82, 0.22, 10), mats.curbConcreteMat);
+    const planter = new THREE.Mesh(new THREE.CylinderGeometry(0.72, 0.82, 0.22, isConstrained ? 6 : 10), mats.curbConcreteMat);
     planter.position.y = 0.11;
     palm.add(planter);
 
-    const segCount = 6;
+    const segCount = isConstrained ? 4 : 6;
+    const trunkRadSegs = isConstrained ? 6 : 8;
     const totalH = 9.4 * scale;
     const segH = totalH / segCount;
     let curX = 0;
@@ -10343,7 +10454,7 @@ export class Driving3DModule {
       const rTop = (0.29 - t * 0.14) * scale;
       const nextX = leanX * t * t * scale * 1.4;
       const nextZ = leanZ * t * t * scale * 1.4;
-      const seg = new THREE.Mesh(new THREE.CylinderGeometry(rTop, rBot, segH * 1.08, 8), mats.palmTrunkMat);
+      const seg = new THREE.Mesh(new THREE.CylinderGeometry(rTop, rBot, segH * 1.08, trunkRadSegs), mats.palmTrunkMat);
       seg.position.set((curX + nextX) * 0.5, s * segH + segH * 0.5, (curZ + nextZ) * 0.5);
       seg.rotation.z = -(nextX - curX) * 0.45;
       seg.rotation.x = (nextZ - curZ) * 0.45;
@@ -10356,7 +10467,7 @@ export class Driving3DModule {
     const crown = new THREE.Group();
     crown.position.set(curX, totalH, curZ);
 
-    const frondCount = 11;
+    const frondCount = isConstrained ? 7 : 11;
     for (let f = 0; f < frondCount; f += 1) {
       const angle = (f / frondCount) * Math.PI * 2 + (f % 2) * 0.14;
       const upperTier = f % 2 === 0;
@@ -10384,11 +10495,13 @@ export class Driving3DModule {
 
   createWorldTagSprite(title, subtitle = '', accentColor = '#52ecff', scale = 1.0) {
     const THREE = this.THREE;
+    const isLiteTag = Boolean(this._qualityProfile?.constrained);
     const canvas = document.createElement('canvas');
-    canvas.width = 512;
-    canvas.height = 144;
+    canvas.width = isLiteTag ? 256 : 512;
+    canvas.height = isLiteTag ? 72 : 144;
     const ctx = canvas.getContext('2d');
     if (ctx) {
+      if (isLiteTag) ctx.scale(0.5, 0.5);
       ctx.clearRect(0, 0, 512, 144);
       ctx.fillStyle = 'rgba(9, 12, 22, 0.9)';
       ctx.strokeStyle = accentColor;
@@ -10433,6 +10546,9 @@ export class Driving3DModule {
     });
     const sprite = new THREE.Sprite(mat);
     sprite.scale.set(9.6 * scale, 2.7 * scale, 1);
+    if (Array.isArray(this.worldTagSprites)) {
+      this.worldTagSprites.push(sprite);
+    }
     return sprite;
   }
 
@@ -11805,6 +11921,7 @@ export class Driving3DModule {
 
     this.highwayBridgeCurves.forEach((b) => {
       const grp = new THREE.Group();
+      const bridgePoolGeos = [];
       const curve = b.curve;
       const halfW = b.width * 0.5;
       const totalLen = curve.getLength();
@@ -11911,15 +12028,22 @@ export class Driving3DModule {
           grp.add(lamp);
 
           if (this.cityStreetPoolMat) {
-            const bridgePool = new THREE.Mesh(new THREE.PlaneGeometry(11.0, 12.5), this.cityStreetPoolMat);
-            bridgePool.rotation.x = -Math.PI / 2;
-            bridgePool.rotation.z = yaw;
-            bridgePool.position.set(midX - rx * 1.6, midY + 0.045, midZ - rz * 1.6);
-            bridgePool.userData = { noBatch: true };
-            grp.add(bridgePool);
-            this.cityStreetPoolMeshes.push(bridgePool);
+            const bridgePoolGeo = new THREE.PlaneGeometry(11.0, 12.5);
+            bridgePoolGeo.rotateX(-Math.PI / 2);
+            bridgePoolGeo.rotateY(yaw);
+            bridgePoolGeo.translate(midX - rx * 1.6, midY + 0.045, midZ - rz * 1.6);
+            bridgePoolGeos.push(bridgePoolGeo);
           }
         }
+      }
+
+      if (bridgePoolGeos.length > 0 && this.cityStreetPoolMat) {
+        const mergedBridgePoolGeo = mergeSimpleGeos(THREE, bridgePoolGeos);
+        bridgePoolGeos.forEach((g) => g.dispose());
+        const bridgePool = new THREE.Mesh(mergedBridgePoolGeo, this.cityStreetPoolMat);
+        bridgePool.userData = { noBatch: true };
+        grp.add(bridgePool);
+        this.cityStreetPoolMeshes.push(bridgePool);
       }
 
       // 3. Structural Twin Steel Arch Ribs over main elevated crown span (u = 0.30..0.68)
@@ -11986,6 +12110,12 @@ export class Driving3DModule {
     const northEastGrp = new THREE.Group();
     const southWestGrp = new THREE.Group();
     const southEastGrp = new THREE.Group();
+    const quadPools = new Map([
+      [northWestGrp, []],
+      [northEastGrp, []],
+      [southWestGrp, []],
+      [southEastGrp, []]
+    ]);
 
     const getBucketGrp = (x, z) => {
       if (z < 0) return x < 0 ? northWestGrp : northEastGrp;
@@ -12046,12 +12176,10 @@ export class Driving3DModule {
       bulb.rotation.y = armYaw;
       targetGrp.add(bulb);
 
-      const pool = new THREE.Mesh(new THREE.PlaneGeometry(12.2, 15.2), poolMat);
-      pool.rotation.x = -Math.PI / 2;
-      pool.position.set(lx + armDirX * 3.4, 0.025, lz + armDirZ * 3.4);
-      pool.userData = { noBatch: true };
-      targetGrp.add(pool);
-      this.cityStreetPoolMeshes.push(pool);
+      const pGeo = new THREE.PlaneGeometry(12.2, 15.2);
+      pGeo.rotateX(-Math.PI / 2);
+      pGeo.translate(lx + armDirX * 3.4, 0.025, lz + armDirZ * 3.4);
+      quadPools.get(targetGrp)?.push(pGeo);
 
       this.addCityCollider(lx - 0.32, lx + 0.32, lz - 0.32, lz + 0.32);
     };
@@ -12090,6 +12218,16 @@ export class Driving3DModule {
         addStreetLamp(shoreX, z, 1, 0);
       }
     }
+
+    quadPools.forEach((pGeos, qGrp) => {
+      if (!pGeos.length) return;
+      const mergedGeo = mergeSimpleGeos(THREE, pGeos);
+      pGeos.forEach((g) => g.dispose());
+      const mergedPool = new THREE.Mesh(mergedGeo, poolMat);
+      mergedPool.userData = { noBatch: true };
+      qGrp.add(mergedPool);
+      this.cityStreetPoolMeshes.push(mergedPool);
+    });
 
     root.add(northWestGrp);
     root.add(northEastGrp);
@@ -13335,7 +13473,7 @@ export class Driving3DModule {
       this.heroHeadlightSpot = null;
     }
 
-    if (!this.isSoftwareGl && !this._qualityProfile?.constrained && this._qualityProfile?.mode !== 'performance') {
+    if (!this.isSoftwareGl && !this._qualityProfile?.ultraLiteFragment && this._qualityProfile?.mode !== 'performance') {
       const tailGlow = new THREE.PointLight(0xff2042, 0.7, 9.0, 1.75);
       tailGlow.position.set(0, 0.56, 2.55);
       bodyGroup.add(tailGlow);
@@ -16134,7 +16272,8 @@ export class Driving3DModule {
               maxAnisotropy: qp.maxAnisotropy,
               cullSmallShadows: true,
               simplifyPhysicalMaterials: Boolean(qp.simplifyPhysicalMaterials),
-              stripSecondaryMaps: Boolean(qp.stripSecondaryMaps)
+              stripSecondaryMaps: Boolean(qp.stripSecondaryMaps),
+              stripDataMaps: Boolean(qp.ultraLiteFragment)
             });
             driveDiagnostics.recordAssetLoad({
               url,
@@ -16168,7 +16307,7 @@ export class Driving3DModule {
               const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
               const matNames = mats.map((m) => m?.name || '').join(' ');
               const combo = `${obj.name || ''} ${matNames}`;
-              if (/headlight|brakelight|taillight|lightbar|reverse|lights_and_glass|glass|windshield/i.test(combo)) {
+              if (/Headlights_Glass|Taillights_Glass|Lightbar_Glass|Headlights001|Brakelights001/i.test(combo)) {
                 obj.userData.noBatch = true;
               }
             });
@@ -16243,23 +16382,62 @@ export class Driving3DModule {
       metalness: 0.1
     });
 
-    if (!this._policeHeadLensGeo) {
-      this._policeHeadLensGeo = new THREE.BoxGeometry(0.24, 0.068, 0.024);
+    const makeTranslatedBoxGeo = (w, h, d, placements) => {
+      const base = new THREE.BoxGeometry(w, h, d);
+      const parts = placements.map(([px, py, pz]) => {
+        const g = base.clone();
+        g.translate(px, py, pz);
+        return g;
+      });
+      const merged = mergeSimpleGeos(THREE, parts);
+      base.dispose();
+      parts.forEach((p) => p.dispose());
+      return merged;
+    };
+
+    if (!this._policeHeadPodsMergedGeo) {
+      this._policeHeadPodsMergedGeo = makeTranslatedBoxGeo(0.24, 0.068, 0.024, [
+        [-0.496, 0.576, -1.912],
+        [0.496, 0.576, -1.912]
+      ]);
     }
-    if (!this._policeTailStripGeo) {
-      this._policeTailStripGeo = new THREE.BoxGeometry(0.165, 0.132, 0.022);
+    if (!this._policeTailMergedGeo) {
+      const stripBase = new THREE.BoxGeometry(0.165, 0.132, 0.022);
+      const gL = stripBase.clone(); gL.translate(-0.551, 0.562, 2.038);
+      const gR = stripBase.clone(); gR.translate(0.551, 0.562, 2.038);
+      const gC = new THREE.BoxGeometry(0.22, 0.026, 0.02); gC.translate(0, 0.87, 1.24);
+      this._policeTailMergedGeo = mergeSimpleGeos(THREE, [gL, gR, gC]);
+      stripBase.dispose(); gL.dispose(); gR.dispose(); gC.dispose();
     }
-    if (!this._policeChmslGeo) {
-      this._policeChmslGeo = new THREE.BoxGeometry(0.22, 0.026, 0.02);
+    if (!this._policeTurnLeftMergedGeo) {
+      this._policeTurnLeftMergedGeo = makeTranslatedBoxGeo(0.065, 0.075, 0.032, [
+        [-0.625, 0.565, -1.90],
+        [-0.635, 0.562, 2.025]
+      ]);
     }
-    if (!this._policeSirenHalfBarGeo) {
-      this._policeSirenHalfBarGeo = new THREE.BoxGeometry(0.29, 0.062, 0.098);
+    if (!this._policeTurnRightMergedGeo) {
+      this._policeTurnRightMergedGeo = makeTranslatedBoxGeo(0.065, 0.075, 0.032, [
+        [0.625, 0.565, -1.90],
+        [0.635, 0.562, 2.025]
+      ]);
     }
-    if (!this._policeGrilleStrobeGeo) {
-      this._policeGrilleStrobeGeo = new THREE.BoxGeometry(0.11, 0.03, 0.024);
-    }
-    if (!this._policeTurnCornerGeo) {
-      this._policeTurnCornerGeo = new THREE.BoxGeometry(0.065, 0.075, 0.032);
+    if (!this._policeRedStrobesMergedGeo || !this._policeBlueStrobesMergedGeo) {
+      const roofBase = new THREE.BoxGeometry(0.29, 0.062, 0.098);
+      const grilleBase = new THREE.BoxGeometry(0.11, 0.03, 0.024);
+
+      const r1 = roofBase.clone(); r1.translate(-0.284, 1.22, 0.221);
+      const r2 = grilleBase.clone(); r2.translate(-0.18, 0.49, -2.02);
+      const r3 = grilleBase.clone(); r3.translate(-0.24, 0.90, 1.22);
+      this._policeRedStrobesMergedGeo = mergeSimpleGeos(THREE, [r1, r2, r3]);
+
+      const b1 = roofBase.clone(); b1.translate(0.284, 1.22, 0.221);
+      const b2 = grilleBase.clone(); b2.translate(0.18, 0.49, -2.02);
+      const b3 = grilleBase.clone(); b3.translate(0.24, 0.90, 1.22);
+      this._policeBlueStrobesMergedGeo = mergeSimpleGeos(THREE, [b1, b2, b3]);
+
+      roofBase.dispose(); grilleBase.dispose();
+      r1.dispose(); r2.dispose(); r3.dispose();
+      b1.dispose(); b2.dispose(); b3.dispose();
     }
     if (!this._policeSirenPoolGeo) {
       this._policeSirenPoolGeo = new THREE.PlaneGeometry(5.6, 5.6);
@@ -16350,75 +16528,34 @@ export class Driving3DModule {
       }
     });
 
-    // Fitted front headlights aligned with Fairheaven LT80 housings (x = ±0.496, y = 0.576, z = -1.912)
-    [-0.496, 0.496].forEach((hx) => {
-      const headPod = new THREE.Mesh(this._policeHeadLensGeo, initialHeadMat);
-      headPod.position.set(hx, 0.576, -1.912);
-      headPod.userData.noBatch = true;
-      grp.add(headPod);
-      headMeshes.push(headPod);
-    });
+    // Batched fitted front headlights, rear brake + CHMSL, turn signals, and roof/grille/rear strobes (6 draw calls total)
+    const headPodsMesh = new THREE.Mesh(this._policeHeadPodsMergedGeo, initialHeadMat);
+    headPodsMesh.userData.noBatch = true;
+    grp.add(headPodsMesh);
+    headMeshes.push(headPodsMesh);
 
-    // Fitted rear brake lights & CHMSL aligned with Fairheaven LT80 housings (x = ±0.551, y = 0.562, z = 2.038)
-    [-0.551, 0.551].forEach((tx) => {
-      const tailStrip = new THREE.Mesh(this._policeTailStripGeo, initialTailMat);
-      tailStrip.position.set(tx, 0.562, 2.038);
-      tailStrip.userData.noBatch = true;
-      grp.add(tailStrip);
-      tailMeshes.push(tailStrip);
-    });
-    const chmslMesh = new THREE.Mesh(this._policeChmslGeo, initialTailMat);
-    chmslMesh.position.set(0, 0.87, 1.24);
-    chmslMesh.userData.noBatch = true;
-    grp.add(chmslMesh);
-    tailMeshes.push(chmslMesh);
+    const tailMergedMesh = new THREE.Mesh(this._policeTailMergedGeo, initialTailMat);
+    tailMergedMesh.userData.noBatch = true;
+    grp.add(tailMergedMesh);
+    tailMeshes.push(tailMergedMesh);
 
-    // Fitted front & rear corner turn blinkers
-    [-1, 1].forEach((side) => {
-      const frontTurn = new THREE.Mesh(this._policeTurnCornerGeo, lightAssets.signalOffMat);
-      frontTurn.position.set(side * 0.625, 0.565, -1.90);
-      frontTurn.userData.noBatch = true;
-      grp.add(frontTurn);
+    const turnLeftMesh = new THREE.Mesh(this._policeTurnLeftMergedGeo, lightAssets.signalOffMat);
+    turnLeftMesh.userData.noBatch = true;
+    grp.add(turnLeftMesh);
+    turnLeftMeshes.push(turnLeftMesh);
 
-      const rearTurn = new THREE.Mesh(this._policeTurnCornerGeo, lightAssets.signalOffMat);
-      rearTurn.position.set(side * 0.635, 0.562, 2.025);
-      rearTurn.userData.noBatch = true;
-      grp.add(rearTurn);
+    const turnRightMesh = new THREE.Mesh(this._policeTurnRightMergedGeo, lightAssets.signalOffMat);
+    turnRightMesh.userData.noBatch = true;
+    grp.add(turnRightMesh);
+    turnRightMeshes.push(turnRightMesh);
 
-      if (side < 0) turnLeftMeshes.push(frontTurn, rearTurn);
-      else turnRightMeshes.push(frontTurn, rearTurn);
-    });
+    const redStrobesMesh = new THREE.Mesh(this._policeRedStrobesMergedGeo, policeRedMat);
+    redStrobesMesh.userData.noBatch = true;
+    grp.add(redStrobesMesh);
 
-    // Split Red (left dome: x = -0.284) / Blue (right dome: x = +0.284) roof lightbar LED cores + bullbar & rear deck strobes
-    const roofRedBar = new THREE.Mesh(this._policeSirenHalfBarGeo, policeRedMat);
-    roofRedBar.position.set(-0.284, 1.22, 0.221);
-    roofRedBar.userData.noBatch = true;
-    grp.add(roofRedBar);
-
-    const roofBlueBar = new THREE.Mesh(this._policeSirenHalfBarGeo, policeBlueMat);
-    roofBlueBar.position.set(0.284, 1.22, 0.221);
-    roofBlueBar.userData.noBatch = true;
-    grp.add(roofBlueBar);
-
-    const grilleRed = new THREE.Mesh(this._policeGrilleStrobeGeo, policeRedMat);
-    grilleRed.position.set(-0.18, 0.49, -2.02);
-    grilleRed.userData.noBatch = true;
-    grp.add(grilleRed);
-
-    const grilleBlue = new THREE.Mesh(this._policeGrilleStrobeGeo, policeBlueMat);
-    grilleBlue.position.set(0.18, 0.49, -2.02);
-    grilleBlue.userData.noBatch = true;
-    grp.add(grilleBlue);
-
-    const rearRed = new THREE.Mesh(this._policeGrilleStrobeGeo, policeRedMat);
-    rearRed.position.set(-0.24, 0.90, 1.22);
-    rearRed.userData.noBatch = true;
-    grp.add(rearRed);
-
-    const rearBlue = new THREE.Mesh(this._policeGrilleStrobeGeo, policeBlueMat);
-    rearBlue.position.set(0.24, 0.90, 1.22);
-    rearBlue.userData.noBatch = true;
-    grp.add(rearBlue);
+    const blueStrobesMesh = new THREE.Mesh(this._policeBlueStrobesMergedGeo, policeBlueMat);
+    blueStrobesMesh.userData.noBatch = true;
+    grp.add(blueStrobesMesh);
 
     let policeRedHalosGroup = null;
     let policeBlueHalosGroup = null;
@@ -16427,7 +16564,7 @@ export class Driving3DModule {
     let headHalosGroup = null;
     let brakeHalosGroup = null;
 
-    if (!isParked) {
+    if (!isParked && !this._qualityProfile?.ultraLiteFragment) {
       const makeHaloSprite = (tex, colorHex, opacity, scale) => {
         const mat = new THREE.SpriteMaterial({
           map: tex,
@@ -18048,7 +18185,8 @@ export class Driving3DModule {
             maxAnisotropy: qp.maxAnisotropy,
             cullSmallShadows: true,
             simplifyPhysicalMaterials: Boolean(qp.simplifyPhysicalMaterials),
-            stripSecondaryMaps: Boolean(qp.stripSecondaryMaps)
+            stripSecondaryMaps: Boolean(qp.stripSecondaryMaps),
+            stripDataMaps: Boolean(qp.ultraLiteFragment)
           });
           driveDiagnostics.recordAssetLoad({
             url: name,
@@ -18129,7 +18267,8 @@ export class Driving3DModule {
             maxAnisotropy: qp.maxAnisotropy,
             cullSmallShadows: true,
             simplifyPhysicalMaterials: Boolean(qp.simplifyPhysicalMaterials),
-            stripSecondaryMaps: Boolean(qp.stripSecondaryMaps)
+            stripSecondaryMaps: Boolean(qp.stripSecondaryMaps),
+            stripDataMaps: Boolean(qp.ultraLiteFragment)
           });
           driveDiagnostics.recordAssetLoad({
             url,
@@ -18244,7 +18383,8 @@ export class Driving3DModule {
             maxAnisotropy: qp.maxAnisotropy,
             cullSmallShadows: true,
             simplifyPhysicalMaterials: Boolean(qp.simplifyPhysicalMaterials),
-            stripSecondaryMaps: slot === 'car' ? Boolean(qp.ultraLiteFragment) : Boolean(qp.stripSecondaryMaps)
+            stripSecondaryMaps: slot === 'car' ? Boolean(qp.ultraLiteFragment) : Boolean(qp.stripSecondaryMaps),
+            stripDataMaps: slot !== 'car' && Boolean(qp.ultraLiteFragment)
           });
           driveDiagnostics.recordAssetLoad({
             url: name || `${slot}.glb`,
@@ -18325,7 +18465,8 @@ export class Driving3DModule {
             maxAnisotropy: qp.maxAnisotropy,
             cullSmallShadows: true,
             simplifyPhysicalMaterials: Boolean(qp.simplifyPhysicalMaterials),
-            stripSecondaryMaps: slot === 'car' ? Boolean(qp.ultraLiteFragment) : Boolean(qp.stripSecondaryMaps)
+            stripSecondaryMaps: slot === 'car' ? Boolean(qp.ultraLiteFragment) : Boolean(qp.stripSecondaryMaps),
+            stripDataMaps: slot !== 'car' && Boolean(qp.ultraLiteFragment)
           });
           driveDiagnostics.recordAssetLoad({
             url,
@@ -18606,7 +18747,7 @@ export class Driving3DModule {
           if (!obj.isMesh || !obj.material) return;
           const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
           const combo = `${obj.name || ''} ${mats.map((m) => m?.name || '').join(' ')}`;
-          if (/livrea|wheel|tire|rim|steer|volant|vetro|glass|vetri|display|dial|mirror|headlight|head_light|taillight|tail_light|brake|retro|reverse|revers|posteriori|anteri|dettaglio_faro|fanali/i.test(combo)) {
+          if (/livrea|wheel|tire|rim|steer|volant|display|dial|mirror|headlight|head_light|taillight|tail_light|brake|retro|reverse|revers|posteriori|anteri|dettaglio_faro|fanali/i.test(combo)) {
             obj.userData.noBatch = true;
           }
         });
@@ -18929,7 +19070,8 @@ export class Driving3DModule {
             maxAnisotropy: qp.maxAnisotropy,
             cullSmallShadows: true,
             simplifyPhysicalMaterials: Boolean(qp.simplifyPhysicalMaterials),
-            stripSecondaryMaps: Boolean(qp.stripSecondaryMaps)
+            stripSecondaryMaps: Boolean(qp.stripSecondaryMaps),
+            stripDataMaps: Boolean(qp.ultraLiteFragment)
           });
           driveDiagnostics.recordAssetLoad({
             url: spec.url,
@@ -19003,7 +19145,8 @@ export class Driving3DModule {
             maxAnisotropy: qp.maxAnisotropy,
             cullSmallShadows: true,
             simplifyPhysicalMaterials: Boolean(qp.simplifyPhysicalMaterials),
-            stripSecondaryMaps: Boolean(qp.stripSecondaryMaps)
+            stripSecondaryMaps: Boolean(qp.stripSecondaryMaps),
+            stripDataMaps: Boolean(qp.ultraLiteFragment)
           });
           driveDiagnostics.recordAssetLoad({
             url: name,
@@ -19285,8 +19428,7 @@ export class Driving3DModule {
       color: 0xd0c6b6,
       map: this.miamiSidewalkPaverSet.map,
       roughnessMap: this.miamiSidewalkPaverSet.roughnessMap,
-      bumpMap: this.miamiSidewalkPaverSet.bumpMap,
-      bumpScale: 0.032,
+      ...(this._qualityProfile?.disableRoadBump ? {} : { bumpMap: this.miamiSidewalkPaverSet.bumpMap, bumpScale: 0.032 }),
       roughness: 0.74,
       metalness: 0.05
     });
@@ -28217,6 +28359,12 @@ export class Driving3DModule {
         obj.geometry === this._policeSirenHalfBarGeo ||
         obj.geometry === this._policeGrilleStrobeGeo ||
         obj.geometry === this._policeSirenPoolGeo ||
+        obj.geometry === this._policeHeadPodsMergedGeo ||
+        obj.geometry === this._policeTailMergedGeo ||
+        obj.geometry === this._policeTurnLeftMergedGeo ||
+        obj.geometry === this._policeTurnRightMergedGeo ||
+        obj.geometry === this._policeRedStrobesMergedGeo ||
+        obj.geometry === this._policeBlueStrobesMergedGeo ||
         this._sharedPoliceTemplateGeos?.has?.(obj.geometry)
       );
       if (obj.geometry && !isSharedGeo && typeof obj.geometry.dispose === 'function') {
@@ -28271,7 +28419,13 @@ export class Driving3DModule {
       this._policeSirenHalfBarGeo,
       this._policeGrilleStrobeGeo,
       this._policeTurnCornerGeo,
-      this._policeSirenPoolGeo
+      this._policeSirenPoolGeo,
+      this._policeHeadPodsMergedGeo,
+      this._policeTailMergedGeo,
+      this._policeTurnLeftMergedGeo,
+      this._policeTurnRightMergedGeo,
+      this._policeRedStrobesMergedGeo,
+      this._policeBlueStrobesMergedGeo
     ].forEach((geo) => geo?.dispose?.());
     this._policeHeadLensGeo = null;
     this._policeTailStripGeo = null;
@@ -28280,6 +28434,12 @@ export class Driving3DModule {
     this._policeGrilleStrobeGeo = null;
     this._policeTurnCornerGeo = null;
     this._policeSirenPoolGeo = null;
+    this._policeHeadPodsMergedGeo = null;
+    this._policeTailMergedGeo = null;
+    this._policeTurnLeftMergedGeo = null;
+    this._policeTurnRightMergedGeo = null;
+    this._policeRedStrobesMergedGeo = null;
+    this._policeBlueStrobesMergedGeo = null;
     this._policeAtlasHeadOnMat = null;
     this._policeAtlasHeadOffMat = null;
     this._policeAtlasTailDayMat = null;
@@ -28595,6 +28755,7 @@ export class Driving3DModule {
     this.cityStreetPoolMat = null;
     this.cityStreetPoolMeshes = [];
     this.cityStreetPointLights = [];
+    this.worldTagSprites = [];
 
     if (this.resizeObserver) {
       this.resizeObserver.disconnect();

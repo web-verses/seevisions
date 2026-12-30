@@ -342,6 +342,7 @@ export class DrivePedestrianSpawner {
       clone: true,
       maxTexSize: profile.maxTexSize,
       dataTexSize: profile.dataTexSize,
+      stripDataMaps: Boolean(profile.ultraLiteFragment),
       maxAnisotropy: profile.maxAnisotropy,
       label
     });

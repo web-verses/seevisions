@@ -108,7 +108,7 @@ export function getQualityProfile(overrideMode = null, { gpuRenderer = null } = 
         ? 512
         : 384)
     : effectivePerfDesktop
-      ? 512
+      ? 256
       : mode === 'quality'
         ? 2048
         : (dedicatedGpu ? 1536 : 1024);
@@ -122,13 +122,13 @@ export function getQualityProfile(overrideMode = null, { gpuRenderer = null } = 
     : mode === 'quality'
       ? 2048
       : constrainedDesktop
-        ? 512
+        ? 384
         : (dedicatedGpu ? 2048 : 1280);
 
   const dataTexSize = mobile
     ? (mode === 'quality' ? 256 : 128)
     : effectivePerfDesktop
-      ? 256
+      ? 128
       : mode === 'quality'
         ? 768
         : (dedicatedGpu ? 512 : 384);
@@ -140,7 +140,7 @@ export function getQualityProfile(overrideMode = null, { gpuRenderer = null } = 
         ? 384
         : 256)
     : effectivePerfDesktop
-      ? 384
+      ? 192
       : maxTexSize;
 
   const vpW = typeof window !== 'undefined' ? (window.innerWidth || 1366) : 1366;
@@ -230,15 +230,15 @@ export function getQualityProfile(overrideMode = null, { gpuRenderer = null } = 
     deferCottonClubUntilNear: mobile || constrainedDesktop || mode === 'performance',
     deferPedestriansDelayMs: mobile ? 2600 : (constrainedDesktop ? 1800 : 350),
     deferUnownedWeapons: true,
-    pedestrianCount: mobile ? 3 : ((chromebook || lowPowerGpu || mode === 'performance') ? (mode === 'performance' ? 2 : 3) : (lowEndDesktop ? 7 : (dedicatedGpu ? 20 : 14))),
-    pedestrianVisRadius: mobile ? 56 : ((chromebook || lowPowerGpu || mode === 'performance') ? 48 : (lowEndDesktop ? 92 : 130)),
-    trafficVisRadius: mobile ? 115 : ((chromebook || lowPowerGpu || mode === 'performance') ? 108 : (dedicatedGpu ? 250 : 195)),
-    maxVisibleTrafficCars: (chromebook || lowPowerGpu || mode === 'performance') ? 8 : (lowEndDesktop ? 16 : Infinity),
-    streamRadiusScale: mobile ? (mode === 'performance' ? 0.62 : 0.72) : ((chromebook || lowPowerGpu || mode === 'performance') ? 0.60 : (lowEndDesktop ? 0.80 : (dedicatedGpu ? 1.05 : 0.95))),
-    vegetationScale: mobile ? (mode === 'performance' ? 0.38 : 0.5) : ((chromebook || lowPowerGpu || mode === 'performance') ? 0.36 : (lowEndDesktop ? 0.62 : 1.0)),
-    rainCount: mobile ? 100 : ((chromebook || lowPowerGpu || mode === 'performance') ? 80 : (lowEndDesktop ? 200 : 520)),
-    pbrSize: (mobile || effectivePerfDesktop) ? 256 : 512,
-    pbrDataSize: (mobile || effectivePerfDesktop) ? 128 : 256,
+    pedestrianCount: mobile ? 2 : ((chromebook || lowPowerGpu || mode === 'performance') ? 2 : (lowEndDesktop ? 7 : (dedicatedGpu ? 20 : 14))),
+    pedestrianVisRadius: mobile ? 44 : ((chromebook || lowPowerGpu || mode === 'performance') ? 34 : (lowEndDesktop ? 92 : 130)),
+    trafficVisRadius: mobile ? 96 : ((chromebook || lowPowerGpu || mode === 'performance') ? 76 : (dedicatedGpu ? 250 : 195)),
+    maxVisibleTrafficCars: (chromebook || lowPowerGpu || mode === 'performance') ? 5 : (lowEndDesktop ? 16 : Infinity),
+    streamRadiusScale: mobile ? (mode === 'performance' ? 0.56 : 0.66) : ((chromebook || lowPowerGpu || mode === 'performance') ? 0.48 : (lowEndDesktop ? 0.80 : (dedicatedGpu ? 1.05 : 0.95))),
+    vegetationScale: mobile ? (mode === 'performance' ? 0.34 : 0.45) : ((chromebook || lowPowerGpu || mode === 'performance') ? 0.30 : (lowEndDesktop ? 0.62 : 1.0)),
+    rainCount: mobile ? 75 : ((chromebook || lowPowerGpu || mode === 'performance') ? 50 : (lowEndDesktop ? 200 : 520)),
+    pbrSize: (mobile || effectivePerfDesktop) ? 128 : 512,
+    pbrDataSize: (mobile || effectivePerfDesktop) ? 64 : 256,
     minimapScale: mobile ? 0.45 : ((chromebook || lowPowerGpu) ? 0.45 : 1.0),
     skipBlockingCompileOnLaunch: mobile || constrainedDesktop || mode === 'performance',
     maxRepoBuildings: mobile
@@ -378,9 +378,9 @@ export function getDefaultGraphicsSettings(qualityProfile = null) {
     base.lensFlare = false;
     base.filmGrain = 0.0;
     base.windFoliage = false;
-    base.trafficDensity = qp.mode === 'performance' ? 0.52 : 0.62;
-    base.pedestrianDensity = qp.mode === 'performance' ? 0.42 : 0.50;
-    base.drawDistance = 0.74;
+    base.trafficDensity = qp.mode === 'performance' ? 0.45 : 0.55;
+    base.pedestrianDensity = qp.mode === 'performance' ? 0.38 : 0.45;
+    base.drawDistance = 0.66;
     return base;
   }
   if (qp.constrained) {
@@ -654,7 +654,9 @@ export function optimizeLoadedObject3D(
     maxAnisotropy = 2,
     cullSmallShadows = true,
     simplifyPhysicalMaterials = false,
-    stripSecondaryMaps = false
+    stripSecondaryMaps = false,
+    stripDataMaps = false,
+    stripUnusedAttributes = true
   } = {}
 ) {
   const stats = {
@@ -667,25 +669,37 @@ export function optimizeLoadedObject3D(
   };
   if (!root || typeof root.traverse !== 'function') return stats;
 
-  const effectiveDataCap = dataTexSize || Math.min(maxTexSize, maxTexSize <= 512 ? 256 : 384);
+  const effectiveDataCap = dataTexSize || Math.min(maxTexSize, maxTexSize <= 512 ? 128 : 384);
   const seenTex = new Set();
+  const detachedTexCandidates = new Set();
   const simplifiedMats = new WeakMap();
+  const geoMats = new Map();
   const simplifyMatIfNeeded = (mat) => {
     if (!mat) return mat;
     if (simplifyPhysicalMaterials && mat.isMeshPhysicalMaterial && THREE?.MeshStandardMaterial) {
       let std = simplifiedMats.get(mat);
       if (!std) {
+        if (stripDataMaps) {
+          for (let ti = 0; ti < DATA_TEXTURE_SLOTS.length; ti += 1) {
+            const slotName = DATA_TEXTURE_SLOTS[ti];
+            if (slotName !== 'alphaMap' && mat[slotName]) detachedTexCandidates.add(mat[slotName]);
+          }
+        } else if (stripSecondaryMaps) {
+          if (mat.aoMap) detachedTexCandidates.add(mat.aoMap);
+          if (mat.bumpMap) detachedTexCandidates.add(mat.bumpMap);
+          if (mat.displacementMap) detachedTexCandidates.add(mat.displacementMap);
+        }
         std = new THREE.MeshStandardMaterial({
           name: mat.name || '',
           color: mat.color ? mat.color.clone() : 0xffffff,
           map: mat.map || null,
           roughness: typeof mat.roughness === 'number' ? mat.roughness : 0.45,
           metalness: typeof mat.metalness === 'number' ? mat.metalness : 0.1,
-          roughnessMap: mat.roughnessMap || null,
-          metalnessMap: mat.metalnessMap || null,
-          normalMap: mat.normalMap || null,
-          aoMap: stripSecondaryMaps ? null : (mat.aoMap || null),
-          bumpMap: stripSecondaryMaps ? null : (mat.bumpMap || null),
+          roughnessMap: stripDataMaps ? null : (mat.roughnessMap || null),
+          metalnessMap: stripDataMaps ? null : (mat.metalnessMap || null),
+          normalMap: stripDataMaps ? null : (mat.normalMap || null),
+          aoMap: (stripSecondaryMaps || stripDataMaps) ? null : (mat.aoMap || null),
+          bumpMap: (stripSecondaryMaps || stripDataMaps) ? null : (mat.bumpMap || null),
           emissive: mat.emissive ? mat.emissive.clone() : 0x000000,
           emissiveMap: mat.emissiveMap || null,
           emissiveIntensity: typeof mat.emissiveIntensity === 'number' ? mat.emissiveIntensity : 1.0,
@@ -704,11 +718,17 @@ export function optimizeLoadedObject3D(
       }
       return std;
     }
-    if (stripSecondaryMaps) {
+    if (stripDataMaps || stripSecondaryMaps) {
       let dirty = false;
-      if (mat.bumpMap) { mat.bumpMap = null; dirty = true; }
-      if (mat.aoMap) { mat.aoMap = null; dirty = true; }
-      if (mat.displacementMap) { mat.displacementMap = null; dirty = true; }
+      if (mat.bumpMap) { detachedTexCandidates.add(mat.bumpMap); mat.bumpMap = null; dirty = true; }
+      if (mat.aoMap) { detachedTexCandidates.add(mat.aoMap); mat.aoMap = null; dirty = true; }
+      if (mat.displacementMap) { detachedTexCandidates.add(mat.displacementMap); mat.displacementMap = null; dirty = true; }
+      if (stripDataMaps) {
+        if (mat.normalMap) { detachedTexCandidates.add(mat.normalMap); mat.normalMap = null; dirty = true; }
+        if (mat.roughnessMap) { detachedTexCandidates.add(mat.roughnessMap); mat.roughnessMap = null; dirty = true; }
+        if (mat.metalnessMap) { detachedTexCandidates.add(mat.metalnessMap); mat.metalnessMap = null; dirty = true; }
+        if (mat.specularMap) { detachedTexCandidates.add(mat.specularMap); mat.specularMap = null; dirty = true; }
+      }
       if (dirty) mat.needsUpdate = true;
     }
     return mat;
@@ -736,6 +756,7 @@ export function optimizeLoadedObject3D(
 
     const isArrayMat = Array.isArray(obj.material);
     const mats = isArrayMat ? obj.material : [obj.material];
+    const finalMats = [];
     for (let mi = 0; mi < mats.length; mi += 1) {
       const origMat = mats[mi];
       if (!origMat) continue;
@@ -744,6 +765,7 @@ export function optimizeLoadedObject3D(
         if (isArrayMat) obj.material[mi] = mat;
         else obj.material = mat;
       }
+      finalMats.push(mat);
       if (
         cullSmallShadows &&
         obj.castShadow &&
@@ -770,6 +792,49 @@ export function optimizeLoadedObject3D(
         if (res.changed) stats.downscaledTextures += 1;
         stats.estVramBytes += res.estBytes || 0;
       }
+    }
+    if (stripUnusedAttributes && geo && geo.attributes) {
+      let arr = geoMats.get(geo);
+      if (!arr) {
+        arr = [];
+        geoMats.set(geo, arr);
+      }
+      for (let fi = 0; fi < finalMats.length; fi += 1) {
+        arr.push(finalMats[fi]);
+      }
+    }
+  });
+
+  if (stripUnusedAttributes && geoMats.size > 0) {
+    geoMats.forEach((mats, geo) => {
+      const attrs = geo.attributes;
+      if (!attrs) return;
+      if (attrs.uv1 && !mats.some((m) => m?.aoMap || m?.lightMap)) {
+        geo.deleteAttribute('uv1');
+      }
+      if (attrs.uv2 && !mats.some((m) => m?.aoMap || m?.lightMap)) {
+        geo.deleteAttribute('uv2');
+      }
+      if (attrs.uv3) {
+        geo.deleteAttribute('uv3');
+      }
+      if (attrs.tangent && !mats.some((m) => m?.normalMap)) {
+        geo.deleteAttribute('tangent');
+      }
+      if (attrs.color && !mats.some((m) => m?.vertexColors)) {
+        geo.deleteAttribute('color');
+      }
+    });
+  }
+
+  detachedTexCandidates.forEach((tex) => {
+    if (tex && tex.isTexture && !seenTex.has(tex) && typeof tex.dispose === 'function') {
+      try {
+        if (typeof ImageBitmap !== 'undefined' && tex.image instanceof ImageBitmap && typeof tex.image.close === 'function') {
+          tex.image.close();
+        }
+        tex.dispose();
+      } catch (_err) {}
     }
   });
 
@@ -825,6 +890,7 @@ export async function loadGltfCached(THREE, gltfLoader, url, opts = {}) {
     maxAnisotropy = 2,
     simplifyPhysicalMaterials = null,
     stripSecondaryMaps = null,
+    stripDataMaps = null,
     label = ''
   } = opts;
   const key = normalizeAssetUrl(url);
@@ -845,7 +911,8 @@ export async function loadGltfCached(THREE, gltfLoader, url, opts = {}) {
             maxAnisotropy,
             cullSmallShadows: true,
             simplifyPhysicalMaterials: simplifyPhysicalMaterials ?? Boolean(activeQp?.simplifyPhysicalMaterials),
-            stripSecondaryMaps: stripSecondaryMaps ?? Boolean(activeQp?.stripSecondaryMaps)
+            stripSecondaryMaps: stripSecondaryMaps ?? Boolean(activeQp?.stripSecondaryMaps),
+            stripDataMaps: stripDataMaps ?? false
           });
           driveDiagnostics.recordAssetLoad({
             url: key,

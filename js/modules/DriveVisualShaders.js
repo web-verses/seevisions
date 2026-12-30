@@ -212,13 +212,15 @@ float _roadPuddleLite(vec2 xz) {
           '#include <map_fragment>',
           `#include <map_fragment>
 float _wear = clamp(uRoadWear, 0.0, 1.0);
-float _puddleW = _roadPuddleLite(vWetRoadXZ) * clamp(uRoadWetness, 0.0, 1.0);
+float _puddleW = uRoadWetness > 0.01 ? (_roadPuddleLite(vWetRoadXZ) * clamp(uRoadWetness, 0.0, 1.0)) : 0.0;
 float _coastalSun = smoothstep(145.0, 260.0, vWetRoadXZ.x);
 float _ruralDust = (1.0 - smoothstep(-340.0, -210.0, vWetRoadXZ.x));
 vec3 _roadCol = max(diffuseColor.rgb, vec3(0.0));
 _roadCol = mix(_roadCol, _roadCol * vec3(1.11, 1.10, 1.07), _coastalSun * 0.45 * _wear);
 _roadCol = mix(_roadCol, _roadCol * vec3(1.05, 1.02, 0.96), _ruralDust * 0.35 * _wear);
-_roadCol *= mix(1.0, 0.58, _puddleW * 0.84);
+if (_puddleW > 0.001) {
+  _roadCol *= mix(1.0, 0.58, _puddleW * 0.84);
+}
 float _paintAlpha = 0.0;
 if (uHasMarkings > 0.5) {
   vec2 _mUv = vec2(clamp(vRoadRawUv.x, 0.0, 1.0), fract(vRoadRawUv.y * uMarkingsRepeatY));
@@ -555,7 +557,7 @@ float _winHashLite(vec2 p) {
         .replace(
           '#include <map_fragment>',
           `#include <map_fragment>
-vec3 _wn = dot(vWinWorldNormal, vWinWorldNormal) > 0.000001 ? normalize(vWinWorldNormal) : vec3(0.0, 0.0, 1.0);
+vec3 _wn = vWinWorldNormal;
 vec3 _an = abs(_wn);
 float _wallX = _an.x > _an.z ? vWinWorldPos.z : vWinWorldPos.x;
 float _wallY = vWinWorldPos.y;
@@ -579,8 +581,7 @@ vec3 _litRoom = _roomTint * mix(0.55, 0.92, _p.y);
 vec3 _darkRoom = vec3(0.035, 0.055, 0.095);
 vec3 _interiorCol = mix(_darkRoom, _litRoom, _isLit * mix(0.08, 1.0, _nightW));
 
-vec3 _viewRaw = vWinWorldPos - cameraPosition;
-vec3 _viewW = dot(_viewRaw, _viewRaw) > 0.000001 ? normalize(_viewRaw) : -_wn;
+vec3 _viewW = normalize(vWinWorldPos - cameraPosition);
 float _ndv = clamp(-dot(_viewW, _wn), 0.0, 0.9999);
 float _fresnel = (1.0 - _ndv) * (1.0 - _ndv);
 vec3 _glassSpec = mix(vec3(0.10, 0.16, 0.28), vec3(0.42, 0.62, 0.84), 1.0 - _nightW);

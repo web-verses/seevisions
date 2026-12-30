@@ -1455,6 +1455,7 @@ export function buildCustomsGarageLocation(moduleRef, root, mats) {
   const showcaseSpot = new THREE.SpotLight(0xf6faff, 0, 22, Math.PI * 0.36, 0.72, 1.2);
   showcaseSpot.position.set(parkX, 5.2, parkZ + 0.6);
   showcaseSpot.target.position.set(parkX, 0.1, parkZ);
+  showcaseSpot.visible = false;
   if (!isSoft) {
     showcaseSpot.castShadow = false;
     showcaseSpot.shadow.mapSize.set(1024, 1024);
@@ -1590,10 +1591,12 @@ export function buildCustomsGarageLocation(moduleRef, root, mats) {
       }
     },
     setShowroomLights(active) {
+      const isLowPower = Boolean(moduleRef?.isSoftwareGl || moduleRef?._qualityProfile?.maxWorldPointLights === 0);
       centerLight.intensity = active ? 4.8 : 2.4;
       showcaseKeyLight.intensity = active ? 3.2 : 1.5;
       rimAccentLight.intensity = active ? 2.8 : 1.4;
-      showcaseSpot.intensity = active ? 18.0 : 0;
+      showcaseSpot.visible = Boolean(active && !isLowPower);
+      showcaseSpot.intensity = (active && !isLowPower) ? 18.0 : 0;
       turntableGlowRing.material.emissiveIntensity = active ? 2.1 : 1.25;
     }
   };
