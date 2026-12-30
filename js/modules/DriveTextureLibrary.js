@@ -730,7 +730,7 @@ export function createAaaSkyShaderMaterial(THREE, preset, overrides = {}) {
       }
 
       void main() {
-        vec3 dir = normalize(vLocalDir);
+        vec3 dir = dot(vLocalDir, vLocalDir) > 0.000001 ? normalize(vLocalDir) : vec3(0.0, 1.0, 0.0);
         float y = clamp(dir.y, -0.25, 1.0);
         float h = clamp(y, 0.0, 1.0);
 
@@ -738,8 +738,8 @@ export function createAaaSkyShaderMaterial(THREE, preset, overrides = {}) {
         vec3 sky = mix(uHorizonColor, uMidColor, smoothstep(0.0, 0.26, h));
         sky = mix(sky, uTopColor, smoothstep(0.24, 0.88, h));
 
-        vec3 lDir = normalize(uLightDir);
-        float sunDot = max(dot(dir, lDir), 0.0);
+        vec3 lDir = dot(uLightDir, uLightDir) > 0.000001 ? normalize(uLightDir) : vec3(0.0, 1.0, 0.0);
+        float sunDot = max(dot(dir, lDir), 0.0001);
 
         // Mie forward scattering glow around moon / setting sun
         float mieWide = pow(sunDot, 5.0) * 0.34 * uHorizonGlow;

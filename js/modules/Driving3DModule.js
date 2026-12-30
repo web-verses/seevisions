@@ -6137,7 +6137,7 @@ export class Driving3DModule {
     };
     this._onWebglContextRestored = () => {
       this.isContextLost = false;
-      this.handleResize();
+      this.handleResize(true);
       this.renderFrame();
     };
     renderer.domElement.addEventListener('webglcontextlost', this._onWebglContextLost, false);
@@ -6422,7 +6422,8 @@ export class Driving3DModule {
                 float nLen = length(rawN);
                 nView = nLen > 0.00001 ? (rawN / nLen) : vec3(0.0, 0.0, 1.0);
                 worldPos = (uInvView * vec4(vp, 1.0)).xyz;
-                worldNormal = normalize((uInvView * vec4(nView, 0.0)).xyz);
+                vec3 wnRaw = (uInvView * vec4(nView, 0.0)).xyz;
+                worldNormal = dot(wnRaw, wnRaw) > 0.000001 ? normalize(wnRaw) : vec3(0.0, 1.0, 0.0);
 
                 // 1. Ground-Truth Screen-Space Ambient Occlusion (GTAO)
                 if (uAoLevel > 0.5 && viewDist < 95.0) {
@@ -6466,7 +6467,7 @@ export class Driving3DModule {
                 if (uSsrLevel > 0.5 && uWetness > 0.04 && worldNormal.y > 0.78 && worldPos.y < 1.5 && viewDist < 125.0) {
                   float pMask = puddleMask(worldPos.xz) * uWetness;
                   if (pMask > 0.05) {
-                    vec3 vDir = normalize(vp);
+                    vec3 vDir = dot(vp, vp) > 0.000001 ? normalize(vp) : vec3(0.0, 0.0, -1.0);
                     vec3 reflDir = reflect(vDir, nView);
                     if (reflDir.z < 0.35) {
                       int steps = uSsrLevel > 1.5 ? 10 : 6;
@@ -6492,7 +6493,7 @@ export class Driving3DModule {
                         }
                       }
                       if (hitW > 0.01) {
-                        float fresnel = pow(1.0 - max(dot(nView, -vDir), 0.0), 3.0);
+                        float fresnel = pow(max(0.0001, 1.0 - clamp(dot(nView, -vDir), 0.0, 0.9999)), 3.0);
                         float distFade = 1.0 - smoothstep(45.0, 125.0, viewDist);
                         float reflAmt = clamp(pMask * (0.25 + 0.58 * fresnel) * hitW * distFade * (uSsrLevel > 1.5 ? 0.92 : 0.62), 0.0, 0.72);
                         col = mix(col, hitCol * 1.12, reflAmt);
@@ -6651,7 +6652,7 @@ export class Driving3DModule {
             float calcCoc(float dist) {
               float farBegin = max(uFocusDist + 6.0, uFarStart);
               float rawFar = smoothstep(farBegin, max(farBegin + 24.0, uFarEnd), dist);
-              float farCoc = pow(rawFar, 1.35);
+              float farCoc = rawFar > 0.0001 ? pow(rawFar, 1.35) : 0.0;
               float nearCoc = smoothstep(max(0.45, uFocusDist * 0.40), 0.18, dist) * uNearBlurScale;
               return clamp(max(farCoc, nearCoc), 0.0, 1.0);
             }
@@ -6784,7 +6785,7 @@ export class Driving3DModule {
             float calcCoc(float dist) {
               float farBegin = max(uFocusDist + 6.0, uFarStart);
               float rawFar = smoothstep(farBegin, max(farBegin + 24.0, uFarEnd), dist);
-              float farCoc = pow(rawFar, 1.35);
+              float farCoc = rawFar > 0.0001 ? pow(rawFar, 1.35) : 0.0;
               float nearCoc = smoothstep(max(0.45, uFocusDist * 0.40), 0.18, dist) * uNearBlurScale;
               return clamp(max(farCoc, nearCoc), 0.0, 1.0);
             }
@@ -6932,7 +6933,8 @@ export class Driving3DModule {
               vec2 delta = vUv - vec2(0.5);
               float dist = length(delta);
               vec2 dir = dist > 0.0001 ? (delta / dist) : vec2(0.0);
-              float edgeCurve = pow(smoothstep(0.16, 0.95, dist), 1.35);
+              float edgeT = smoothstep(0.16, 0.95, dist);
+              float edgeCurve = edgeT > 0.0001 ? pow(edgeT, 1.35) : 0.0;
               float caOffset = uChromaticAmount * edgeCurve;
 
               vec2 uvR = clamp(vUv + dir * caOffset, vec2(0.001), vec2(0.999));
@@ -11605,9 +11607,13 @@ export class Driving3DModule {
         varying vec3 vWorldNormal;
         varying vec3 vViewDir;
         void main() {
-          float edgeFade = pow(abs(dot(normalize(vWorldNormal), normalize(vViewDir))), 2.35);
+          vec3 wn = dot(vWorldNormal, vWorldNormal) > 0.000001 ? normalize(vWorldNormal) : vec3(0.0, 0.0, 1.0);
+          vec3 vd = dot(vViewDir, vViewDir) > 0.000001 ? normalize(vViewDir) : vec3(0.0, 0.0, 1.0);
+          float edgeBase = max(0.0001, abs(dot(wn, vd)));
+          float edgeFade = pow(edgeBase, 2.35);
           float lensFade = smoothstep(1.0, 0.88, vUv.y);
-          float axialFade = pow(smoothstep(0.0, 0.90, vUv.y), 1.85);
+          float axialT = smoothstep(0.0, 0.90, vUv.y);
+          float axialFade = axialT > 0.0001 ? pow(axialT, 1.85) : 0.0;
           float mist = 0.78 + 0.22 * sin(vWorldPos.x * 1.45 + vWorldPos.z * 0.85) * cos(vWorldPos.y * 2.1 - vWorldPos.z * 0.55);
           float alpha = edgeFade * lensFade * axialFade * mist * uAlpha;
           if (alpha < 0.002) discard;
@@ -19673,11 +19679,18 @@ export class Driving3DModule {
     this.unsubFullscreenLock = null;
   }
 
-  handleResize() {
+  handleResize(force = false) {
     syncMobileViewport();
     if (!this.renderer || !this.camera || !this.canvasWrapEl) return;
     const width = Math.max(320, this.canvasWrapEl.clientWidth || window.visualViewport?.width || window.innerWidth);
     const height = Math.max(240, this.canvasWrapEl.clientHeight || window.visualViewport?.height || window.innerHeight);
+    const dpr = this.renderer.getPixelRatio() || 1;
+    if (!force && width === this._lastResizeW && height === this._lastResizeH && Math.abs(dpr - (this._lastResizeDpr || 0)) < 0.001) {
+      return;
+    }
+    this._lastResizeW = width;
+    this._lastResizeH = height;
+    this._lastResizeDpr = dpr;
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(width, height);
