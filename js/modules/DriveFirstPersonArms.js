@@ -505,10 +505,16 @@ export class DriveFirstPersonArms {
 
   _setupModel(rawScene, scene) {
     const THREE = this.THREE;
+    this.bones = {};
+    this.skinnedMeshes = [];
+    this.restLocalQuats.clear();
+    this.restLocalPositions.clear();
+    this.restWorldQuats.clear();
     this.morphTargets = [];
     this.hasFacialMorphs = false;
     this._morphValues.clear();
     this._morphZeroed = true;
+    this._isHeadHidden = false;
 
     const toRemove = [];
     rawScene.traverse((obj) => {
@@ -583,6 +589,12 @@ export class DriveFirstPersonArms {
       }
     });
     this.hasFacialMorphs = this.morphTargets.length > 0;
+
+    // CRITICAL: Calibrate restWorldQuats, shoulderMidLocal, and hand frames with rigRoot at
+    // identity origin so mid-game outfit swaps never bake world position/yaw into FBX clips or IK!
+    this.rigRoot.position.set(0, 0, 0);
+    this.rigRoot.quaternion.identity();
+    this.rigRoot.scale.setScalar(1.0);
 
     // Character faces +Z at 1.75m height in raw GLB -> rotate Y=PI to face -Z (forward)
     rawScene.rotation.set(0, Math.PI, 0);
@@ -730,6 +742,7 @@ export class DriveFirstPersonArms {
     this._resetAllBonesToRest();
     this.rigRoot.position.set(0, 0, 0);
     this.rigRoot.quaternion.identity();
+    this.rigRoot.scale.setScalar(1.0);
     this.rigRoot.updateMatrixWorld(true);
 
     // Match modelRoot yaw=PI orientation on fbxRoot so world deltas are in exact shared world frame
@@ -955,99 +968,112 @@ export class DriveFirstPersonArms {
         outfitSpec: this.activeOutfitSpec,
         avatarModelSpec: this.activeAvatarModelSpec
       };
+      if (this._activeSwapPromise) {
+        return this._activeSwapPromise;
+      }
       return false;
     }
 
     this._outfitSwapInFlight = true;
-    try {
-      while (!this.disposed) {
-        this._queuedOutfitApply = null;
-        const specToApply = this.activeOutfitSpec || getOutfitSpec('original_fit');
-        let targetUrl = resolveAvatarModelUrl(this.activeAvatarModelSpec, Boolean(this.isIris));
-        if (!this.activeAvatarModelSpec && specToApply?.modelPreset === 'alt_rig') {
-          targetUrl = this.altModelUrl || (this.isIris ? DEFAULT_CHARACTER_URL : DEFAULT_IRIS_URL);
-        }
-
-        if (this._gltfLoaderRef && this._sceneRef && targetUrl && this.activeModelUrl !== targetUrl) {
-          const sceneRef = this._sceneRef;
-          const gltfLoader = this._gltfLoaderRef;
-          const fbxLoader = this._fbxLoaderRef;
-          const fbxUrls = { ...this._fbxUrls };
-          const savedVisible = Boolean(this.rigRoot?.visible);
-
-          this.ready = false;
-          this.hasInitializedTargets = false;
-          this.walkBlend = 0;
-          this.runBlend = 0;
-          if (this.idleMixer) {
-            try { this.idleMixer.stopAllAction(); } catch (_err) {}
-            this.idleMixer = null;
+    const runSwapLoop = async () => {
+      try {
+        while (!this.disposed) {
+          this._queuedOutfitApply = null;
+          const specToApply = this.activeOutfitSpec || getOutfitSpec('original_fit');
+          let targetUrl = resolveAvatarModelUrl(this.activeAvatarModelSpec, Boolean(this.isIris));
+          if (!this.activeAvatarModelSpec && specToApply?.modelPreset === 'alt_rig') {
+            targetUrl = this.altModelUrl || (this.isIris ? DEFAULT_CHARACTER_URL : DEFAULT_IRIS_URL);
           }
-          this.idleAction = null;
-          this.idleClip = null;
-          this.walkAction = null;
-          this.walkClip = null;
-          this.runAction = null;
-          this.runClip = null;
-          this.shortKissAction = null;
-          this.shortKissClip = null;
-          this.kissAction = null;
-          this.kissClip = null;
-          this.idleClipLoaded = false;
-          this.walkClipLoaded = false;
-          this.runClipLoaded = false;
-          this.shortKissClipLoaded = false;
-          this.kissClipLoaded = false;
-          this.kissActive = false;
-          this.kissBlend = 0;
-          if (this._outfitTorsoGroup?.parent) this._outfitTorsoGroup.parent.remove(this._outfitTorsoGroup);
-          if (this._outfitHeadGroup?.parent) this._outfitHeadGroup.parent.remove(this._outfitHeadGroup);
-          this._outfitTorsoGroup = null;
-          this._outfitHeadGroup = null;
-          if (this.modelRoot) {
-            this.modelRoot.traverse((obj) => {
-              if (!obj.isMesh || !obj.material) return;
-              const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-              mats.forEach((m) => m?.dispose?.());
+
+          if (this._gltfLoaderRef && this._sceneRef && targetUrl && this.activeModelUrl !== targetUrl) {
+            const sceneRef = this._sceneRef;
+            const gltfLoader = this._gltfLoaderRef;
+            const fbxLoader = this._fbxLoaderRef;
+            const fbxUrls = { ...this._fbxUrls };
+            const savedVisible = Boolean(this.rigRoot?.visible);
+
+            this.ready = false;
+            this.currentMode = null;
+            this.hasInitializedTargets = false;
+            this.walkBlend = 0;
+            this.runBlend = 0;
+            this.weaponBlend = 0;
+            this.aimBlend = 0;
+            this.reloadPoseBlend = 0;
+            this.smoothedReachRight = 0;
+            if (this.idleMixer) {
+              try { this.idleMixer.stopAllAction(); } catch (_err) {}
+              this.idleMixer = null;
+            }
+            this.idleAction = null;
+            this.idleClip = null;
+            this.walkAction = null;
+            this.walkClip = null;
+            this.runAction = null;
+            this.runClip = null;
+            this.shortKissAction = null;
+            this.shortKissClip = null;
+            this.kissAction = null;
+            this.kissClip = null;
+            this.idleClipLoaded = false;
+            this.walkClipLoaded = false;
+            this.runClipLoaded = false;
+            this.shortKissClipLoaded = false;
+            this.kissClipLoaded = false;
+            this.kissActive = false;
+            this.kissBlend = 0;
+            if (this._outfitTorsoGroup?.parent) this._outfitTorsoGroup.parent.remove(this._outfitTorsoGroup);
+            if (this._outfitHeadGroup?.parent) this._outfitHeadGroup.parent.remove(this._outfitHeadGroup);
+            this._outfitTorsoGroup = null;
+            this._outfitHeadGroup = null;
+            if (this.modelRoot) {
+              this.modelRoot.traverse((obj) => {
+                if (!obj.isMesh || !obj.material) return;
+                const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+                mats.forEach((m) => m?.dispose?.());
+              });
+              if (this.modelRoot.parent) this.modelRoot.parent.remove(this.modelRoot);
+            }
+            this.modelRoot = null;
+            this.skinnedMeshes = [];
+            this.morphTargets = [];
+            this.hasFacialMorphs = false;
+            this._morphValues.clear();
+            this._morphZeroed = true;
+            this.bones = {};
+            this.restLocalQuats.clear();
+            this.restLocalPositions.clear();
+            this.restWorldQuats.clear();
+            this.sides = { left: null, right: null };
+
+            await this.load(gltfLoader, sceneRef, targetUrl, fbxLoader, fbxUrls.idle, fbxUrls.walk, fbxUrls.run, {
+              skeletonUtils: this._skeletonUtilsRef,
+              shortKissUrl: fbxUrls.shortKiss,
+              kissUrl: fbxUrls.kiss
             });
-            if (this.modelRoot.parent) this.modelRoot.parent.remove(this.modelRoot);
+            if (this.rigRoot) this.rigRoot.visible = savedVisible;
           }
-          this.modelRoot = null;
-          this.skinnedMeshes = [];
-          this.morphTargets = [];
-          this.hasFacialMorphs = false;
-          this._morphValues.clear();
-          this._morphZeroed = true;
-          this.bones = {};
-          this.restLocalQuats.clear();
-          this.restLocalPositions.clear();
-          this.restWorldQuats.clear();
-          this.sides = { left: null, right: null };
 
-          await this.load(gltfLoader, sceneRef, targetUrl, fbxLoader, fbxUrls.idle, fbxUrls.walk, fbxUrls.run, {
-            skeletonUtils: this._skeletonUtilsRef,
-            shortKissUrl: fbxUrls.shortKiss,
-            kissUrl: fbxUrls.kiss
-          });
-          if (this.rigRoot) this.rigRoot.visible = savedVisible;
-        }
+          if (this._queuedOutfitApply && !this.disposed) {
+            if (this._queuedOutfitApply.outfitSpec) this.activeOutfitSpec = this._queuedOutfitApply.outfitSpec;
+            if (this._queuedOutfitApply.avatarModelSpec) this.activeAvatarModelSpec = this._queuedOutfitApply.avatarModelSpec;
+            continue;
+          }
 
-        if (this._queuedOutfitApply && !this.disposed) {
-          if (this._queuedOutfitApply.outfitSpec) this.activeOutfitSpec = this._queuedOutfitApply.outfitSpec;
-          if (this._queuedOutfitApply.avatarModelSpec) this.activeAvatarModelSpec = this._queuedOutfitApply.avatarModelSpec;
-          continue;
-        }
-
-        if (this.ready && specToApply) {
-          applyOutfitToCharacterRig(this, specToApply);
-          return true;
+          if (this.ready && specToApply) {
+            applyOutfitToCharacterRig(this, specToApply);
+            return true;
+          }
+          return false;
         }
         return false;
+      } finally {
+        this._outfitSwapInFlight = false;
+        this._activeSwapPromise = null;
       }
-      return false;
-    } finally {
-      this._outfitSwapInFlight = false;
-    }
+    };
+    this._activeSwapPromise = runSwapLoop();
+    return this._activeSwapPromise;
   }
 
   // Applies a world-space Euler offset onto a bone's current orientation (preserving world axis convention:
@@ -1607,8 +1633,11 @@ export class DriveFirstPersonArms {
       this.walkBlend = 0;
       this.runBlend = 0;
       this.kissBlend = 0;
+      this.rigRoot.visible = true;
+      this.rigRoot.scale.setScalar(1.0);
       this.modelRoot.scale.setScalar(1.0);
       this.modelRoot.rotation.set(0, Math.PI, 0);
+      this.modelRoot.position.set(0, 0, 0);
       this.rigRoot.position.set(boutiqueStandPos.x, boutiqueStandPos.y, boutiqueStandPos.z);
       this._euler.set(0, boutiqueStandYaw, 0, 'YXZ');
       this.rigRoot.quaternion.setFromEuler(this._euler);
@@ -1776,8 +1805,10 @@ export class DriveFirstPersonArms {
     } = state;
 
     this._setHeadHidden(false);
+    this.rigRoot.scale.setScalar(1.0);
     this.modelRoot.scale.setScalar(1.0);
     this.modelRoot.rotation.set(0, Math.PI, 0);
+    this.modelRoot.position.set(0, 0, 0);
 
     // Anchor rigRoot directly on ground beneath Taleel
     this.rigRoot.position.set(playerX, playerY, playerZ);
@@ -2836,8 +2867,10 @@ export class DriveIrisPassenger extends DriveFirstPersonArms {
       this.runBlend = 0;
       this.kissBlend = 0;
       this.rigRoot.visible = true;
+      this.rigRoot.scale.setScalar(1.0);
       this.modelRoot.scale.setScalar(0.95);
       this.modelRoot.rotation.set(0, Math.PI, 0);
+      this.modelRoot.position.set(0, 0, 0);
       this.rigRoot.position.set(boutiqueStandPos.x, boutiqueStandPos.y, boutiqueStandPos.z);
       this._euler.set(0, boutiqueStandYaw, 0, 'YXZ');
       this.rigRoot.quaternion.setFromEuler(this._euler);
@@ -3140,8 +3173,10 @@ export class DriveIrisPassenger extends DriveFirstPersonArms {
     }
 
     this._setHeadHidden(false);
+    this.rigRoot.scale.setScalar(1.0);
     this.modelRoot.scale.setScalar(0.95);
     this.modelRoot.rotation.set(0, Math.PI, 0);
+    this.modelRoot.position.set(0, 0, 0);
     this.rigRoot.position.set(this.worldX, this.worldY, this.worldZ);
     this._euler.set(0, this.worldYaw, 0, 'YXZ');
     this.rigRoot.quaternion.setFromEuler(this._euler);

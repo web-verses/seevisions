@@ -105,10 +105,10 @@ export class DriveInteriorsController {
 
     // Anchors & camera views for locked shop modes
     this.boutiqueStandPos = new THREE.Vector3(-29.8, 0.14, 26.0);
-    this.boutiqueCharacterPos = new THREE.Vector3(-30.6, 0.14, 25.9);
+    this.boutiqueCharacterPos = new THREE.Vector3(-29.85, 0.30, 26.05);
     this.boutiqueCharacterYaw = -Math.PI * 0.42;
-    this.boutiqueCamPos = new THREE.Vector3(-26.1, 1.56, 25.2);
-    this.boutiqueCamLookAt = new THREE.Vector3(-30.4, 1.15, 25.95);
+    this.boutiqueCamPos = new THREE.Vector3(-26.1, 1.54, 25.15);
+    this.boutiqueCamLookAt = new THREE.Vector3(-29.85, 1.14, 25.65);
 
     this.gunWallPos = new THREE.Vector3(-37.9, 1.78, 57.0);
     this.gunWallSlots = {

@@ -20802,12 +20802,18 @@ export class Driving3DModule {
 
   enterLockedBoutiquePreview(targetKey = 'taleel') {
     const target = targetKey === 'iris' ? 'iris' : 'taleel';
+    if (!this.outfitState) this.outfitState = loadSavedOutfitState();
+    const entry = this.outfitState?.[target] || {};
+    const equippedModelId = entry.equippedModel || 'default_avatar';
+    const equippedIdx = Math.max(0, CHARACTER_MODELS.findIndex((m) => m.id === equippedModelId));
+
     this.boutiqueStandTarget = target;
     this.boutiqueTarget = target;
     this.activeShopMode = 'boutique';
     this.boutiquePreviewOutfitId = null;
     this.boutiquePreviewModelId = null;
-    this._gpMenuIndex = 0;
+    this._boutiqueLastPreviewModelId = equippedModelId;
+    this._gpMenuIndex = equippedIdx;
     this.renderBoutiqueStandShop();
     this.boutiqueStandPanelEl?.classList.remove('is-hidden');
     if (target === 'iris') {
@@ -20823,6 +20829,59 @@ export class Driving3DModule {
     this.updateFuelAndStatusUI();
   }
 
+  _syncBoutiqueOptionFocus(panel) {
+    if (!panel) return;
+    const items = Array.from(panel.querySelectorAll('[data-gp-item]')).filter((el) => !el.disabled);
+    panel.querySelectorAll('.is-focused, .is-gp-focus').forEach((el) => {
+      el.classList.remove('is-focused');
+      el.classList.remove('is-gp-focus');
+    });
+    if (!items.length) return;
+    this._gpMenuIndex = Math.max(0, Math.min(items.length - 1, this._gpMenuIndex || 0));
+    const focused = items[this._gpMenuIndex];
+    if (focused) {
+      focused.classList.add('is-focused');
+      if (this.gamepad?.connected) {
+        focused.classList.add('is-gp-focus');
+      }
+      focused.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
+    }
+  }
+
+  _updateBoutiqueOptionStates() {
+    const panel = this.boutiqueStandPanelEl;
+    if (!panel || this.activeShopMode !== 'boutique') return;
+    if (!this.outfitState) this.outfitState = loadSavedOutfitState();
+    const target = this.boutiqueStandTarget === 'iris' ? 'iris' : 'taleel';
+    const entry = this.outfitState[target] || {
+      owned: ['original_fit'],
+      equipped: 'original_fit',
+      ownedModels: ['default_avatar'],
+      equippedModel: 'default_avatar'
+    };
+    const ownedModelsSet = new Set(entry.ownedModels || ['default_avatar']);
+    const equippedModelId = entry.equippedModel || 'default_avatar';
+
+    const cashEl = panel.querySelector('.shop-overlay-cash');
+    if (cashEl) cashEl.textContent = this.formatCurrency(this.cash);
+
+    panel.querySelectorAll('[data-stand-model]').forEach((btn) => {
+      const mId = btn.dataset.standModel;
+      const spec = getAvatarModelSpec(mId);
+      const isOwned = ownedModelsSet.has(mId) || spec.price === 0;
+      const isEquipped = equippedModelId === mId;
+      const isPreview = this.boutiquePreviewModelId === mId;
+      btn.classList.toggle('is-equipped', isEquipped);
+      btn.classList.toggle('is-previewing', isPreview);
+      const statusEl = btn.querySelector('.gta-boutique-opt-status');
+      if (statusEl) {
+        statusEl.className = `gta-boutique-opt-status${isEquipped ? '' : isOwned ? ' is-owned' : ' is-price'}`;
+        statusEl.textContent = isEquipped ? 'ACTIVE' : isOwned ? 'OWNED' : this.formatCurrency(spec.price);
+      }
+    });
+    this._syncBoutiqueOptionFocus(panel);
+  }
+
   renderBoutiqueCharacterSelect() {
     const panel = this.boutiqueStandPanelEl;
     if (!panel) return;
@@ -20830,57 +20889,76 @@ export class Driving3DModule {
     panel.innerHTML = `
       <div class="shop-overlay-head">
         <div>
-          <span class="shop-overlay-kicker">Step 1 · Choose Before Preview</span>
+          <span class="shop-overlay-kicker">Fitting Preview · Select Model</span>
           <h2 class="shop-overlay-title">Neon Threads Boutique</h2>
         </div>
         <span class="shop-overlay-cash">${this.formatCurrency(this.cash)}</span>
       </div>
-      <div class="shop-row-sub">
-        Select who you want to view clothes on before loading into the 3D fitting preview.
-      </div>
-      <div class="boutique-preselect-grid">
-        <button type="button" class="boutique-preselect-btn" data-gp-item="preselect:taleel" data-preselect-target="taleel">
-          <span class="boutique-preselect-name">View as Taleel</span>
-          <span class="boutique-preselect-meta">Default &amp; Bad for Business</span>
+      <div class="gta-boutique-list">
+        <button type="button" class="gta-boutique-option" data-gp-item="preselect:taleel" data-preselect-target="taleel" data-idx="0">
+          <span class="gta-boutique-opt-main">
+            <span class="gta-boutique-opt-title">Taleel</span>
+            <span class="gta-boutique-opt-sub">Preview &amp; equip outfits for Taleel</span>
+          </span>
+          <span class="gta-boutique-opt-right">
+            <span class="gta-boutique-opt-status is-owned">SELECT</span>
+          </span>
         </button>
-        <button type="button" class="boutique-preselect-btn is-iris" data-gp-item="preselect:iris" data-preselect-target="iris">
-          <span class="boutique-preselect-name">View as Iris ♥</span>
-          <span class="boutique-preselect-meta">Default &amp; Bad for Business</span>
+        <button type="button" class="gta-boutique-option is-iris" data-gp-item="preselect:iris" data-preselect-target="iris" data-idx="1">
+          <span class="gta-boutique-opt-main">
+            <span class="gta-boutique-opt-title">Iris ♥</span>
+            <span class="gta-boutique-opt-sub">Preview &amp; buy outfits for Iris</span>
+          </span>
+          <span class="gta-boutique-opt-right">
+            <span class="gta-boutique-opt-status is-owned">SELECT</span>
+          </span>
         </button>
       </div>
       <div class="shop-overlay-foot">
-        <span class="shop-row-sub">Preview stays locked to your choice</span>
-        <button type="button" class="driving-btn driving-btn-sm" id="btn-stand-select-close">Cancel (Esc / ○)</button>
+        <span class="gta-boutique-foot-hint"><span class="gta-boutique-keycap">X</span> / Click Select</span>
+        <button type="button" class="driving-btn driving-btn-sm" id="btn-stand-select-close">Step Back (Esc / ○)</button>
       </div>
     `;
-    panel.querySelectorAll('[data-preselect-target]').forEach((btn) => {
+    panel.querySelectorAll('[data-preselect-target]').forEach((btn, idx) => {
+      btn.addEventListener('pointerenter', (e) => {
+        if (e.pointerType === 'touch') return;
+        this._gpMenuIndex = idx;
+        this._syncBoutiqueOptionFocus(panel);
+      });
       btn.addEventListener('click', () => {
         const chosen = btn.dataset.preselectTarget === 'iris' ? 'iris' : 'taleel';
         this.enterLockedBoutiquePreview(chosen);
       });
     });
     panel.querySelector('#btn-stand-select-close')?.addEventListener('click', () => this.closeBoutiqueStandShop());
-    this._syncShopGamepadFocus(panel);
+    this._syncBoutiqueOptionFocus(panel);
   }
 
-  async previewBoutiqueModel(modelId) {
+  async previewBoutiqueModel(modelId, opts = {}) {
     const modelSpec = getAvatarModelSpec(modelId);
-    if (!modelSpec) return;
+    if (!modelSpec || this.activeShopMode !== 'boutique') return;
     const target = this.boutiqueStandTarget === 'iris' ? 'iris' : 'taleel';
+    const rig = target === 'iris' ? this.irisPassenger : this.firstPersonArms;
+    const expectedUrl = resolveAvatarModelUrl(modelSpec, target === 'iris');
+    if (
+      this._boutiqueLastPreviewModelId === modelSpec.id &&
+      rig?.activeModelUrl === expectedUrl
+    ) {
+      return;
+    }
     const entry = this.outfitState?.[target] || {};
     const fitSpec = getOutfitSpec(this.boutiquePreviewOutfitId || entry.equipped || 'original_fit');
     this.boutiquePreviewModelId = modelSpec.id;
-    if (target === 'iris') {
-      await this.irisPassenger?.applyOutfit?.(fitSpec, modelSpec);
-      this.irisPassenger?.triggerExpression?.('smile', 2.2);
-      this.irisPassenger?.triggerTalk?.(1.3, 0.72);
-    } else {
-      await this.firstPersonArms?.applyOutfit?.(fitSpec, modelSpec);
-      this.firstPersonArms?.triggerExpression?.('smile', 2.2);
-      this.firstPersonArms?.triggerTalk?.(1.3, 0.72);
+    this._boutiqueLastPreviewModelId = modelSpec.id;
+    this._updateBoutiqueOptionStates();
+
+    await rig?.applyOutfit?.(fitSpec, modelSpec);
+    if (this.activeShopMode !== 'boutique') return;
+    rig?.triggerExpression?.('smile', 2.2);
+    rig?.triggerTalk?.(1.1, 0.72);
+    if (!opts.quiet) {
+      this.showPickupToast(`Trying on ${target === 'iris' ? modelSpec.irisLabel : modelSpec.taleelLabel}`, 'info');
     }
-    this.showPickupToast(`Trying on ${target === 'iris' ? modelSpec.irisLabel : modelSpec.taleelLabel}`, 'info');
-    this.renderBoutiqueStandShop();
   }
 
   async buyOrEquipStandModel(modelId) {
@@ -20896,6 +20974,7 @@ export class Driving3DModule {
     });
     const ownedSet = new Set(entry.ownedModels || ['default_avatar']);
     const alreadyOwned = ownedSet.has(modelSpec.id) || modelSpec.price === 0;
+    const wasAlreadyEquipped = entry.equippedModel === modelSpec.id;
     const price = alreadyOwned ? 0 : Number(modelSpec.price || 0);
 
     if (price > 0 && this.cash + 0.0001 < price) {
@@ -20912,6 +20991,8 @@ export class Driving3DModule {
     entry.equippedModel = modelSpec.id;
     saveOutfitState(this.outfitState);
     this.boutiquePreviewModelId = null;
+    this._boutiqueLastPreviewModelId = modelSpec.id;
+    this._updateBoutiqueOptionStates();
 
     const fitSpec = getOutfitSpec(entry.equipped || 'original_fit');
     if (target === 'taleel') {
@@ -20924,7 +21005,9 @@ export class Driving3DModule {
       if (!(price > 0)) {
         this.irisPassenger?.triggerTalk?.(1.7, 0.85);
       }
-      this.showHeartPopup('Iris ♥');
+      if (!wasAlreadyEquipped) {
+        this.showHeartPopup('Iris ♥');
+      }
       if (price > 0) {
         this.playIrisGiftExchange();
       }
@@ -20932,10 +21015,14 @@ export class Driving3DModule {
     this.context?.engine?.moduleManager?.getModule?.('audio')?.playSfx?.('choice');
     const roleTitle = target === 'iris' ? modelSpec.irisLabel : modelSpec.taleelLabel;
     this.showPickupToast(
-      alreadyOwned ? `Swapped ${target === 'iris' ? 'Iris ♥' : 'Taleel'} to ${roleTitle}` : `Bought & equipped ${roleTitle}!`,
+      wasAlreadyEquipped
+        ? `Wearing ${roleTitle}`
+        : alreadyOwned
+          ? `Equipped ${roleTitle}`
+          : `Bought & equipped ${roleTitle}!`,
       'cash'
     );
-    this.renderBoutiqueStandShop();
+    this._updateBoutiqueOptionStates();
   }
 
   async previewBoutiqueOutfit(outfitId) {
@@ -20951,7 +21038,7 @@ export class Driving3DModule {
       await this.firstPersonArms?.applyOutfit?.(spec, activeModelSpec);
     }
     this.showPickupToast(`Trying on ${spec.name}`, 'info');
-    this.renderBoutiqueStandShop();
+    this._updateBoutiqueOptionStates();
   }
 
   async buyOrEquipStandOutfit(outfitId) {
@@ -21001,7 +21088,7 @@ export class Driving3DModule {
         : `Bought & equipped ${outfit.name}!`,
       'cash'
     );
-    this.renderBoutiqueStandShop();
+    this._updateBoutiqueOptionStates();
   }
 
   renderBoutiqueStandShop() {
@@ -21022,60 +21109,64 @@ export class Driving3DModule {
     panel.innerHTML = `
       <div class="shop-overlay-head">
         <div>
-          <span class="shop-overlay-kicker">3D Fitting Preview · Character Locked</span>
+          <span class="shop-overlay-kicker">3D Fitting Preview · ${target === 'iris' ? 'Iris ♥' : 'Taleel'}</span>
           <h2 class="shop-overlay-title">Neon Threads Boutique</h2>
         </div>
         <span class="shop-overlay-cash">${this.formatCurrency(this.cash)}</span>
       </div>
-      <div class="boutique-locked-pill ${target === 'iris' ? 'is-iris' : ''}">
-        Viewing: ${target === 'iris' ? 'Iris ♥ (Bad for Business / Default)' : 'Taleel (Bad for Business / Default)'} · Preview Locked
+      <div class="boutique-section-kicker">
+        <span>Outfits</span>
+        <span class="boutique-type-badge is-model">HOVER TO SWAP</span>
       </div>
-      <div class="shop-item-list">
-        <div class="boutique-section-kicker">
-          <span>Outfits (Default &amp; Bad for Business)</span>
-          <span class="boutique-type-badge is-model">3D SETS</span>
-        </div>
-        ${CHARACTER_MODELS.map((m) => {
+      <div class="gta-boutique-list">
+        ${CHARACTER_MODELS.map((m, idx) => {
           const isOwned = ownedModelsSet.has(m.id) || m.price === 0;
           const isEquipped = equippedModelId === m.id;
           const isPreview = this.boutiquePreviewModelId === m.id;
-          const roleLabel = target === 'iris' ? m.irisLabel : m.taleelLabel;
-          const priceStr = isEquipped ? 'ACTIVE' : isOwned ? 'OWNED' : this.formatCurrency(m.price);
+          const statusClass = isEquipped ? '' : isOwned ? ' is-owned' : ' is-price';
+          const statusText = isEquipped ? 'ACTIVE' : isOwned ? 'OWNED' : this.formatCurrency(m.price);
           return `
-            <div class="shop-row-card ${isPreview || isEquipped ? 'is-selected' : ''}" data-gp-row="model:${m.id}">
-              <div class="shop-row-head">
-                <span class="shop-row-title"><span class="boutique-type-badge is-model">${m.id === 'bad_for_business' ? 'BAD FOR BUSINESS' : 'DEFAULT'}</span> ${m.name}</span>
-                <span class="shop-row-price">${priceStr}</span>
-              </div>
-              <div class="shop-row-sub">${roleLabel} · ${m.tagline}</div>
-              <div class="shop-row-actions">
-                <button type="button" class="shop-btn-mini" data-stand-model-try="${m.id}">Try On</button>
-                ${
-                  isEquipped
-                    ? '<button type="button" class="shop-btn-mini is-primary" disabled>Active Outfit</button>'
-                    : isOwned
-                      ? `<button type="button" class="shop-btn-mini is-primary" data-gp-item="model:${m.id}" data-stand-model-buy="${m.id}">${m.id === 'default_avatar' ? 'Switch to Default' : 'Equip Bad for Business'}</button>`
-                      : `<button type="button" class="shop-btn-mini is-primary" data-gp-item="model:${m.id}" data-stand-model-buy="${m.id}">Buy &amp; Equip (${this.formatCurrency(m.price)})</button>`
-                }
-              </div>
-            </div>
+            <button type="button"
+              class="gta-boutique-option${target === 'iris' ? ' is-iris' : ''}${isEquipped ? ' is-equipped' : ''}${isPreview ? ' is-previewing' : ''}"
+              data-gp-item="model:${m.id}"
+              data-stand-model="${m.id}"
+              data-idx="${idx}">
+              <span class="gta-boutique-opt-main">
+                <span class="gta-boutique-opt-title">${m.name}</span>
+                <span class="gta-boutique-opt-sub">${m.tagline}</span>
+              </span>
+              <span class="gta-boutique-opt-right">
+                <span class="gta-boutique-opt-status${statusClass}">${statusText}</span>
+              </span>
+            </button>
           `;
         }).join('')}
       </div>
       <div class="shop-overlay-foot">
-        <span class="shop-row-sub">Locked to ${target === 'iris' ? 'Iris ♥' : 'Taleel'} · □ Try On · × Buy / Equip</span>
+        <span class="gta-boutique-foot-hint">Hover / ↑↓ Swap · <span class="gta-boutique-keycap">X</span> / Click Equip</span>
         <button type="button" class="driving-btn driving-btn-sm" id="btn-stand-close">Step Back (Esc / ○)</button>
       </div>
     `;
 
-    panel.querySelectorAll('[data-stand-model-try]').forEach((btn) => {
-      btn.addEventListener('click', () => this.previewBoutiqueModel(btn.dataset.standModelTry));
-    });
-    panel.querySelectorAll('[data-stand-model-buy]').forEach((btn) => {
-      btn.addEventListener('click', () => this.buyOrEquipStandModel(btn.dataset.standModelBuy));
+    panel.querySelectorAll('[data-stand-model]').forEach((btn, idx) => {
+      const mId = btn.dataset.standModel;
+      btn.addEventListener('pointerenter', (e) => {
+        if (e.pointerType === 'touch') return;
+        this._gpMenuIndex = idx;
+        this._syncBoutiqueOptionFocus(panel);
+        this.previewBoutiqueModel(mId, { quiet: true });
+      });
+      btn.addEventListener('focus', () => {
+        this._gpMenuIndex = idx;
+        this._syncBoutiqueOptionFocus(panel);
+      });
+      btn.addEventListener('click', () => {
+        this._gpMenuIndex = idx;
+        this.buyOrEquipStandModel(mId);
+      });
     });
     panel.querySelector('#btn-stand-close')?.addEventListener('click', () => this.closeBoutiqueStandShop());
-    this._syncShopGamepadFocus(panel);
+    this._syncBoutiqueOptionFocus(panel);
   }
 
   async _restoreBoutiqueStandPreview() {
@@ -21084,22 +21175,24 @@ export class Driving3DModule {
     const entry = this.outfitState?.[target] || {};
     const eqSpec = getOutfitSpec(entry.equipped || 'original_fit');
     const eqModelSpec = getAvatarModelSpec(entry.equippedModel || 'default_avatar');
+    this.boutiquePreviewOutfitId = null;
+    this.boutiquePreviewModelId = null;
+    this._boutiqueLastPreviewModelId = eqModelSpec.id;
     if (target === 'iris') {
       await this.irisPassenger?.applyOutfit?.(eqSpec, eqModelSpec);
     } else {
       await this.firstPersonArms?.applyOutfit?.(eqSpec, eqModelSpec);
     }
-    this.boutiquePreviewOutfitId = null;
-    this.boutiquePreviewModelId = null;
   }
 
   async closeBoutiqueStandShop() {
     if (this.activeShopMode !== 'boutique' && this.activeShopMode !== 'boutique_select') return;
-    if (this.activeShopMode === 'boutique') {
-      await this._restoreBoutiqueStandPreview();
-    }
+    const wasBoutique = this.activeShopMode === 'boutique';
     this.activeShopMode = null;
     this.boutiqueStandPanelEl?.classList.add('is-hidden');
+    if (wasBoutique) {
+      await this._restoreBoutiqueStandPreview();
+    }
     this.syncFootModeUI();
     this.updateFuelAndStatusUI();
   }
@@ -23129,9 +23222,31 @@ export class Driving3DModule {
     this.carIdleTime = 0;
 
     if (this.activeShopMode === 'boutique' || this.activeShopMode === 'boutique_select') {
-      if (e.code === 'Escape') {
+      const panel = this.boutiqueStandPanelEl;
+      const items = Array.from(panel?.querySelectorAll('[data-gp-item]') || []).filter((el) => !el.disabled);
+      if (e.code === 'Escape' || e.code === 'Backspace') {
         e.preventDefault();
         this.closeBoutiqueStandShop();
+      } else if (items.length && (e.code === 'ArrowUp' || e.code === 'KeyW' || (this.activeShopMode === 'boutique_select' && (e.code === 'ArrowLeft' || e.code === 'KeyA')))) {
+        e.preventDefault();
+        this._gpMenuIndex = ((this._gpMenuIndex || 0) - 1 + items.length) % items.length;
+        this._syncBoutiqueOptionFocus(panel);
+        if (this.activeShopMode === 'boutique') {
+          const mId = items[this._gpMenuIndex]?.dataset?.standModel;
+          if (mId) this.previewBoutiqueModel(mId, { quiet: true });
+        }
+      } else if (items.length && (e.code === 'ArrowDown' || e.code === 'KeyS' || (this.activeShopMode === 'boutique_select' && (e.code === 'ArrowRight' || e.code === 'KeyD')))) {
+        e.preventDefault();
+        this._gpMenuIndex = ((this._gpMenuIndex || 0) + 1) % items.length;
+        this._syncBoutiqueOptionFocus(panel);
+        if (this.activeShopMode === 'boutique') {
+          const mId = items[this._gpMenuIndex]?.dataset?.standModel;
+          if (mId) this.previewBoutiqueModel(mId, { quiet: true });
+        }
+      } else if (items.length && !e.repeat && (e.code === 'KeyX' || e.code === 'Enter' || e.code === 'Space')) {
+        e.preventDefault();
+        const focused = items[Math.max(0, Math.min(items.length - 1, this._gpMenuIndex || 0))];
+        focused?.click?.();
       }
       return;
     }
@@ -23800,23 +23915,24 @@ export class Driving3DModule {
       if (preItems.length && (moveLeft || moveRight)) {
         this._gpMenuIndex = ((this._gpMenuIndex || 0) + (moveRight ? 1 : -1) + preItems.length) % preItems.length;
         this._gpStickCycleCooldown = 0.22;
-        this._syncShopGamepadFocus(this.boutiqueStandPanelEl);
+        this._syncBoutiqueOptionFocus(this.boutiqueStandPanelEl);
       }
       navigateShopPanel(this.boutiqueStandPanelEl);
+      this._syncBoutiqueOptionFocus(this.boutiqueStandPanelEl);
       if (justPressed(1) || justPressed(9)) {
         this.closeBoutiqueStandShop();
       }
     } else if (this.activeShopMode === 'boutique') {
       zeroMovementInputs();
-      // Character target is locked inside the preview; only vertical list navigation, Try On, Buy/Equip, and Exit are allowed.
+      const prevIdx = this._gpMenuIndex || 0;
       navigateShopPanel(this.boutiqueStandPanelEl);
-      if (justPressed(2)) {
-        // Square tries on focused model row
+      this._syncBoutiqueOptionFocus(this.boutiqueStandPanelEl);
+      if ((this._gpMenuIndex || 0) !== prevIdx) {
         const items = Array.from(this.boutiqueStandPanelEl?.querySelectorAll('[data-gp-item]') || []).filter((el) => !el.disabled);
         const focused = items[Math.max(0, Math.min(items.length - 1, this._gpMenuIndex || 0))];
-        const gpKey = focused?.dataset?.gpItem || '';
-        if (gpKey.startsWith('model:')) {
-          this.previewBoutiqueModel(gpKey.slice(6));
+        const mId = focused?.dataset?.standModel;
+        if (mId) {
+          this.previewBoutiqueModel(mId, { quiet: true });
         }
       }
       if (justPressed(1) || justPressed(9)) {
