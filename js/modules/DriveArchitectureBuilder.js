@@ -6,6 +6,11 @@
    neighborhood houses, retail shops, restaurants/diners, and Art Deco towers.
    ========================================================================== */
 
+import {
+  attachBuildingWeatherShader,
+  attachParallaxWindowShader
+} from './DriveVisualShaders.js?v=1';
+
 export function createCanvasTex(THREE, width, height, drawFn, {
   maxAnisotropy = 4,
   repeatX = 1,
@@ -67,7 +72,80 @@ export function drawSignTexture(THREE, title, subtitle, {
   }, { maxAnisotropy, wrap: false });
 }
 
-export function createArchitectureAssetPack(THREE, maxAnisotropy = 4) {
+export function createArchitectureAssetPack(THREE, maxAnisotropy = 4, options = {}) {
+  const windowUniforms = options?.windowUniforms || { uNightWindowWeight: { value: 1.0 } };
+
+  const makeDataTex = (size, drawFn, repeatX = 2, repeatY = 2) => {
+    const c = document.createElement('canvas');
+    c.width = size;
+    c.height = size;
+    const ctx = c.getContext('2d');
+    if (ctx) drawFn(ctx, size, size);
+    const tex = new THREE.CanvasTexture(c);
+    tex.anisotropy = maxAnisotropy;
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(repeatX, repeatY);
+    return tex;
+  };
+
+  const wallDetailBumpTex = makeDataTex(256, (ctx, w, h) => {
+    ctx.fillStyle = '#808080';
+    ctx.fillRect(0, 0, w, h);
+    for (let i = 0; i < 3600; i += 1) {
+      const x = (i * 97 + (i % 13) * 19) % w;
+      const y = (i * 193 + (i % 7) * 23) % h;
+      const v = i % 3 === 0 ? 168 : 92;
+      ctx.fillStyle = `rgb(${v},${v},${v})`;
+      ctx.fillRect(x, y, 2, 2);
+    }
+  }, 2, 2);
+
+  const wallDetailRoughTex = makeDataTex(256, (ctx, w, h) => {
+    ctx.fillStyle = '#c8c8c8';
+    ctx.fillRect(0, 0, w, h);
+    for (let i = 0; i < 2400; i += 1) {
+      const x = (i * 83) % w;
+      const y = (i * 157) % h;
+      const v = 165 + ((i * 19) & 63);
+      ctx.fillStyle = `rgb(${v},${v},${v})`;
+      ctx.fillRect(x, y, 3, 3);
+    }
+  }, 2, 2);
+
+  const brickBumpTex = makeDataTex(256, (ctx, w, h) => {
+    ctx.fillStyle = '#3c3c3c';
+    ctx.fillRect(0, 0, w, h);
+    const rows = 16;
+    const cols = 8;
+    const rh = h / rows;
+    const cw = w / cols;
+    for (let r = 0; r < rows; r += 1) {
+      const off = (r % 2) * (cw * 0.5);
+      for (let c = -1; c <= cols; c += 1) {
+        const v = 175 + ((r * 13 + c * 7) & 31);
+        ctx.fillStyle = `rgb(${v},${v},${v})`;
+        ctx.fillRect(c * cw + off + 2, r * rh + 2, cw - 3, rh - 3);
+      }
+    }
+  }, 2, 2);
+
+  const sidingBumpTex = makeDataTex(256, (ctx, w, h) => {
+    ctx.fillStyle = '#808080';
+    ctx.fillRect(0, 0, w, h);
+    const planks = 14;
+    const ph = h / planks;
+    for (let p = 0; p < planks; p += 1) {
+      const y = p * ph;
+      const g = ctx.createLinearGradient(0, y, 0, y + ph);
+      g.addColorStop(0, '#c8c8c8');
+      g.addColorStop(0.85, '#929292');
+      g.addColorStop(1, '#323232');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, y, w, ph);
+    }
+  }, 2, 2);
+
   // 1. Roof & Wall Procedural Textures
   const shingleTex = createCanvasTex(THREE, 256, 256, (ctx, w, h) => {
     ctx.fillStyle = '#242938';
@@ -294,45 +372,50 @@ export function createArchitectureAssetPack(THREE, maxAnisotropy = 4) {
     }
   }, { maxAnisotropy, repeatX: 1, repeatY: 4 });
 
-  // 2. Shared Architectural Materials (contrasting roughness/metalness + nocturnal city bounce)
-  const roofShingleMat = new THREE.MeshStandardMaterial({
+  // 2. Shared Architectural Materials (PBR bump/roughness + world-space weathering, zero flat plastic emissive)
+  const roofShingleMat = attachBuildingWeatherShader(new THREE.MeshStandardMaterial({
     map: shingleTex,
-    color: 0x525a72,
-    emissive: 0x161c2e,
-    emissiveIntensity: 0.34,
+    bumpMap: brickBumpTex,
+    bumpScale: 0.042,
+    roughnessMap: wallDetailRoughTex,
+    color: 0x565f76,
+    roughness: 0.88,
+    metalness: 0.04
+  }), { isStucco: false, grimeHeight: 0.6, panelScale: 2.6, strength: 0.65 });
+  const roofTerracottaMat = attachBuildingWeatherShader(new THREE.MeshStandardMaterial({
+    map: terracottaTex,
+    bumpMap: sidingBumpTex,
+    bumpScale: 0.045,
+    roughnessMap: wallDetailRoughTex,
+    color: 0xd07e62,
+    roughness: 0.78,
+    metalness: 0.05
+  }), { isStucco: true, grimeHeight: 0.6, panelScale: 2.4, strength: 0.62 });
+  const brickMat = attachBuildingWeatherShader(new THREE.MeshStandardMaterial({
+    map: brickTex,
+    bumpMap: brickBumpTex,
+    bumpScale: 0.044,
+    roughnessMap: wallDetailRoughTex,
+    color: 0xd09d8e,
     roughness: 0.86,
     metalness: 0.04
-  });
-  const roofTerracottaMat = new THREE.MeshStandardMaterial({
-    map: terracottaTex,
-    color: 0xd07e62,
-    emissive: 0x2c1914,
-    emissiveIntensity: 0.28,
-    roughness: 0.76,
-    metalness: 0.05
-  });
-  const brickMat = new THREE.MeshStandardMaterial({
-    map: brickTex,
-    color: 0xd09d8e,
-    emissive: 0x2d1d1c,
-    emissiveIntensity: 0.34,
+  }), { isStucco: false, grimeHeight: 2.0, panelScale: 3.2, strength: 0.88 });
+  const stonePlinthMat = attachBuildingWeatherShader(new THREE.MeshStandardMaterial({
+    map: stuccoTex,
+    bumpMap: wallDetailBumpTex,
+    bumpScale: 0.032,
+    roughnessMap: wallDetailRoughTex,
+    color: 0x767f92,
     roughness: 0.84,
-    metalness: 0.04
-  });
-  const stonePlinthMat = new THREE.MeshStandardMaterial({
-    color: 0x556078,
-    emissive: 0x1b2338,
-    emissiveIntensity: 0.32,
-    roughness: 0.8,
-    metalness: 0.08
-  });
-  const fasciaWhiteMat = new THREE.MeshStandardMaterial({
-    color: 0xeef2fb,
-    emissive: 0x2d3752,
-    emissiveIntensity: 0.36,
-    roughness: 0.52,
     metalness: 0.06
-  });
+  }), { isStucco: false, grimeHeight: 1.9, panelScale: 2.8, strength: 0.9 });
+  const fasciaWhiteMat = attachBuildingWeatherShader(new THREE.MeshStandardMaterial({
+    bumpMap: wallDetailBumpTex,
+    bumpScale: 0.016,
+    color: 0xe6ebf5,
+    roughness: 0.62,
+    metalness: 0.05
+  }), { isStucco: true, grimeHeight: 1.4, panelScale: 4.0, strength: 0.45 });
   const darkMetalMat = new THREE.MeshStandardMaterial({
     color: 0x283044,
     emissive: 0x111624,
@@ -450,55 +533,56 @@ export function createArchitectureAssetPack(THREE, maxAnisotropy = 4) {
     metalness: 0.25,
     clearcoat: 0.9
   });
-  const warmWinMat = new THREE.MeshStandardMaterial({
+  const warmWinMat = attachParallaxWindowShader(new THREE.MeshStandardMaterial({
     color: 0xffdf9e,
-    emissive: 0xffb24c,
-    emissiveIntensity: 1.78,
-    roughness: 0.24,
-    metalness: 0.1
-  });
-  const coolWinMat = new THREE.MeshStandardMaterial({
+    roughness: 0.14,
+    metalness: 0.28,
+    envMapIntensity: 1.15,
+    userData: { dayNightExempt: true }
+  }), windowUniforms, { cellW: 1.7, cellH: 2.0, roomDepth: 0.82, hasSpandrel: false, litChance: 0.84 });
+
+  const coolWinMat = attachParallaxWindowShader(new THREE.MeshStandardMaterial({
     color: 0xaaf2ff,
-    emissive: 0x4ae0ff,
-    emissiveIntensity: 1.65,
-    roughness: 0.24,
-    metalness: 0.1
-  });
+    roughness: 0.14,
+    metalness: 0.28,
+    envMapIntensity: 1.15,
+    userData: { dayNightExempt: true }
+  }), windowUniforms, { cellW: 1.7, cellH: 2.0, roomDepth: 0.82, hasSpandrel: false, litChance: 0.8 });
+
   const porchBulbMat = new THREE.MeshBasicMaterial({
     color: new THREE.Color(0xffd27d).multiplyScalar(1.65),
     toneMapped: false
   });
 
   const awningMaterials = {
-    teal: new THREE.MeshStandardMaterial({ map: awningTealTex, emissive: 0x0f2d30, emissiveIntensity: 0.32, roughness: 0.74, metalness: 0.04 }),
-    coral: new THREE.MeshStandardMaterial({ map: awningCoralTex, emissive: 0x331420, emissiveIntensity: 0.32, roughness: 0.74, metalness: 0.04 }),
-    amber: new THREE.MeshStandardMaterial({ map: awningAmberTex, emissive: 0x33200f, emissiveIntensity: 0.32, roughness: 0.74, metalness: 0.04 }),
-    navy: new THREE.MeshStandardMaterial({ map: awningNavyTex, emissive: 0x142038, emissiveIntensity: 0.32, roughness: 0.74, metalness: 0.04 })
+    teal: new THREE.MeshStandardMaterial({ map: awningTealTex, roughness: 0.78, metalness: 0.04 }),
+    coral: new THREE.MeshStandardMaterial({ map: awningCoralTex, roughness: 0.78, metalness: 0.04 }),
+    amber: new THREE.MeshStandardMaterial({ map: awningAmberTex, roughness: 0.78, metalness: 0.04 }),
+    navy: new THREE.MeshStandardMaterial({ map: awningNavyTex, roughness: 0.78, metalness: 0.04 })
   };
 
   const houseWallPalettes = [
-    new THREE.MeshStandardMaterial({ map: sidingTex, color: 0xcad6e2, emissive: 0x263248, emissiveIntensity: 0.36, roughness: 0.66, metalness: 0.04 }),
-    new THREE.MeshStandardMaterial({ map: stuccoTex, color: 0xf0dfc6, emissive: 0x342a22, emissiveIntensity: 0.36, roughness: 0.76, metalness: 0.03 }),
-    new THREE.MeshStandardMaterial({ map: sidingTex, color: 0xa6c4ba, emissive: 0x223430, emissiveIntensity: 0.36, roughness: 0.66, metalness: 0.04 }),
-    new THREE.MeshStandardMaterial({ map: stuccoTex, color: 0xedc4b6, emissive: 0x362422, emissiveIntensity: 0.36, roughness: 0.76, metalness: 0.03 }),
-    new THREE.MeshStandardMaterial({ map: sidingTex, color: 0xc2cbe0, emissive: 0x272e44, emissiveIntensity: 0.36, roughness: 0.66, metalness: 0.04 })
+    attachBuildingWeatherShader(new THREE.MeshStandardMaterial({ map: sidingTex, bumpMap: sidingBumpTex, bumpScale: 0.032, roughnessMap: wallDetailRoughTex, color: 0xcad6e2, roughness: 0.72, metalness: 0.04 }), { isStucco: true, grimeHeight: 1.4, panelScale: 2.8, strength: 0.72 }),
+    attachBuildingWeatherShader(new THREE.MeshStandardMaterial({ map: stuccoTex, bumpMap: wallDetailBumpTex, bumpScale: 0.03, roughnessMap: wallDetailRoughTex, color: 0xf0dfc6, roughness: 0.82, metalness: 0.03 }), { isStucco: true, grimeHeight: 1.4, panelScale: 3.2, strength: 0.78 }),
+    attachBuildingWeatherShader(new THREE.MeshStandardMaterial({ map: sidingTex, bumpMap: sidingBumpTex, bumpScale: 0.032, roughnessMap: wallDetailRoughTex, color: 0xa6c4ba, roughness: 0.72, metalness: 0.04 }), { isStucco: true, grimeHeight: 1.4, panelScale: 2.8, strength: 0.72 }),
+    attachBuildingWeatherShader(new THREE.MeshStandardMaterial({ map: stuccoTex, bumpMap: wallDetailBumpTex, bumpScale: 0.03, roughnessMap: wallDetailRoughTex, color: 0xedc4b6, roughness: 0.82, metalness: 0.03 }), { isStucco: true, grimeHeight: 1.4, panelScale: 3.2, strength: 0.78 }),
+    attachBuildingWeatherShader(new THREE.MeshStandardMaterial({ map: sidingTex, bumpMap: sidingBumpTex, bumpScale: 0.032, roughnessMap: wallDetailRoughTex, color: 0xc2cbe0, roughness: 0.72, metalness: 0.04 }), { isStucco: true, grimeHeight: 1.4, panelScale: 2.8, strength: 0.72 })
   ];
 
   const shopWallPalettes = [
-    new THREE.MeshStandardMaterial({ map: brickTex, color: 0xd0a292, emissive: 0x2c1f20, emissiveIntensity: 0.4, roughness: 0.8, metalness: 0.05 }),
-    new THREE.MeshStandardMaterial({ map: stuccoTex, color: 0x52648c, emissive: 0x202b48, emissiveIntensity: 0.42, roughness: 0.66, metalness: 0.12 }),
-    new THREE.MeshStandardMaterial({ map: brickTex, color: 0xa9b4c6, emissive: 0x252c3e, emissiveIntensity: 0.4, roughness: 0.78, metalness: 0.06 }),
-    new THREE.MeshStandardMaterial({ map: stuccoTex, color: 0x7a596e, emissive: 0x322132, emissiveIntensity: 0.42, roughness: 0.68, metalness: 0.1 })
+    attachBuildingWeatherShader(new THREE.MeshStandardMaterial({ map: brickTex, bumpMap: brickBumpTex, bumpScale: 0.044, roughnessMap: wallDetailRoughTex, color: 0xd0a292, roughness: 0.84, metalness: 0.04 }), { isStucco: false, grimeHeight: 1.9, panelScale: 3.0, strength: 0.86 }),
+    attachBuildingWeatherShader(new THREE.MeshStandardMaterial({ map: stuccoTex, bumpMap: wallDetailBumpTex, bumpScale: 0.032, roughnessMap: wallDetailRoughTex, color: 0x627396, roughness: 0.76, metalness: 0.08 }), { isStucco: true, grimeHeight: 1.9, panelScale: 3.2, strength: 0.86 }),
+    attachBuildingWeatherShader(new THREE.MeshStandardMaterial({ map: brickTex, bumpMap: brickBumpTex, bumpScale: 0.044, roughnessMap: wallDetailRoughTex, color: 0xb2bac9, roughness: 0.82, metalness: 0.05 }), { isStucco: false, grimeHeight: 1.9, panelScale: 3.0, strength: 0.86 }),
+    attachBuildingWeatherShader(new THREE.MeshStandardMaterial({ map: stuccoTex, bumpMap: wallDetailBumpTex, bumpScale: 0.032, roughnessMap: wallDetailRoughTex, color: 0x87687c, roughness: 0.78, metalness: 0.06 }), { isStucco: true, grimeHeight: 1.9, panelScale: 3.2, strength: 0.86 })
   ];
 
-  const towerCurtainMat = new THREE.MeshStandardMaterial({
+  const towerCurtainMat = attachParallaxWindowShader(new THREE.MeshStandardMaterial({
     map: towerFacadeTex,
-    emissiveMap: towerFacadeTex,
-    emissive: new THREE.Color(0xffffff),
-    emissiveIntensity: 1.35,
-    roughness: 0.26,
-    metalness: 0.52
-  });
+    roughness: 0.14,
+    metalness: 0.34,
+    envMapIntensity: 1.25,
+    userData: { dayNightExempt: true }
+  }), windowUniforms, { cellW: 3.1, cellH: 3.4, roomDepth: 0.92, hasSpandrel: true, frameX: 0.09, frameY: 0.16, litChance: 0.45 });
 
   // 3. Pre-generated Shop & Restaurant Marquee Sign Materials
   const signConfigs = {
