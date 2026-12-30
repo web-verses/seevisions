@@ -222,6 +222,264 @@ export const AAA_SKY_PRESETS = [
   }
 ];
 
+export const GTA_DAY_NIGHT_KEYFRAMES = [
+  {
+    hour: 0.0,
+    phase: 'Vice Midnight',
+    top: 0x010207,
+    mid: 0x040714,
+    horizon: 0x170926,
+    cityBounce: 0xd0268e,
+    lightColor: 0x9ab8ee,
+    bg: 0x020309,
+    fogColor: 0x040610,
+    fogDensity: 0.0054,
+    sunSize: 0.16,
+    starIntensity: 1.15,
+    horizonGlow: 0.42,
+    nightFactor: 1.0,
+    sunIntensity: 0.56,
+    hemiIntensity: 1.08
+  },
+  {
+    hour: 4.75,
+    phase: 'Pre-Dawn Blue Hour',
+    top: 0x081128,
+    mid: 0x1c274f,
+    horizon: 0x5c365c,
+    cityBounce: 0xb04888,
+    lightColor: 0xaabce8,
+    bg: 0x18172b,
+    fogColor: 0x19182c,
+    fogDensity: 0.0051,
+    sunSize: 0.24,
+    starIntensity: 0.58,
+    horizonGlow: 0.68,
+    nightFactor: 0.68,
+    sunIntensity: 0.72,
+    hemiIntensity: 1.15
+  },
+  {
+    hour: 6.25,
+    phase: 'Leonida Sunrise',
+    top: 0x1d4078,
+    mid: 0x86506e,
+    horizon: 0xf58e56,
+    cityBounce: 0xffb36c,
+    lightColor: 0xffcb84,
+    bg: 0x453042,
+    fogColor: 0x704952,
+    fogDensity: 0.0042,
+    sunSize: 0.96,
+    starIntensity: 0.05,
+    horizonGlow: 1.32,
+    nightFactor: 0.22,
+    sunIntensity: 1.48,
+    hemiIntensity: 1.36
+  },
+  {
+    hour: 8.75,
+    phase: 'Coastal Morning',
+    top: 0x1b62be,
+    mid: 0x5ea6ed,
+    horizon: 0xcbe8ff,
+    cityBounce: 0xa8d2f4,
+    lightColor: 0xfff3dc,
+    bg: 0x73aee8,
+    fogColor: 0xa6d0f2,
+    fogDensity: 0.0023,
+    sunSize: 0.92,
+    starIntensity: 0.0,
+    horizonGlow: 0.62,
+    nightFactor: 0.0,
+    sunIntensity: 1.85,
+    hemiIntensity: 1.54
+  },
+  {
+    hour: 13.0,
+    phase: 'Vice Tropical Noon',
+    top: 0x1659b8,
+    mid: 0x4c9be8,
+    horizon: 0xc4e6ff,
+    cityBounce: 0x99caf5,
+    lightColor: 0xfff9eb,
+    bg: 0x65a8ec,
+    fogColor: 0x9dc9f2,
+    fogDensity: 0.0019,
+    sunSize: 0.85,
+    starIntensity: 0.0,
+    horizonGlow: 0.45,
+    nightFactor: 0.0,
+    sunIntensity: 2.05,
+    hemiIntensity: 1.62
+  },
+  {
+    hour: 17.5,
+    phase: 'Golden Hour',
+    top: 0x1c4a94,
+    mid: 0x6c6e98,
+    horizon: 0xf29f64,
+    cityBounce: 0xffa858,
+    lightColor: 0xffd188,
+    bg: 0x4f4458,
+    fogColor: 0x7c544e,
+    fogDensity: 0.0036,
+    sunSize: 1.0,
+    starIntensity: 0.02,
+    horizonGlow: 1.18,
+    nightFactor: 0.08,
+    sunIntensity: 1.72,
+    hemiIntensity: 1.46
+  },
+  {
+    hour: 19.0,
+    phase: 'Flamingo Dusk',
+    top: 0x101c44,
+    mid: 0x4f2354,
+    horizon: 0xe64e6c,
+    cityBounce: 0xff4eb8,
+    lightColor: 0xff9a6c,
+    bg: 0x26142e,
+    fogColor: 0x3a1c36,
+    fogDensity: 0.0052,
+    sunSize: 0.94,
+    starIntensity: 0.34,
+    horizonGlow: 1.38,
+    nightFactor: 0.56,
+    sunIntensity: 1.08,
+    hemiIntensity: 1.24
+  },
+  {
+    hour: 20.5,
+    phase: 'Neon Nightfall',
+    top: 0x02040e,
+    mid: 0x0a091e,
+    horizon: 0x240c2e,
+    cityBounce: 0xd8329e,
+    lightColor: 0xa6bff0,
+    bg: 0x04050e,
+    fogColor: 0x090818,
+    fogDensity: 0.0057,
+    sunSize: 0.18,
+    starIntensity: 0.96,
+    horizonGlow: 0.58,
+    nightFactor: 0.94,
+    sunIntensity: 0.62,
+    hemiIntensity: 1.12
+  }
+];
+
+function lerpHexColors(hexA, hexB, t) {
+  const rA = (hexA >> 16) & 0xff;
+  const gA = (hexA >> 8) & 0xff;
+  const bA = hexA & 0xff;
+  const rB = (hexB >> 16) & 0xff;
+  const gB = (hexB >> 8) & 0xff;
+  const bB = hexB & 0xff;
+  const r = Math.round(rA + (rB - rA) * t);
+  const g = Math.round(gA + (gB - gA) * t);
+  const b = Math.round(bA + (bB - bA) * t);
+  return ((r & 0xff) << 16) | ((g & 0xff) << 8) | (b & 0xff);
+}
+
+export function formatCycleClock(timeHours = 21.0) {
+  const norm = ((Number(timeHours) || 0) % 24 + 24) % 24;
+  const hh = Math.floor(norm);
+  const mm = Math.floor((norm - hh) * 60);
+  const h12 = (hh % 12) || 12;
+  const suffix = hh >= 12 ? 'PM' : 'AM';
+  return `${String(h12).padStart(2, '0')}:${String(mm).padStart(2, '0')} ${suffix}`;
+}
+
+export function evaluateDayNightCycle(timeHours = 18.6, weatherPreset = null) {
+  const h = ((Number(timeHours) || 0) % 24 + 24) % 24;
+  const frames = GTA_DAY_NIGHT_KEYFRAMES;
+  let kfA = frames[frames.length - 1];
+  let kfB = frames[0];
+  let span = (24 - kfA.hour) + kfB.hour;
+  let rawT = h >= kfA.hour ? (h - kfA.hour) / span : (h + (24 - kfA.hour)) / span;
+
+  for (let i = 0; i < frames.length - 1; i += 1) {
+    if (h >= frames[i].hour && h < frames[i + 1].hour) {
+      kfA = frames[i];
+      kfB = frames[i + 1];
+      span = Math.max(0.001, kfB.hour - kfA.hour);
+      rawT = (h - kfA.hour) / span;
+      break;
+    }
+  }
+  const t = rawT * rawT * (3 - 2 * rawT);
+
+  // Smooth orbital solar arc (06:00 East horizon -> 12:30 zenith -> 19:00 West horizon), lunar opposite arc at night
+  const isSunArc = h >= 5.5 && h <= 19.35;
+  const arcPhase = isSunArc
+    ? ((h - 5.5) / (19.35 - 5.5)) * Math.PI
+    : ((((h > 19.35 ? h - 19.35 : h + (24 - 19.35)) / 10.15)) * Math.PI);
+  const celestialElev = Math.max(0.11, Math.sin(arcPhase) * (isSunArc ? 0.84 : 0.44));
+  const celestialX = Math.cos(arcPhase) * (isSunArc ? 0.86 : 0.48);
+  const celestialZ = -0.68 - Math.sin(arcPhase) * 0.25;
+  const invLen = 1 / Math.hypot(celestialX, celestialElev, celestialZ);
+
+  let top = lerpHexColors(kfA.top, kfB.top, t);
+  let mid = lerpHexColors(kfA.mid, kfB.mid, t);
+  let horizon = lerpHexColors(kfA.horizon, kfB.horizon, t);
+  let cityBounce = lerpHexColors(kfA.cityBounce, kfB.cityBounce, t);
+  let lightColor = lerpHexColors(kfA.lightColor, kfB.lightColor, t);
+  let bg = lerpHexColors(kfA.bg, kfB.bg, t);
+  let fogColor = lerpHexColors(kfA.fogColor, kfB.fogColor, t);
+  let fogDensity = kfA.fogDensity + (kfB.fogDensity - kfA.fogDensity) * t;
+  const nightFactor = kfA.nightFactor + (kfB.nightFactor - kfA.nightFactor) * t;
+  const sunSize = kfA.sunSize + (kfB.sunSize - kfA.sunSize) * t;
+  let starIntensity = kfA.starIntensity + (kfB.starIntensity - kfA.starIntensity) * t;
+  let horizonGlow = kfA.horizonGlow + (kfB.horizonGlow - kfA.horizonGlow) * t;
+  const sunIntensity = kfA.sunIntensity + (kfB.sunIntensity - kfA.sunIntensity) * t;
+  const hemiIntensity = kfA.hemiIntensity + (kfB.hemiIntensity - kfA.hemiIntensity) * t;
+
+  const hasRain = Boolean(weatherPreset?.rain);
+  const hasLightning = Boolean(weatherPreset?.lightning);
+  const auroraIntensity = (weatherPreset?.auroraIntensity || 0) * Math.max(0, nightFactor);
+
+  if (hasRain) {
+    // Rainstorm dims and cools daytime haze softly while preserving GTA 6 atmospheric feel
+    top = lerpHexColors(top, 0x161d2b, 0.45);
+    mid = lerpHexColors(mid, 0x242c3e, 0.42);
+    horizon = lerpHexColors(horizon, 0x3b4458, 0.36);
+    fogColor = lerpHexColors(fogColor, 0x2a3142, 0.42);
+    fogDensity = Math.max(fogDensity, 0.0056);
+    starIntensity *= 0.25;
+    horizonGlow *= 0.72;
+  }
+
+  return {
+    id: 'gtaCycle',
+    name: t < 0.5 ? kfA.phase : kfB.phase,
+    phaseLabel: t < 0.5 ? kfA.phase : kfB.phase,
+    clockText: formatCycleClock(h),
+    timeHours: h,
+    isDay: nightFactor < 0.48,
+    nightFactor,
+    top,
+    mid,
+    horizon,
+    cityBounce,
+    lightColor,
+    bg,
+    fogColor,
+    fogDensity,
+    lightDir: [celestialX * invLen, celestialElev * invLen, celestialZ * invLen],
+    sunSize,
+    sunIntensity,
+    hemiIntensity,
+    cloudDensity: hasRain ? 0.72 : 0.42,
+    cloudSpeed: hasRain ? 0.62 : 0.32,
+    starIntensity,
+    horizonGlow,
+    auroraIntensity,
+    lightning: hasLightning,
+    rain: hasRain
+  };
+}
+
 function createCanvas(size) {
   const canvas = document.createElement('canvas');
   canvas.width = size;

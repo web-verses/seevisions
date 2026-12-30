@@ -16,12 +16,14 @@ import {
   SURFACE_TARGETS_BY_SLOT,
   TEXTURE_PATTERNS,
   AAA_SKY_PRESETS,
+  evaluateDayNightCycle,
+  formatCycleClock,
   generateProceduralPbrSet,
   createMiamiSidewalkPaverSet,
   loadTextureFromDataUrl,
   readFileAsDataUrl,
   createAaaSkyShaderMaterial
-} from './DriveTextureLibrary.js?v=39';
+} from './DriveTextureLibrary.js?v=40';
 import {
   DEFAULT_MIAMI_ROAD_STYLE,
   sanitizeRoadAsphaltStyle,
@@ -600,11 +602,30 @@ export class Driving3DModule {
       cloudSpeed: AAA_SKY_PRESETS[0].cloudSpeed,
       starIntensity: AAA_SKY_PRESETS[0].starIntensity,
       horizonGlow: AAA_SKY_PRESETS[0].horizonGlow,
+      dayNightEnabled: true,
+      timeOfDayHours: 18.2,
+      dayNightSpeed: 1.0,
       customSkyName: '',
       customSkyDataUrl: ''
     };
+    this.dayNightEnabled = true;
+    this.timeOfDayHours = 18.2;
+    this.dayNightSpeed = 1.0;
+    this._lastDayNightEnvHour = -999;
+    this._lastDayNightUiHour = -999;
     this.lightningTimer = 2.5;
     this.rgbeLoader = null;
+
+    this.pauseMenuOpen = false;
+    this.settingsPanelOpen = false;
+    this.settingsActiveTab = 'sky';
+    this.uiHidden = false;
+    this._pauseMenuFocusIdx = 0;
+    this.pausePanelEl = null;
+    this.settingsPanelEl = null;
+    this.showUiChipEl = null;
+    this.mobileCarBtnEl = null;
+    this.mobileCamBtnEl = null;
 
     // Hero Car & Custom GLB Slots
     this.playerCar = null;
@@ -726,6 +747,13 @@ export class Driving3DModule {
     this.frontCamRt = null;
     this.frontBumperCam = null;
     this.frontCamRenderCounter = 0;
+    this.osCamActive = false;
+    this.osCamBlend = 0;
+    this.osMenuFocusIdx = 0;
+    this._osScreenWidth = 0.24;
+    this._osScreenHeight = 0.11;
+    this._osWorldPos = null;
+    this._osWorldLook = null;
     this.bmwDashDisplayGroup = null;
     this.dashHitMeshes = [];
     this.dashUiCanvas = null;
@@ -736,6 +764,16 @@ export class Driving3DModule {
     this.dashScreenUiMat = null;
     this._lastDashRenderKey = '';
     this._lastDashDrawMs = 0;
+    this.mirrorRtLeft = null;
+    this.mirrorRtRight = null;
+    this.mirrorRtRear = null;
+    this.mirrorCamLeft = null;
+    this.mirrorCamRight = null;
+    this.mirrorCamRear = null;
+    this._bmwMirrorMats = null;
+    this._lastMirrorRenderMs = 0;
+    this._mirrorWorldPos = null;
+    this._mirrorWorldLook = null;
     this.heroHeadlightMats = [];
     this.heroTaillightMats = [];
     this.heroBrakeLightMats = [];
@@ -1781,6 +1819,13 @@ export class Driving3DModule {
     this.isFullscreen = mobileDevice || isFullscreenLocked();
     this.usingNativeFullscreen = false;
     this.swapDrawerOpen = false;
+    this.pauseMenuOpen = false;
+    this.settingsPanelOpen = false;
+    this.settingsActiveTab = 'sky';
+    this.uiHidden = false;
+    this.osCamActive = false;
+    this.osCamBlend = 0;
+    this.osMenuFocusIdx = 0;
     this.activeTab = 'car';
     this.activeSlot = 'car';
     this.activeTextureTarget = 'body';
@@ -2897,8 +2942,8 @@ export class Driving3DModule {
         <button type="button" class="driving-hud-restore driving-btn-race" id="btn-drive-collapsed-race">
           Race
         </button>
-        <button type="button" class="driving-hud-restore" id="btn-drive-collapsed-fullscreen" aria-pressed="false">
-          Fullscreen
+        <button type="button" class="driving-hud-restore" id="btn-drive-collapsed-pause">
+          Menu
         </button>
         <button type="button" class="driving-hud-restore driving-btn-enter is-hidden" id="btn-drive-collapsed-enter">
           Go Inside (E)
@@ -2907,6 +2952,29 @@ export class Driving3DModule {
           Refuel (F)
         </button>
       </div>
+
+      ${mobileDevice ? `
+      <div class="driving-mobile-quick-btns" id="driving-mobile-quick-btns" aria-label="Quick Vehicle and Camera Actions">
+        <button type="button" class="driving-mobile-quick-btn" id="btn-mobile-car-toggle" aria-pressed="false">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M5 17H3a1 1 0 0 1-1-1v-4l2.2-5.2A2 2 0 0 1 6 5.5h12a2 2 0 0 1 1.8 1.3L22 12v4a1 1 0 0 1-1 1h-2"></path>
+            <circle cx="7" cy="17" r="2"></circle>
+            <circle cx="17" cy="17" r="2"></circle>
+          </svg>
+          <span id="mobile-car-toggle-label">Exit Car</span>
+        </button>
+        <button type="button" class="driving-mobile-quick-btn is-icon-only" id="btn-mobile-camera" title="Switch Camera" aria-label="Switch Camera">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path>
+            <circle cx="12" cy="13" r="4"></circle>
+          </svg>
+        </button>
+      </div>
+      ` : ''}
+
+      <button type="button" class="driving-ui-restore-chip ${this.uiHidden ? '' : 'is-hidden'}" id="btn-drive-show-ui" title="Show HUD (U)">
+        Show UI${mobileDevice ? '' : ' (U)'}
+      </button>
 
       <div class="driving-vitals-hud" id="driving-vitals-hud" aria-label="Driver Hunger and Thirst">
         <div class="driving-vital-row is-hunger" id="driving-hunger-row">
@@ -2988,6 +3056,10 @@ export class Driving3DModule {
 
       <div class="driving-bottom-dock ${this.hudCollapsed ? 'is-bar-hidden' : ''}" id="driving-bottom-dock">
         <div class="driving-swap-drawer is-hidden" id="driving-swap-drawer">
+          <div class="driving-swap-drawer-head">
+            <span class="driving-swap-drawer-title">3D World &amp; Vehicle Studio</span>
+            <button type="button" class="driving-btn driving-btn-sm" id="btn-swap-close">Close</button>
+          </div>
           <div class="driving-slot-tabs" role="tablist" aria-label="3D Studio Customization Tabs">
             <button type="button" class="driving-slot-tab is-selected" data-tab="car" data-slot="car">
               Hero Car
@@ -3000,9 +3072,6 @@ export class Driving3DModule {
             </button>
             <button type="button" class="driving-slot-tab" data-tab="traffic" data-slot="traffic">
               Traffic
-            </button>
-            <button type="button" class="driving-slot-tab" data-tab="sky">
-              AAA Sky
             </button>
           </div>
 
@@ -3111,131 +3180,10 @@ export class Driving3DModule {
               <span class="driving-pick-hint">Tip: Click directly on any car part, road section, or building in the 3D scene to select it.</span>
             </div>
           </div>
-
-          <div id="driving-sky-panel" class="driving-studio-panel is-hidden">
-            <div class="driving-swap-controls">
-              <span class="driving-slot-status" id="driving-sky-status">
-                AAA Procedural Sky: ${atmo.name}
-              </span>
-              <div class="driving-slot-btns">
-                <label class="driving-inline-label">
-                  <span>Preset</span>
-                  <select id="select-sky-preset" class="driving-select">${skyPresetOptions}</select>
-                </label>
-                <button type="button" class="driving-btn driving-btn-sm driving-btn-upload" id="btn-sky-upload" title="Upload 360° equirectangular .JPG/.PNG/.HDR skybox">
-                  Upload 360&deg; Skybox
-                </button>
-                <button type="button" class="driving-btn driving-btn-sm" id="btn-sky-reset">
-                  Reset Sky
-                </button>
-              </div>
-            </div>
-
-            <div class="driving-sliders-row driving-sliders-row-4">
-              <label class="driving-slider-field">
-                <span class="driving-slider-head">
-                  <span>Cloud Cover</span>
-                  <span id="val-sky-clouds" class="driving-slider-val">58%</span>
-                </span>
-                <input type="range" id="range-sky-clouds" class="driving-range" min="0" max="1" step="0.02" value="${this.skyState.cloudDensity}">
-              </label>
-
-              <label class="driving-slider-field">
-                <span class="driving-slider-head">
-                  <span>Wind Speed</span>
-                  <span id="val-sky-speed" class="driving-slider-val">0.45</span>
-                </span>
-                <input type="range" id="range-sky-speed" class="driving-range" min="0" max="1.5" step="0.05" value="${this.skyState.cloudSpeed}">
-              </label>
-
-              <label class="driving-slider-field">
-                <span class="driving-slider-head">
-                  <span>Stars &amp; Milky Way</span>
-                  <span id="val-sky-stars" class="driving-slider-val">0.65</span>
-                </span>
-                <input type="range" id="range-sky-stars" class="driving-range" min="0" max="1.6" step="0.05" value="${this.skyState.starIntensity}">
-              </label>
-
-              <label class="driving-slider-field">
-                <span class="driving-slider-head">
-                  <span>Horizon Scatter</span>
-                  <span id="val-sky-glow" class="driving-slider-val">0.85</span>
-                </span>
-                <input type="range" id="range-sky-glow" class="driving-range" min="0.1" max="1.6" step="0.05" value="${this.skyState.horizonGlow}">
-              </label>
-            </div>
-          </div>
-
-          <div class="driving-preset-row">
-            <span class="driving-preset-label">World &amp; Performance</span>
-            <div class="driving-slot-btns">
-              <label class="driving-inline-label" title="Graphics &amp; Memory profile for Mobile and Desktop">
-                <span>Quality</span>
-                <select id="select-drive-quality" class="driving-select">
-                  <option value="auto" ${getQualityMode() === 'auto' ? 'selected' : ''}>Auto (Smart)</option>
-                  <option value="performance" ${getQualityMode() === 'performance' ? 'selected' : ''}>Fast / Low-VRAM</option>
-                  <option value="quality" ${getQualityMode() === 'quality' ? 'selected' : ''}>High / Sharp</option>
-                </select>
-              </label>
-              <button type="button" class="driving-btn driving-btn-sm driving-btn-upload" id="btn-drive-graphics" title="Configure GTAO, SSR Puddles, Volumetrics, Auto-Exposure, Motion Blur &amp; Shadows">
-                Graphics
-              </button>
-              <button type="button" class="driving-btn driving-btn-sm" id="btn-drive-diagnostics" title="Inspect FPS, VRAM, slowest systems &amp; crash report (F8)">
-                Perf &amp; Crash
-              </button>
-              <button type="button" class="driving-btn driving-btn-sm" id="btn-preset-export" title="Download full car + textures + sky + world setup as a single preset file">
-                Download Preset
-              </button>
-              <button type="button" class="driving-btn driving-btn-sm driving-btn-upload" id="btn-preset-import" title="Load a downloaded preset file">
-                Load Preset
-              </button>
-              <button type="button" class="driving-btn driving-btn-sm" id="btn-preset-reset-all" title="Restore built-in BMW, textures, and Night Boulevard">
-                Reset All
-              </button>
-            </div>
-          </div>
         </div>
 
         <div class="driving-dock-header">
           <div class="driving-telemetry">
-            <div class="driving-speed-readout">
-              <span class="driving-gear-badge is-park" id="driving-gear-badge">P</span>
-              <span class="driving-speed-value" id="driving-speed-value">0</span>
-              <span class="driving-speed-unit">MPH</span>
-            </div>
-            <div class="driving-fuel-readout" id="driving-fuel-readout" title="Fuel Tank (15 Gal · $4.20/Gal)">
-              <div class="driving-fuel-top">
-                <span class="driving-fuel-label">FUEL</span>
-                <span class="driving-fuel-value" id="driving-fuel-value">78%</span>
-              </div>
-              <div class="driving-fuel-bar">
-                <div class="driving-fuel-fill" id="driving-fuel-fill"></div>
-              </div>
-            </div>
-            <button type="button" class="driving-cash-readout ${this.wallet?.activeMode === 'online' ? 'is-online' : 'is-story'}" id="driving-cash-readout" title="Click to switch between Online Balance and Story Balance">
-              <span class="driving-cash-label" id="driving-cash-label">${this.wallet?.activeMode === 'online' ? 'ONLINE' : 'STORY'} &middot; &#8644;</span>
-              <span class="driving-cash-value" id="driving-cash-value">${this.formatCurrency(this.cash)}</span>
-            </button>
-            <div class="driving-radio-widget" id="driving-radio-widget" title="Spatial Car Radio (M Power · N Station · B Bass Boost)">
-              <button type="button" class="driving-radio-step" id="btn-radio-prev" aria-label="Previous station">&lsaquo;</button>
-              <button type="button" class="driving-radio-power" id="btn-radio-toggle" aria-label="Toggle car radio">
-                <span class="driving-radio-freq" id="driving-radio-freq">94.7</span>
-                <span class="driving-radio-info">
-                  <span class="driving-radio-name" id="driving-radio-name">MIAMI 808</span>
-                  <span class="driving-radio-acoustics" id="driving-radio-acoustics">CABIN CLEAR</span>
-                </span>
-              </button>
-              <button type="button" class="driving-radio-step" id="btn-radio-next" aria-label="Next station">&rsaquo;</button>
-              <button type="button" class="driving-radio-bass is-active" id="btn-radio-bass" title="Subwoofer Bass Boost (B)">BASS+</button>
-              <div class="driving-radio-vol" title="Car Radio Volume">
-                <button type="button" class="driving-radio-step driving-radio-vol-btn" id="btn-radio-vol-down" aria-label="Volume down">&minus;</button>
-                <span class="driving-radio-vol-val" id="driving-radio-vol-val">72%</span>
-                <button type="button" class="driving-radio-step driving-radio-vol-btn" id="btn-radio-vol-up" aria-label="Volume up">+</button>
-              </div>
-              <div class="driving-radio-bars" id="driving-radio-bars" aria-hidden="true">
-                <span></span><span></span><span></span><span></span><span></span>
-              </div>
-            </div>
             <button type="button" class="driving-online-badge is-offline" id="driving-online-badge" title="Global Server &amp; Online Drivers">
               <span class="driving-online-dot" aria-hidden="true"></span>
               <span id="driving-online-count">Connecting...</span>
@@ -3249,7 +3197,7 @@ export class Driving3DModule {
             <div class="driving-meta-block">
               <span class="driving-test-title">${title}</span>
               <span class="driving-controls-hint" id="driving-status-badge">
-                W/S drive &middot; P phone &middot; M/N/B car radio &middot; Space drift &middot; F refuel
+                W/S drive &middot; T car OS &middot; P phone &middot; Tab pause menu
               </span>
             </div>
           </div>
@@ -3264,33 +3212,29 @@ export class Driving3DModule {
             <button type="button" class="driving-btn driving-btn-race" id="btn-drive-race" title="Silver Ring Circuit — Solo AI &amp; Online Races">
               Race
             </button>
-            <button type="button" class="driving-btn driving-btn-wheel" id="btn-drive-wheel" title="Thrustmaster T300 RS Wheel, Pedals &amp; WebHID Force Feedback">
-              Wheel &amp; FFB
-            </button>
             <button type="button" class="driving-btn driving-btn-phone" id="btn-drive-phone" title="Open 3D Smartphone (P / PS5 Touchpad)">
-              Phone (P)
+              Phone${mobileDevice ? '' : ' (P)'}
               <span class="driving-phone-badge is-hidden" id="driving-phone-badge"></span>
             </button>
-            <button type="button" class="driving-btn driving-btn-upload" id="btn-drive-swap-toggle">
-              3D Studio
-            </button>
-            <button type="button" class="driving-btn driving-btn-builder" id="btn-drive-builder" title="Free-Cam World &amp; Road Builder (F2)">
-              Build World (F2)
-            </button>
-            <button type="button" class="driving-btn" id="btn-drive-atmosphere" title="Cycle AAA Sky & Weather">
-              Sky: ${atmo.name}
-            </button>
+            ${mobileDevice ? '' : `
             <button type="button" class="driving-btn" id="btn-drive-camera" title="Switch Camera (C)">
               ${CAMERA_LABELS[CAMERA_MODES[this.cameraModeIndex]]}
             </button>
             <button type="button" class="driving-btn" id="btn-drive-foot" title="Exit or Get Back in Vehicle (G)">
               Exit Car (G)
             </button>
-            <button type="button" class="driving-btn driving-btn-mechanic" id="btn-drive-mechanic" title="Call Marcus Mechanic to deliver your car curbside ($75)">
-              Mechanic ($75)
+            `}
+            <button type="button" class="driving-btn" id="btn-drive-os" title="Focus Car OS Screen (T)">
+              Car OS${mobileDevice ? '' : ' (T)'}
             </button>
             <button type="button" class="driving-btn" id="btn-drive-paint" title="Cycle BMW Paint">
               Paint: ${PAINT_FINISHES[this.paintIndex].name}
+            </button>
+            <button type="button" class="driving-btn" id="btn-drive-pause" title="Open Pause Menu (Tab / Options)">
+              Pause${mobileDevice ? '' : ' (Tab)'}
+            </button>
+            <button type="button" class="driving-btn" id="btn-drive-hide-ui" title="Hide All HUD (U)">
+              Hide UI${mobileDevice ? '' : ' (U)'}
             </button>
             <button type="button" class="driving-btn" id="btn-drive-fullscreen" title="Toggle Fullscreen" aria-pressed="false">
               Fullscreen
@@ -3298,12 +3242,274 @@ export class Driving3DModule {
             <button type="button" class="driving-btn" id="btn-drive-hide-hud" title="Toggle Dock (H)">
               ${mobileDevice ? 'Close Stuff' : 'Hide Bar'}
             </button>
-            <button type="button" class="driving-btn driving-btn-exit" id="btn-drive-exit" title="Park inside the Neon Moonlight Motel parking lot to go back inside">
-              Park at Motel
-            </button>
           </div>
         </div>
       </div>
+
+      <section class="driving-pause-panel is-hidden" id="driving-pause-panel" role="dialog" aria-modal="true" aria-label="Pause Menu">
+        <div class="pause-panel-card">
+          <header class="pause-panel-header">
+            <div>
+              <span class="pause-panel-kicker">CORELITE &middot; PAUSED</span>
+              <h2 class="pause-panel-title">${title}</h2>
+            </div>
+            <button type="button" class="driving-btn driving-btn-sm driving-btn-enter" id="btn-pause-resume">Resume</button>
+          </header>
+
+          <div class="pause-section-label">World &amp; Creation</div>
+          <div class="pause-menu-grid">
+            <button type="button" class="pause-menu-btn is-primary" id="btn-pause-settings" data-pause-item>
+              <span class="pause-btn-title">Settings</span>
+              <span class="pause-btn-sub">Sky, Day/Night Cycle, World &amp; Controls</span>
+            </button>
+            <button type="button" class="pause-menu-btn" id="btn-pause-studio" data-pause-item>
+              <span class="pause-btn-title">3D Studio</span>
+              <span class="pause-btn-sub">Swap .GLB Cars, Roads &amp; Surface Textures</span>
+            </button>
+            <button type="button" class="pause-menu-btn" id="btn-pause-builder" data-pause-item>
+              <span class="pause-btn-title">Build World (F2)</span>
+              <span class="pause-btn-sub">Free-Cam Street &amp; Landmark Builder</span>
+            </button>
+            <button type="button" class="pause-menu-btn" id="btn-pause-hide-ui" data-pause-item>
+              <span class="pause-btn-title">Hide UI (U)</span>
+              <span class="pause-btn-sub">Clean Cinematic Viewport Toggle</span>
+            </button>
+          </div>
+
+          <div class="pause-section-label">Story &amp; System</div>
+          <div class="pause-menu-grid">
+            <button type="button" class="pause-menu-btn" id="btn-pause-log" data-pause-item>
+              <span class="pause-btn-title">Chronicle Log</span>
+              <span class="pause-btn-sub">Review Story Journey &amp; Scenes</span>
+            </button>
+            <button type="button" class="pause-menu-btn" id="btn-pause-reading-settings" data-pause-item>
+              <span class="pause-btn-title">Reading Settings</span>
+              <span class="pause-btn-sub">Text Speed, Font Size &amp; Story Audio</span>
+            </button>
+            <button type="button" class="pause-menu-btn" id="btn-pause-fullscreen" data-pause-item>
+              <span class="pause-btn-title">Fullscreen</span>
+              <span class="pause-btn-sub">Toggle Locked Immersive Display</span>
+            </button>
+            <button type="button" class="pause-menu-btn" id="btn-pause-account" data-pause-item>
+              <span class="pause-btn-title">Account: <strong id="pause-account-label">Guest</strong></span>
+              <span class="pause-btn-sub">Cloud Account &amp; Sync</span>
+            </button>
+            <button type="button" class="pause-menu-btn is-warn" id="btn-pause-restart" data-pause-item>
+              <span class="pause-btn-title">Restart Story</span>
+              <span class="pause-btn-sub">Restart From Beginning</span>
+            </button>
+            <a href="index.html#library" class="pause-menu-btn" id="btn-pause-library" data-pause-item>
+              <span class="pause-btn-title">Return to Library</span>
+              <span class="pause-btn-sub">Exit to Story Selection Menu</span>
+            </a>
+          </div>
+          <div class="pause-footer-hint">Press Tab, Esc, or PS5 Options to Resume</div>
+        </div>
+      </section>
+
+      <section class="driving-settings-panel is-hidden" id="driving-settings-panel" role="dialog" aria-modal="true" aria-label="Game Settings">
+        <div class="settings-panel-header">
+          <div>
+            <span class="pause-panel-kicker">Environment &middot; Performance &middot; Controls</span>
+            <h2 class="pause-panel-title">Settings</h2>
+          </div>
+          <div class="settings-header-actions">
+            <button type="button" class="driving-btn driving-btn-sm" id="btn-settings-back">Back to Pause</button>
+            <button type="button" class="driving-btn driving-btn-sm driving-btn-enter" id="btn-settings-close">Close</button>
+          </div>
+        </div>
+
+        <div class="driving-settings-tabs" role="tablist" aria-label="Settings Categories">
+          <button type="button" class="driving-settings-tab is-active" data-settings-tab="sky">Sky &amp; Time Cycle</button>
+          <button type="button" class="driving-settings-tab" data-settings-tab="world">World &amp; Performance</button>
+          <button type="button" class="driving-settings-tab" data-settings-tab="controls">Controls &amp; Wheel FFB</button>
+          <button type="button" class="driving-settings-tab" data-settings-tab="reading">Story &amp; Display</button>
+        </div>
+
+        <div class="driving-settings-body">
+          <div class="driving-settings-pane" id="settings-pane-sky">
+            <div class="settings-block">
+              <div class="settings-block-head">
+                <div>
+                  <span class="settings-block-title">Day &amp; Night Cycle</span>
+                  <span class="settings-block-sub" id="settings-clock-readout">${formatCycleClock(this.timeOfDayHours)} &middot; Vice Sunset</span>
+                </div>
+                <label class="settings-toggle-label">
+                  <input type="checkbox" id="chk-day-night-cycle" ${this.dayNightEnabled ? 'checked' : ''}>
+                  <span>Auto 24h Cycle</span>
+                </label>
+              </div>
+              <div class="settings-cycle-row">
+                <label class="driving-slider-field">
+                  <span class="driving-slider-head">
+                    <span>Time of Day</span>
+                    <span id="val-day-night-hour" class="driving-slider-val">${formatCycleClock(this.timeOfDayHours)}</span>
+                  </span>
+                  <input type="range" id="range-day-night-hour" class="driving-range" min="0" max="23.95" step="0.05" value="${this.timeOfDayHours}">
+                </label>
+                <label class="driving-inline-label">
+                  <span>Cycle Speed</span>
+                  <select id="select-day-night-speed" class="driving-select">
+                    <option value="0.5" ${this.dayNightSpeed === 0.5 ? 'selected' : ''}>0.5x Relaxed</option>
+                    <option value="1" ${this.dayNightSpeed === 1 ? 'selected' : ''}>1x Normal (GTA)</option>
+                    <option value="3" ${this.dayNightSpeed === 3 ? 'selected' : ''}>3x Brisk</option>
+                    <option value="8" ${this.dayNightSpeed === 8 ? 'selected' : ''}>8x Timelapse</option>
+                  </select>
+                </label>
+              </div>
+              <div class="settings-quick-times">
+                <button type="button" class="driving-btn driving-btn-sm" data-cycle-hour="6.2">Dawn (6:12)</button>
+                <button type="button" class="driving-btn driving-btn-sm" data-cycle-hour="12.5">Noon (12:30)</button>
+                <button type="button" class="driving-btn driving-btn-sm" data-cycle-hour="18.25">Sunset (18:15)</button>
+                <button type="button" class="driving-btn driving-btn-sm" data-cycle-hour="22.5">Neon Night (22:30)</button>
+              </div>
+            </div>
+
+            <div class="settings-block">
+              <div class="settings-block-head">
+                <span class="driving-slot-status" id="driving-sky-status">
+                  AAA Procedural Sky: ${atmo.name}
+                </span>
+                <div class="driving-slot-btns">
+                  <label class="driving-inline-label">
+                    <span>Weather / Sky</span>
+                    <select id="select-sky-preset" class="driving-select">${skyPresetOptions}</select>
+                  </label>
+                  <button type="button" class="driving-btn driving-btn-sm driving-btn-upload" id="btn-sky-upload" title="Upload 360° equirectangular .JPG/.PNG/.HDR skybox">
+                    Upload 360&deg; Skybox
+                  </button>
+                  <button type="button" class="driving-btn driving-btn-sm" id="btn-sky-reset">
+                    Reset Sky
+                  </button>
+                </div>
+              </div>
+              <div class="driving-sliders-row driving-sliders-row-4">
+                <label class="driving-slider-field">
+                  <span class="driving-slider-head">
+                    <span>Cloud Cover</span>
+                    <span id="val-sky-clouds" class="driving-slider-val">58%</span>
+                  </span>
+                  <input type="range" id="range-sky-clouds" class="driving-range" min="0" max="1" step="0.02" value="${this.skyState.cloudDensity}">
+                </label>
+
+                <label class="driving-slider-field">
+                  <span class="driving-slider-head">
+                    <span>Wind Speed</span>
+                    <span id="val-sky-speed" class="driving-slider-val">0.45</span>
+                  </span>
+                  <input type="range" id="range-sky-speed" class="driving-range" min="0" max="1.5" step="0.05" value="${this.skyState.cloudSpeed}">
+                </label>
+
+                <label class="driving-slider-field">
+                  <span class="driving-slider-head">
+                    <span>Stars &amp; Milky Way</span>
+                    <span id="val-sky-stars" class="driving-slider-val">0.65</span>
+                  </span>
+                  <input type="range" id="range-sky-stars" class="driving-range" min="0" max="1.6" step="0.05" value="${this.skyState.starIntensity}">
+                </label>
+
+                <label class="driving-slider-field">
+                  <span class="driving-slider-head">
+                    <span>Horizon Scatter</span>
+                    <span id="val-sky-glow" class="driving-slider-val">0.85</span>
+                  </span>
+                  <input type="range" id="range-sky-glow" class="driving-range" min="0.1" max="1.6" step="0.05" value="${this.skyState.horizonGlow}">
+                </label>
+              </div>
+            </div>
+          </div>
+
+          <div class="driving-settings-pane is-hidden" id="settings-pane-world">
+            <div class="settings-block">
+              <div class="settings-block-head">
+                <div>
+                  <span class="settings-block-title">World &amp; Performance</span>
+                  <span class="settings-block-sub">Manage rendering quality, GPU diagnostics, and saved world presets</span>
+                </div>
+              </div>
+              <div class="driving-preset-row">
+                <div class="driving-slot-btns">
+                  <label class="driving-inline-label" title="Graphics &amp; Memory profile for Mobile and Desktop">
+                    <span>Quality</span>
+                    <select id="select-drive-quality" class="driving-select">
+                      <option value="auto" ${getQualityMode() === 'auto' ? 'selected' : ''}>Auto (Smart)</option>
+                      <option value="performance" ${getQualityMode() === 'performance' ? 'selected' : ''}>Fast / Low-VRAM</option>
+                      <option value="quality" ${getQualityMode() === 'quality' ? 'selected' : ''}>High / Sharp</option>
+                    </select>
+                  </label>
+                  <button type="button" class="driving-btn driving-btn-sm driving-btn-upload" id="btn-drive-graphics" title="Configure GTAO, SSR Puddles, Volumetrics, Auto-Exposure, Motion Blur &amp; Shadows">
+                    Graphics Pipeline
+                  </button>
+                  <button type="button" class="driving-btn driving-btn-sm" id="btn-drive-diagnostics" title="Inspect FPS, VRAM, slowest systems &amp; crash report (F8)">
+                    Perf &amp; Crash
+                  </button>
+                  <button type="button" class="driving-btn driving-btn-sm" id="btn-preset-export" title="Download full car + textures + sky + world setup as a single preset file">
+                    Download Preset
+                  </button>
+                  <button type="button" class="driving-btn driving-btn-sm driving-btn-upload" id="btn-preset-import" title="Load a downloaded preset file">
+                    Load Preset
+                  </button>
+                  <button type="button" class="driving-btn driving-btn-sm" id="btn-preset-reset-all" title="Restore built-in BMW, textures, and Night Boulevard">
+                    Reset All
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="driving-settings-pane is-hidden" id="settings-pane-controls">
+            <div class="settings-block">
+              <div class="settings-block-head">
+                <div>
+                  <span class="settings-block-title">Racing Wheel &amp; Force Feedback</span>
+                  <span class="settings-block-sub">Thrustmaster T300 RS, pedals, deadzones, and WebHID motor tuning</span>
+                </div>
+                <button type="button" class="driving-btn driving-btn-sm driving-btn-wheel" id="btn-settings-wheel">
+                  Open Wheel &amp; FFB Setup
+                </button>
+              </div>
+            </div>
+            <div class="settings-block">
+              <div class="settings-block-head">
+                <div>
+                  <span class="settings-block-title">Interface Visibility</span>
+                  <span class="settings-block-sub">Hide all HUD overlays for clean driving or screenshots (Shortcut: U)</span>
+                </div>
+                <button type="button" class="driving-btn driving-btn-sm" id="btn-settings-hide-ui">
+                  Hide UI (U)
+                </button>
+              </div>
+            </div>
+            <div class="settings-block">
+              <span class="settings-block-title">Controls Guide</span>
+              <div class="settings-controls-grid">
+                <div><strong>Tab / PS5 Options</strong><span>Pause Menu</span></div>
+                <div><strong>T</strong><span>Focus Car OS Screen (PS5 D-Pad/Cross inside OS)</span></div>
+                <div><strong>P / PS5 Touchpad</strong><span>Open 3D Phone (Mechanic in Contacts)</span></div>
+                <div><strong>G / PS5 Triangle</strong><span>Exit / Get in Car</span></div>
+                <div><strong>C / PS5 L3</strong><span>Cycle Camera View</span></div>
+                <div><strong>U</strong><span>Hide / Show HUD UI</span></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="driving-settings-pane is-hidden" id="settings-pane-reading">
+            <div class="settings-block">
+              <div class="settings-block-head">
+                <div>
+                  <span class="settings-block-title">Story &amp; Display Preferences</span>
+                  <span class="settings-block-sub">Access Chronicle Log, Story Reading Preferences, and Fullscreen</span>
+                </div>
+              </div>
+              <div class="driving-slot-btns">
+                <button type="button" class="driving-btn driving-btn-sm driving-btn-upload" id="btn-settings-reading-modal">Reading Settings</button>
+                <button type="button" class="driving-btn driving-btn-sm" id="btn-settings-log-modal">Chronicle Log</button>
+                <button type="button" class="driving-btn driving-btn-sm" id="btn-settings-fullscreen">Toggle Fullscreen</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
 
       <div class="driving-touch-row" id="driving-touch-row">
         <div class="driving-touch-group driving-touch-left">
@@ -3878,6 +4084,12 @@ export class Driving3DModule {
     }
     this.camBtnEl = document.getElementById('btn-drive-camera');
     this.footBtnEl = document.getElementById('btn-drive-foot');
+    this.mobileCarBtnEl = document.getElementById('btn-mobile-car-toggle');
+    this.mobileCarLabelEl = document.getElementById('mobile-car-toggle-label');
+    this.mobileCamBtnEl = document.getElementById('btn-mobile-camera');
+    this.showUiChipEl = document.getElementById('btn-drive-show-ui');
+    this.pausePanelEl = document.getElementById('driving-pause-panel');
+    this.settingsPanelEl = document.getElementById('driving-settings-panel');
     this.crosshairEl = document.getElementById('driving-fp-crosshair');
     this.crosshairHitEl = document.getElementById('driving-hitmarker');
     this.weaponHudEl = document.getElementById('driving-weapon-hud');
@@ -3916,16 +4128,17 @@ export class Driving3DModule {
       });
     });
     this.paintBtnEl = document.getElementById('btn-drive-paint');
-    this.mechanicBtnEl = document.getElementById('btn-drive-mechanic');
-    this.atmoBtnEl = document.getElementById('btn-drive-atmosphere');
-    this.swapToggleBtnEl = document.getElementById('btn-drive-swap-toggle');
-    this.builderBtnEl = document.getElementById('btn-drive-builder');
+    this.mechanicBtnEl = null;
+    this.atmoBtnEl = null;
+    this.swapToggleBtnEl = null;
+    this.builderBtnEl = document.getElementById('btn-pause-builder');
     this.hudToggleBtnEl = document.getElementById('btn-drive-hide-hud');
     this.fullscreenBtnEl = document.getElementById('btn-drive-fullscreen');
     this.collapsedControlsEl = document.getElementById('driving-collapsed-bar');
-    this.collapsedFullscreenBtnEl = document.getElementById('btn-drive-collapsed-fullscreen');
+    this.collapsedFullscreenBtnEl = null;
     this.collapsedPhoneBtnEl = document.getElementById('btn-drive-collapsed-phone');
     this.collapsedRaceBtnEl = document.getElementById('btn-drive-collapsed-race');
+    this.collapsedPauseBtnEl = document.getElementById('btn-drive-collapsed-pause');
     this.collapsedEnterBtnEl = document.getElementById('btn-drive-collapsed-enter');
     this.collapsedRefuelBtnEl = document.getElementById('btn-drive-collapsed-refuel');
     this.phoneBtnEl = document.getElementById('btn-drive-phone');
@@ -3939,19 +4152,18 @@ export class Driving3DModule {
     this.heatStarEls = Array.from(document.querySelectorAll('#driving-heat-stars .driving-heat-star'));
     this.heatStateTagEl = document.getElementById('driving-heat-tag');
     this.syncHeatHUD();
-    this.radioWidgetEl = document.getElementById('driving-radio-widget');
-    this.radioToggleBtnEl = document.getElementById('btn-radio-toggle');
-    this.radioPrevBtnEl = document.getElementById('btn-radio-prev');
-    this.radioNextBtnEl = document.getElementById('btn-radio-next');
-    this.radioBassBtnEl = document.getElementById('btn-radio-bass');
-    this.radioVolDownBtnEl = document.getElementById('btn-radio-vol-down');
-    this.radioVolUpBtnEl = document.getElementById('btn-radio-vol-up');
-    this.radioVolValEl = document.getElementById('driving-radio-vol-val');
-    this.radioFreqEl = document.getElementById('driving-radio-freq');
-    this.radioNameEl = document.getElementById('driving-radio-name');
-    this.radioAcousticsEl = document.getElementById('driving-radio-acoustics');
-    const radioBarsWrap = document.getElementById('driving-radio-bars');
-    this.radioBarEls = radioBarsWrap ? Array.from(radioBarsWrap.querySelectorAll('span')) : [];
+    this.radioWidgetEl = null;
+    this.radioToggleBtnEl = null;
+    this.radioPrevBtnEl = null;
+    this.radioNextBtnEl = null;
+    this.radioBassBtnEl = null;
+    this.radioVolDownBtnEl = null;
+    this.radioVolUpBtnEl = null;
+    this.radioVolValEl = null;
+    this.radioFreqEl = null;
+    this.radioNameEl = null;
+    this.radioAcousticsEl = null;
+    this.radioBarEls = [];
     this.fadeCurtainEl = document.getElementById('driving-fade-curtain');
     this.fadeLabelEl = document.getElementById('driving-fade-label');
     this.statusBadgeEl = document.getElementById('driving-status-badge');
@@ -3960,7 +4172,7 @@ export class Driving3DModule {
     this.crewPanelEl = document.getElementById('driving-crew-panel');
     this.gamepadBadgeEl = document.getElementById('driving-gamepad-badge');
     this.wheelModalEl = document.getElementById('driving-wheel-panel');
-    this.wheelBtnEl = document.getElementById('btn-drive-wheel');
+    this.wheelBtnEl = document.getElementById('btn-settings-wheel');
     this.syncGamepadConnectionUI();
     this.syncRadioHUD();
     this.bindRacePanelEvents();
@@ -3985,7 +4197,6 @@ export class Driving3DModule {
     const exportPresetBtn = document.getElementById('btn-preset-export');
     const importPresetBtn = document.getElementById('btn-preset-import');
     const resetAllBtn = document.getElementById('btn-preset-reset-all');
-    const exitBtn = this.exitBtnEl;
     const leaveInteriorBtn = document.getElementById('btn-drive-leave-interior');
     const showHudBtn = document.getElementById('btn-drive-show-hud');
 
@@ -4000,7 +4211,7 @@ export class Driving3DModule {
     const surfaceUploadBtn = document.getElementById('btn-surface-upload');
     const surfaceResetBtn = document.getElementById('btn-surface-reset');
 
-    // AAA Sky controls
+    // AAA Sky & Day/Night Cycle controls (inside Settings)
     const skyPresetSelectEl = document.getElementById('select-sky-preset');
     const skyCloudsEl = document.getElementById('range-sky-clouds');
     const skySpeedEl = document.getElementById('range-sky-speed');
@@ -4008,10 +4219,20 @@ export class Driving3DModule {
     const skyGlowEl = document.getElementById('range-sky-glow');
     const skyUploadBtn = document.getElementById('btn-sky-upload');
     const skyResetBtn = document.getElementById('btn-sky-reset');
+    const dayNightChkEl = document.getElementById('chk-day-night-cycle');
+    const dayNightRangeEl = document.getElementById('range-day-night-hour');
+    const dayNightSpeedEl = document.getElementById('select-day-night-speed');
 
     this.stageEl.querySelectorAll('[data-tab]').forEach((tab) => {
       tab.addEventListener('click', () => {
         this.selectStudioTab(tab.dataset.tab);
+        tab.blur();
+      });
+    });
+
+    this.stageEl.querySelectorAll('[data-settings-tab]').forEach((tab) => {
+      tab.addEventListener('click', () => {
+        this.selectSettingsTab(tab.dataset.settingsTab);
         tab.blur();
       });
     });
@@ -4060,16 +4281,11 @@ export class Driving3DModule {
       });
     });
 
-    if (this.swapToggleBtnEl) {
-      this.swapToggleBtnEl.addEventListener('click', () => {
-        this.toggleSwapDrawer();
-        this.swapToggleBtnEl.blur();
-      });
-    }
-    if (this.builderBtnEl) {
-      this.builderBtnEl.addEventListener('click', () => {
-        this.worldBuilder?.toggle();
-        this.builderBtnEl.blur();
+    const swapCloseBtn = document.getElementById('btn-swap-close');
+    if (swapCloseBtn) {
+      swapCloseBtn.addEventListener('click', () => {
+        if (this.swapDrawerOpen) this.toggleSwapDrawer();
+        swapCloseBtn.blur();
       });
     }
     if (rescanCityBuildingsBtn) {
@@ -4106,93 +4322,139 @@ export class Driving3DModule {
         btn.blur();
       });
     });
-    if (this.radioToggleBtnEl) {
-      this.radioToggleBtnEl.addEventListener('click', () => {
-        this.driveAudio?.unlock();
-        this.driveRadio?.toggle();
-        this.syncRadioHUD();
-        this.phoneSystem?.markDirty();
-        this.radioToggleBtnEl.blur();
-      });
-    }
-    if (this.radioPrevBtnEl) {
-      this.radioPrevBtnEl.addEventListener('click', () => {
-        this.driveAudio?.unlock();
-        this.driveRadio?.prevStation();
-        this.syncRadioHUD();
-        this.phoneSystem?.markDirty();
-        this.radioPrevBtnEl.blur();
-      });
-    }
-    if (this.radioNextBtnEl) {
-      this.radioNextBtnEl.addEventListener('click', () => {
-        this.driveAudio?.unlock();
-        this.driveRadio?.nextStation();
-        this.syncRadioHUD();
-        this.phoneSystem?.markDirty();
-        this.radioNextBtnEl.blur();
-      });
-    }
-    if (this.radioBassBtnEl) {
-      this.radioBassBtnEl.addEventListener('click', () => {
-        this.driveAudio?.unlock();
-        this.driveRadio?.toggleBassBoost();
-        this.syncRadioHUD();
-        this.phoneSystem?.markDirty();
-        this.radioBassBtnEl.blur();
-      });
-    }
-    if (this.radioVolDownBtnEl) {
-      this.radioVolDownBtnEl.addEventListener('click', () => {
-        this.driveAudio?.unlock();
-        this.driveRadio?.unlock();
-        this.driveRadio?.adjustVolume(-0.1);
-        this.syncRadioHUD();
-        this.phoneSystem?.markDirty();
-        this.radioVolDownBtnEl.blur();
-      });
-    }
-    if (this.radioVolUpBtnEl) {
-      this.radioVolUpBtnEl.addEventListener('click', () => {
-        this.driveAudio?.unlock();
-        this.driveRadio?.unlock();
-        this.driveRadio?.adjustVolume(0.1);
-        this.syncRadioHUD();
-        this.phoneSystem?.markDirty();
-        this.radioVolUpBtnEl.blur();
-      });
-    }
-    if (this.atmoBtnEl) {
-      this.atmoBtnEl.addEventListener('click', () => {
-        this.cycleAtmosphere();
-        this.atmoBtnEl.blur();
-      });
-    }
-    if (this.camBtnEl) {
-      this.camBtnEl.addEventListener('click', () => {
+    [this.camBtnEl, this.mobileCamBtnEl].forEach((btn) => {
+      if (!btn) return;
+      btn.addEventListener('click', () => {
         this.cycleCameraMode();
-        this.camBtnEl.blur();
+        btn.blur();
       });
-    }
-    if (this.footBtnEl) {
-      this.footBtnEl.addEventListener('click', () => {
+    });
+    [this.footBtnEl, this.mobileCarBtnEl].forEach((btn) => {
+      if (!btn) return;
+      btn.addEventListener('click', () => {
         this.toggleOnFootMode();
-        this.footBtnEl.blur();
+        btn.blur();
+      });
+    });
+    document.getElementById('btn-drive-os')?.addEventListener('click', (e) => {
+      this.toggleOsCamera();
+      e.currentTarget?.blur?.();
+    });
+    [document.getElementById('btn-drive-pause'), this.collapsedPauseBtnEl].forEach((btn) => {
+      if (!btn) return;
+      btn.addEventListener('click', () => {
+        this.togglePauseMenu();
+        btn.blur();
+      });
+    });
+    [document.getElementById('btn-drive-hide-ui'), this.showUiChipEl, document.getElementById('btn-settings-hide-ui')].forEach((btn) => {
+      if (!btn) return;
+      btn.addEventListener('click', () => {
+        if (this.settingsPanelOpen) this.toggleSettingsPanel(false);
+        if (this.pauseMenuOpen) this.togglePauseMenu(false);
+        this.toggleHideUi();
+        btn.blur();
+      });
+    });
+
+    // Pause Menu & Settings bindings
+    document.getElementById('btn-pause-resume')?.addEventListener('click', () => this.togglePauseMenu(false));
+    document.getElementById('btn-pause-settings')?.addEventListener('click', () => {
+      this.togglePauseMenu(false);
+      this.toggleSettingsPanel(true, this.settingsActiveTab || 'sky');
+    });
+    document.getElementById('btn-pause-studio')?.addEventListener('click', () => {
+      this.togglePauseMenu(false);
+      if (this.hudCollapsed) this.toggleHudDock();
+      if (!this.swapDrawerOpen) this.toggleSwapDrawer();
+    });
+    document.getElementById('btn-pause-builder')?.addEventListener('click', () => {
+      this.togglePauseMenu(false);
+      this.worldBuilder?.toggle();
+    });
+    document.getElementById('btn-pause-hide-ui')?.addEventListener('click', () => {
+      this.togglePauseMenu(false);
+      this.toggleHideUi(true);
+    });
+    document.getElementById('btn-pause-log')?.addEventListener('click', () => {
+      this.togglePauseMenu(false);
+      document.getElementById('btn-log')?.click();
+    });
+    document.getElementById('btn-pause-reading-settings')?.addEventListener('click', () => {
+      this.togglePauseMenu(false);
+      document.getElementById('btn-settings')?.click();
+    });
+    document.getElementById('btn-pause-fullscreen')?.addEventListener('click', () => {
+      this.toggleFullscreen();
+    });
+    document.getElementById('btn-pause-account')?.addEventListener('click', () => {
+      this.togglePauseMenu(false);
+      document.getElementById('btn-player-account')?.click();
+    });
+    document.getElementById('btn-pause-restart')?.addEventListener('click', () => {
+      this.togglePauseMenu(false);
+      document.getElementById('btn-restart')?.click();
+    });
+    document.getElementById('btn-settings-close')?.addEventListener('click', () => this.toggleSettingsPanel(false));
+    document.getElementById('btn-settings-back')?.addEventListener('click', () => {
+      this.toggleSettingsPanel(false);
+      this.togglePauseMenu(true);
+    });
+    document.getElementById('btn-settings-wheel')?.addEventListener('click', () => {
+      this.toggleSettingsPanel(false);
+      this.toggleWheelPanel(true);
+    });
+    document.getElementById('btn-settings-reading-modal')?.addEventListener('click', () => {
+      this.toggleSettingsPanel(false);
+      document.getElementById('btn-settings')?.click();
+    });
+    document.getElementById('btn-settings-log-modal')?.addEventListener('click', () => {
+      this.toggleSettingsPanel(false);
+      document.getElementById('btn-log')?.click();
+    });
+    document.getElementById('btn-settings-fullscreen')?.addEventListener('click', () => {
+      this.toggleFullscreen();
+    });
+
+    if (dayNightChkEl) {
+      dayNightChkEl.addEventListener('change', () => {
+        this.dayNightEnabled = Boolean(dayNightChkEl.checked);
+        this.skyState.dayNightEnabled = this.dayNightEnabled;
+        this.applyAtmosphereVisualsOnly(this.getActiveSkyPreset());
+        this.syncSkyEditorUI();
+        DriveGarageStore.saveSky(this.skyState);
       });
     }
+    if (dayNightRangeEl) {
+      dayNightRangeEl.addEventListener('input', () => {
+        this.setTimeOfDayHours(parseFloat(dayNightRangeEl.value), { persist: false });
+      });
+      dayNightRangeEl.addEventListener('change', () => {
+        this.setTimeOfDayHours(parseFloat(dayNightRangeEl.value), { persist: true });
+      });
+    }
+    if (dayNightSpeedEl) {
+      dayNightSpeedEl.addEventListener('change', () => {
+        this.dayNightSpeed = Math.max(0.25, parseFloat(dayNightSpeedEl.value) || 1.0);
+        this.skyState.dayNightSpeed = this.dayNightSpeed;
+        DriveGarageStore.saveSky(this.skyState);
+        dayNightSpeedEl.blur();
+      });
+    }
+    this.stageEl.querySelectorAll('[data-cycle-hour]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const h = parseFloat(btn.dataset.cycleHour);
+        if (Number.isFinite(h)) {
+          this.setTimeOfDayHours(h, { persist: true });
+        }
+        btn.blur();
+      });
+    });
+
     if (this.paintBtnEl) {
       this.paintBtnEl.addEventListener('click', () => {
         this.cyclePaintFinish();
         this.paintBtnEl.blur();
-      });
-    }
-    if (this.mechanicBtnEl) {
-      this.mechanicBtnEl.addEventListener('click', () => {
-        this.requestMechanicDelivery();
-        if (isMobileDevice() && !this.hudCollapsed) {
-          this.toggleHudDock();
-        }
-        this.mechanicBtnEl.blur();
       });
     }
     if (slotUploadBtn && this.fileInputEl) {
@@ -4511,12 +4773,6 @@ export class Driving3DModule {
         this.fullscreenBtnEl.blur();
       });
     }
-    if (this.collapsedFullscreenBtnEl) {
-      this.collapsedFullscreenBtnEl.addEventListener('click', () => {
-        this.toggleFullscreen();
-        this.collapsedFullscreenBtnEl.blur();
-      });
-    }
     if (this.hudToggleBtnEl) {
       this.hudToggleBtnEl.addEventListener('click', () => {
         this.toggleHudDock();
@@ -4542,12 +4798,8 @@ export class Driving3DModule {
       });
     }
     this.bindCrewPanelEvents();
-    if (exitBtn) {
-      exitBtn.addEventListener('click', () => {
-        this.handleMotelReturnClick();
-        exitBtn.blur();
-      });
-    }
+    this.syncMobileQuickButtons();
+    this.syncSkyEditorUI();
 
     if (this.canvasWrapEl) {
       this.canvasWrapEl.addEventListener('pointerdown', (e) => {
@@ -4973,6 +5225,110 @@ export class Driving3DModule {
     this.footSprintBtnEl.textContent = active ? 'Sprint: ON' : 'Sprint';
   }
 
+  syncMobileQuickButtons() {
+    if (this.mobileCarBtnEl && this.mobileCarLabelEl) {
+      this.mobileCarLabelEl.textContent = this.isOnFoot ? 'Get in Car' : 'Exit Car';
+      this.mobileCarBtnEl.classList.toggle('is-active', Boolean(this.isOnFoot));
+      this.mobileCarBtnEl.setAttribute('aria-pressed', String(Boolean(this.isOnFoot)));
+    }
+    if (this.mobileCamBtnEl) {
+      const label = this.isOnFoot
+        ? (this.footThirdPerson ? '3rd Person Camera' : '1st Person Camera')
+        : (CAMERA_LABELS[CAMERA_MODES[this.cameraModeIndex]] || 'Switch Camera');
+      this.mobileCamBtnEl.title = label;
+      this.mobileCamBtnEl.setAttribute('aria-label', label);
+    }
+  }
+
+  togglePauseMenu(forceState) {
+    const next = typeof forceState === 'boolean' ? forceState : !this.pauseMenuOpen;
+    if (next === this.pauseMenuOpen) return;
+    if (next) {
+      if (this.isPhoneOpen) this.closePhone();
+      if (this.weaponWheelOpen) this.closeWeaponWheel(false);
+      if (this.settingsPanelOpen) this.toggleSettingsPanel(false);
+      if (this.wheelPanelOpen) this.toggleWheelPanel(false);
+      if (this.graphicsPanelOpen) this.closeGraphicsModal();
+      if (this.diagPanelOpen) this.closeDiagnosticsModal();
+      if (this.crewModalOpen) this.toggleCrewPanel(false);
+      if (document.pointerLockElement && typeof document.exitPointerLock === 'function') {
+        try { document.exitPointerLock(); } catch (_err) {}
+      }
+      this.isPointerLocked = false;
+      this.footDragging = false;
+      this.resetInputs?.();
+      this._pauseMenuFocusIdx = 0;
+      const pauseAccEl = document.getElementById('pause-account-label');
+      const playerAccEl = document.getElementById('player-account-label');
+      if (pauseAccEl && playerAccEl) {
+        pauseAccEl.textContent = playerAccEl.textContent || 'Guest';
+      }
+    }
+    this.pauseMenuOpen = next;
+    this.pausePanelEl?.classList.toggle('is-hidden', !next);
+    this._syncPauseMenuFocus();
+    this.syncTouchControlsVisibility();
+  }
+
+  _syncPauseMenuFocus() {
+    if (!this.pausePanelEl) return;
+    const items = Array.from(this.pausePanelEl.querySelectorAll('[data-pause-item]'));
+    items.forEach((el, idx) => {
+      el.classList.toggle('is-gp-focus', this.pauseMenuOpen && idx === (this._pauseMenuFocusIdx || 0));
+    });
+  }
+
+  toggleSettingsPanel(forceState, tabId = null) {
+    const next = typeof forceState === 'boolean' ? forceState : !this.settingsPanelOpen;
+    if (next) {
+      if (tabId) this.settingsActiveTab = tabId;
+      if (this.pauseMenuOpen) this.togglePauseMenu(false);
+      if (this.isPhoneOpen) this.closePhone();
+      if (document.pointerLockElement && typeof document.exitPointerLock === 'function') {
+        try { document.exitPointerLock(); } catch (_err) {}
+      }
+      this.isPointerLocked = false;
+      this.resetInputs?.();
+      this.selectSettingsTab(this.settingsActiveTab || 'sky');
+      this.syncSkyEditorUI();
+    }
+    this.settingsPanelOpen = next;
+    this.settingsPanelEl?.classList.toggle('is-hidden', !next);
+    this.syncTouchControlsVisibility();
+  }
+
+  selectSettingsTab(tabId) {
+    const validTabs = ['sky', 'world', 'controls', 'reading'];
+    this.settingsActiveTab = validTabs.includes(tabId) ? tabId : 'sky';
+    this.stageEl?.querySelectorAll('[data-settings-tab]').forEach((tab) => {
+      tab.classList.toggle('is-active', tab.dataset.settingsTab === this.settingsActiveTab);
+    });
+    validTabs.forEach((id) => {
+      const pane = document.getElementById(`settings-pane-${id}`);
+      if (pane) pane.classList.toggle('is-hidden', id !== this.settingsActiveTab);
+    });
+    if (this.settingsActiveTab === 'sky') {
+      this.syncSkyEditorUI();
+    }
+  }
+
+  toggleHideUi(forceState) {
+    const next = typeof forceState === 'boolean' ? forceState : !this.uiHidden;
+    this.uiHidden = next;
+    this.stageEl?.classList.toggle('is-ui-hidden', next);
+    if (this.showUiChipEl) {
+      this.showUiChipEl.classList.toggle('is-hidden', !next);
+    }
+    const hideSettingsBtn = document.getElementById('btn-settings-hide-ui');
+    if (hideSettingsBtn) {
+      hideSettingsBtn.textContent = next ? 'Show UI (U)' : 'Hide UI (U)';
+    }
+    const hideDockBtn = document.getElementById('btn-drive-hide-ui');
+    if (hideDockBtn) {
+      hideDockBtn.textContent = next ? 'Show UI' : 'Hide UI';
+    }
+  }
+
   toggleSwapDrawer() {
     this.swapDrawerOpen = !this.swapDrawerOpen;
     if (this.swapDrawerEl) {
@@ -4986,14 +5342,12 @@ export class Driving3DModule {
   }
 
   selectStudioTab(tab) {
-    if (tab !== 'sky' && !GARAGE_SLOTS.includes(tab)) return;
-    this.activeTab = tab;
-    if (tab !== 'sky') {
-      this.activeSlot = tab;
-      const targets = this.getTargetsForSlot(tab);
-      if (targets.length > 0 && !targets.some((t) => t.id === this.activeTextureTarget)) {
-        this.activeTextureTarget = targets[0].id;
-      }
+    const nextTab = GARAGE_SLOTS.includes(tab) ? tab : 'car';
+    this.activeTab = nextTab;
+    this.activeSlot = nextTab;
+    const targets = this.getTargetsForSlot(nextTab);
+    if (targets.length > 0 && !targets.some((t) => t.id === this.activeTextureTarget)) {
+      this.activeTextureTarget = targets[0].id;
     }
     this.refreshSwapUI();
   }
@@ -5108,7 +5462,8 @@ export class Driving3DModule {
   }
 
   syncSkyEditorUI() {
-    const preset = AAA_SKY_PRESETS[this.atmosphereIndex] || AAA_SKY_PRESETS[0];
+    const basePreset = AAA_SKY_PRESETS[this.atmosphereIndex] || AAA_SKY_PRESETS[0];
+    const activePreset = this.getActiveSkyPreset();
     const skyStatusEl = document.getElementById('driving-sky-status');
     const presetSelectEl = document.getElementById('select-sky-preset');
     const cloudsEl = document.getElementById('range-sky-clouds');
@@ -5119,13 +5474,30 @@ export class Driving3DModule {
     const valSpeed = document.getElementById('val-sky-speed');
     const valStars = document.getElementById('val-sky-stars');
     const valGlow = document.getElementById('val-sky-glow');
+    const cycleChkEl = document.getElementById('chk-day-night-cycle');
+    const cycleHourEl = document.getElementById('range-day-night-hour');
+    const valHourEl = document.getElementById('val-day-night-hour');
+    const cycleSpeedEl = document.getElementById('select-day-night-speed');
+    const clockReadoutEl = document.getElementById('settings-clock-readout');
+    const clockStr = formatCycleClock(this.timeOfDayHours);
 
     if (skyStatusEl) {
       skyStatusEl.textContent = this.customSkyTexture
         ? `360° Custom Skybox: ${this.skyState.customSkyName || 'Loaded'}`
-        : `AAA Procedural Sky: ${preset.name}`;
+        : (this.dayNightEnabled
+          ? `GTA 6 24h Cycle · ${activePreset.phaseLabel || activePreset.name} (${clockStr})`
+          : `Preset Sky: ${basePreset.name}`);
     }
-    if (presetSelectEl) presetSelectEl.value = preset.id;
+    if (clockReadoutEl) {
+      clockReadoutEl.textContent = this.dayNightEnabled
+        ? `${clockStr} · ${activePreset.phaseLabel || 'Dynamic'}`
+        : `${clockStr} · Static (${basePreset.name})`;
+    }
+    if (cycleChkEl) cycleChkEl.checked = Boolean(this.dayNightEnabled);
+    if (cycleHourEl) cycleHourEl.value = String(Number(this.timeOfDayHours || 0).toFixed(2));
+    if (valHourEl) valHourEl.textContent = clockStr;
+    if (cycleSpeedEl) cycleSpeedEl.value = String(this.dayNightSpeed || 1);
+    if (presetSelectEl) presetSelectEl.value = basePreset.id;
     if (cloudsEl) cloudsEl.value = String(this.skyState.cloudDensity);
     if (speedEl) speedEl.value = String(this.skyState.cloudSpeed);
     if (starsEl) starsEl.value = String(this.skyState.starIntensity);
@@ -5257,27 +5629,23 @@ export class Driving3DModule {
 
   refreshSwapUI() {
     if (!this.stageEl) return;
+    if (!GARAGE_SLOTS.includes(this.activeTab)) {
+      this.activeTab = this.activeSlot || 'car';
+    }
     this.stageEl.querySelectorAll('[data-tab]').forEach((tab) => {
       const t = tab.dataset.tab;
       tab.classList.toggle('is-selected', t === this.activeTab);
-      if (t !== 'sky') {
-        const hasEdits = Object.keys(this.textureEdits).some((k) => k.startsWith(`${t}:`));
-        const hasSlotCustom = t === 'traffic'
-          ? this.trafficFleet.length > 0
-          : t === 'buildings'
-            ? this.cityBuildingCatalog.length > 0
-            : Boolean(this.slots[t]?.isCustom);
-        tab.classList.toggle('has-custom', Boolean(hasSlotCustom || hasEdits));
-      } else {
-        tab.classList.toggle('has-custom', Boolean(this.customSkyTexture));
-      }
+      const hasEdits = Object.keys(this.textureEdits).some((k) => k.startsWith(`${t}:`));
+      const hasSlotCustom = t === 'traffic'
+        ? this.trafficFleet.length > 0
+        : t === 'buildings'
+          ? this.cityBuildingCatalog.length > 0
+          : Boolean(this.slots[t]?.isCustom);
+      tab.classList.toggle('has-custom', Boolean(hasSlotCustom || hasEdits));
     });
 
     const slotPanel = document.getElementById('driving-slot-panel');
-    const skyPanel = document.getElementById('driving-sky-panel');
-    const isSkyTab = this.activeTab === 'sky';
-    if (slotPanel) slotPanel.classList.toggle('is-hidden', isSkyTab);
-    if (skyPanel) skyPanel.classList.toggle('is-hidden', !isSkyTab);
+    if (slotPanel) slotPanel.classList.remove('is-hidden');
 
     const isTrafficSlot = this.activeSlot === 'traffic';
     const isBuildingsSlot = this.activeSlot === 'buildings';
@@ -6167,7 +6535,7 @@ export class Driving3DModule {
     renderer.setSize(width, height);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    const presetInit = AAA_SKY_PRESETS[this.atmosphereIndex] || AAA_SKY_PRESETS[0];
+    const presetInit = this.getActiveSkyPreset();
     const startExp = presetInit.isDay ? 0.76 : (mobileGpu ? 0.90 : 0.88);
     renderer.toneMappingExposure = startExp;
     this._autoExposure = { current: startExp, target: startExp, bloomSurge: 0, wasInterior: false };
@@ -7336,7 +7704,7 @@ export class Driving3DModule {
       if (this.customSkyTexture) {
         nextRt = this.pmremGenerator.fromEquirectangular(this.customSkyTexture);
       } else if (this.skyDomeMat) {
-        const preset = AAA_SKY_PRESETS[this.atmosphereIndex] || AAA_SKY_PRESETS[0];
+        const preset = this.getActiveSkyPreset();
         const envScene = new THREE.Scene();
         const envMat = this.skyDomeMat.clone();
         const envDome = new THREE.Mesh(new THREE.SphereGeometry(20, 24, 14), envMat);
@@ -10902,11 +11270,114 @@ export class Driving3DModule {
     }
   }
 
+  getActiveSkyPreset() {
+    const basePreset = AAA_SKY_PRESETS[this.atmosphereIndex] || AAA_SKY_PRESETS[0];
+    if (this.dayNightEnabled) {
+      return evaluateDayNightCycle(this.timeOfDayHours, basePreset);
+    }
+    return basePreset;
+  }
+
   getDayNightFactor(preset) {
     if (!preset) return 1.0;
+    if (typeof preset.nightFactor === 'number') return preset.nightFactor;
     if (preset.id === 'coastalDay') return 0.0;
     if (preset.id === 'goldenDusk') return 0.22;
     return preset.isDay ? 0.0 : 1.0;
+  }
+
+  setTimeOfDayHours(hours, { persist = false } = {}) {
+    const wrapped = ((Number(hours) || 0) % 24 + 24) % 24;
+    this.timeOfDayHours = wrapped;
+    this.skyState.timeOfDayHours = wrapped;
+    this.skyState.dayNightEnabled = Boolean(this.dayNightEnabled);
+    this.skyState.dayNightSpeed = Number(this.dayNightSpeed || 1);
+    this.applyDayNightVisuals(true);
+    this.syncSkyEditorUI();
+    if (persist) {
+      DriveGarageStore.saveSky(this.skyState);
+    }
+  }
+
+  applyDayNightVisuals(forceHeavy = false) {
+    const preset = this.getActiveSkyPreset();
+    const nightFactor = this.getDayNightFactor(preset);
+    this.updateSkyUniforms();
+    if (this.scene) {
+      if (!this.customSkyTexture) {
+        if (!this.scene.background || !this.scene.background.isColor) {
+          this.scene.background = new this.THREE.Color(preset.bg);
+        } else {
+          this.scene.background.setHex(preset.bg);
+        }
+      }
+      if (this.scene.fog) {
+        this.scene.fog.color.setHex(preset.fogColor);
+        this.scene.fog.density = preset.fogDensity;
+      }
+    }
+    this.baseHemiIntensity = 1.12 + (1 - nightFactor) * 0.46;
+    if (this.lightingRefs.moonKey) {
+      this.lightingRefs.moonKey.color.setHex(preset.lightColor ?? 0xbad0ff);
+      this.lightingRefs.moonKey.intensity = 0.56 + (1 - nightFactor) * 1.44;
+    }
+    if (this.lightingRefs.pinkRim) {
+      this.lightingRefs.pinkRim.color.setHex(preset.cityBounce ?? 0xf062c9);
+      this.lightingRefs.pinkRim.intensity = Math.max(0.25, 0.32 + nightFactor * 0.9);
+    }
+    if (this.lightingRefs.hemi) {
+      this.lightingRefs.hemi.color.setHex(preset.lightColor ?? 0x6e84cc);
+      this.lightingRefs.hemi.intensity = this.baseHemiIntensity;
+      this.lightingRefs.hemi.groundColor.setHex(preset.bg);
+      if (this.THREE) {
+        this.lightingRefs.hemi.groundColor.lerp(new this.THREE.Color(preset.cityBounce ?? 0x3b2a58), 0.30);
+        this.lightingRefs.hemi.groundColor.lerp(new this.THREE.Color(0x1f2844), 0.32);
+      }
+    }
+    if (this.gtaFxPass?.uniforms) {
+      this.gtaFxPass.uniforms.uSunColor.value.setHex(preset.lightColor ?? 0xffe4b5);
+      this.gtaFxPass.uniforms.uHazeColor.value.setHex(preset.horizon ?? preset.fogColor ?? 0x182438);
+      this.gtaFxPass.uniforms.uHazeDensity.value = 0.15 + (1 - nightFactor) * 0.11;
+    }
+    if (this._windUniforms?.uSunGlow) {
+      this._windUniforms.uSunGlow.value = 0.25 + (1 - nightFactor) * 0.78;
+    }
+
+    const lastNight = this._lastStreetLightNightFactor ?? -1;
+    if (forceHeavy || Math.abs(lastNight - nightFactor) >= 0.032) {
+      this._lastStreetLightNightFactor = nightFactor;
+      this.updateCityStreetLightsForSky(preset);
+    }
+    if (forceHeavy || Math.abs(((this._lastEnvSyncHour ?? -99) - this.timeOfDayHours)) >= 0.55) {
+      this._lastEnvSyncHour = this.timeOfDayHours;
+      this._carProbeNeedsRefresh = true;
+      this.updateSkyEnvironment();
+    }
+  }
+
+  applyDayNightStep(dt) {
+    if (
+      !this.dayNightEnabled ||
+      this.pauseMenuOpen ||
+      this.settingsPanelOpen ||
+      this.isInCustomsGarage ||
+      this.isInsideBuilding
+    ) {
+      return;
+    }
+    const speedMul = Math.max(0.25, Math.min(24, Number(this.dayNightSpeed || 1)));
+    // 1x = full 24h cycle in 12 minutes real time (0.0333 game hours / real sec)
+    this.timeOfDayHours = (this.timeOfDayHours + dt * speedMul * (24 / 720)) % 24;
+    this.applyDayNightVisuals(false);
+
+    const nowMs = performance.now();
+    if (nowMs - (this._lastDayNightUiMs || 0) >= 420) {
+      this._lastDayNightUiMs = nowMs;
+      if (this.settingsPanelOpen && this.settingsActiveTab === 'sky') {
+        this.syncSkyEditorUI();
+      }
+      this.updateDashDisplayCanvas(false);
+    }
   }
 
   registerDayNightSubtree(rootNode) {
@@ -11001,14 +11472,14 @@ export class Driving3DModule {
   }
 
   refreshDayNightAppearance(presetOverride = null) {
-    const preset = presetOverride || AAA_SKY_PRESETS[this.atmosphereIndex] || AAA_SKY_PRESETS[0];
+    const preset = presetOverride || this.getActiveSkyPreset();
     this.updateCityStreetLightsForSky(preset);
   }
 
   isNotDaySky(presetOverride = null) {
-    const preset = presetOverride || AAA_SKY_PRESETS[this.atmosphereIndex] || AAA_SKY_PRESETS[0];
+    const preset = presetOverride || this.getActiveSkyPreset();
     const nightFactor = this.getDayNightFactor(preset);
-    return Boolean(!preset?.isDay || nightFactor > 0.08);
+    return Boolean(!preset?.isDay || nightFactor > 0.22);
   }
 
   areHeroHeadlightsOn(presetOverride = null) {
@@ -11019,7 +11490,7 @@ export class Driving3DModule {
   }
 
   syncHeroVehicleLights({ isBraking = false, isReversing = false, presetOverride = null } = {}) {
-    const preset = presetOverride || AAA_SKY_PRESETS[this.atmosphereIndex] || AAA_SKY_PRESETS[0];
+    const preset = presetOverride || this.getActiveSkyPreset();
     const nightFactor = this.getDayNightFactor(preset);
     const isNotDay = this.isNotDaySky(preset);
     const headlightsOn = this.areHeroHeadlightsOn(preset);
@@ -12033,6 +12504,7 @@ export class Driving3DModule {
     this.carBodyGroup = bodyGroup;
     this.builtInBmwGroup = bmwGroup;
     this.mountBmwDashDisplay();
+    this.mountBmwMirrors();
   }
 
   buildInteriorCockpitRig() {
@@ -12099,10 +12571,17 @@ export class Driving3DModule {
     headerBar.position.set(0, 1.29, -0.34);
     rig.add(headerBar);
 
-    // Rearview mirror
+    // Rearview mirror + live reflective glass
     const mirror = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.06, 0.04), trimMat);
     mirror.position.set(0, 1.22, -0.38);
     rig.add(mirror);
+    const rearMirrorGlass = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.20, 0.048),
+      new THREE.MeshBasicMaterial({ color: 0x162234 })
+    );
+    rearMirrorGlass.position.set(0, 1.22, -0.358);
+    rearMirrorGlass.userData = { bmwProcMirror: 'rear', noBatch: true };
+    rig.add(rearMirrorGlass);
 
     // Steering column + rotating 3-spoke sport wheel
     const column = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.042, 0.26, 10), trimMat);
@@ -12379,6 +12858,9 @@ export class Driving3DModule {
       this._lastFrontCamRenderMs = 0;
     }
 
+    this._osScreenWidth = screenWidth;
+    this._osScreenHeight = screenHeight;
+
     const dashGroup = new THREE.Group();
     dashGroup.name = 'bmw-3d-dash-display';
     dashGroup.position.copy(posLocal);
@@ -12399,9 +12881,12 @@ export class Driving3DModule {
 
     if (!this.dashUiCanvas) {
       this.dashUiCanvas = document.createElement('canvas');
-      this.dashUiCanvas.width = 512;
-      this.dashUiCanvas.height = 256;
+      this.dashUiCanvas.width = 640;
+      this.dashUiCanvas.height = 320;
       this.dashUiCtx = this.dashUiCanvas.getContext('2d');
+    } else if (this.dashUiCanvas.width !== 640) {
+      this.dashUiCanvas.width = 640;
+      this.dashUiCanvas.height = 320;
     }
     if (!this.dashUiTexture) {
       this.dashUiTexture = new THREE.CanvasTexture(this.dashUiCanvas);
@@ -12443,14 +12928,32 @@ export class Driving3DModule {
       depthWrite: false,
       side: THREE.DoubleSide
     });
-    const actions = ['frontCam', 'headlights', 'engine'];
-    const btnW = screenWidth * 0.315;
-    const btnH = screenHeight * 0.42;
-    const btnGeo = new THREE.PlaneGeometry(btnW, btnH);
-    for (let i = 0; i < actions.length; i += 1) {
-      const hit = new THREE.Mesh(btnGeo, hitMat);
-      hit.position.set((i - 1) * (screenWidth * 0.325), -screenHeight * 0.27, 0.0035);
-      hit.userData = { dashAction: actions[i], noBatch: true };
+    // Row 0: Radio controls (6 buttons across upper-middle band)
+    const radioActions = ['radioPrev', 'radioPower', 'radioNext', 'radioBass', 'radioVolDown', 'radioVolUp'];
+    const rCount = radioActions.length;
+    const rBtnW = screenWidth * (0.92 / rCount);
+    const rBtnH = screenHeight * 0.28;
+    const rBtnGeo = new THREE.PlaneGeometry(rBtnW, rBtnH);
+    for (let i = 0; i < rCount; i += 1) {
+      const hit = new THREE.Mesh(rBtnGeo, hitMat);
+      const nx = ((i + 0.5) / rCount - 0.5) * screenWidth * 0.94;
+      hit.position.set(nx, screenHeight * 0.04, 0.0036);
+      hit.userData = { dashAction: radioActions[i], noBatch: true };
+      dashGroup.add(hit);
+      this.dashHitMeshes.push(hit);
+    }
+
+    // Row 1: Vehicle & OS actions (4 buttons across bottom bar)
+    const bottomActions = ['frontCam', 'headlights', 'engine', 'closeOs'];
+    const bCount = bottomActions.length;
+    const bBtnW = screenWidth * (0.92 / bCount);
+    const bBtnH = screenHeight * 0.28;
+    const bBtnGeo = new THREE.PlaneGeometry(bBtnW, bBtnH);
+    for (let i = 0; i < bCount; i += 1) {
+      const hit = new THREE.Mesh(bBtnGeo, hitMat);
+      const nx = ((i + 0.5) / bCount - 0.5) * screenWidth * 0.94;
+      hit.position.set(nx, -screenHeight * 0.33, 0.0036);
+      hit.userData = { dashAction: bottomActions[i], noBatch: true };
       dashGroup.add(hit);
       this.dashHitMeshes.push(hit);
     }
@@ -12463,6 +12966,13 @@ export class Driving3DModule {
     this.updateDashDisplayCanvas(true);
   }
 
+  getOsActionsList() {
+    return [
+      'radioPrev', 'radioPower', 'radioNext', 'radioBass', 'radioVolDown', 'radioVolUp',
+      'frontCam', 'headlights', 'engine', 'closeOs'
+    ];
+  }
+
   updateDashDisplayCanvas(force = false) {
     if (!this.dashUiCtx || !this.dashUiCanvas || !this.dashUiTexture) return;
     const nowMs = performance.now();
@@ -12472,8 +12982,39 @@ export class Driving3DModule {
     const lightsOn = this.areHeroHeadlightsOn();
     const engOn = Boolean(this.engineOn);
     const fuelPct = Math.max(0, Math.min(100, Math.round(this.fuel || 0)));
-    const key = `${camOn ? 1 : 0}|${lightsOn ? 1 : 0}|${engOn ? 1 : 0}|${gear}|${mph}|${fuelPct}`;
-    if (!force && (key === this._lastDashRenderKey || nowMs - (this._lastDashDrawMs || 0) < 95)) {
+    const clockStr = formatCycleClock(this.timeOfDayHours);
+    const radioState = this.driveRadio?.getState?.() || {
+      enabled: true,
+      station: { freq: '94.7', name: 'MIAMI 808', accent: '#4be8ff' },
+      trackIndex: 0,
+      trackCount: 1,
+      bassBoost: true,
+      volume: 0.72,
+      acousticMode: this.isOnFoot ? 'OUTSIDE MUFFLED' : 'IN-CAR CLEAR'
+    };
+    const volPct = Math.round(Math.max(0, Math.min(1, radioState.volume ?? 0.72)) * 100);
+    const eqTick = (radioState.enabled && (this.osCamActive || CAMERA_MODES[this.cameraModeIndex] === 'interior'))
+      ? Math.floor(nowMs / 110)
+      : 0;
+    const key = [
+      camOn ? 1 : 0,
+      lightsOn ? 1 : 0,
+      engOn ? 1 : 0,
+      gear,
+      mph,
+      fuelPct,
+      clockStr,
+      radioState.enabled ? 1 : 0,
+      radioState.station?.freq || '',
+      radioState.trackIndex || 0,
+      radioState.bassBoost ? 1 : 0,
+      volPct,
+      this.osCamActive ? 1 : 0,
+      this.osMenuFocusIdx,
+      eqTick
+    ].join('|');
+
+    if (!force && (key === this._lastDashRenderKey || nowMs - (this._lastDashDrawMs || 0) < 85)) {
       return;
     }
     this._lastDashRenderKey = key;
@@ -12484,115 +13025,375 @@ export class Driving3DModule {
     const h = this.dashUiCanvas.height;
     ctx.clearRect(0, 0, w, h);
 
-    if (camOn) {
-      // Top translucent telemetry bar over live front bumper feed
-      ctx.fillStyle = 'rgba(7, 11, 20, 0.68)';
-      ctx.fillRect(0, 0, w, 40);
-      ctx.fillStyle = '#22ff9a';
-      ctx.beginPath();
-      ctx.arc(22, 20, 6, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#ecf4ff';
-      ctx.font = 'bold 17px system-ui, sans-serif';
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'middle';
-      ctx.fillText('FRONT CAM · LIVE', 36, 20);
-
-      ctx.textAlign = 'right';
-      ctx.fillStyle = engOn ? '#7cd8ff' : '#ff687c';
-      ctx.font = 'bold 17px system-ui, sans-serif';
-      ctx.fillText(`${mph} MPH · ${gear}${engOn ? '' : ' · ENG OFF'}`, w - 18, 20);
-
-      // Subtle bumper clearance guide lines
-      ctx.strokeStyle = 'rgba(64, 224, 255, 0.42)';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(w * 0.18, h - 86);
-      ctx.lineTo(w * 0.31, h * 0.48);
-      ctx.moveTo(w * 0.82, h - 86);
-      ctx.lineTo(w * 0.69, h * 0.48);
-      ctx.stroke();
-
-      ctx.fillStyle = 'rgba(7, 11, 20, 0.72)';
-      ctx.fillRect(0, h - 80, w, 80);
-    } else {
+    if (!camOn) {
       const grad = ctx.createLinearGradient(0, 0, 0, h);
-      grad.addColorStop(0, '#0a1222');
-      grad.addColorStop(0.58, '#0c162b');
-      grad.addColorStop(1, '#070b14');
+      grad.addColorStop(0, '#070d1b');
+      grad.addColorStop(0.56, '#0b1427');
+      grad.addColorStop(1, '#060a12');
       ctx.fillStyle = grad;
       ctx.fillRect(0, 0, w, h);
-
-      ctx.strokeStyle = 'rgba(84, 178, 255, 0.28)';
-      ctx.lineWidth = 2;
-      ctx.strokeRect(4, 4, w - 8, h - 8);
-
-      // Header strip
-      ctx.fillStyle = '#8db4e8';
-      ctx.font = 'bold 15px system-ui, sans-serif';
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'middle';
-      ctx.fillText('BMW iDRIVE · VEHICLE', 20, 26);
-
-      ctx.textAlign = 'right';
-      ctx.fillStyle = fuelPct <= 20 ? '#ff6a78' : '#7fe0b8';
-      ctx.fillText(`FUEL ${fuelPct}%`, w - 20, 26);
-
-      // Center digital speed + gear + engine status
-      ctx.textAlign = 'center';
-      ctx.fillStyle = '#f2f7ff';
-      ctx.font = '800 54px system-ui, sans-serif';
-      ctx.fillText(String(mph), w * 0.38, 96);
-
-      ctx.fillStyle = '#8ba6cc';
-      ctx.font = 'bold 16px system-ui, sans-serif';
-      ctx.fillText('MPH', w * 0.38, 134);
-
-      ctx.fillStyle = '#4ad2ff';
-      ctx.font = '800 42px system-ui, sans-serif';
-      ctx.fillText(gear, w * 0.64, 92);
-
-      ctx.fillStyle = engOn ? '#39f09f' : '#ff556d';
-      ctx.font = 'bold 15px system-ui, sans-serif';
-      ctx.fillText(engOn ? 'ENGINE READY' : 'ENGINE OFF', w * 0.64, 134);
     }
 
-    // Bottom 3 interactive buttons: [FRONT CAM] [LIGHTS] [ENGINE]
-    const buttons = [
-      { label: camOn ? 'CAM: ON' : 'FRONT CAM', sub: '[T]', active: camOn, activeColor: '#13966b', inactiveColor: '#172338' },
-      { label: lightsOn ? 'LIGHTS: ON' : 'LIGHTS: OFF', sub: '[O]', active: lightsOn, activeColor: '#1b6fc9', inactiveColor: '#172338' },
-      { label: engOn ? 'ENGINE: ON' : 'ENGINE: OFF', sub: '[I]', active: engOn, activeColor: '#1c8f5c', inactiveColor: '#8d1e32' }
-    ];
-    const padX = 14;
-    const gap = 12;
-    const btnW = (w - padX * 2 - gap * 2) / 3;
-    const btnY = h - 68;
-    const btnH = 54;
+    // Subtle outer border
+    ctx.strokeStyle = this.osCamActive ? 'rgba(75, 232, 255, 0.72)' : 'rgba(84, 178, 255, 0.30)';
+    ctx.lineWidth = this.osCamActive ? 3 : 2;
+    ctx.strokeRect(3, 3, w - 6, h - 6);
 
-    for (let i = 0; i < buttons.length; i += 1) {
-      const b = buttons[i];
-      const bx = padX + i * (btnW + gap);
+    // 1. Header Strip: OS Clock + Fuel Gauge Bar + MPH / Gear
+    ctx.fillStyle = camOn ? 'rgba(6, 10, 18, 0.78)' : 'rgba(11, 18, 34, 0.92)';
+    ctx.fillRect(4, 4, w - 8, 46);
+
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'left';
+    ctx.fillStyle = camOn ? '#22ff9a' : '#8db8ee';
+    ctx.font = 'bold 15px system-ui, sans-serif';
+    ctx.fillText(camOn ? `CAM LIVE · ${clockStr}` : `BMW iDRIVE OS · ${clockStr}`, 18, 27);
+
+    // Fuel gauge bar inside OS header
+    const fuelBarX = 250;
+    const fuelBarY = 17;
+    const fuelBarW = 112;
+    const fuelBarH = 18;
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.12)';
+    ctx.beginPath();
+    ctx.roundRect(fuelBarX, fuelBarY, fuelBarW, fuelBarH, 6);
+    ctx.fill();
+    ctx.fillStyle = fuelPct <= 20 ? '#ff5468' : (this.isRefueling ? '#58c8ff' : '#35eb9b');
+    if (fuelPct > 0) {
+      ctx.beginPath();
+      ctx.roundRect(fuelBarX + 2, fuelBarY + 2, Math.max(6, (fuelBarW - 4) * (fuelPct / 100)), fuelBarH - 4, 4);
+      ctx.fill();
+    }
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 12px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(`FUEL ${fuelPct}%`, fuelBarX + fuelBarW * 0.5, fuelBarY + fuelBarH * 0.5);
+
+    ctx.textAlign = 'right';
+    ctx.fillStyle = engOn ? '#80ddff' : '#ff687c';
+    ctx.font = 'bold 17px system-ui, sans-serif';
+    ctx.fillText(`${mph} MPH · ${gear}${engOn ? '' : ' OFF'}`, w - 18, 27);
+
+    // 2. Radio & Audio Section (Upper-Middle Card)
+    const radAccent = radioState.station?.accent || '#4be8ff';
+    ctx.fillStyle = camOn ? 'rgba(8, 12, 22, 0.72)' : 'rgba(15, 24, 44, 0.86)';
+    ctx.beginPath();
+    ctx.roundRect(14, 58, w - 28, 140, 12);
+    ctx.fill();
+    ctx.strokeStyle = radioState.enabled ? radAccent : 'rgba(255,255,255,0.16)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    // Station Freq + Name + Acoustic + EQ Bars (top half of Radio card)
+    ctx.textAlign = 'left';
+    ctx.fillStyle = radioState.enabled ? radAccent : '#7b879e';
+    ctx.font = '800 22px system-ui, sans-serif';
+    ctx.fillText(radioState.station?.freq || '94.7', 28, 84);
+
+    ctx.fillStyle = radioState.enabled ? '#f2f7ff' : '#7b879e';
+    ctx.font = 'bold 16px system-ui, sans-serif';
+    const trackSuffix = radioState.trackCount > 0 ? ` · ${Number(radioState.trackIndex || 0) + 1}/${radioState.trackCount}` : '';
+    ctx.fillText(`${radioState.station?.name || 'MIAMI 808'}${trackSuffix}`, 92, 83);
+
+    ctx.fillStyle = radioState.enabled ? '#9ab6de' : '#6c768b';
+    ctx.font = 'bold 12px system-ui, sans-serif';
+    ctx.fillText(`${radioState.enabled ? (radioState.acousticMode || 'IN-CAR CLEAR') : 'RADIO OFF'} · VOL ${volPct}%`, 28, 108);
+
+    // Live Equalizer Bars on top right of Radio card
+    const bars = this.driveRadio?.getVisualizerBars?.(12) || [];
+    const eqBaseX = w - 196;
+    const eqBaseY = 112;
+    for (let i = 0; i < 12; i += 1) {
+      const val = radioState.enabled ? (bars[i] ?? 0.16) : 0.08;
+      const bh = Math.max(4, Math.round(val * 36));
+      ctx.fillStyle = radioState.enabled ? radAccent : 'rgba(130,145,175,0.35)';
+      ctx.beginPath();
+      ctx.roundRect(eqBaseX + i * 13, eqBaseY - bh, 8, bh, 3);
+      ctx.fill();
+    }
+
+    // Row 0 Interactive Radio Buttons (6 tiles, y: 124..186)
+    const radioButtons = [
+      { label: '< PREV', sub: '', active: false, color: '#1b2844' },
+      { label: radioState.enabled ? 'RADIO ON' : 'RADIO OFF', sub: '[M]', active: radioState.enabled, color: '#18845c' },
+      { label: 'NEXT >', sub: '[N]', active: false, color: '#1b2844' },
+      { label: radioState.bassBoost ? 'BASS+' : 'BASS', sub: '[B]', active: Boolean(radioState.bassBoost && radioState.enabled), color: '#8a34c9' },
+      { label: 'VOL -', sub: '', active: false, color: '#1b2844' },
+      { label: 'VOL +', sub: '', active: false, color: '#1b2844' }
+    ];
+    const rPadX = 24;
+    const rGap = 8;
+    const rW = (w - rPadX * 2 - rGap * 5) / 6;
+    const rY = 124;
+    const rH = 62;
+    for (let i = 0; i < radioButtons.length; i += 1) {
+      const b = radioButtons[i];
+      const bx = rPadX + i * (rW + rGap);
+      const isFocused = this.osCamActive && this.osMenuFocusIdx === i;
+      ctx.fillStyle = b.active ? b.color : '#141f35';
+      ctx.beginPath();
+      ctx.roundRect(bx, rY, rW, rH, 9);
+      ctx.fill();
+      ctx.strokeStyle = isFocused ? '#4be8ff' : (b.active ? 'rgba(255,255,255,0.5)' : 'rgba(255,255,255,0.2)');
+      ctx.lineWidth = isFocused ? 3.5 : 1.5;
+      ctx.stroke();
+
+      ctx.fillStyle = '#ffffff';
+      ctx.textAlign = 'center';
+      ctx.font = 'bold 13px system-ui, sans-serif';
+      ctx.fillText(b.label, bx + rW * 0.5, rY + (b.sub ? 24 : 31));
+      if (b.sub) {
+        ctx.fillStyle = 'rgba(235, 244, 255, 0.72)';
+        ctx.font = 'bold 11px system-ui, sans-serif';
+        ctx.fillText(b.sub, bx + rW * 0.5, rY + 44);
+      }
+    }
+
+    // 3. Bottom Vehicle & OS Action Row (4 tiles, indices 6..9, y: 210..294)
+    const bottomButtons = [
+      { label: camOn ? 'CAM: ON' : 'FRONT CAM', sub: 'Bumper Live', active: camOn, activeColor: '#13966b', inactiveColor: '#172338' },
+      { label: lightsOn ? 'LIGHTS: ON' : 'LIGHTS: OFF', sub: '[O]', active: lightsOn, activeColor: '#1b6fc9', inactiveColor: '#172338' },
+      { label: engOn ? 'ENGINE: ON' : 'ENGINE: OFF', sub: '[I]', active: engOn, activeColor: '#1c8f5c', inactiveColor: '#8d1e32' },
+      { label: this.osCamActive ? 'EXIT OS' : 'FOCUS OS', sub: '[T / O]', active: this.osCamActive, activeColor: '#246fb8', inactiveColor: '#172338' }
+    ];
+    const bPadX = 14;
+    const bGap = 10;
+    const bW = (w - bPadX * 2 - bGap * 3) / 4;
+    const bY = 212;
+    const bH = 78;
+
+    for (let i = 0; i < bottomButtons.length; i += 1) {
+      const b = bottomButtons[i];
+      const bx = bPadX + i * (bW + bGap);
+      const isFocused = this.osCamActive && this.osMenuFocusIdx === (6 + i);
       ctx.fillStyle = b.active ? b.activeColor : b.inactiveColor;
       ctx.beginPath();
-      ctx.roundRect(bx, btnY, btnW, btnH, 10);
+      ctx.roundRect(bx, bY, bW, bH, 10);
       ctx.fill();
 
-      ctx.strokeStyle = b.active ? 'rgba(255,255,255,0.45)' : 'rgba(255,255,255,0.22)';
-      ctx.lineWidth = 2;
+      ctx.strokeStyle = isFocused ? '#4be8ff' : (b.active ? 'rgba(255,255,255,0.48)' : 'rgba(255,255,255,0.22)');
+      ctx.lineWidth = isFocused ? 4 : 2;
       ctx.stroke();
 
       ctx.fillStyle = '#ffffff';
       ctx.font = 'bold 16px system-ui, sans-serif';
       ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(b.label, bx + btnW * 0.5, btnY + 21);
+      ctx.fillText(b.label, bx + bW * 0.5, bY + 28);
 
       ctx.fillStyle = 'rgba(235, 244, 255, 0.78)';
       ctx.font = 'bold 12px system-ui, sans-serif';
-      ctx.fillText(b.sub, bx + btnW * 0.5, btnY + 40);
+      ctx.fillText(b.sub, bx + bW * 0.5, bY + 52);
+    }
+
+    if (this.osCamActive) {
+      ctx.fillStyle = 'rgba(130, 224, 255, 0.88)';
+      ctx.font = 'bold 11px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('PS5: D-Pad/Stick Move · Cross Select · L1/R1 Station · Square Power · Circle Exit', w * 0.5, h - 14);
     }
 
     this.dashUiTexture.needsUpdate = true;
+  }
+
+  toggleOsCamera(forceState = null) {
+    if (!this.isActive || this.isOnFoot || this.isInsideBuilding || this.isInCustomsGarage) return;
+    if (!this.bmwDashDisplayGroup) return;
+    const next = typeof forceState === 'boolean' ? forceState : !this.osCamActive;
+    if (next && this.isPhoneOpen) this.closePhone();
+    if (next && this.pauseMenuOpen) this.togglePauseMenu(false);
+    if (next && this.settingsPanelOpen) this.toggleSettingsPanel(false);
+    if (next && this.swapDrawerOpen) this.toggleSwapDrawer();
+
+    this.osCamActive = next;
+    this.carIdleTime = 0;
+    this.idleOrbitBlend = 0;
+    this._osNavCooldown = 0;
+
+    const camMode = CAMERA_MODES[this.cameraModeIndex];
+    this.syncInteriorCameraVisuals(next || camMode === 'interior');
+    this.updateDashDisplayCanvas(true);
+    this.playInteractionAudio?.('tap');
+    if (this.statusBadgeEl) {
+      this.statusBadgeEl.textContent = next
+        ? 'Car OS Focus · Click Screen or PS5 D-Pad/Cross · [T] or Circle to exit'
+        : `${CAMERA_LABELS[CAMERA_MODES[this.cameraModeIndex]]} · [T] Car OS Screen`;
+    }
+  }
+
+  navigateOsMenu(dx = 0, dy = 0) {
+    const idx = Number(this.osMenuFocusIdx || 0);
+    if (idx < 6) {
+      if (dy > 0) {
+        this.osMenuFocusIdx = Math.min(9, 6 + Math.floor(idx * (4 / 6)));
+      } else if (dx !== 0) {
+        this.osMenuFocusIdx = (idx + dx + 6) % 6;
+      }
+    } else {
+      const col = idx - 6;
+      if (dy < 0) {
+        this.osMenuFocusIdx = Math.min(5, Math.floor(col * (6 / 4)));
+      } else if (dx !== 0) {
+        this.osMenuFocusIdx = 6 + ((col + dx + 4) % 4);
+      }
+    }
+    this.updateDashDisplayCanvas(true);
+  }
+
+  handleOsAction(action) {
+    if (!action) return false;
+    this._unlockAllDriveAudio?.();
+    if (action === 'radioPrev') {
+      this.driveRadio?.prevStation();
+      this.syncRadioHUD();
+      this.phoneSystem?.markDirty();
+    } else if (action === 'radioNext') {
+      this.driveRadio?.nextStation();
+      this.syncRadioHUD();
+      this.phoneSystem?.markDirty();
+    } else if (action === 'radioPower') {
+      this.driveRadio?.toggle();
+      this.syncRadioHUD();
+      this.phoneSystem?.markDirty();
+    } else if (action === 'radioBass') {
+      this.driveRadio?.toggleBassBoost();
+      this.syncRadioHUD();
+      this.phoneSystem?.markDirty();
+    } else if (action === 'radioVolDown') {
+      const st = this.driveRadio?.getState?.();
+      this.driveRadio?.setVolume?.((st?.volume ?? 0.72) - 0.12);
+      this.syncRadioHUD();
+      this.phoneSystem?.markDirty();
+    } else if (action === 'radioVolUp') {
+      const st = this.driveRadio?.getState?.();
+      this.driveRadio?.setVolume?.((st?.volume ?? 0.72) + 0.12);
+      this.syncRadioHUD();
+      this.phoneSystem?.markDirty();
+    } else if (action === 'frontCam') {
+      this.toggleFrontCam();
+    } else if (action === 'headlights') {
+      this.toggleHeroHeadlights();
+    } else if (action === 'engine') {
+      this.toggleEngineIgnition();
+    } else if (action === 'closeOs') {
+      this.toggleOsCamera(!this.osCamActive);
+    } else {
+      return false;
+    }
+    this.updateDashDisplayCanvas(true);
+    this.playInteractionAudio?.('tap');
+    return true;
+  }
+
+  ensureMirrorResources() {
+    const THREE = this.THREE;
+    if (!THREE || !this.renderer || this.isSoftwareGl) return false;
+    if (!this.mirrorCamLeft) {
+      this.mirrorCamLeft = new THREE.PerspectiveCamera(48, 192 / 128, 0.25, 130);
+      this.mirrorCamRight = new THREE.PerspectiveCamera(48, 192 / 128, 0.25, 130);
+      this.mirrorCamRear = new THREE.PerspectiveCamera(42, 256 / 128, 0.25, 145);
+    }
+    const rtType = (this.renderer.capabilities?.isWebGL2) ? THREE.HalfFloatType : THREE.UnsignedByteType;
+    const makeRt = (w, h, label) => {
+      const rt = new THREE.WebGLRenderTarget(w, h, {
+        type: rtType,
+        minFilter: THREE.LinearFilter,
+        magFilter: THREE.LinearFilter,
+        depthBuffer: true,
+        stencilBuffer: false
+      });
+      rt.texture.wrapS = THREE.RepeatWrapping;
+      rt.texture.repeat.x = -1;
+      rt.texture.offset.x = 1;
+      rt.texture.name = label;
+      return rt;
+    };
+    if (!this.mirrorRtLeft) this.mirrorRtLeft = makeRt(192, 128, 'BmwMirrorLeft.rt');
+    if (!this.mirrorRtRight) this.mirrorRtRight = makeRt(192, 128, 'BmwMirrorRight.rt');
+    if (!this.mirrorRtRear) this.mirrorRtRear = makeRt(256, 128, 'BmwMirrorRear.rt');
+    return Boolean(this.mirrorRtLeft && this.mirrorRtRight && this.mirrorRtRear);
+  }
+
+  mountBmwMirrors() {
+    const THREE = this.THREE;
+    if (!THREE || !this.carBodyGroup) return;
+    if (Array.isArray(this._bmwMirrorMats) && this._bmwMirrorMats.length) {
+      this._bmwMirrorMats.forEach((m) => m?.dispose?.());
+      this._bmwMirrorMats = [];
+    }
+    if (this.isSoftwareGl || !this.ensureMirrorResources()) return;
+
+    const makeMirrorMat = (side) => {
+      const rt = side === 'left'
+        ? this.mirrorRtLeft
+        : (side === 'right' ? this.mirrorRtRight : this.mirrorRtRear);
+      const mat = new THREE.MeshBasicMaterial({
+        map: rt.texture,
+        color: 0xeef5ff,
+        toneMapped: false
+      });
+      this._bmwMirrorMats.push(mat);
+      return mat;
+    };
+
+    const st = this.slots?.car;
+    if (st?.isCustom && st?.template) {
+      this.carBodyGroup.updateMatrixWorld(true);
+      const invCarBody = new THREE.Matrix4().copy(this.carBodyGroup.matrixWorld).invert();
+      const toCarSpace = new THREE.Matrix4();
+      const vPos = new THREE.Vector3();
+      st.template.traverse((obj) => {
+        if (!obj.isMesh || !obj.geometry?.attributes?.position) return;
+        const matNames = Array.isArray(obj.material)
+          ? obj.material.map((m) => m?.name || '').join(' ')
+          : (obj.material?.name || '');
+        const label = `${obj.name || ''} ${matNames}`;
+        if (!/mirror/i.test(label) || /wingmirror_arm|casing|shell|housing/i.test(label)) return;
+
+        toCarSpace.multiplyMatrices(invCarBody, obj.matrixWorld);
+        const posAttr = obj.geometry.attributes.position;
+        let minX = Infinity;
+        let maxX = -Infinity;
+        let minY = Infinity;
+        let maxY = -Infinity;
+        for (let i = 0; i < posAttr.count; i += 1) {
+          vPos.fromBufferAttribute(posAttr, i).applyMatrix4(toCarSpace);
+          if (vPos.x < minX) minX = vPos.x;
+          if (vPos.x > maxX) maxX = vPos.x;
+          if (vPos.y < minY) minY = vPos.y;
+          if (vPos.y > maxY) maxY = vPos.y;
+        }
+        if (!Number.isFinite(minX) || maxX <= minX) return;
+        const centerX = (minX + maxX) * 0.5;
+        const side = centerX < -0.45 ? 'left' : (centerX > 0.45 ? 'right' : 'rear');
+
+        if (!obj.geometry.userData?._bmwMirrorUvMapped) {
+          const clonedGeo = obj.geometry.clone();
+          const cPos = clonedGeo.attributes.position;
+          const uvs = new Float32Array(cPos.count * 2);
+          const spanX = Math.max(0.02, maxX - minX);
+          const spanY = Math.max(0.02, maxY - minY);
+          for (let i = 0; i < cPos.count; i += 1) {
+            vPos.fromBufferAttribute(cPos, i).applyMatrix4(toCarSpace);
+            uvs[i * 2] = Math.max(0, Math.min(1, (vPos.x - minX) / spanX));
+            uvs[i * 2 + 1] = Math.max(0, Math.min(1, (vPos.y - minY) / spanY));
+          }
+          clonedGeo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+          clonedGeo.userData = { ...(clonedGeo.userData || {}), _bmwMirrorUvMapped: true };
+          obj.geometry = clonedGeo;
+        }
+        obj.material = makeMirrorMat(side);
+      });
+    }
+
+    const bindProc = (root) => {
+      root?.traverse?.((obj) => {
+        if (obj?.isMesh && obj.userData?.bmwProcMirror) {
+          obj.material = makeMirrorMat(obj.userData.bmwProcMirror);
+        }
+      });
+    };
+    bindProc(this.builtInBmwGroup);
+    bindProc(this.interiorCockpitGroup);
   }
 
   toggleFrontCam() {
@@ -12608,6 +13409,7 @@ export class Driving3DModule {
       const intIdx = CAMERA_MODES.indexOf('interior');
       if (
         intIdx >= 0 &&
+        !this.osCamActive &&
         !this.isOnFoot &&
         !this.inBusRide &&
         !this.isInsideBuilding &&
@@ -12630,8 +13432,8 @@ export class Driving3DModule {
     this.playInteractionAudio?.('tap');
     if (this.statusBadgeEl) {
       this.statusBadgeEl.textContent = this.frontCamEnabled
-        ? '3D Dash Screen Cam ON · Click Screen or [T] Off · [O] Lights · [I] Engine · [C] Cam'
-        : '3D Dash Screen Cam OFF · [T] Front Cam · [C] Change Camera';
+        ? 'Front Bumper Cam ON · [T] Focus OS · [O] Lights · [I] Engine · [C] Cam'
+        : 'Front Bumper Cam OFF · [T] Focus OS · [C] Change Camera';
     }
   }
 
@@ -12682,10 +13484,7 @@ export class Driving3DModule {
   handleDashScreenPick(e) {
     const action = this.hitTestDashButton(e);
     if (!action) return false;
-    if (action === 'frontCam') this.toggleFrontCam();
-    else if (action === 'headlights') this.toggleHeroHeadlights();
-    else if (action === 'engine') this.toggleEngineIgnition();
-    return true;
+    return this.handleOsAction(action);
   }
 
   createBuiltInBmwCoupe() {
@@ -12812,6 +13611,14 @@ export class Driving3DModule {
       mirrorCap.position.set(side * 1.05, 0.94, -0.56);
       mirrorCap.userData = { editSlot: 'car', editTarget: 'body' };
       bmw.add(mirrorCap);
+
+      const mirrorGlass = new THREE.Mesh(
+        new THREE.PlaneGeometry(0.15, 0.078),
+        new THREE.MeshBasicMaterial({ color: 0x162234 })
+      );
+      mirrorGlass.position.set(side * 1.05, 0.94, -0.468);
+      mirrorGlass.userData = { bmwProcMirror: side < 0 ? 'left' : 'right', noBatch: true };
+      bmw.add(mirrorGlass);
     });
 
     const splitter = new THREE.Mesh(new THREE.BoxGeometry(1.98, 0.07, 0.45), carbonMat);
@@ -15376,6 +16183,10 @@ export class Driving3DModule {
         this._clonedHeroLightMats.forEach((m) => m?.dispose?.());
         this._clonedHeroLightMats = [];
       }
+      if (Array.isArray(this._bmwMirrorMats) && this._bmwMirrorMats.length) {
+        this._bmwMirrorMats.forEach((m) => m?.dispose?.());
+        this._bmwMirrorMats = [];
+      }
       if (this.bmwDashDisplayGroup) {
         this.bmwDashDisplayGroup.parent?.remove?.(this.bmwDashDisplayGroup);
         this.disposeObject3D(this.bmwDashDisplayGroup, false);
@@ -15498,11 +16309,12 @@ export class Driving3DModule {
       this.syncBackfireRigPositions();
       this.syncUnderglowRigPositions();
       this.mountBmwDashDisplay();
+      this.mountBmwMirrors();
       this.syncHeroVehicleLights({ isBraking: false, isReversing: this.gearMode === 'R' });
       if (this.customsAppliedState?.customized) {
         this.applyCustomsConfigToHeroCar(this.customsAppliedState);
       }
-      this.syncInteriorCameraVisuals(CAMERA_MODES[this.cameraModeIndex] === 'interior');
+      this.syncInteriorCameraVisuals(CAMERA_MODES[this.cameraModeIndex] === 'interior' || this.osCamActive);
       this.rebuildRemotePlayerMeshes();
     } else if (slot === 'road') {
       this.clearRoadLoop();
@@ -16489,8 +17301,9 @@ export class Driving3DModule {
         });
       }
       this.mountBmwDashDisplay();
+      this.mountBmwMirrors();
       this.syncHeroVehicleLights({ isBraking: false, isReversing: this.gearMode === 'R' });
-      this.syncInteriorCameraVisuals(CAMERA_MODES[this.cameraModeIndex] === 'interior');
+      this.syncInteriorCameraVisuals(CAMERA_MODES[this.cameraModeIndex] === 'interior' || this.osCamActive);
       this.rebuildRemotePlayerMeshes();
     } else if (slot === 'road') {
       this.buildProceduralRoadLoop();
@@ -16706,7 +17519,7 @@ export class Driving3DModule {
 
   updateSkyUniforms() {
     if (!this.skyDomeMat) return;
-    const preset = AAA_SKY_PRESETS[this.atmosphereIndex] || AAA_SKY_PRESETS[0];
+    const preset = this.getActiveSkyPreset();
     const u = this.skyDomeMat.uniforms;
     u.uTopColor.value.setHex(preset.top);
     u.uMidColor.value.setHex(preset.mid);
@@ -16719,7 +17532,9 @@ export class Driving3DModule {
     u.uSunSize.value = preset.sunSize ?? 0.0;
     u.uCloudDensity.value = this.skyState.cloudDensity;
     u.uCloudSpeed.value = this.skyState.cloudSpeed;
-    u.uStarIntensity.value = this.skyState.starIntensity;
+    u.uStarIntensity.value = this.dayNightEnabled && typeof preset.starIntensity === 'number'
+      ? Math.max(this.skyState.starIntensity * 0.4, preset.starIntensity)
+      : this.skyState.starIntensity;
     u.uHorizonGlow.value = this.skyState.horizonGlow;
     u.uAuroraIntensity.value = preset.auroraIntensity ?? 0.0;
   }
@@ -16730,6 +17545,15 @@ export class Driving3DModule {
     const presetIdx = idx >= 0 ? idx : 0;
     const preset = AAA_SKY_PRESETS[presetIdx];
     this.atmosphereIndex = presetIdx;
+    if (typeof savedSky.dayNightEnabled === 'boolean') {
+      this.dayNightEnabled = savedSky.dayNightEnabled;
+    }
+    if (Number.isFinite(savedSky.timeOfDayHours)) {
+      this.timeOfDayHours = ((savedSky.timeOfDayHours % 24) + 24) % 24;
+    }
+    if (Number.isFinite(savedSky.dayNightSpeed)) {
+      this.dayNightSpeed = Math.max(0.25, Math.min(24, savedSky.dayNightSpeed));
+    }
 
     this.skyState = {
       presetId: preset.id,
@@ -16738,22 +17562,27 @@ export class Driving3DModule {
       starIntensity: Number.isFinite(savedSky.starIntensity) ? savedSky.starIntensity : preset.starIntensity,
       horizonGlow: Number.isFinite(savedSky.horizonGlow) ? savedSky.horizonGlow : preset.horizonGlow,
       customSkyName: String(savedSky.customSkyName || ''),
-      customSkyDataUrl: String(savedSky.customSkyDataUrl || '')
+      customSkyDataUrl: String(savedSky.customSkyDataUrl || ''),
+      dayNightEnabled: this.dayNightEnabled,
+      timeOfDayHours: this.timeOfDayHours,
+      dayNightSpeed: this.dayNightSpeed
     };
 
     if (this.skyState.customSkyDataUrl) {
       await this.applyCustomSkyDataUrl(this.skyState.customSkyDataUrl, this.skyState.customSkyName, persist);
     } else {
-      this.applyAtmosphereVisualsOnly(preset);
+      this.applyAtmosphereVisualsOnly(this.getActiveSkyPreset());
       if (persist) {
         await DriveGarageStore.saveSky(this.skyState);
       }
     }
+    this.syncSkyEditorUI();
   }
 
   applyAtmosphereVisualsOnly(preset) {
+    const activePreset = preset || this.getActiveSkyPreset();
     if (this.atmoBtnEl) {
-      this.atmoBtnEl.textContent = `Sky: ${preset.name}`;
+      this.atmoBtnEl.textContent = `Sky: ${activePreset.name}`;
     }
     this.updateSkyUniforms();
     if (this.skyDomeMesh) {
@@ -16761,42 +17590,45 @@ export class Driving3DModule {
     }
     if (this.scene) {
       if (!this.customSkyTexture) {
-        this.scene.background = new this.THREE.Color(preset.bg);
+        this.scene.background = new this.THREE.Color(activePreset.bg);
       }
       if (this.scene.fog) {
-        this.scene.fog.color.setHex(preset.fogColor);
-        this.scene.fog.density = preset.fogDensity;
+        this.scene.fog.color.setHex(activePreset.fogColor);
+        this.scene.fog.density = activePreset.fogDensity;
       }
     }
-    const isDay = Boolean(preset?.isDay);
-    this.baseHemiIntensity = isDay ? 1.55 : 1.15;
+    const nightFactor = this.getDayNightFactor(activePreset);
+    const isDay = Boolean(activePreset?.isDay);
+    this.baseHemiIntensity = 1.12 + (1 - nightFactor) * 0.46;
     if (this.lightingRefs.moonKey) {
-      this.lightingRefs.moonKey.color.setHex(preset.lightColor ?? 0xbad0ff);
-      this.lightingRefs.moonKey.intensity = isDay ? 1.9 : 0.62;
+      this.lightingRefs.moonKey.color.setHex(activePreset.lightColor ?? 0xbad0ff);
+      this.lightingRefs.moonKey.intensity = 0.56 + (1 - nightFactor) * 1.44;
     }
     if (this.lightingRefs.pinkRim) {
-      this.lightingRefs.pinkRim.color.setHex(preset.cityBounce ?? 0xf062c9);
+      this.lightingRefs.pinkRim.color.setHex(activePreset.cityBounce ?? 0xf062c9);
+      this.lightingRefs.pinkRim.intensity = Math.max(0.25, 0.32 + nightFactor * 0.9);
     }
     if (this.lightingRefs.hemi) {
-      this.lightingRefs.hemi.color.setHex(preset.lightColor ?? 0x6e84cc);
+      this.lightingRefs.hemi.color.setHex(activePreset.lightColor ?? 0x6e84cc);
       this.lightingRefs.hemi.intensity = this.baseHemiIntensity;
-      this.lightingRefs.hemi.groundColor.setHex(preset.bg);
+      this.lightingRefs.hemi.groundColor.setHex(activePreset.bg);
       if (this.THREE) {
-        this.lightingRefs.hemi.groundColor.lerp(new this.THREE.Color(preset.cityBounce ?? 0x3b2a58), 0.30);
+        this.lightingRefs.hemi.groundColor.lerp(new this.THREE.Color(activePreset.cityBounce ?? 0x3b2a58), 0.30);
         this.lightingRefs.hemi.groundColor.lerp(new this.THREE.Color(0x1f2844), 0.32);
       }
     }
-    this.updateCityStreetLightsForSky(preset);
+    this._lastStreetLightNightFactor = nightFactor;
+    this.updateCityStreetLightsForSky(activePreset);
     if (this.rainLines) {
-      this.rainLines.visible = Boolean(preset.rain) && (this.carY || 0) > -1.8;
+      this.rainLines.visible = Boolean(activePreset.rain) && (this.carY || 0) > -1.8;
     }
     if (this.gtaFxPass?.uniforms) {
-      this.gtaFxPass.uniforms.uSunColor.value.setHex(preset.lightColor ?? 0xffe4b5);
-      this.gtaFxPass.uniforms.uHazeColor.value.setHex(preset.horizon ?? preset.fogColor ?? 0x182438);
-      this.gtaFxPass.uniforms.uHazeDensity.value = preset.isDay ? 0.24 : 0.16;
+      this.gtaFxPass.uniforms.uSunColor.value.setHex(activePreset.lightColor ?? 0xffe4b5);
+      this.gtaFxPass.uniforms.uHazeColor.value.setHex(activePreset.horizon ?? activePreset.fogColor ?? 0x182438);
+      this.gtaFxPass.uniforms.uHazeDensity.value = 0.15 + (1 - nightFactor) * 0.11;
     }
     if (this._windUniforms?.uSunGlow) {
-      this._windUniforms.uSunGlow.value = preset?.isDay ? 1.0 : 0.28;
+      this._windUniforms.uSunGlow.value = isDay ? 1.0 : (0.25 + (1 - nightFactor) * 0.78);
     }
     this._carProbeNeedsRefresh = true;
     this.updateSkyEnvironment();
@@ -16805,6 +17637,10 @@ export class Driving3DModule {
   applyAtmosphereByIndex(idx, { persist = true } = {}) {
     this.atmosphereIndex = ((idx % AAA_SKY_PRESETS.length) + AAA_SKY_PRESETS.length) % AAA_SKY_PRESETS.length;
     const preset = AAA_SKY_PRESETS[this.atmosphereIndex];
+    // Switching explicitly to a non-rain sky preset locks onto that mood; switching to rainstorm preserves or runs with storm weather
+    if (!preset.rain) {
+      this.dayNightEnabled = false;
+    }
     this.skyState = {
       presetId: preset.id,
       cloudDensity: preset.cloudDensity,
@@ -16812,12 +17648,13 @@ export class Driving3DModule {
       starIntensity: preset.starIntensity,
       horizonGlow: preset.horizonGlow,
       customSkyName: this.skyState.customSkyName || '',
-      customSkyDataUrl: this.skyState.customSkyDataUrl || ''
+      customSkyDataUrl: this.skyState.customSkyDataUrl || '',
+      dayNightEnabled: this.dayNightEnabled,
+      timeOfDayHours: this.timeOfDayHours,
+      dayNightSpeed: this.dayNightSpeed
     };
-    this.applyAtmosphereVisualsOnly(preset);
-    if (this.activeTab === 'sky') {
-      this.syncSkyEditorUI();
-    }
+    this.applyAtmosphereVisualsOnly(this.getActiveSkyPreset());
+    this.syncSkyEditorUI();
     if (persist) {
       DriveGarageStore.saveSky(this.skyState);
     }
@@ -19114,6 +19951,7 @@ export class Driving3DModule {
     }
     this.syncFootSprintUI();
     this.syncTouchControlsVisibility();
+    this.syncMobileQuickButtons();
     this.syncWeaponHUD();
   }
 
@@ -19205,48 +20043,7 @@ export class Driving3DModule {
   }
 
   syncRadioHUD() {
-    if (!this.radioWidgetEl) return;
-    const state = this.driveRadio?.getState?.() || {
-      enabled: true,
-      station: { freq: '94.7', name: 'MIAMI 808', accent: '#4be8ff' },
-      bassBoost: true,
-      volume: 0.72,
-      acousticMode: this.isOnFoot ? 'OUTSIDE MUFFLED' : 'IN-CAR CLEAR'
-    };
-    const volPct = Math.round(Math.max(0, Math.min(1, state.volume ?? 0.72)) * 100);
-    const key = `${state.enabled}|${state.station?.freq}|${state.station?.name}|${state.trackIndex || 0}|${state.trackCount || 0}|${state.bassBoost}|${volPct}|${state.acousticMode}`;
-    if (this._lastRadioUiKey !== key) {
-      this._lastRadioUiKey = key;
-      this.radioWidgetEl.classList.toggle('is-off', !state.enabled);
-      this.radioWidgetEl.style.setProperty('--radio-accent', state.station?.accent || '#4be8ff');
-      if (this.radioFreqEl) this.radioFreqEl.textContent = state.station?.freq || '94.7';
-      if (this.radioNameEl) {
-        const baseName = state.station?.name || 'MIAMI 808';
-        this.radioNameEl.textContent = state.trackCount > 0
-          ? `${baseName} · ${(state.trackIndex || 0) + 1}/${state.trackCount}`
-          : baseName;
-      }
-      if (this.radioAcousticsEl) {
-        this.radioAcousticsEl.textContent = state.enabled ? (state.acousticMode || 'IN-CAR CLEAR') : 'RADIO OFF';
-      }
-      if (this.radioVolValEl) {
-        this.radioVolValEl.textContent = `${volPct}%`;
-      }
-      if (this.radioBassBtnEl) {
-        this.radioBassBtnEl.classList.toggle('is-active', Boolean(state.bassBoost && state.enabled));
-      }
-      if (this.radioToggleBtnEl) {
-        this.radioToggleBtnEl.setAttribute('aria-pressed', String(Boolean(state.enabled)));
-      }
-    }
-
-    if (this.radioBarEls?.length) {
-      const bars = this.driveRadio?.getVisualizerBars?.(this.radioBarEls.length) || [];
-      for (let i = 0; i < this.radioBarEls.length; i += 1) {
-        const val = bars[i] ?? 0.1;
-        this.radioBarEls[i].style.transform = `scaleY(${val.toFixed(3)})`;
-      }
-    }
+    this.updateDashDisplayCanvas(false);
   }
 
   addHeatPoints(points = 100, reason = '') {
@@ -19775,6 +20572,8 @@ export class Driving3DModule {
         this.closeGraphicsModal();
       } else if (e.code === 'Escape' && this.crewModalOpen) {
         this.toggleCrewPanel(false);
+      } else if (e.code === 'Escape' && this.settingsPanelOpen) {
+        this.toggleSettingsPanel(false);
       }
       return;
     }
@@ -19798,11 +20597,43 @@ export class Driving3DModule {
       this.toggleCrewPanel(false);
       return;
     }
+    if (this.settingsPanelOpen && e.code === 'Escape') {
+      e.preventDefault();
+      this.toggleSettingsPanel(false);
+      return;
+    }
     if (this.raceState === 'lobby' && e.code === 'Escape') {
       e.preventDefault();
       this.closeRaceLobby();
       return;
     }
+
+    // Tab opens Pause Menu everywhere outside shop/customs/race lobby
+    if (
+      e.code === 'Tab' &&
+      !this.isInCustomsGarage &&
+      !this.isInsideBuilding &&
+      !this.activeShopMode &&
+      this.raceState !== 'lobby'
+    ) {
+      e.preventDefault();
+      if (!e.repeat) {
+        this.togglePauseMenu();
+      }
+      return;
+    }
+
+    if (this.pauseMenuOpen) {
+      if (e.code === 'Escape') {
+        e.preventDefault();
+        this.togglePauseMenu(false);
+      }
+      return;
+    }
+    if (this.settingsPanelOpen) {
+      return;
+    }
+
     this._unlockAllDriveAudio();
     this.carIdleTime = 0;
 
@@ -19939,8 +20770,43 @@ export class Driving3DModule {
       return;
     }
 
+    if (!this.isOnFoot && this.osCamActive) {
+      if (e.code === 'Escape') {
+        e.preventDefault();
+        this.toggleOsCamera(false);
+        return;
+      }
+      if (e.code === 'ArrowLeft') {
+        e.preventDefault();
+        this.navigateOsMenu(-1, 0);
+        return;
+      }
+      if (e.code === 'ArrowRight') {
+        e.preventDefault();
+        this.navigateOsMenu(1, 0);
+        return;
+      }
+      if (e.code === 'ArrowUp') {
+        e.preventDefault();
+        this.navigateOsMenu(0, -1);
+        return;
+      }
+      if (e.code === 'ArrowDown') {
+        e.preventDefault();
+        this.navigateOsMenu(0, 1);
+        return;
+      }
+      if (e.code === 'Enter' && !e.repeat) {
+        e.preventDefault();
+        const actions = this.getOsActionsList();
+        const action = actions[Math.max(0, Math.min(actions.length - 1, this.osMenuFocusIdx || 0))];
+        this.handleOsAction(action);
+        return;
+      }
+    }
+
     if (this.isOnFoot && !this.inRideShare && !this.inBusRide && !e.repeat) {
-      if (e.code === 'Tab' || e.code === 'KeyQ') {
+      if (e.code === 'KeyQ') {
         e.preventDefault();
         this.toggleWeaponWheel();
         return;
@@ -19997,6 +20863,7 @@ export class Driving3DModule {
     } else if (e.code === 'KeyG') {
       e.preventDefault();
       if (!e.repeat) {
+        if (this.osCamActive) this.toggleOsCamera(false);
         this.closeWeaponWheel(false);
         this.toggleOnFootMode();
       }
@@ -20031,12 +20898,13 @@ export class Driving3DModule {
     } else if (e.code === 'KeyC') {
       e.preventDefault();
       if (!e.repeat) {
+        if (this.osCamActive) this.toggleOsCamera(false);
         this.cycleCameraMode();
       }
     } else if (e.code === 'KeyT') {
       if (!this.isOnFoot && !e.repeat) {
         e.preventDefault();
-        this.toggleFrontCam();
+        this.toggleOsCamera();
       }
     } else if (e.code === 'KeyO') {
       if (!this.isOnFoot && !e.repeat) {
@@ -20047,6 +20915,11 @@ export class Driving3DModule {
       if (!this.isOnFoot && !e.repeat) {
         e.preventDefault();
         this.toggleEngineIgnition();
+      }
+    } else if (e.code === 'KeyU') {
+      e.preventDefault();
+      if (!e.repeat) {
+        this.toggleHideUi();
       }
     } else if (e.code === 'KeyH') {
       e.preventDefault();
@@ -20310,7 +21183,51 @@ export class Driving3DModule {
     };
 
     // PS5 DualSense / Standard Gamepad context actions
-    if (this.raceState === 'lobby') {
+    if (this.pauseMenuOpen) {
+      zeroMovementInputs();
+      const items = Array.from(this.pausePanelEl?.querySelectorAll('[data-pause-item]') || []).filter((el) => !el.disabled && !el.closest('.is-hidden'));
+      const stickY = axes[1] || 0;
+      const moveUp = justPressed(12) || (pressed(12) && this._gpMenuCooldown <= 0) || (stickY < -0.58 && this._gpMenuCooldown <= 0);
+      const moveDown = justPressed(13) || (pressed(13) && this._gpMenuCooldown <= 0) || (stickY > 0.58 && this._gpMenuCooldown <= 0);
+      if (items.length) {
+        if (moveUp) {
+          this._pauseMenuFocusIdx = ((this._pauseMenuFocusIdx || 0) - 1 + items.length) % items.length;
+          this._gpMenuCooldown = justPressed(12) ? 0.22 : 0.16;
+          this._syncPauseMenuFocus();
+        } else if (moveDown) {
+          this._pauseMenuFocusIdx = ((this._pauseMenuFocusIdx || 0) + 1) % items.length;
+          this._gpMenuCooldown = justPressed(13) ? 0.22 : 0.16;
+          this._syncPauseMenuFocus();
+        } else if (justPressed(0)) {
+          items[Math.max(0, Math.min(items.length - 1, this._pauseMenuFocusIdx || 0))]?.click?.();
+        }
+      }
+      if (justPressed(1) || justPressed(9)) {
+        this.togglePauseMenu(false);
+      }
+    } else if (this.settingsPanelOpen) {
+      zeroMovementInputs();
+      const settingsTabs = ['sky', 'world', 'controls', 'reading'];
+      if (justPressed(4)) {
+        const cur = settingsTabs.indexOf(this.settingsActiveTab);
+        this.selectSettingsTab(settingsTabs[(cur - 1 + settingsTabs.length) % settingsTabs.length]);
+      } else if (justPressed(5)) {
+        const cur = settingsTabs.indexOf(this.settingsActiveTab);
+        this.selectSettingsTab(settingsTabs[(cur + 1) % settingsTabs.length]);
+      }
+      if (this.settingsActiveTab === 'sky') {
+        const stickX = axes[0] || 0;
+        const leftHeld = justPressed(14) || (pressed(14) && this._gpMenuCooldown <= 0) || (stickX < -0.58 && this._gpMenuCooldown <= 0);
+        const rightHeld = justPressed(15) || (pressed(15) && this._gpMenuCooldown <= 0) || (stickX > 0.58 && this._gpMenuCooldown <= 0);
+        if (leftHeld || rightHeld) {
+          this.setTimeOfDayHours(this.timeOfDayHours + (rightHeld ? 0.75 : -0.75), { persist: true });
+          this._gpMenuCooldown = 0.16;
+        }
+      }
+      if (justPressed(1) || justPressed(9)) {
+        this.toggleSettingsPanel(false);
+      }
+    } else if (this.raceState === 'lobby') {
       if (justPressed(1) || justPressed(9)) {
         this.closeRaceLobby();
       } else if (justPressed(0)) {
@@ -20637,14 +21554,63 @@ export class Driving3DModule {
       if (justPressed(8)) {
         this.cycleAtmosphere();
       }
-      // Options(9) -> Toggle Bottom HUD Dock
+      // Options(9) -> Open Pause Menu
       if (justPressed(9)) {
-        this.toggleHudDock();
+        this.togglePauseMenu(true);
       }
 
       // Right Stick -> Smooth Look-Around
       this.gamepad.lookX = this.applyStickDeadzone(axes[2] || 0, 0.13, 1.25);
       this.gamepad.lookY = this.applyStickDeadzone(axes[3] || 0, 0.13, 1.25);
+    } else if (this.osCamActive) {
+      // PS5 DualSense Car OS Interaction Mode
+      this.gamepad.steer = 0;
+      this.gamepad.gas = 0;
+      this.gamepad.brake = btnVal(6) > 0.08 ? btnVal(6) : 0;
+      this.gamepad.handbrake = pressed(1) ? false : false;
+      this.gamepad.boost = false;
+      this.gamepad.walkX = 0;
+      this.gamepad.walkY = 0;
+      this.gamepad.lookX = 0;
+      this.gamepad.lookY = 0;
+
+      this._osNavCooldown = Math.max(0, (this._osNavCooldown || 0) - dt);
+      const stickX = axes[0] || 0;
+      const stickY = axes[1] || 0;
+      const osUp = justPressed(12) || (pressed(12) && this._osNavCooldown <= 0) || (stickY < -0.58 && this._osNavCooldown <= 0);
+      const osDown = justPressed(13) || (pressed(13) && this._osNavCooldown <= 0) || (stickY > 0.58 && this._osNavCooldown <= 0);
+      const osLeft = justPressed(14) || (pressed(14) && this._osNavCooldown <= 0) || (stickX < -0.58 && this._osNavCooldown <= 0);
+      const osRight = justPressed(15) || (pressed(15) && this._osNavCooldown <= 0) || (stickX > 0.58 && this._osNavCooldown <= 0);
+
+      if (osUp) {
+        this.navigateOsMenu(0, -1);
+        this._osNavCooldown = 0.2;
+      } else if (osDown) {
+        this.navigateOsMenu(0, 1);
+        this._osNavCooldown = 0.2;
+      } else if (osLeft) {
+        this.navigateOsMenu(-1, 0);
+        this._osNavCooldown = 0.18;
+      } else if (osRight) {
+        this.navigateOsMenu(1, 0);
+        this._osNavCooldown = 0.18;
+      }
+
+      if (justPressed(0)) {
+        const actions = this.getOsActionsList();
+        const act = actions[Math.max(0, Math.min(actions.length - 1, this.osMenuFocusIdx || 0))];
+        this.handleOsAction(act);
+      } else if (justPressed(4)) {
+        this.handleOsAction('radioPrev');
+      } else if (justPressed(5)) {
+        this.handleOsAction('radioNext');
+      } else if (justPressed(2)) {
+        this.handleOsAction('radioPower');
+      } else if (justPressed(1) || justPressed(3)) {
+        this.toggleOsCamera(false);
+      } else if (justPressed(9)) {
+        this.togglePauseMenu(true);
+      }
     } else {
       // Driving Controls (PS5 DualSense standard mapping):
       this.gamepad.walkX = 0;
@@ -20693,19 +21659,19 @@ export class Driving3DModule {
       if (justPressed(10)) {
         this.cycleCameraMode();
       }
-      // L1(4) -> Cycle Car Paint
+      // L1(4) -> Toggle Car OS Focus Camera
       if (justPressed(4)) {
         this.carIdleTime = 0;
-        this.cyclePaintFinish();
+        this.toggleOsCamera();
       }
       // Create/Share(8) -> Cycle Sky / Weather
       if (justPressed(8)) {
         this.carIdleTime = 0;
         this.cycleAtmosphere();
       }
-      // Options(9) -> Toggle Bottom HUD Dock
+      // Options(9) -> Open Pause Menu
       if (justPressed(9)) {
-        this.toggleHudDock();
+        this.togglePauseMenu(true);
       }
 
       // Right Stick -> Smooth Look-Around Offset
@@ -20879,9 +21845,10 @@ export class Driving3DModule {
     if (this.camBtnEl) {
       this.camBtnEl.textContent = CAMERA_LABELS[nextMode];
     }
-    this.syncInteriorCameraVisuals(nextMode === 'interior');
+    this.syncInteriorCameraVisuals(nextMode === 'interior' || this.osCamActive);
+    this.syncMobileQuickButtons();
     if (nextMode === 'interior' && this.statusBadgeEl && !this.swapDrawerOpen) {
-      this.statusBadgeEl.textContent = '3D Dash Screen Active · Click Screen or [T] Front Cam · [O] Lights · [I] Engine';
+      this.statusBadgeEl.textContent = 'Cabin View · Live Mirrors + 3D OS · [T] Focus OS · [O] Lights · [I] Engine';
     }
   }
 
@@ -20895,6 +21862,8 @@ export class Driving3DModule {
       this.swapDrawerOpen ||
       this.crewModalOpen ||
       this.wheelPanelOpen ||
+      this.pauseMenuOpen ||
+      this.settingsPanelOpen ||
       this.inBusRide
     );
 
@@ -20918,6 +21887,7 @@ export class Driving3DModule {
         this.resetFootStickVisual();
       }
     }
+    this.syncMobileQuickButtons();
     this.syncWeaponHUD();
   }
 
@@ -21007,7 +21977,7 @@ export class Driving3DModule {
   renderFrame() {
     if (!this.renderer || !this.scene || !this.camera || this.isContextLost) return;
     const camModeNow = CAMERA_MODES[this.cameraModeIndex];
-    const dashVisibleNow = camModeNow === 'interior' || this.phoneCamBlend > 0.1;
+    const dashVisibleNow = camModeNow === 'interior' || this.osCamActive || this.phoneCamBlend > 0.1;
     const nowFrontMs = performance.now();
     if (
       this.frontCamEnabled &&
@@ -21045,6 +22015,58 @@ export class Driving3DModule {
         this.renderer.setRenderTarget(this.frontCamRt);
         this.renderer.clear();
         this.renderer.render(this.scene, this.frontBumperCam);
+      } finally {
+        this.renderer.setRenderTarget(prevTarget);
+        if (this.bmwDashDisplayGroup) this.bmwDashDisplayGroup.visible = prevDashVis;
+        if (this.rainLines) this.rainLines.visible = prevRainVis;
+        if (this.skyDomeMesh) {
+          this.skyDomeMesh.position.set(this.camera.position.x, 0, this.camera.position.z);
+        }
+      }
+    }
+
+    // Working BMW Side + Rearview Mirrors live pass
+    const mirrorsVisible = !this.isSoftwareGl &&
+      !this.isOnFoot &&
+      !this.isInsideBuilding &&
+      !this.isInCustomsGarage &&
+      this.playerCar &&
+      this.carBodyGroup &&
+      (camModeNow === 'interior' || camModeNow === 'hood' || this.osCamActive || this.phoneCamBlend > 0.1);
+    if (mirrorsVisible && (nowFrontMs - (this._lastMirrorRenderMs || 0) >= 42) && this.ensureMirrorResources()) {
+      this._lastMirrorRenderMs = nowFrontMs;
+      this.carBodyGroup.updateMatrixWorld(true);
+      this._frontCamWorldPos = this._frontCamWorldPos || new this.THREE.Vector3();
+      this._frontCamWorldLook = this._frontCamWorldLook || new this.THREE.Vector3();
+      const prevTarget = this.renderer.getRenderTarget();
+      const prevDashVis = this.bmwDashDisplayGroup ? this.bmwDashDisplayGroup.visible : false;
+      const prevRainVis = this.rainLines ? this.rainLines.visible : false;
+      if (this.bmwDashDisplayGroup) this.bmwDashDisplayGroup.visible = false;
+      if (this.rainLines) this.rainLines.visible = false;
+
+      const mirrorViews = [
+        { cam: this.mirrorCamLeft, rt: this.mirrorRtLeft, pos: [-1.14, 0.94, -0.34], look: [-1.62, 0.88, 18.0] },
+        { cam: this.mirrorCamRight, rt: this.mirrorRtRight, pos: [1.14, 0.94, -0.34], look: [1.62, 0.88, 18.0] },
+        { cam: this.mirrorCamRear, rt: this.mirrorRtRear, pos: [0.0, 1.32, 1.15], look: [0.0, 1.12, 24.0] }
+      ];
+      try {
+        for (let m = 0; m < mirrorViews.length; m += 1) {
+          const mv = mirrorViews[m];
+          if (!mv.cam || !mv.rt) continue;
+          this._frontCamWorldPos.set(mv.pos[0], mv.pos[1], mv.pos[2]);
+          this.carBodyGroup.localToWorld(this._frontCamWorldPos);
+          this._frontCamWorldLook.set(mv.look[0], mv.look[1], mv.look[2]);
+          this.carBodyGroup.localToWorld(this._frontCamWorldLook);
+          mv.cam.position.copy(this._frontCamWorldPos);
+          mv.cam.lookAt(this._frontCamWorldLook);
+          mv.cam.updateMatrixWorld(true);
+          if (this.skyDomeMesh) {
+            this.skyDomeMesh.position.set(mv.cam.position.x, 0, mv.cam.position.z);
+          }
+          this.renderer.setRenderTarget(mv.rt);
+          this.renderer.clear();
+          this.renderer.render(this.scene, mv.cam);
+        }
       } finally {
         this.renderer.setRenderTarget(prevTarget);
         if (this.bmwDashDisplayGroup) this.bmwDashDisplayGroup.visible = prevDashVis;
@@ -21281,6 +22303,13 @@ export class Driving3DModule {
             tNearScale = 0.0;
             tMaxBlur = 9.2;
             tMaxBlend = 0.78;
+          } else if (this.osCamBlend > 0.25 && !this.isInCustomsGarage && !this.isInsideBuilding) {
+            tFocus = Math.max(0.24, (this._osScreenHeight || 0.11) * 2.25);
+            tFarStart = 1.35;
+            tFarEnd = 9.5;
+            tNearScale = 0.0;
+            tMaxBlur = 8.4;
+            tMaxBlend = 0.72;
           } else if (this.isInCustomsGarage) {
             tFocus = Math.max(2.6, this.customsOrbitRadius || 5.4);
             tFarStart = tFocus + 13.0;
@@ -21398,7 +22427,7 @@ export class Driving3DModule {
           this._sceneBlitPass.enabled = !gtaOn;
         }
 
-        const activePreset = AAA_SKY_PRESETS[this.atmosphereIndex] || AAA_SKY_PRESETS[0];
+        const activePreset = this.getActiveSkyPreset();
         const focusY = this.isOnFoot ? this.playerY : this.carY;
         const indoorsNow = Boolean(this.isInsideBuilding || this.isInCustomsGarage || (focusY || 0) < -1.8);
         if (volLvl > 0 && !indoorsNow && activePreset?.lightDir && this._sunWorldVec && this._sunNdcVec) {
@@ -21467,7 +22496,7 @@ export class Driving3DModule {
   }
 
   updateWeatherWetness(dt) {
-    const preset = AAA_SKY_PRESETS[this.atmosphereIndex] || AAA_SKY_PRESETS[0];
+    const preset = this.getActiveSkyPreset();
     const eg = this._effectiveGraphics;
     const mode = eg?.wetRoadsMode || 'auto';
     let targetWet = 0.06;
@@ -21500,10 +22529,10 @@ export class Driving3DModule {
 
   updateAutoExposure(dt) {
     if (!this.renderer) return;
-    const preset = AAA_SKY_PRESETS[this.atmosphereIndex] || AAA_SKY_PRESETS[0];
+    const preset = this.getActiveSkyPreset();
     const nightFactor = this.getDayNightFactor(preset);
     const mobileGpu = Boolean(this._qualityProfile?.mobile);
-    const exteriorBase = preset?.isDay ? 0.78 : (mobileGpu ? 0.90 : 0.88);
+    const exteriorBase = (nightFactor < 0.45 || preset?.isDay) ? 0.78 : (mobileGpu ? 0.90 : 0.88);
     const eg = this._effectiveGraphics;
     const ae = this._autoExposure || (this._autoExposure = { current: exteriorBase, target: exteriorBase, bloomSurge: 0, wasInterior: false });
 
@@ -21960,7 +22989,7 @@ export class Driving3DModule {
   }
 
   updatePhysics(dt) {
-    if (this.worldBuilder?.isActive) {
+    if (this.worldBuilder?.isActive || this.pauseMenuOpen || this.settingsPanelOpen) {
       this.forwardSpeed = 0;
       this.lateralSpeed = 0;
       this.speed = 0;
@@ -23155,6 +24184,10 @@ export class Driving3DModule {
   updateWorld(dt) {
     this._worldFrame = (this._worldFrame + 1) & 0x7fffffff;
     this.updateWorldStreaming(false);
+    if (this.pauseMenuOpen || this.settingsPanelOpen) {
+      return;
+    }
+    this.applyDayNightStep(dt);
 
     if (this.waypointGroup) {
       if (this.waypointRingMesh) {
@@ -23199,17 +24232,24 @@ export class Driving3DModule {
       }
     }
 
-    // Keep texel-snapped directional shadow frustum centered around active player position
+    // Keep texel-snapped directional shadow frustum centered around active player position & solar orbital arc
     const focusX = this.isOnFoot ? this.playerX : this.carX;
     const focusY = this.isOnFoot ? this.playerY : this.carY;
     const focusZ = this.isOnFoot ? this.playerZ : this.carZ;
     if (this.lightingRefs.moonKey && this.lightingRefs.moonKey.target) {
+      const activeSky = this.getActiveSkyPreset();
+      const ld = activeSky?.lightDir || [-0.45, 0.72, -0.45];
       const shadowRes = this.lightingRefs.moonKey.shadow?.mapSize?.x || 1024;
       const half = this._shadowFrustumHalf || 26;
       const texelSize = (half * 2) / shadowRes;
       const snapX = Math.round(focusX / texelSize) * texelSize;
       const snapZ = Math.round(focusZ / texelSize) * texelSize;
-      this.lightingRefs.moonKey.position.set(snapX - 24, focusY + 38, snapZ - 24);
+      const sunLen = Math.hypot(ld[0], ld[1], ld[2]) || 1;
+      this.lightingRefs.moonKey.position.set(
+        snapX + (ld[0] / sunLen) * 52,
+        focusY + Math.max(9.0, (ld[1] / sunLen) * 52),
+        snapZ + (ld[2] / sunLen) * 52
+      );
       this.lightingRefs.moonKey.target.position.set(snapX, focusY, snapZ);
     }
 
@@ -23717,7 +24757,7 @@ export class Driving3DModule {
 
     this.updateBackfireSparks(dt);
 
-    const presetRain = Boolean(AAA_SKY_PRESETS[this.atmosphereIndex]?.rain);
+    const presetRain = Boolean(this.getActiveSkyPreset()?.rain);
     if (this.rainLines) {
       this.rainLines.visible = presetRain && (focusY || 0) > -1.8;
     }
@@ -23753,7 +24793,7 @@ export class Driving3DModule {
 
     if (this.skyDomeMat) {
       this.skyDomeMat.uniforms.uTime.value += dt;
-      const preset = AAA_SKY_PRESETS[this.atmosphereIndex];
+      const preset = this.getActiveSkyPreset();
       if (preset?.lightning) {
         this.lightningTimer -= dt;
         if (this.lightningTimer <= 0) {
@@ -23807,6 +24847,8 @@ export class Driving3DModule {
       }
 
       const cy = this.carY || 0;
+      const mobileNarrow = isMobileDevice() && (this.camera.aspect || 1) < 1.05;
+      const camRadius = this.customsOrbitRadius * (mobileNarrow ? 1.28 : 1.04);
       if (this.customsCamPreset === 'rim') {
         const carFwdX = -Math.sin(this.carYaw);
         const carFwdZ = -Math.cos(this.carYaw);
@@ -23814,17 +24856,18 @@ export class Driving3DModule {
         const carRightZ = -Math.sin(this.carYaw);
         this._vecB.set(
           this.carX - carRightX * 0.8 + carFwdX * 1.32,
-          cy + 0.36,
+          cy + 0.14,
           this.carZ - carRightZ * 0.8 + carFwdZ * 1.32
         );
       } else {
-        this._vecB.set(this.carX, cy + 0.72, this.carZ);
+        // Lower look target so the car frames high above the bottom garage drawer on both mobile and desktop
+        this._vecB.set(this.carX, cy + (mobileNarrow ? 0.04 : 0.16), this.carZ);
       }
 
       const cosP = Math.cos(this.customsOrbitPitch);
-      const camOffX = Math.sin(this.customsOrbitYaw) * cosP * this.customsOrbitRadius;
-      const camOffY = Math.sin(this.customsOrbitPitch) * this.customsOrbitRadius;
-      const camOffZ = Math.cos(this.customsOrbitYaw) * cosP * this.customsOrbitRadius;
+      const camOffX = Math.sin(this.customsOrbitYaw) * cosP * camRadius;
+      const camOffY = Math.sin(this.customsOrbitPitch) * camRadius;
+      const camOffZ = Math.cos(this.customsOrbitYaw) * cosP * camRadius;
       this._vecA.set(
         this._vecB.x + camOffX,
         Math.max(0.45, this._vecB.y + camOffY),
@@ -24258,6 +25301,27 @@ export class Driving3DModule {
       this.camera.rotateZ(this.camRollSmoothed * (1 - this.phoneCamBlend));
     }
 
+    const targetOsBlend = Boolean(this.osCamActive && !this.isOnFoot && !this.isInsideBuilding && !this.isInCustomsGarage && this.bmwDashDisplayGroup) ? 1 : 0;
+    this.osCamBlend = (this.osCamBlend || 0) + (targetOsBlend - (this.osCamBlend || 0)) * (1 - Math.exp(-10.0 * dt));
+    if (this.osCamBlend < 0.002 && !targetOsBlend) {
+      this.osCamBlend = 0;
+    } else if (this.bmwDashDisplayGroup && this.phoneCamBlend < 0.1) {
+      this.bmwDashDisplayGroup.updateMatrixWorld(true);
+      this._phoneScreenCenter = this._phoneScreenCenter || new this.THREE.Vector3();
+      this._phoneCamPos = this._phoneCamPos || new this.THREE.Vector3();
+      this._phoneScreenUp = this._phoneScreenUp || new this.THREE.Vector3();
+      const focusDist = Math.max(0.27, (this._osScreenHeight || 0.11) * 2.25);
+      this._phoneCamPos.set(0, 0, focusDist);
+      this.bmwDashDisplayGroup.localToWorld(this._phoneCamPos);
+      this._phoneScreenCenter.set(0, 0, 0);
+      this.bmwDashDisplayGroup.localToWorld(this._phoneScreenCenter);
+      this._phoneScreenUp.set(0, 1, 0).transformDirection(this.bmwDashDisplayGroup.matrixWorld).normalize();
+      this.camera.position.lerp(this._phoneCamPos, this.osCamBlend);
+      this._camLookPos.lerp(this._phoneScreenCenter, this.osCamBlend);
+      this.camera.up.set(0, 1, 0).lerp(this._phoneScreenUp, this.osCamBlend).normalize();
+      this.camera.lookAt(this._camLookPos);
+    }
+
     this.applyPhoneZoomCamera(dt);
 
     if (this.skyDomeMesh) {
@@ -24588,6 +25652,25 @@ export class Driving3DModule {
       this.frontCamRt = null;
     }
     this.frontBumperCam = null;
+    if (this.mirrorRtLeft) {
+      this.mirrorRtLeft.dispose();
+      this.mirrorRtLeft = null;
+    }
+    if (this.mirrorRtRight) {
+      this.mirrorRtRight.dispose();
+      this.mirrorRtRight = null;
+    }
+    if (this.mirrorRtRear) {
+      this.mirrorRtRear.dispose();
+      this.mirrorRtRear = null;
+    }
+    this.mirrorCamLeft = null;
+    this.mirrorCamRight = null;
+    this.mirrorCamRear = null;
+    if (Array.isArray(this._bmwMirrorMats) && this._bmwMirrorMats.length) {
+      this._bmwMirrorMats.forEach((m) => m?.dispose?.());
+      this._bmwMirrorMats = [];
+    }
     if (this.dashUiTexture) {
       this.dashUiTexture.dispose();
       this.dashUiTexture = null;
@@ -27904,7 +28987,7 @@ export class Driving3DModule {
     if (this.dofPass) {
       this.dofPass.enabled = Boolean(eg.dofEnabled);
     }
-    const activePreset = AAA_SKY_PRESETS[this.atmosphereIndex] || AAA_SKY_PRESETS[0];
+    const activePreset = this.getActiveSkyPreset();
     const nightFactor = this.getDayNightFactor(activePreset);
     if (this.bloomPass) {
       this.bloomPass.enabled = Boolean(eg.bloomEnabled);
