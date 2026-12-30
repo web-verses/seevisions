@@ -771,7 +771,7 @@ export class Driving3DModule {
     this.mirrorCamLeft = null;
     this.mirrorCamRight = null;
     this.mirrorCamRear = null;
-    this._bmwMirrorMats = null;
+    this._bmwMirrorMats = [];
     this._lastMirrorRenderMs = 0;
     this._mirrorWorldPos = null;
     this._mirrorWorldLook = null;
@@ -13428,8 +13428,8 @@ export class Driving3DModule {
     if (!THREE || !this.carBodyGroup) return;
     if (Array.isArray(this._bmwMirrorMats) && this._bmwMirrorMats.length) {
       this._bmwMirrorMats.forEach((m) => m?.dispose?.());
-      this._bmwMirrorMats = [];
     }
+    this._bmwMirrorMats = [];
     if (this.isSoftwareGl || !this.ensureMirrorResources()) return;
 
     const makeMirrorMat = (side) => {
