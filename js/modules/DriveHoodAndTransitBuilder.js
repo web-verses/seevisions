@@ -14,6 +14,7 @@
    ========================================================================== */
 
 import { buildWalkInShell, furnishInteriorByTheme, getSharedInteriorMats } from './DriveWalkInBuilder.js';
+import { getQualityProfile } from './DrivePerfOptimizer.js?v=2';
 
 function getHoodAndTransitAssets(THREE, moduleRef, mats) {
   if (mats._hoodTransitAssets) return mats._hoodTransitAssets;
@@ -434,14 +435,24 @@ function getHoodAndTransitAssets(THREE, moduleRef, mats) {
     roughness: 0.44,
     metalness: 0.72
   });
-  const shelterGlassMat = new THREE.MeshPhysicalMaterial({
-    color: 0x8fd6ef,
-    roughness: 0.14,
-    metalness: 0.15,
-    transparent: true,
-    opacity: 0.46,
-    side: THREE.DoubleSide
-  });
+  const liteMat = Boolean(moduleRef?._qualityProfile?.useLiteMaterials || getQualityProfile()?.useLiteMaterials);
+  const shelterGlassMat = liteMat
+    ? new THREE.MeshStandardMaterial({
+        color: 0x8fd6ef,
+        roughness: 0.16,
+        metalness: 0.2,
+        transparent: true,
+        opacity: 0.46,
+        side: THREE.DoubleSide
+      })
+    : new THREE.MeshPhysicalMaterial({
+        color: 0x8fd6ef,
+        roughness: 0.14,
+        metalness: 0.15,
+        transparent: true,
+        opacity: 0.46,
+        side: THREE.DoubleSide
+      });
   const busPosterMat = new THREE.MeshStandardMaterial({
     map: busPosterTex,
     emissiveMap: busPosterTex,

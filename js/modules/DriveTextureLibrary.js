@@ -901,6 +901,7 @@ export function readFileAsDataUrl(file) {
 
 export function createAaaSkyShaderMaterial(THREE, preset, overrides = {}) {
   const lightDir = new THREE.Vector3(...(preset.lightDir || [0.16, 0.28, -0.94])).normalize();
+  const isLite = Boolean(overrides.lite);
   return new THREE.ShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,
@@ -929,7 +930,105 @@ export function createAaaSkyShaderMaterial(THREE, preset, overrides = {}) {
         gl_Position = projectionMatrix * viewMatrix * wp;
       }
     `,
-    fragmentShader: `
+    fragmentShader: isLite
+      ? `
+      uniform float uTime;
+      uniform vec3 uTopColor;
+      uniform vec3 uMidColor;
+      uniform vec3 uHorizonColor;
+      uniform vec3 uCityBounceColor;
+      uniform vec3 uLightColor;
+      uniform vec3 uLightDir;
+      uniform float uSunSize;
+      uniform float uCloudDensity;
+      uniform float uCloudSpeed;
+      uniform float uStarIntensity;
+      uniform float uHorizonGlow;
+      uniform float uAuroraIntensity;
+      uniform float uLightningFlash;
+
+      varying vec3 vLocalDir;
+
+      float hash21(vec2 p) {
+        p = fract(p * vec2(123.34, 456.21));
+        p += dot(p, p + 45.32);
+        return fract(p.x * p.y);
+      }
+
+      float noise2(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        vec2 u = f * f * (3.0 - 2.0 * f);
+        float a = hash21(i);
+        float b = hash21(i + vec2(1.0, 0.0));
+        float c = hash21(i + vec2(0.0, 1.0));
+        float d = hash21(i + vec2(1.0, 1.0));
+        return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+      }
+
+      float fbmLite(vec2 p) {
+        float val = 0.5 * noise2(p);
+        p = p * 2.04 + vec2(13.1, 7.7);
+        val += 0.25 * noise2(p);
+        return val * 1.3333;
+      }
+
+      void main() {
+        vec3 dir = dot(vLocalDir, vLocalDir) > 0.000001 ? normalize(vLocalDir) : vec3(0.0, 1.0, 0.0);
+        float y = clamp(dir.y, -0.25, 1.0);
+        float h = clamp(y, 0.0, 1.0);
+
+        vec3 sky = mix(uHorizonColor, uMidColor, smoothstep(0.0, 0.26, h));
+        sky = mix(sky, uTopColor, smoothstep(0.24, 0.88, h));
+
+        vec3 lDir = dot(uLightDir, uLightDir) > 0.000001 ? normalize(uLightDir) : vec3(0.0, 1.0, 0.0);
+        float sunDot = max(dot(dir, lDir), 0.0001);
+
+        float mieWide = pow(sunDot, 5.0) * 0.34 * uHorizonGlow;
+        float mieTight = pow(sunDot, 36.0) * 0.44;
+        sky += mix(uHorizonColor, uLightColor, 0.65) * (mieWide + mieTight);
+
+        float horizonBand = exp(-max(h, 0.0) * 10.5) * uHorizonGlow;
+        sky += uCityBounceColor * horizonBand * 0.14;
+
+        float discThreshold = mix(0.99935, 0.9985, clamp(uSunSize, 0.0, 1.0));
+        float disc = smoothstep(discThreshold - 0.00025, discThreshold + 0.00015, sunDot);
+        float corona = pow(sunDot, 128.0) * 0.5;
+        sky += uLightColor * (disc * 1.15 + corona);
+
+        if (uStarIntensity > 0.01 && h > 0.04) {
+          vec2 starPlane = dir.xz / (h + 0.35);
+          vec2 gv = fract(starPlane * 42.0) - 0.5;
+          vec2 id = floor(starPlane * 42.0);
+          float rnd = hash21(id);
+          float star = step(0.968, rnd) * (1.0 - smoothstep(0.02, 0.18, length(gv)));
+          float horizonFade = smoothstep(0.04, 0.32, h);
+          sky += uLightColor * star * uStarIntensity * horizonFade * 0.95;
+        }
+
+        if (uCloudDensity > 0.01 && h > 0.01) {
+          vec2 cloudPlane = dir.xz / (h + 0.16);
+          vec2 drift = vec2(uTime * 0.022 * uCloudSpeed, uTime * 0.014 * uCloudSpeed);
+          vec2 cUv = cloudPlane * 0.52 + drift;
+          float n = fbmLite(cUv);
+          float cover = mix(0.66, 0.28, clamp(uCloudDensity, 0.0, 1.0));
+          float cloudAlpha = smoothstep(cover, cover + 0.28, n);
+          vec3 cloudDark = mix(uTopColor, uHorizonColor, 0.38) * 0.45 + uCityBounceColor * 0.07;
+          vec3 cloudBright = mix(uHorizonColor, uLightColor, 0.62) * (0.48 + 0.30 * sunDot * sunDot);
+          cloudBright += uLightColor * uLightningFlash * 1.4;
+          vec3 cloudColor = mix(cloudDark, cloudBright, clamp(n * 0.9, 0.0, 1.0));
+          float horizonCloudFade = smoothstep(0.01, 0.16, h);
+          sky = mix(sky, cloudColor, cloudAlpha * horizonCloudFade * 0.85);
+        }
+
+        if (y < 0.0) {
+          sky = mix(sky, uHorizonColor, clamp(-y * 5.0, 0.0, 1.0));
+        }
+
+        gl_FragColor = vec4(clamp(sky, vec3(0.0), vec3(32.0)), 1.0);
+      }
+    `
+      : `
       uniform float uTime;
       uniform vec3 uTopColor;
       uniform vec3 uMidColor;

@@ -59,10 +59,16 @@ export function detectChromebookDevice() {
   return /\bCrOS\b/i.test(ua) || /chrome\s*os|\bcros\b/i.test(uadPlat) || /CrOS/i.test(plat);
 }
 
+export function detectDedicatedGpu(rendererName = '') {
+  const gpu = String(rendererName || '');
+  if (!gpu) return false;
+  return /\b(NVIDIA|GeForce|RTX|GTX|Titan|Quadro|Radeon\s*RX|Radeon\s*Pro|Intel\(R\)\s*Arc|Arc\s*A\d+|Apple\s*M[1-9]|Apple\s*GPU)\b/i.test(gpu);
+}
+
 export function detectLowPowerDesktopGpu(rendererName = '') {
   const gpu = String(rendererName || '');
   if (!gpu) return false;
-  return /\b(ADL-N|N100|N200|N95|N97|N50|N5105|N6000|N4020|N4120|N4500|Jasper Lake|Gemini Lake|Apollo Lake|Bay Trail|Braswell|Celeron|Pentium|Stoney|Kabini|Mendocino)\b|Mesa Intel|Intel\(R\)\s*(HD|UHD)\s*Graphics|Intel\(R\)\s*Graphics\s*\(|Mali-|Adreno|PowerVR|Radeon\(TM\)\s*R[2-5]|Vega\s*[23]|Intel open-source Mesa|llvmpipe|SwiftShader|softpipe/i.test(gpu);
+  return /\b(ADL-N|N100|N200|N95|N97|N50|N5105|N6000|N4020|N4120|N4500|Jasper Lake|Gemini Lake|Apollo Lake|Bay Trail|Braswell|Celeron|Pentium|Stoney|Kabini|Mendocino|VirGL|Kompanio|Snapdragon)\b|ANGLE\s*\(Google|Mesa Intel|Intel\(R\)\s*(HD|UHD|Celeron|Pentium)\s*Graphics|Intel\(R\)\s*Graphics\s*\(|Mali|Adreno|PowerVR|AMD\s*Radeon\(TM\)\s*Graphics|Radeon\(TM\)\s*R[2-5]|Radeon\s*Vega\s*[23678]\b|Vega\s*[23]\b|Intel open-source Mesa|llvmpipe|SwiftShader|softpipe/i.test(gpu);
 }
 
 export function getQualityProfile(overrideMode = null, { gpuRenderer = null } = {}) {
@@ -74,11 +80,21 @@ export function getQualityProfile(overrideMode = null, { gpuRenderer = null } = 
     ? { renderer: String(gpuRenderer || ''), isSoftware: /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(String(gpuRenderer || '')) }
     : probeWebGlGpuInfo();
   const lowPowerGpu = !mobile && detectLowPowerDesktopGpu(probed.renderer);
+  const dedicatedGpu = !mobile && !probed.isSoftware && !chromebook && !lowPowerGpu && detectDedicatedGpu(probed.renderer);
   const cores = Number(typeof navigator !== 'undefined' ? navigator.hardwareConcurrency || 4 : 4);
   const devMem = Number(typeof navigator !== 'undefined' ? navigator.deviceMemory || 0 : 0);
-  const lowEndDesktop = !mobile && (chromebook || lowPowerGpu || (devMem > 0 && devMem <= 4) || cores <= 4);
-  const constrainedDesktop = !mobile && (chromebook || lowPowerGpu || lowEndDesktop);
+  const lowEndDesktop = !mobile && !dedicatedGpu && (chromebook || lowPowerGpu || (devMem > 0 && devMem <= 4) || cores <= 4);
+  const constrainedDesktop = !mobile && !dedicatedGpu && (chromebook || lowPowerGpu || lowEndDesktop);
   const constrained = mobile || constrainedDesktop;
+  const hardwareTier = probed.isSoftware
+    ? 'software'
+    : mobile
+      ? 'mobile'
+      : (chromebook || lowPowerGpu || (devMem > 0 && devMem <= 4 && !dedicatedGpu))
+        ? 'low_power'
+        : dedicatedGpu
+          ? 'dedicated'
+          : 'integrated_mid';
 
   const effectivePerfDesktop =
     !mobile && (mode === 'performance' || (mode === 'auto' && constrainedDesktop));
@@ -95,7 +111,7 @@ export function getQualityProfile(overrideMode = null, { gpuRenderer = null } = 
       ? 512
       : mode === 'quality'
         ? 2048
-        : 1024;
+        : (dedicatedGpu ? 1536 : 1024);
 
   const heroTexSize = mobile
     ? (effectivePerfMobile
@@ -107,7 +123,7 @@ export function getQualityProfile(overrideMode = null, { gpuRenderer = null } = 
       ? 2048
       : constrainedDesktop
         ? 512
-        : 1536;
+        : (dedicatedGpu ? 2048 : 1280);
 
   const dataTexSize = mobile
     ? (mode === 'quality' ? 256 : 128)
@@ -115,7 +131,7 @@ export function getQualityProfile(overrideMode = null, { gpuRenderer = null } = 
       ? 256
       : mode === 'quality'
         ? 768
-        : 384;
+        : (dedicatedGpu ? 512 : 384);
 
   const secondaryBuildingTexSize = mobile
     ? (effectivePerfMobile
@@ -127,14 +143,29 @@ export function getQualityProfile(overrideMode = null, { gpuRenderer = null } = 
       ? 384
       : maxTexSize;
 
-  const desktopWideViewport = typeof window !== 'undefined' && (window.innerWidth || 0) >= 1200;
-  const desktopDpr = mode === 'performance'
-    ? ((chromebook || lowPowerGpu) ? 0.80 : 0.96)
-    : (chromebook || lowPowerGpu)
-      ? (mode === 'quality' ? 1.0 : (desktopWideViewport ? 0.86 : 0.90))
-      : mode === 'quality'
-        ? 1.5
-        : (lowEndDesktop ? 0.94 : 1.25);
+  const vpW = typeof window !== 'undefined' ? (window.innerWidth || 1366) : 1366;
+  const vpH = typeof window !== 'undefined' ? (window.innerHeight || 768) : 768;
+  const vpPixels = Math.max(1, vpW * vpH);
+  let desktopDpr;
+  if (chromebook || lowPowerGpu) {
+    if (mode === 'quality') {
+      desktopDpr = 1.0;
+    } else {
+      const targetPixels = mode === 'performance' ? 680000 : 920000;
+      const capDpr = mode === 'performance' ? 0.68 : 0.78;
+      const minBudgetDpr = mode === 'performance' ? 0.56 : 0.60;
+      const budgetDpr = Math.sqrt(targetPixels / vpPixels);
+      desktopDpr = Number(Math.max(minBudgetDpr, Math.min(capDpr, budgetDpr)).toFixed(2));
+    }
+  } else if (dedicatedGpu) {
+    desktopDpr = mode === 'quality' ? 1.5 : (mode === 'performance' ? 1.0 : 1.2);
+  } else if (mode === 'performance') {
+    desktopDpr = 0.88;
+  } else if (mode === 'quality') {
+    desktopDpr = 1.45;
+  } else {
+    desktopDpr = lowEndDesktop ? 0.90 : 1.05;
+  }
 
   const mobileDpr = mode === 'performance'
     ? 1.15
@@ -156,26 +187,30 @@ export function getQualityProfile(overrideMode = null, { gpuRenderer = null } = 
     ios,
     chromebook,
     lowPowerGpu,
+    dedicatedGpu,
     lowEndDesktop,
     constrained,
+    hardwareTier,
     maxTexSize,
     heroTexSize,
     dataTexSize,
     secondaryBuildingTexSize,
-    maxAnisotropy: (mobile && mode === 'performance') ? 2 : (mobile || effectivePerfDesktop) ? 4 : mode === 'quality' ? 8 : 4,
+    maxAnisotropy: (mobile && mode === 'performance') ? 2 : (mobile || effectivePerfDesktop) ? 4 : (mode === 'quality' || dedicatedGpu) ? 8 : 4,
     maxDpr: mobile ? mobileDpr : desktopDpr,
     antialias: !probed.isSoftware && !ios && !mobile && mode !== 'performance' && !chromebook && !lowPowerGpu && !lowEndDesktop,
     shadowEnabled: !mobile && !(effectivePerfDesktop && (chromebook || lowPowerGpu || mode === 'performance')),
     shadowRes: mobile
       ? 512
-      : (effectivePerfDesktop ? 512 : 1024),
+      : (effectivePerfDesktop ? 512 : (dedicatedGpu ? 2048 : 1024)),
     shadowUpdateStride: mobile
       ? (mode === 'quality' ? 3 : 4)
       : (effectivePerfDesktop ? 4 : (lowEndDesktop ? 3 : 1)),
     fastShadows: mobile || constrainedDesktop || mode === 'performance',
     treeCastShadows: !mobile && !constrainedDesktop && mode !== 'performance',
+    ultraLiteFragment,
     maxWorldPointLights: ultraLiteFragment ? 0 : (constrainedDesktop ? 1 : 4),
     disableSecondaryRimLights: ultraLiteFragment,
+    disablePinkRimLight: ultraLiteFragment,
     disableHeroSpotLight: Boolean(probed.isSoftware || chromebook || lowPowerGpu || mode === 'performance'),
     disableRoadBump: ultraLiteFragment,
     useLiteMaterials: Boolean(mobile || constrainedDesktop || mode === 'performance'),
@@ -189,15 +224,15 @@ export function getQualityProfile(overrideMode = null, { gpuRenderer = null } = 
     deferCottonClubUntilNear: mobile || constrainedDesktop || mode === 'performance',
     deferPedestriansDelayMs: mobile ? 2600 : (constrainedDesktop ? 1800 : 350),
     deferUnownedWeapons: true,
-    pedestrianCount: mobile ? 4 : ((chromebook || lowPowerGpu || mode === 'performance') ? 4 : (lowEndDesktop ? 8 : 18)),
-    pedestrianVisRadius: mobile ? 68 : ((chromebook || lowPowerGpu) ? 78 : (lowEndDesktop ? 98 : 130)),
-    trafficVisRadius: mobile ? 120 : ((chromebook || lowPowerGpu || mode === 'performance') ? 128 : 230),
-    streamRadiusScale: mobile ? (mode === 'performance' ? 0.62 : 0.72) : ((chromebook || lowPowerGpu || mode === 'performance') ? 0.68 : (lowEndDesktop ? 0.84 : 1.0)),
-    vegetationScale: mobile ? (mode === 'performance' ? 0.38 : 0.5) : ((chromebook || lowPowerGpu || mode === 'performance') ? 0.44 : (lowEndDesktop ? 0.66 : 1.0)),
-    rainCount: mobile ? 100 : ((chromebook || lowPowerGpu || mode === 'performance') ? 120 : (lowEndDesktop ? 240 : 520)),
+    pedestrianCount: mobile ? 4 : ((chromebook || lowPowerGpu || mode === 'performance') ? (mode === 'performance' ? 3 : 4) : (lowEndDesktop ? 7 : (dedicatedGpu ? 20 : 14))),
+    pedestrianVisRadius: mobile ? 68 : ((chromebook || lowPowerGpu) ? 62 : (lowEndDesktop ? 92 : 130)),
+    trafficVisRadius: mobile ? 120 : ((chromebook || lowPowerGpu || mode === 'performance') ? 105 : (dedicatedGpu ? 250 : 195)),
+    streamRadiusScale: mobile ? (mode === 'performance' ? 0.62 : 0.72) : ((chromebook || lowPowerGpu || mode === 'performance') ? 0.60 : (lowEndDesktop ? 0.80 : (dedicatedGpu ? 1.05 : 0.95))),
+    vegetationScale: mobile ? (mode === 'performance' ? 0.38 : 0.5) : ((chromebook || lowPowerGpu || mode === 'performance') ? 0.36 : (lowEndDesktop ? 0.62 : 1.0)),
+    rainCount: mobile ? 100 : ((chromebook || lowPowerGpu || mode === 'performance') ? 80 : (lowEndDesktop ? 200 : 520)),
     pbrSize: (mobile || effectivePerfDesktop) ? 256 : 512,
     pbrDataSize: (mobile || effectivePerfDesktop) ? 128 : 256,
-    minimapScale: mobile ? 0.45 : ((chromebook || lowPowerGpu) ? 0.5 : 1.0),
+    minimapScale: mobile ? 0.45 : ((chromebook || lowPowerGpu) ? 0.45 : 1.0),
     skipBlockingCompileOnLaunch: mobile || constrainedDesktop || mode === 'performance',
     maxRepoBuildings: mobile
       ? (mode === 'quality' ? 3 : (mode === 'performance' ? 1 : 2))
@@ -323,7 +358,7 @@ export function getDefaultGraphicsSettings(qualityProfile = null) {
   if (qp.mode === 'performance' || qp.chromebook || qp.lowPowerGpu) {
     const base = { ...GRAPHICS_PRESETS.mobile_low };
     base.preset = qp.mode === 'performance' ? 'mobile_low' : 'auto';
-    base.renderScale = clampNum(qp.maxDpr, 0.76, 1.05, 0.86);
+    base.renderScale = clampNum(qp.maxDpr, 0.56, 1.05, 0.74);
     base.antialias = (qp.chromebook || qp.lowPowerGpu || qp.mode === 'performance') ? 'off' : 'fxaa';
     base.shadowQuality = 'off';
     base.shadowDistance = 'short';
@@ -336,15 +371,15 @@ export function getDefaultGraphicsSettings(qualityProfile = null) {
     base.lensFlare = false;
     base.filmGrain = 0.0;
     base.windFoliage = false;
-    base.trafficDensity = 0.68;
-    base.pedestrianDensity = 0.55;
-    base.drawDistance = 0.78;
+    base.trafficDensity = qp.mode === 'performance' ? 0.52 : 0.62;
+    base.pedestrianDensity = qp.mode === 'performance' ? 0.42 : 0.50;
+    base.drawDistance = 0.74;
     return base;
   }
   if (qp.constrained) {
     const base = { ...GRAPHICS_PRESETS.balanced };
     base.preset = 'auto';
-    base.renderScale = clampNum(qp.maxDpr, 0.95, 1.15, 1.0);
+    base.renderScale = clampNum(qp.maxDpr, 0.80, 1.15, 0.92);
     base.shadowQuality = 'low';
     base.shadowDistance = 'short';
     base.aoQuality = 'off';
@@ -356,15 +391,31 @@ export function getDefaultGraphicsSettings(qualityProfile = null) {
     base.lensFlare = false;
     base.filmGrain = 0.0;
     base.windFoliage = false;
-    base.trafficDensity = 0.8;
-    base.pedestrianDensity = 0.75;
-    base.drawDistance = 0.92;
+    base.trafficDensity = 0.75;
+    base.pedestrianDensity = 0.70;
+    base.drawDistance = 0.88;
     return base;
+  }
+  if (qp.dedicatedGpu) {
+    if (qp.mode === 'quality') {
+      return { ...GRAPHICS_PRESETS.ultra, preset: 'ultra', renderScale: clampNum(qp.maxDpr, 1.0, 1.5, 1.35) };
+    }
+    return { ...GRAPHICS_PRESETS.high, preset: 'auto', renderScale: clampNum(qp.maxDpr, 1.0, 1.35, 1.2) };
   }
   if (qp.mode === 'quality') {
     return { ...GRAPHICS_PRESETS.ultra, preset: 'ultra', renderScale: clampNum(qp.maxDpr, 1.0, 1.5, 1.35) };
   }
-  return { ...GRAPHICS_PRESETS.high, preset: 'auto', renderScale: clampNum(qp.maxDpr, 1.0, 1.35, 1.15) };
+  return {
+    ...GRAPHICS_PRESETS.balanced,
+    preset: 'auto',
+    aoQuality: 'fast',
+    reflectionQuality: 'sky',
+    volumetricQuality: 'off',
+    dofMode: 'subtle',
+    bloomStrength: 0.22,
+    motionBlur: 0.2,
+    renderScale: clampNum(qp.maxDpr, 0.90, 1.20, 1.05)
+  };
 }
 
 export function sanitizeGraphicsSettings(raw = {}, fallbackProfile = null) {
@@ -383,7 +434,7 @@ export function sanitizeGraphicsSettings(raw = {}, fallbackProfile = null) {
 
   const fpsNum = Number(src.fpsCap);
   const maxScaleClamp = fallbackProfile?.mobile ? 1.75 : 1.5;
-  const minScaleClamp = fallbackProfile?.mobile ? 1.05 : 0.75;
+  const minScaleClamp = fallbackProfile?.mobile ? 1.05 : 0.55;
   return {
     preset: validPresets.has(src.preset) ? src.preset : defaults.preset,
     renderScale: clampNum(src.renderScale, minScaleClamp, maxScaleClamp, defaults.renderScale),
@@ -468,7 +519,7 @@ export function resolveEffectiveGraphics(baseProfile, settings, { supportsFloatT
   const shadowMap = { off: 0, low: 512, medium: 1024, high: 2048 };
   const shadowDistMap = { short: 24, medium: 36, far: 54 };
   const maxAllowedDpr = qp.mobile ? 1.75 : 1.5;
-  const minAllowedDpr = qp.mobile ? 1.05 : 0.75;
+  const minAllowedDpr = qp.mobile ? 1.05 : 0.55;
 
   const shadowRes = isSoftwareGl ? 0 : (shadowMap[gs.shadowQuality] ?? 1024);
   const cappedShadowRes = qp.mobile ? Math.min(shadowRes, 1024) : shadowRes;
@@ -958,10 +1009,13 @@ class DriveDiagnostics {
       ? (qualityProfile.ios ? 'iOS Mobile' : 'Mobile')
       : qualityProfile?.chromebook
         ? 'Chromebook (ChromeOS)'
-        : qualityProfile?.lowPowerGpu
-          ? 'Integrated GPU Laptop/Desktop'
-          : (qualityProfile?.lowEndDesktop ? 'Low-End Desktop' : 'Desktop');
-    this.deviceSummary = `${plat} · ${cores} cores · RAM ${mem} · Mode: ${qualityProfile?.mode || 'auto'}`;
+        : qualityProfile?.dedicatedGpu
+          ? 'Dedicated GPU Desktop/Laptop'
+          : qualityProfile?.lowPowerGpu
+            ? 'Integrated Low-Power GPU'
+            : (qualityProfile?.lowEndDesktop ? 'Low-End Desktop' : 'Desktop');
+    const tierTag = qualityProfile?.hardwareTier ? ` · Tier: ${qualityProfile.hardwareTier}` : '';
+    this.deviceSummary = `${plat} · ${cores} cores · RAM ${mem} · Mode: ${qualityProfile?.mode || 'auto'}${tierTag}`;
   }
 
   startSession(qualityProfile) {

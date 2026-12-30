@@ -113,6 +113,16 @@ export function sanitizeRoadAsphaltStyle(raw) {
   };
 }
 
+let _shaderLiteMode = false;
+
+export function setShaderLiteMode(enabled) {
+  _shaderLiteMode = Boolean(enabled);
+}
+
+export function getShaderLiteMode() {
+  return _shaderLiteMode;
+}
+
 let _transparentPixelTex = null;
 export function getTransparentPixelTex(THREE) {
   if (_transparentPixelTex) return _transparentPixelTex;
@@ -135,6 +145,7 @@ export function attachMiamiRoadShader(THREE, mat, sharedUniforms, options = {}) 
   const markingsMap = options.markingsMap || fallbackMark;
   const markingsRepeatY = Number.isFinite(options.markingsRepeatY) ? options.markingsRepeatY : 2.0;
   const roadVariant = Number.isFinite(options.roadVariant) ? options.roadVariant : 0.0;
+  const useLite = () => (options.lite != null ? Boolean(options.lite) : _shaderLiteMode);
 
   if (!mat.userData) mat.userData = {};
   if (!mat.userData._miamiRoadCfg) {
@@ -159,6 +170,7 @@ export function attachMiamiRoadShader(THREE, mat, sharedUniforms, options = {}) 
   const cfg = mat.userData._miamiRoadCfg;
 
   mat.onBeforeCompile = (shader) => {
+    const lite = useLite();
     shader.uniforms.uRoadWetness = sharedUniforms?.uRoadWetness || { value: 0.05 };
     shader.uniforms.uRoadRainTime = sharedUniforms?.uRoadRainTime || { value: 0.0 };
     shader.uniforms.uRoadWear = sharedUniforms?.uRoadWear || { value: 0.72 };
@@ -176,6 +188,55 @@ export function attachMiamiRoadShader(THREE, mat, sharedUniforms, options = {}) 
         '#include <begin_vertex>',
         '#include <begin_vertex>\nvec4 _wetWp = modelMatrix * vec4(transformed, 1.0);\nvWetRoadXZ = _wetWp.xz;\n#ifdef USE_UV\nvRoadRawUv = uv;\n#else\nvRoadRawUv = vec2(0.5);\n#endif'
       );
+
+    if (lite) {
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+uniform float uRoadWetness;
+uniform float uRoadWear;
+uniform float uHasMarkings;
+uniform sampler2D uRoadMarkingsMap;
+uniform float uMarkingsRepeatY;
+uniform float uRoadVariant;
+varying vec2 vWetRoadXZ;
+varying vec2 vRoadRawUv;
+
+float _roadPuddleLite(vec2 xz) {
+  float n1 = sin(xz.x * 0.17 + xz.y * 0.11) * cos(xz.x * 0.09 - xz.y * 0.21);
+  return smoothstep(-0.08, 0.54, n1);
+}`
+        )
+        .replace(
+          '#include <map_fragment>',
+          `#include <map_fragment>
+float _wear = clamp(uRoadWear, 0.0, 1.0);
+float _puddleW = _roadPuddleLite(vWetRoadXZ) * clamp(uRoadWetness, 0.0, 1.0);
+float _coastalSun = smoothstep(145.0, 260.0, vWetRoadXZ.x);
+float _ruralDust = (1.0 - smoothstep(-340.0, -210.0, vWetRoadXZ.x));
+vec3 _roadCol = max(diffuseColor.rgb, vec3(0.0));
+_roadCol = mix(_roadCol, _roadCol * vec3(1.11, 1.10, 1.07), _coastalSun * 0.45 * _wear);
+_roadCol = mix(_roadCol, _roadCol * vec3(1.05, 1.02, 0.96), _ruralDust * 0.35 * _wear);
+_roadCol *= mix(1.0, 0.58, _puddleW * 0.84);
+float _paintAlpha = 0.0;
+if (uHasMarkings > 0.5) {
+  vec2 _mUv = vec2(clamp(vRoadRawUv.x, 0.0, 1.0), fract(vRoadRawUv.y * uMarkingsRepeatY));
+  vec4 _mTex = texture2D(uRoadMarkingsMap, _mUv);
+  _paintAlpha = clamp(_mTex.a, 0.0, 1.0);
+  vec3 _paintCol = max(_mTex.rgb, vec3(0.0)) * mix(1.0, 0.78, _puddleW * 0.42);
+  _roadCol = mix(_roadCol, _paintCol, _paintAlpha);
+}
+diffuseColor.rgb = clamp(_roadCol, vec3(0.0), vec3(4.0));`
+        )
+        .replace(
+          '#include <roughnessmap_fragment>',
+          `#include <roughnessmap_fragment>
+roughnessFactor = mix(roughnessFactor, 0.44, _paintAlpha * 0.5);
+roughnessFactor = clamp(mix(roughnessFactor, 0.12, clamp(uRoadWetness * 0.32 + _puddleW * 0.78, 0.0, 0.96)), 0.08, 1.0);`
+        );
+      return;
+    }
 
     shader.fragmentShader = shader.fragmentShader
       .replace(
@@ -308,7 +369,7 @@ if (uRoadWetness > 0.25 && _puddleW > 0.2) {
       );
   };
 
-  mat.customProgramCacheKey = () => 'corelite_miami_road_v5';
+  mat.customProgramCacheKey = () => `corelite_miami_road_v5_${useLite() ? 'lite' : 'full'}`;
   return mat;
 }
 
@@ -326,8 +387,10 @@ export function attachBuildingWeatherShader(mat, options = {}) {
   const panelScale = Number.isFinite(options.panelScale) ? options.panelScale : 3.2;
   const isStucco = options.isStucco !== false;
   const strength = Number.isFinite(options.strength) ? options.strength : 0.85;
+  const useLite = () => (options.lite != null ? Boolean(options.lite) : _shaderLiteMode);
 
   mat.onBeforeCompile = (shader) => {
+    const lite = useLite();
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
@@ -337,6 +400,43 @@ export function attachBuildingWeatherShader(mat, options = {}) {
         '#include <begin_vertex>',
         '#include <begin_vertex>\nvBldgWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvec3 _bwN = mat3(modelMatrix) * objectNormal;\nvBldgWorldNormal = dot(_bwN, _bwN) > 0.000001 ? normalize(_bwN) : vec3(0.0, 1.0, 0.0);'
       );
+
+    if (lite) {
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+varying vec3 vBldgWorldPos;
+varying vec3 vBldgWorldNormal;
+
+float _bldgHashLite(vec2 p) {
+  return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+}`
+        )
+        .replace(
+          '#include <map_fragment>',
+          `#include <map_fragment>
+vec3 _bn = abs(vBldgWorldNormal);
+vec2 _wallUv = _bn.x > _bn.z ? vBldgWorldPos.zy : vBldgWorldPos.xy;
+if (_bn.y > 0.72) _wallUv = vBldgWorldPos.xz;
+vec2 _panelF = fract(_wallUv / ${panelScale.toFixed(2)});
+float _seamX = 1.0 - smoothstep(0.0, 0.022, min(_panelF.x, 1.0 - _panelF.x));
+float _seamY = 1.0 - smoothstep(0.0, 0.026, min(_panelF.y, 1.0 - _panelF.y));
+float _seam = clamp(_seamX * ${isStucco ? '0.28' : '0.68'} + _seamY * ${isStucco ? '0.45' : '0.82'}, 0.0, 1.0);
+float _groundSplash = 1.0 - smoothstep(0.08, ${grimeHeight.toFixed(2)}, vBldgWorldPos.y);
+float _blkTint = _bldgHashLite(floor(vBldgWorldPos.xz * 0.05));
+vec3 _mineralShift = mix(vec3(0.95, 0.97, 1.03), vec3(1.04, 1.01, 0.96), _blkTint);
+float _detailMul = (1.0 - _seam * ${(0.18 * strength).toFixed(3)}) * (1.0 - _groundSplash * ${(0.30 * strength).toFixed(3)});
+diffuseColor.rgb = clamp(diffuseColor.rgb * mix(vec3(1.0), _mineralShift * _detailMul, ${strength.toFixed(2)}), vec3(0.0), vec3(4.0));`
+        )
+        .replace(
+          '#include <roughnessmap_fragment>',
+          `#include <roughnessmap_fragment>
+float _bSplashR = 1.0 - smoothstep(0.08, ${grimeHeight.toFixed(2)}, vBldgWorldPos.y);
+roughnessFactor = clamp(roughnessFactor + _bSplashR * 0.14, 0.08, 0.98);`
+        );
+      return;
+    }
 
     shader.fragmentShader = shader.fragmentShader
       .replace(
@@ -401,7 +501,7 @@ roughnessFactor = clamp(roughnessFactor + (_micro - 0.5) * 0.14 + _bSplashR * 0.
       );
   };
 
-  mat.customProgramCacheKey = () => `corelite_bldg_weather_v3_${isStucco ? 's' : 'c'}_${Math.round(panelScale * 10)}_${Math.round(grimeHeight * 10)}`;
+  mat.customProgramCacheKey = () => `corelite_bldg_weather_v3_${isStucco ? 's' : 'c'}_${Math.round(panelScale * 10)}_${Math.round(grimeHeight * 10)}_${useLite() ? 'lite' : 'full'}`;
   return mat;
 }
 
@@ -423,8 +523,10 @@ export function attachParallaxWindowShader(mat, sharedUniforms, options = {}) {
   const frameX = hasSpandrel ? (options.frameX ?? 0.08) : 0.02;
   const frameY = hasSpandrel ? (options.frameY ?? 0.16) : 0.02;
   const litChance = Number.isFinite(options.litChance) ? options.litChance : 0.44;
+  const useLite = () => (options.lite != null ? Boolean(options.lite) : _shaderLiteMode);
 
   mat.onBeforeCompile = (shader) => {
+    const lite = useLite();
     shader.uniforms.uNightWindowWeight = sharedUniforms?.uNightWindowWeight || { value: 1.0 };
 
     shader.vertexShader = shader.vertexShader
@@ -436,6 +538,69 @@ export function attachParallaxWindowShader(mat, sharedUniforms, options = {}) {
         '#include <begin_vertex>',
         '#include <begin_vertex>\nvWinWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvec3 _wwN = mat3(modelMatrix) * objectNormal;\nvWinWorldNormal = dot(_wwN, _wwN) > 0.000001 ? normalize(_wwN) : vec3(0.0, 0.0, 1.0);'
       );
+
+    if (lite) {
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+uniform float uNightWindowWeight;
+varying vec3 vWinWorldPos;
+varying vec3 vWinWorldNormal;
+
+float _winHashLite(vec2 p) {
+  return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+}`
+        )
+        .replace(
+          '#include <map_fragment>',
+          `#include <map_fragment>
+vec3 _wn = dot(vWinWorldNormal, vWinWorldNormal) > 0.000001 ? normalize(vWinWorldNormal) : vec3(0.0, 0.0, 1.0);
+vec3 _an = abs(_wn);
+float _wallX = _an.x > _an.z ? vWinWorldPos.z : vWinWorldPos.x;
+float _wallY = vWinWorldPos.y;
+vec2 _grid = vec2(_wallX / ${cellW.toFixed(2)}, _wallY / ${cellH.toFixed(2)});
+vec2 _cellId = floor(_grid);
+vec2 _p = fract(_grid);
+
+float _paneX = step(${frameX.toFixed(3)}, _p.x) * step(_p.x, ${(1.0 - frameX).toFixed(3)});
+float _paneY = step(${frameY.toFixed(3)}, _p.y) * step(_p.y, ${(1.0 - frameY * 0.45).toFixed(3)});
+float _isPane = _paneX * _paneY;
+
+float _h1 = _winHashLite(_cellId + floor(vWinWorldPos.xz * 0.03) * 19.0);
+float _h2 = _winHashLite(_cellId * 1.7 + 13.7);
+float _isLit = step(${(1.0 - litChance).toFixed(3)}, _h1);
+float _nightW = clamp(uNightWindowWeight, 0.0, 1.0);
+
+vec3 _warmGlow = mix(vec3(1.0, 0.72, 0.36), vec3(1.0, 0.88, 0.66), _h2);
+vec3 _coolGlow = mix(vec3(0.42, 0.88, 1.0), vec3(0.76, 0.94, 1.0), _h2);
+vec3 _roomTint = mix(_warmGlow, _coolGlow, step(0.68, _h2));
+vec3 _litRoom = _roomTint * mix(0.55, 0.92, _p.y);
+vec3 _darkRoom = vec3(0.035, 0.055, 0.095);
+vec3 _interiorCol = mix(_darkRoom, _litRoom, _isLit * mix(0.08, 1.0, _nightW));
+
+vec3 _viewRaw = vWinWorldPos - cameraPosition;
+vec3 _viewW = dot(_viewRaw, _viewRaw) > 0.000001 ? normalize(_viewRaw) : -_wn;
+float _ndv = clamp(-dot(_viewW, _wn), 0.0, 0.9999);
+float _fresnel = (1.0 - _ndv) * (1.0 - _ndv);
+vec3 _glassSpec = mix(vec3(0.10, 0.16, 0.28), vec3(0.42, 0.62, 0.84), 1.0 - _nightW);
+vec3 _paneCol = mix(_interiorCol, _glassSpec, clamp(_fresnel * 0.55 + (1.0 - _nightW) * 0.34, 0.06, 0.80));
+vec3 _mullionCol = vec3(0.07, 0.095, 0.145);
+diffuseColor.rgb = clamp(mix(_mullionCol, _paneCol, _isPane), vec3(0.0), vec3(4.0));`
+        )
+        .replace(
+          '#include <roughnessmap_fragment>',
+          `#include <roughnessmap_fragment>
+roughnessFactor = mix(0.68, 0.12, _isPane);`
+        )
+        .replace(
+          '#include <emissivemap_fragment>',
+          `#include <emissivemap_fragment>
+vec3 _winEmit = clamp(_interiorCol * _isPane * _isLit * mix(0.03, 1.12, _nightW), vec3(0.0), vec3(4.0));
+totalEmissiveRadiance = _winEmit;`
+        );
+      return;
+    }
 
     shader.fragmentShader = shader.fragmentShader
       .replace(
@@ -545,6 +710,6 @@ totalEmissiveRadiance = _winEmit;`
       );
   };
 
-  mat.customProgramCacheKey = () => `corelite_parallax_win_v3_${hasSpandrel ? 's' : 'p'}_${Math.round(cellW * 10)}`;
+  mat.customProgramCacheKey = () => `corelite_parallax_win_v3_${hasSpandrel ? 's' : 'p'}_${Math.round(cellW * 10)}_${useLite() ? 'lite' : 'full'}`;
   return mat;
 }

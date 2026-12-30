@@ -5896,6 +5896,7 @@ export class DriveWorldBuilder {
     }
     const pbr = this._builderPbrSets;
 
+    const skipBump = Boolean(host?._qualityProfile?.disableRoadBump || getQualityProfile()?.disableRoadBump);
     if (!this._builderRoadMats) {
       const roadMat = attachMiamiRoadShader(
         THREE,
@@ -5903,8 +5904,7 @@ export class DriveWorldBuilder {
           color: 0xffffff,
           map: host?.roadTexture || null,
           roughnessMap: host?.roadRoughnessTex || null,
-          bumpMap: host?.roadBumpTex || null,
-          bumpScale: 0.032,
+          ...(skipBump ? {} : { bumpMap: host?.roadBumpTex || null, bumpScale: 0.032 }),
           roughness: 0.90,
           metalness: 0.02
         }),
@@ -5926,8 +5926,7 @@ export class DriveWorldBuilder {
           color: 0xffffff,
           map: host?.intersectionRoadTex || host?.roadTexture || null,
           roughnessMap: host?.roadRoughnessTex || null,
-          bumpMap: host?.roadBumpTex || null,
-          bumpScale: 0.026,
+          ...(skipBump ? {} : { bumpMap: host?.roadBumpTex || null, bumpScale: 0.026 }),
           roughness: 0.90,
           metalness: 0.02
         }),
@@ -5947,8 +5946,7 @@ export class DriveWorldBuilder {
           color: 0xffffff,
           map: host?.intersectionRoadTex || host?.roadTexture || null,
           roughnessMap: host?.roadRoughnessTex || null,
-          bumpMap: host?.roadBumpTex || null,
-          bumpScale: 0.024,
+          ...(skipBump ? {} : { bumpMap: host?.roadBumpTex || null, bumpScale: 0.024 }),
           roughness: 0.90,
           metalness: 0.02
         }),
@@ -5994,8 +5992,7 @@ export class DriveWorldBuilder {
         color: 0x8c97b0,
         map: pbr.block.map,
         roughnessMap: pbr.block.roughnessMap,
-        bumpMap: pbr.block.bumpMap,
-        bumpScale: 0.022,
+        ...(skipBump ? {} : { bumpMap: pbr.block.bumpMap, bumpScale: 0.022 }),
         roughness: 0.56,
         metalness: 0.16
       }), { isStucco: false, panelScale: 2.4, grimeHeight: 1.4, strength: 0.75 }),
@@ -6003,8 +6000,7 @@ export class DriveWorldBuilder {
         color: 0x76829e,
         map: pbr.shop.map,
         roughnessMap: pbr.shop.roughnessMap,
-        bumpMap: pbr.shop.bumpMap,
-        bumpScale: 0.032,
+        ...(skipBump ? {} : { bumpMap: pbr.shop.bumpMap, bumpScale: 0.032 }),
         roughness: 0.80,
         metalness: 0.06
       }), { isStucco: false, panelScale: 3.0, grimeHeight: 2.0, strength: 0.9 }),
@@ -6012,8 +6008,7 @@ export class DriveWorldBuilder {
         color: 0x6c7894,
         map: pbr.stucco.map,
         roughnessMap: pbr.stucco.roughnessMap,
-        bumpMap: pbr.stucco.bumpMap,
-        bumpScale: 0.03,
+        ...(skipBump ? {} : { bumpMap: pbr.stucco.bumpMap, bumpScale: 0.03 }),
         roughness: 0.76,
         metalness: 0.08
       }), { isStucco: true, panelScale: 3.6, grimeHeight: 2.2, strength: 0.9 }),
@@ -6035,8 +6030,7 @@ export class DriveWorldBuilder {
         color: 0x76829b,
         map: pbr.block.map,
         roughnessMap: pbr.block.roughnessMap,
-        bumpMap: pbr.block.bumpMap,
-        bumpScale: 0.025,
+        ...(skipBump ? {} : { bumpMap: pbr.block.bumpMap, bumpScale: 0.025 }),
         roughness: 0.74,
         metalness: 0.1
       }), { isStucco: false, panelScale: 3.2, grimeHeight: 1.8, strength: 0.82 }),

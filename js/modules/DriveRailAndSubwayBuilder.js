@@ -17,6 +17,7 @@
    ========================================================================== */
 
 import { createCanvasTex, drawSignTexture } from './DriveArchitectureBuilder.js?v=6';
+import { getQualityProfile } from './DrivePerfOptimizer.js?v=2';
 
 export function getMainRailLoopPoints(THREE) {
   return [
@@ -481,15 +482,26 @@ export class DriveRailAndSubwayController {
     }, { maxAnisotropy: maxAniso, repeatX: 6, repeatY: 3 });
     const tileMat = new THREE.MeshStandardMaterial({ map: tileTex, roughness: 0.48, metalness: 0.08 });
     const safetyYellowMat = mats.safetyYellowMat || new THREE.MeshStandardMaterial({ color: 0xf4c430, roughness: 0.55 });
-    const glassRoofMat = new THREE.MeshPhysicalMaterial({
-      color: 0x8ae8ff,
-      emissive: 0x10364a,
-      emissiveIntensity: 0.3,
-      transparent: true,
-      opacity: 0.5,
-      roughness: 0.14,
-      metalness: 0.25
-    });
+    const liteGlassMat = Boolean(moduleRef?._qualityProfile?.useLiteMaterials || getQualityProfile()?.useLiteMaterials);
+    const glassRoofMat = liteGlassMat
+      ? new THREE.MeshStandardMaterial({
+          color: 0x8ae8ff,
+          emissive: 0x10364a,
+          emissiveIntensity: 0.3,
+          transparent: true,
+          opacity: 0.5,
+          roughness: 0.16,
+          metalness: 0.28
+        })
+      : new THREE.MeshPhysicalMaterial({
+          color: 0x8ae8ff,
+          emissive: 0x10364a,
+          emissiveIntensity: 0.3,
+          transparent: true,
+          opacity: 0.5,
+          roughness: 0.14,
+          metalness: 0.25
+        });
     const metroSignMat = new THREE.MeshStandardMaterial({
       map: drawSignTexture(THREE, 'M  CORELITE METRO', 'LINE 1 · MAINLAND <-> STARLIGHT KEY', {
         bg: '#081b30',

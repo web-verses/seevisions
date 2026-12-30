@@ -7,8 +7,10 @@
    ========================================================================== */
 
 import { createCanvasTex, drawSignTexture } from './DriveArchitectureBuilder.js?v=6';
+import { getQualityProfile } from './DrivePerfOptimizer.js?v=2';
 
 export function createCityLandmarkAssets(THREE, maxAnisotropy = 4) {
+  const liteMat = Boolean(getQualityProfile()?.useLiteMaterials);
   const makeContainerTex = (hexBg, labelText) => createCanvasTex(THREE, 256, 128, (ctx, w, h) => {
     ctx.fillStyle = hexBg;
     ctx.fillRect(0, 0, w, h);
@@ -239,16 +241,27 @@ export function createCityLandmarkAssets(THREE, maxAnisotropy = 4) {
     emissiveIntensity: 0.28,
     roughness: 0.55
   });
-  const glassBalustradeMat = new THREE.MeshPhysicalMaterial({
-    color: 0x8ad8f0,
-    emissive: 0x16384a,
-    emissiveIntensity: 0.28,
-    transparent: true,
-    opacity: 0.44,
-    roughness: 0.12,
-    metalness: 0.2,
-    side: THREE.DoubleSide
-  });
+  const glassBalustradeMat = liteMat
+    ? new THREE.MeshStandardMaterial({
+        color: 0x8ad8f0,
+        emissive: 0x16384a,
+        emissiveIntensity: 0.28,
+        transparent: true,
+        opacity: 0.44,
+        roughness: 0.14,
+        metalness: 0.25,
+        side: THREE.DoubleSide
+      })
+    : new THREE.MeshPhysicalMaterial({
+        color: 0x8ad8f0,
+        emissive: 0x16384a,
+        emissiveIntensity: 0.28,
+        transparent: true,
+        opacity: 0.44,
+        roughness: 0.12,
+        metalness: 0.2,
+        side: THREE.DoubleSide
+      });
   const gravelDirtMat = new THREE.MeshStandardMaterial({
     color: 0x3b352c,
     roughness: 0.96,
@@ -291,14 +304,22 @@ export function createCityLandmarkAssets(THREE, maxAnisotropy = 4) {
     emissiveIntensity: 0.32,
     roughness: 0.78
   });
-  const towerGlassBlueMat = new THREE.MeshPhysicalMaterial({
-    color: 0x243b5c,
-    emissive: 0x142642,
-    emissiveIntensity: 0.4,
-    roughness: 0.16,
-    metalness: 0.48,
-    clearcoat: 0.85
-  });
+  const towerGlassBlueMat = liteMat
+    ? new THREE.MeshStandardMaterial({
+        color: 0x243b5c,
+        emissive: 0x142642,
+        emissiveIntensity: 0.4,
+        roughness: 0.18,
+        metalness: 0.55
+      })
+    : new THREE.MeshPhysicalMaterial({
+        color: 0x243b5c,
+        emissive: 0x142642,
+        emissiveIntensity: 0.4,
+        roughness: 0.16,
+        metalness: 0.48,
+        clearcoat: 0.85
+      });
   const redBeaconMat = new THREE.MeshBasicMaterial({
     color: new THREE.Color(0xff3846).multiplyScalar(1.9),
     toneMapped: false

@@ -4,6 +4,7 @@
    ========================================================================== */
 
 import { AccountService } from '../services/AccountService.js?v=35';
+import { getQualityProfile } from './DrivePerfOptimizer.js?v=2';
 
 export const ROOM114_BOUNDS = Object.freeze({
   minX: 29.5,
@@ -459,16 +460,27 @@ export class DriveMotelRoomSystem {
       roomGrp.add(mul);
     });
 
-    const glassMat = this._trackMat(new THREE.MeshPhysicalMaterial({
-      color: 0xc2ecff,
-      transparent: true,
-      opacity: 0.22,
-      roughness: 0.06,
-      metalness: 0.12,
-      reflectivity: 0.65,
-      depthWrite: false,
-      side: THREE.DoubleSide
-    }));
+    const liteGlassMat = Boolean(this.host?._qualityProfile?.useLiteMaterials || getQualityProfile()?.useLiteMaterials);
+    const glassMat = this._trackMat(liteGlassMat
+      ? new THREE.MeshStandardMaterial({
+          color: 0xc2ecff,
+          transparent: true,
+          opacity: 0.22,
+          roughness: 0.1,
+          metalness: 0.2,
+          depthWrite: false,
+          side: THREE.DoubleSide
+        })
+      : new THREE.MeshPhysicalMaterial({
+          color: 0xc2ecff,
+          transparent: true,
+          opacity: 0.22,
+          roughness: 0.06,
+          metalness: 0.12,
+          reflectivity: 0.65,
+          depthWrite: false,
+          side: THREE.DoubleSide
+        }));
     glassMat.userData = { dayNightExempt: true };
     this.windowGlassMat = glassMat;
 

@@ -19,6 +19,7 @@
    ========================================================================== */
 
 import { createCanvasTex, drawSignTexture } from './DriveArchitectureBuilder.js?v=6';
+import { getQualityProfile } from './DrivePerfOptimizer.js?v=2';
 import {
   buildWalkInShell,
   furnishInteriorByTheme,
@@ -824,16 +825,27 @@ export function buildEastIslandDistricts(host, root, mats, landmarkAssets) {
     lawn.position.set(515, 0.04, 98);
     grp.add(lawn);
 
-    const glassDomeMat = new THREE.MeshPhysicalMaterial({
-      color: 0x62f5c8,
-      emissive: 0x0b3a2e,
-      emissiveIntensity: 0.52,
-      transparent: true,
-      opacity: 0.48,
-      roughness: 0.12,
-      metalness: 0.25,
-      wireframe: false
-    });
+    const liteGlassMat = Boolean(host?._qualityProfile?.useLiteMaterials || getQualityProfile()?.useLiteMaterials);
+    const glassDomeMat = liteGlassMat
+      ? new THREE.MeshStandardMaterial({
+          color: 0x62f5c8,
+          emissive: 0x0b3a2e,
+          emissiveIntensity: 0.52,
+          transparent: true,
+          opacity: 0.48,
+          roughness: 0.14,
+          metalness: 0.3
+        })
+      : new THREE.MeshPhysicalMaterial({
+          color: 0x62f5c8,
+          emissive: 0x0b3a2e,
+          emissiveIntensity: 0.52,
+          transparent: true,
+          opacity: 0.48,
+          roughness: 0.12,
+          metalness: 0.25,
+          wireframe: false
+        });
     const ribMat = new THREE.MeshStandardMaterial({ color: 0xbfe6dc, roughness: 0.28, metalness: 0.72 });
 
     // Twin Geodesic Botanical Conservatory Domes

@@ -6,6 +6,8 @@
      (and Iris in Story Mode) to the destination curb, and lets them out.
    ========================================================================== */
 
+import { getQualityProfile } from './DrivePerfOptimizer.js?v=2';
+
 export function computeRideShareFare(distMeters) {
   const km = Math.max(0.1, Number(distMeters || 0) / 1000);
   return Math.max(8, Math.min(36, Math.round(7 + km * 22)));
@@ -84,15 +86,25 @@ export class DriveRideShareController {
     const grp = new THREE.Group();
     grp.name = 'RideShareChauffeurCar';
 
-    const bodyMat = new THREE.MeshPhysicalMaterial({
-      color: 0x0e1422,
-      roughness: 0.18,
-      metalness: 0.68,
-      clearcoat: 0.95,
-      envMapIntensity: 1.65
-    });
+    const liteMat = Boolean(getQualityProfile()?.useLiteMaterials);
+    const bodyMat = liteMat
+      ? new THREE.MeshStandardMaterial({
+          color: 0x0e1422,
+          roughness: 0.18,
+          metalness: 0.72,
+          envMapIntensity: 1.5
+        })
+      : new THREE.MeshPhysicalMaterial({
+          color: 0x0e1422,
+          roughness: 0.18,
+          metalness: 0.68,
+          clearcoat: 0.95,
+          envMapIntensity: 1.65
+        });
     const trimMat = new THREE.MeshStandardMaterial({ color: 0x38f2d4, emissive: 0x16a89c, emissiveIntensity: 0.8 });
-    const glassMat = new THREE.MeshPhysicalMaterial({ color: 0x0a0e1a, roughness: 0.08, metalness: 0.2, clearcoat: 1.0 });
+    const glassMat = liteMat
+      ? new THREE.MeshStandardMaterial({ color: 0x0a0e1a, roughness: 0.10, metalness: 0.32 })
+      : new THREE.MeshPhysicalMaterial({ color: 0x0a0e1a, roughness: 0.08, metalness: 0.2, clearcoat: 1.0 });
     const headMat = new THREE.MeshStandardMaterial({ color: 0xfff3d4, emissive: 0xffefc4, emissiveIntensity: 1.4 });
     const tailMat = new THREE.MeshStandardMaterial({ color: 0xff2845, emissive: 0xff223d, emissiveIntensity: 1.25 });
     const tireMat = new THREE.MeshStandardMaterial({ color: 0x101218, roughness: 0.82 });

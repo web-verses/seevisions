@@ -782,7 +782,7 @@ export function createCountrysideTextures(THREE, maxAnisotropy = 4) {
   };
 }
 
-function createSilverCreekWaterMaterial(THREE) {
+function createSilverCreekWaterMaterial(THREE, isLite = false) {
   return new THREE.ShaderMaterial({
     uniforms: {
       uTime: { value: 0 },
@@ -796,7 +796,23 @@ function createSilverCreekWaterMaterial(THREE) {
         gl_Position = projectionMatrix * viewMatrix * wp;
       }
     `,
-    fragmentShader: `
+    fragmentShader: isLite
+      ? `
+      uniform float uTime;
+      uniform float uWetness;
+      varying vec2 vWorldXZ;
+      void main() {
+        float flow = sin(vWorldXZ.y * 0.42 - uTime * 2.0);
+        float ripple = cos(vWorldXZ.x * 0.75 + vWorldXZ.y * 0.25 - uTime * 1.4);
+        float g = max(0.0, flow * 0.5 + ripple * 0.5);
+        float glint = g * g * g;
+        vec3 deepCreek = vec3(0.03, 0.11, 0.15);
+        vec3 shallowCreek = vec3(0.07, 0.20, 0.22);
+        vec3 col = mix(deepCreek, shallowCreek, 0.5 + 0.5 * ripple) + vec3(0.26, 0.50, 0.56) * glint * (0.5 + uWetness * 0.3);
+        gl_FragColor = vec4(col, 1.0);
+      }
+    `
+      : `
       uniform float uTime;
       uniform float uWetness;
       varying vec2 vWorldXZ;
@@ -878,14 +894,14 @@ export function buildCountrysideHighways(moduleRef, root, curbMat, texPack, opts
   const highwayIndex = opts.highwayIndex || createCountrysideHighwayIndex(THREE);
   const bridgeMergePts = Array.isArray(opts.bridgeMergePts) ? opts.bridgeMergePts : [];
 
+  const skipRoadBump = Boolean(moduleRef._qualityProfile?.disableRoadBump);
   const highwayRoadMat = attachMiamiRoadShader(
     THREE,
     new THREE.MeshStandardMaterial({
       color: 0xffffff,
       map: texPack.highwayAsphaltTex,
       roughnessMap: moduleRef.roadRoughnessTex || null,
-      bumpMap: moduleRef.roadBumpTex || null,
-      bumpScale: 0.026,
+      ...(skipRoadBump ? {} : { bumpMap: moduleRef.roadBumpTex || null, bumpScale: 0.026 }),
       roughness: 0.94,
       metalness: 0.02,
       envMapIntensity: 0.24
@@ -913,8 +929,7 @@ export function buildCountrysideHighways(moduleRef, root, curbMat, texPack, opts
       color: 0xffffff,
       map: junctionDefaultMap,
       roughnessMap: moduleRef.roadRoughnessTex || null,
-      bumpMap: moduleRef.roadBumpTex || null,
-      bumpScale: 0.022,
+      ...(skipRoadBump ? {} : { bumpMap: moduleRef.roadBumpTex || null, bumpScale: 0.022 }),
       roughness: 0.94,
       metalness: 0.02,
       envMapIntensity: 0.22,
@@ -1072,14 +1087,14 @@ export function buildCountrysideCircuit(moduleRef, root, curbMat, texPack, highw
   circuitMarkingsTex.wrapS = THREE.ClampToEdgeWrapping;
   circuitMarkingsTex.wrapT = THREE.RepeatWrapping;
 
+  const skipRoadBump = Boolean(moduleRef._qualityProfile?.disableRoadBump);
   const trackMat = attachMiamiRoadShader(
     THREE,
     new THREE.MeshStandardMaterial({
       color: 0xffffff,
       map: circuitAsphaltTex,
       roughnessMap: moduleRef.roadRoughnessTex || null,
-      bumpMap: moduleRef.roadBumpTex || null,
-      bumpScale: 0.022,
+      ...(skipRoadBump ? {} : { bumpMap: moduleRef.roadBumpTex || null, bumpScale: 0.022 }),
       roughness: 0.90,
       metalness: 0.03,
       envMapIntensity: 0.24
@@ -1101,8 +1116,7 @@ export function buildCountrysideCircuit(moduleRef, root, curbMat, texPack, highw
       color: 0xffffff,
       map: spurDefaultMap,
       roughnessMap: moduleRef.roadRoughnessTex || null,
-      bumpMap: moduleRef.roadBumpTex || null,
-      bumpScale: 0.022,
+      ...(skipRoadBump ? {} : { bumpMap: moduleRef.roadBumpTex || null, bumpScale: 0.022 }),
       roughness: 0.94,
       metalness: 0.02,
       envMapIntensity: 0.22
@@ -1177,8 +1191,7 @@ export function buildCountrysideCircuit(moduleRef, root, curbMat, texPack, highw
       color: 0xffffff,
       map: apronDefaultMap,
       roughnessMap: moduleRef.roadRoughnessTex || null,
-      bumpMap: moduleRef.roadBumpTex || null,
-      bumpScale: 0.022,
+      ...(skipRoadBump ? {} : { bumpMap: moduleRef.roadBumpTex || null, bumpScale: 0.022 }),
       roughness: 0.90,
       metalness: 0.04,
       envMapIntensity: 0.22
@@ -1999,7 +2012,8 @@ export function buildCountrysideLandscapeAndVegetation(moduleRef, root, highwayI
   }
 
   // 2. Winding Silver Creek Flowing Water Ribbon (split North/South for streaming)
-  const creekWaterMat = createSilverCreekWaterMaterial(THREE);
+  const qpWater = moduleRef._qualityProfile || getQualityProfile();
+  const creekWaterMat = createSilverCreekWaterMaterial(THREE, Boolean(qpWater.disableRoadBump || qpWater.useLiteMaterials));
   moduleRef.creekWaterMat = creekWaterMat;
   [[-370, 10, -180], [-10, 370, 180]].forEach(([zStart, zEnd, streamZ]) => {
     const pts = [];
