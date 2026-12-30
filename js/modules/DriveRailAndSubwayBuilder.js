@@ -482,7 +482,7 @@ export class DriveRailAndSubwayController {
     }, { maxAnisotropy: maxAniso, repeatX: 6, repeatY: 3 });
     const tileMat = new THREE.MeshStandardMaterial({ map: tileTex, roughness: 0.48, metalness: 0.08 });
     const safetyYellowMat = mats.safetyYellowMat || new THREE.MeshStandardMaterial({ color: 0xf4c430, roughness: 0.55 });
-    const liteGlassMat = Boolean(moduleRef?._qualityProfile?.useLiteMaterials || getQualityProfile()?.useLiteMaterials);
+    const liteGlassMat = Boolean(host?._qualityProfile?.useLiteMaterials || getQualityProfile()?.useLiteMaterials);
     const glassRoofMat = liteGlassMat
       ? new THREE.MeshStandardMaterial({
           color: 0x8ae8ff,
