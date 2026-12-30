@@ -10,6 +10,12 @@ import {
   attachBuildingWeatherShader,
   attachParallaxWindowShader
 } from './DriveVisualShaders.js?v=2';
+import {
+  buildWalkInShell,
+  furnishInteriorByTheme,
+  buildDetailedSkyscraperGroup,
+  getSharedInteriorMats
+} from './DriveWalkInBuilder.js';
 
 export function createCanvasTex(THREE, width, height, drawFn, {
   maxAnisotropy = 4,
@@ -1150,80 +1156,109 @@ export function buildShopBuilding(THREE, moduleRef, root, opts, pack, mats) {
   const awningMat = pack.mats.awningMaterials[awningStyle] || pack.mats.awningMaterials.teal;
   const signMat = pack.mats.signMaterials[signText] || pack.mats.signMaterials['24H BODEGA'];
 
-  const groundH = 4.0;
+  const groundH = 4.15;
   const upperH = floors > 1 ? (floors - 1) * 3.4 : 0;
   const totalH = groundH + upperH;
+  const slug = String(signText || 'shop').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
+  const bId = `bldg:shop_${slug}_${Math.round(cx)}_${Math.round(cz)}`;
+  const addTaggedCollider = (fn) => (
+    typeof moduleRef.withBuilderTag === 'function' ? moduleRef.withBuilderTag(bId, fn) : fn()
+  );
 
-  // 1. Stone Plinth + Main Building Mass + Molded Parapet Cornice
-  const plinth = new THREE.Mesh(new THREE.BoxGeometry(width + 0.3, 0.45, depth + 0.3), pack.mats.stonePlinthMat);
-  plinth.position.set(0, 0.225, 0);
+  // 1. Stone Plinth Threshold & Walk-In Ground Storefront (+Z open doorway)
+  const im = getSharedInteriorMats(THREE);
+  const plinth = new THREE.Mesh(new THREE.BoxGeometry(width + 0.3, 0.14, depth + 0.3), pack.mats.stonePlinthMat);
+  plinth.position.set(0, 0.07, 0);
   grp.add(plinth);
 
-  const mainMass = new THREE.Mesh(new THREE.BoxGeometry(width, totalH, depth), wallMat);
-  mainMass.position.set(0, 0.45 + totalH * 0.5, 0);
-  mainMass.castShadow = !moduleRef.isSoftwareGl;
-  mainMass.receiveShadow = !moduleRef.isSoftwareGl;
-  mainMass.userData = { editSlot: 'buildings', editTarget: 'shop' };
-  grp.add(mainMass);
+  const isCafe = /CAFE|CAFÉ|ESPRESSO|COFFEE|BAKERY/i.test(signText || '');
+  const isFood = /SUSHI|GRILL|DINER|FOOD|DELI|PIZZA|RAMEN|TAKEOUT/i.test(signText || '');
+  const shopTheme = isCafe ? 'coffee' : isFood ? 'diner' : 'shop';
+
+  addTaggedCollider(() => {
+    buildWalkInShell(THREE, moduleRef, grp, {
+      cx,
+      cz,
+      baseY,
+      rotY,
+      width,
+      depth,
+      wallHeight: groundH - 0.14,
+      floorY: 0.06,
+      wallThick: 0.34,
+      doorSide: '+Z',
+      doorWidth: 2.75,
+      doorHeight: 2.95,
+      exteriorMat: wallMat,
+      interiorMat: im.plasterWall,
+      floorMat: isCafe ? im.woodFloor : im.marbleFloor,
+      ceilingMat: pack.mats.fasciaWhiteMat,
+      frameMat: pack.mats.darkMetalMat,
+      glassMat: im.glassClear,
+      accentMat: mats?.neonCyanMat || im.cyanGlow,
+      floorKind: 'interior',
+      addRoofSlab: floors <= 1,
+      registerWorld: true,
+      partPrefix: 'ShopShell'
+    });
+    furnishInteriorByTheme(THREE, moduleRef, grp, {
+      theme: shopTheme,
+      cx,
+      cz,
+      baseY,
+      rotY,
+      width,
+      depth,
+      floorY: 0.06,
+      wallHeight: groundH - 0.14,
+      doorSide: '+Z',
+      registerWorld: true
+    });
+  });
+
+  // Upper Apartment/Loft Box when floors > 1 (sits cleanly above ground ceiling)
+  if (upperH > 0.2) {
+    const upperMass = new THREE.Mesh(new THREE.BoxGeometry(width, upperH, depth), wallMat);
+    upperMass.position.set(0, groundH + upperH * 0.5, 0);
+    upperMass.castShadow = !moduleRef.isSoftwareGl;
+    upperMass.receiveShadow = !moduleRef.isSoftwareGl;
+    upperMass.userData = { editSlot: 'buildings', editTarget: 'shop' };
+    grp.add(upperMass);
+  }
 
   // Parapet coping ledges + cornice
   const cornice = new THREE.Mesh(new THREE.BoxGeometry(width + 0.65, 0.36, depth + 0.65), pack.mats.fasciaWhiteMat);
-  cornice.position.set(0, 0.45 + totalH + 0.14, 0);
+  cornice.position.set(0, totalH + 0.14, 0);
   cornice.userData = { editSlot: 'buildings', editTarget: 'trim' };
   grp.add(cornice);
 
   const parapetCrown = new THREE.Mesh(new THREE.BoxGeometry(width * 0.6, 0.9, 0.6), wallMat);
-  parapetCrown.position.set(0, 0.45 + totalH + 0.72, depth * 0.5 - 0.3);
+  parapetCrown.position.set(0, totalH + 0.72, depth * 0.5 - 0.3);
   grp.add(parapetCrown);
 
-  // 2. Ground-Floor Glazed Storefront (+Z local front)
+  // 2. Decorative Exterior Storefront Trim (+Z local front)
   const fz = depth * 0.5;
-  const kneeWall = new THREE.Mesh(new THREE.BoxGeometry(width * 0.88, 0.68, 0.26), pack.mats.stonePlinthMat);
-  kneeWall.position.set(0, 0.79, fz + 0.04);
-  grp.add(kneeWall);
-
-  // Left & Right Display Windows + Recessed Center Entrance Door
-  [-width * 0.28, width * 0.28].forEach((wx) => {
-    const winW = width * 0.3;
-    const winPane = new THREE.Mesh(new THREE.BoxGeometry(winW, 2.25, 0.12), pack.mats.warmWinMat);
-    winPane.position.set(wx, 2.26, fz + 0.02);
-    grp.add(winPane);
-
-    const mullion = new THREE.Mesh(new THREE.BoxGeometry(0.1, 2.28, 0.18), pack.mats.darkMetalMat);
-    mullion.position.set(wx, 2.26, fz + 0.05);
-    grp.add(mullion);
-  });
-
-  // Recessed glazed entrance bay
-  const doorFrame = new THREE.Mesh(new THREE.BoxGeometry(2.3, 2.55, 0.24), pack.mats.darkMetalMat);
-  doorFrame.position.set(0, 1.72, fz - 0.02);
-  grp.add(doorFrame);
-  const doorGlass = new THREE.Mesh(new THREE.BoxGeometry(1.9, 2.25, 0.14), pack.mats.coolWinMat);
-  doorGlass.position.set(0, 1.68, fz + 0.04);
-  grp.add(doorGlass);
-
-  // Brick/stone vertical storefront pilasters
-  [-width * 0.48, -width * 0.12, width * 0.12, width * 0.48].forEach((px) => {
-    const pil = new THREE.Mesh(new THREE.BoxGeometry(0.36, groundH, 0.32), pack.mats.stonePlinthMat);
-    pil.position.set(px, 0.45 + groundH * 0.5, fz + 0.08);
+  [-width * 0.48, -width * 0.14, width * 0.14, width * 0.48].forEach((px) => {
+    const pil = new THREE.Mesh(new THREE.BoxGeometry(0.32, groundH, 0.28), pack.mats.stonePlinthMat);
+    pil.position.set(px, groundH * 0.5, fz + 0.08);
     grp.add(pil);
   });
 
   // 3. Cantilevered Sloped Canvas Awning + Illuminated Marquee Sign
   const awning = new THREE.Mesh(new THREE.BoxGeometry(width * 0.92, 0.16, 2.1), awningMat);
-  awning.position.set(0, 3.65, fz + 0.98);
+  awning.position.set(0, 3.45, fz + 0.98);
   awning.rotation.x = 0.28;
   grp.add(awning);
 
   const awningValance = new THREE.Mesh(new THREE.BoxGeometry(width * 0.92, 0.28, 0.08), awningMat);
-  awningValance.position.set(0, 3.24, fz + 1.98);
+  awningValance.position.set(0, 3.04, fz + 1.98);
   grp.add(awningValance);
 
-  const signBox = new THREE.Mesh(new THREE.BoxGeometry(Math.min(width * 0.72, 7.6), 1.45, 0.34), pack.mats.darkMetalMat);
-  signBox.position.set(0, 4.65, fz + 0.16);
+  const signBox = new THREE.Mesh(new THREE.BoxGeometry(Math.min(width * 0.72, 7.6), 1.35, 0.34), pack.mats.darkMetalMat);
+  signBox.position.set(0, 4.45, fz + 0.16);
   grp.add(signBox);
-  const signFace = new THREE.Mesh(new THREE.BoxGeometry(Math.min(width * 0.7, 7.3), 1.25, 0.38), signMat);
-  signFace.position.set(0, 4.65, fz + 0.17);
+  const signFace = new THREE.Mesh(new THREE.BoxGeometry(Math.min(width * 0.7, 7.3), 1.15, 0.38), signMat);
+  signFace.position.set(0, 4.45, fz + 0.17);
   grp.add(signFace);
 
   // 4. Upper Floor Apartment/Loft Windows
@@ -1231,16 +1266,16 @@ export function buildShopBuilding(THREE, moduleRef, root, opts, pack, mats) {
     const winCount = Math.max(2, Math.floor(width / 3.4));
     for (let i = 0; i < winCount; i += 1) {
       const wx = -width * 0.34 + (winCount === 1 ? 0 : (i / (winCount - 1)) * width * 0.68);
-      addFramedWindow(THREE, grp, wx, 0.45 + groundH + 1.65, fz + 0.02, 1.35, 1.5, 0, pack, i % 2 === 0);
+      addFramedWindow(THREE, grp, wx, groundH + 1.65, fz + 0.02, 1.35, 1.5, 0, pack, i % 2 === 0);
     }
   }
 
   // 5. Rooftop HVAC Units & Sidewalk Planters
   const hvac = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.95, 1.6), pack.mats.chromeMat);
-  hvac.position.set(-width * 0.22, 0.45 + totalH + 0.65, -depth * 0.15);
+  hvac.position.set(-width * 0.22, totalH + 0.65, -depth * 0.15);
   grp.add(hvac);
   const hvac2 = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.75, 1.2), pack.mats.darkMetalMat);
-  hvac2.position.set(width * 0.22, 0.45 + totalH + 0.55, -depth * 0.1);
+  hvac2.position.set(width * 0.22, totalH + 0.55, -depth * 0.1);
   grp.add(hvac2);
 
   [-width * 0.4, width * 0.4].forEach((px) => {
@@ -1261,18 +1296,6 @@ export function buildShopBuilding(THREE, moduleRef, root, opts, pack, mats) {
 
   root.add(grp);
 
-  const slug = String(signText || 'shop').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
-  const bId = `bldg:shop_${slug}_${Math.round(cx)}_${Math.round(cz)}`;
-  const cos = Math.abs(Math.cos(rotY));
-  const sin = Math.abs(Math.sin(rotY));
-  const effW = (width + 0.6) * cos + (depth + 1.4) * sin;
-  const effD = (width + 0.6) * sin + (depth + 1.4) * cos;
-  const addTaggedCollider = (fn) => (
-    typeof moduleRef.withBuilderTag === 'function' ? moduleRef.withBuilderTag(bId, fn) : fn()
-  );
-  addTaggedCollider(() => {
-    moduleRef.addCityCollider(cx - effW * 0.5, cx + effW * 0.5, cz - effD * 0.5, cz + effD * 0.5);
-  });
   moduleRef.registerChildBuildingTarget?.(bId, grp, {
     skipCenter: true,
     kind: 'building',
@@ -1343,84 +1366,91 @@ export function buildRestaurantBuilding(THREE, moduleRef, root, opts, pack, mats
   const mainD = depth;
   const mainH = isDiner ? 4.4 : 4.9;
   const fz = mainD * 0.5;
-
-  // 1. Building Base & Walls
-  const plinth = new THREE.Mesh(
-    new THREE.BoxGeometry(mainW + 0.4, 0.42, mainD + 0.4),
-    isDiner ? pack.mats.chromeMat : pack.mats.stonePlinthMat
+  const slug = String(signText || 'rest').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
+  const bId = `bldg:rest_${slug}_${Math.round(cx)}_${Math.round(cz)}`;
+  const addTaggedCollider = (fn) => (
+    typeof moduleRef.withBuilderTag === 'function' ? moduleRef.withBuilderTag(bId, fn) : fn()
   );
-  plinth.position.set(0, 0.21, 0);
-  grp.add(plinth);
 
+  // 1. Walk-In Diner / Bistro Shell + Furnished Interior
+  const im = getSharedInteriorMats(THREE);
   const wallMat = isDiner ? pack.mats.houseWallPalettes[4] : pack.mats.brickMat;
-  const body = new THREE.Mesh(new THREE.BoxGeometry(mainW, mainH, mainD), wallMat);
-  body.position.set(0, 0.42 + mainH * 0.5, 0);
-  body.castShadow = !moduleRef.isSoftwareGl;
-  body.receiveShadow = !moduleRef.isSoftwareGl;
-  body.userData = { editSlot: 'buildings', editTarget: 'shop' };
-  grp.add(body);
+  addTaggedCollider(() => {
+    buildWalkInShell(THREE, moduleRef, grp, {
+      cx,
+      cz,
+      baseY,
+      rotY,
+      width: mainW,
+      depth: mainD,
+      wallHeight: mainH - 0.14,
+      floorY: 0.08,
+      wallThick: 0.36,
+      doorSide: '+Z',
+      doorWidth: 2.85,
+      doorHeight: 2.95,
+      exteriorMat: wallMat,
+      interiorMat: im.plasterWall,
+      floorMat: isDiner ? im.checkeredFloor : im.woodFloor,
+      ceilingMat: pack.mats.fasciaWhiteMat,
+      frameMat: isDiner ? pack.mats.chromeMat : pack.mats.darkMetalMat,
+      glassMat: im.glassClear,
+      accentMat: mats?.neonPinkMat || im.goldGlow,
+      floorKind: 'interior',
+      addRoofSlab: true,
+      registerWorld: true,
+      partPrefix: 'RestShell'
+    });
+    furnishInteriorByTheme(THREE, moduleRef, grp, {
+      theme: isDiner ? 'diner' : 'bistro',
+      cx,
+      cz,
+      baseY,
+      rotY,
+      width: mainW,
+      depth: mainD,
+      floorY: 0.08,
+      wallHeight: mainH - 0.14,
+      doorSide: '+Z',
+      registerWorld: true
+    });
+  });
 
   if (isDiner) {
-    // Stainless steel chrome wainscoting & neon trim strips
-    const chromeBand = new THREE.Mesh(new THREE.BoxGeometry(mainW + 0.18, 1.05, mainD + 0.18), pack.mats.chromeMat);
-    chromeBand.position.set(0, 0.95, 0);
-    grp.add(chromeBand);
-
     const roofCap = new THREE.Mesh(new THREE.BoxGeometry(mainW + 0.9, 0.42, mainD + 0.9), pack.mats.chromeMat);
-    roofCap.position.set(0, 0.42 + mainH + 0.18, 0);
+    roofCap.position.set(0, mainH + 0.22, 0);
     grp.add(roofCap);
 
     if (mats?.neonPinkMat) {
       const neonRoof = new THREE.Mesh(new THREE.BoxGeometry(mainW + 0.98, 0.18, mainD + 0.98), mats.neonPinkMat);
-      neonRoof.position.set(0, 0.42 + mainH + 0.24, 0);
+      neonRoof.position.set(0, mainH + 0.28, 0);
       grp.add(neonRoof);
     }
-    if (mats?.neonCyanMat) {
-      const neonMid = new THREE.Mesh(new THREE.BoxGeometry(mainW + 0.24, 0.14, mainD + 0.24), mats.neonCyanMat);
-      neonMid.position.set(0, 1.52, 0);
-      grp.add(neonMid);
-    }
   } else {
-    // Hipped terracotta roof + cornice for Bistro / Trattoria / Grill
     const roof = new THREE.Mesh(
       createHippedRoofGeo(THREE, mainW + 1.0, mainD + 1.0, 2.0),
       pack.mats.roofTerracottaMat
     );
-    roof.position.set(0, 0.42 + mainH, 0);
+    roof.position.set(0, mainH + 0.16, 0);
     roof.castShadow = !moduleRef.isSoftwareGl;
     grp.add(roof);
 
     const cornice = new THREE.Mesh(new THREE.BoxGeometry(mainW + 0.85, 0.22, mainD + 0.85), pack.mats.fasciaWhiteMat);
-    cornice.position.set(0, 0.42 + mainH - 0.05, 0);
+    cornice.position.set(0, mainH + 0.08, 0);
     grp.add(cornice);
   }
 
-  // 2. Panoramic Warm Interior Windows + Double Entry
-  const winSpan = mainW * 0.34;
-  [-mainW * 0.26, mainW * 0.26].forEach((wx) => {
-    const boothWin = new THREE.Mesh(new THREE.BoxGeometry(winSpan, 2.0, 0.14), pack.mats.warmWinMat);
-    boothWin.position.set(wx, 2.45, fz + 0.03);
-    grp.add(boothWin);
-    const frame = new THREE.Mesh(new THREE.BoxGeometry(winSpan + 0.2, 2.18, 0.1), pack.mats.darkMetalMat);
-    frame.position.set(wx, 2.45, fz + 0.01);
-    grp.add(frame);
-  });
-
-  const entryDoor = new THREE.Mesh(new THREE.BoxGeometry(2.1, 2.5, 0.18), pack.mats.coolWinMat);
-  entryDoor.position.set(0, 1.68, fz + 0.04);
-  grp.add(entryDoor);
-
   // 3. Striped Patio Awning + Large Rooftop/Facade Marquee Sign
   const awning = new THREE.Mesh(new THREE.BoxGeometry(mainW * 0.94, 0.16, 2.5), awningMat);
-  awning.position.set(0, 3.82, fz + 1.15);
+  awning.position.set(0, 3.65, fz + 1.15);
   awning.rotation.x = 0.24;
   grp.add(awning);
 
-  const signBox = new THREE.Mesh(new THREE.BoxGeometry(Math.min(mainW * 0.68, 8.8), 1.7, 0.42), pack.mats.darkMetalMat);
-  signBox.position.set(0, 0.42 + mainH + (isDiner ? 1.15 : 0.95), fz + 0.25);
+  const signBox = new THREE.Mesh(new THREE.BoxGeometry(Math.min(mainW * 0.68, 8.8), 1.65, 0.42), pack.mats.darkMetalMat);
+  signBox.position.set(0, mainH + (isDiner ? 1.15 : 0.95), fz + 0.25);
   grp.add(signBox);
-  const signFace = new THREE.Mesh(new THREE.BoxGeometry(Math.min(mainW * 0.65, 8.4), 1.48, 0.46), signMat);
-  signFace.position.set(0, 0.42 + mainH + (isDiner ? 1.15 : 0.95), fz + 0.26);
+  const signFace = new THREE.Mesh(new THREE.BoxGeometry(Math.min(mainW * 0.65, 8.4), 1.44, 0.46), signMat);
+  signFace.position.set(0, mainH + (isDiner ? 1.15 : 0.95), fz + 0.26);
   grp.add(signFace);
 
   // 4. Outdoor Sidewalk Dining Patio (+Z local front terrace)
@@ -1432,17 +1462,42 @@ export function buildRestaurantBuilding(THREE, moduleRef, root, opts, pack, mats
   patioDeck.position.set(0, 0.06, patioZ);
   grp.add(patioDeck);
 
-  // Low perimeter patio railing (split at center walkway)
-  const sideRailW = patioW * 0.36;
-  [-patioW * 0.32, patioW * 0.32].forEach((rx) => {
+  // Low perimeter patio railing (split at center walkway so player walks straight in!)
+  const sideRailW = patioW * 0.34;
+  const cos = Math.cos(rotY);
+  const sin = Math.sin(rotY);
+  [-patioW * 0.33, patioW * 0.33].forEach((rx) => {
+    const railZ = patioZ + patioD * 0.5 - 0.12;
     const frontRail = new THREE.Mesh(new THREE.BoxGeometry(sideRailW, 0.72, 0.14), pack.mats.darkMetalMat);
-    frontRail.position.set(rx, 0.42, patioZ + patioD * 0.5 - 0.12);
+    frontRail.position.set(rx, 0.42, railZ);
     grp.add(frontRail);
+    addTaggedCollider(() => {
+      moduleRef.addRotatedCityCollider?.(
+        cx + rx * cos + railZ * sin,
+        cz - rx * sin + railZ * cos,
+        sideRailW * 0.5,
+        0.16,
+        rotY,
+        0,
+        1.4
+      );
+    });
   });
   [-patioW * 0.5 + 0.1, patioW * 0.5 - 0.1].forEach((rx) => {
     const sideRail = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.72, patioD), pack.mats.darkMetalMat);
     sideRail.position.set(rx, 0.42, patioZ);
     grp.add(sideRail);
+    addTaggedCollider(() => {
+      moduleRef.addRotatedCityCollider?.(
+        cx + rx * cos + patioZ * sin,
+        cz - rx * sin + patioZ * cos,
+        0.16,
+        patioD * 0.5,
+        rotY,
+        0,
+        1.4
+      );
+    });
   });
 
   // Outdoor Patio Café Tables + Chairs + Patio Umbrellas
@@ -1479,27 +1534,11 @@ export function buildRestaurantBuilding(THREE, moduleRef, root, opts, pack, mats
 
   // Rooftop kitchen exhaust hood & vents
   const exhaust = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.55, 1.2, 8), pack.mats.chromeMat);
-  exhaust.position.set(-mainW * 0.28, 0.42 + mainH + 1.0, -mainD * 0.2);
+  exhaust.position.set(-mainW * 0.28, mainH + 1.15, -mainD * 0.2);
   grp.add(exhaust);
 
   root.add(grp);
 
-  const slug = String(signText || 'rest').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
-  const bId = `bldg:rest_${slug}_${Math.round(cx)}_${Math.round(cz)}`;
-  const cos = Math.abs(Math.cos(rotY));
-  const sin = Math.abs(Math.sin(rotY));
-  const fullD = mainD + patioD + 0.6;
-  const effW = (mainW + 0.6) * cos + fullD * sin;
-  const effD = (mainW + 0.6) * sin + fullD * cos;
-  const patCenterShift = patioD * 0.42;
-  const colCx = cx + Math.sin(rotY) * patCenterShift;
-  const colCz = cz + Math.cos(rotY) * patCenterShift;
-  const addTaggedCollider = (fn) => (
-    typeof moduleRef.withBuilderTag === 'function' ? moduleRef.withBuilderTag(bId, fn) : fn()
-  );
-  addTaggedCollider(() => {
-    moduleRef.addCityCollider(colCx - effW * 0.5, colCx + effW * 0.5, colCz - effD * 0.5, colCz + effD * 0.5);
-  });
   moduleRef.registerChildBuildingTarget?.(bId, grp, {
     skipCenter: true,
     kind: 'building',
@@ -1563,20 +1602,54 @@ export function buildDetailedMidriseTower(THREE, moduleRef, root, opts, pack, ma
       ? (mats.neonSunsetMat || pack.mats.warmWinMat)
       : (mats.neonAquaMat || pack.mats.coolWinMat);
 
-  // 1. Stone Ground-Floor Retail Podium
-  const podiumH = 4.0;
-  const podium = new THREE.Mesh(new THREE.BoxGeometry(width + 0.5, podiumH, depth + 0.5), pack.mats.stonePlinthMat);
-  podium.position.set(0, podiumH * 0.5, 0);
-  podium.userData = { editSlot: 'buildings', editTarget: 'trim' };
-  grp.add(podium);
+  const bId = `bldg:tower_${Math.round(cx)}_${Math.round(cz)}`;
+  const addTaggedCollider = (fn) => (
+    typeof moduleRef.withBuilderTag === 'function' ? moduleRef.withBuilderTag(bId, fn) : fn()
+  );
 
-  // Ground-floor glass storefront wrap
-  const lobbyGlass = new THREE.Mesh(new THREE.BoxGeometry(width + 0.56, 2.3, depth * 0.72), pack.mats.warmWinMat);
-  lobbyGlass.position.set(0, 1.5, 0);
-  grp.add(lobbyGlass);
-  const lobbyGlassZ = new THREE.Mesh(new THREE.BoxGeometry(width * 0.72, 2.3, depth + 0.56), pack.mats.warmWinMat);
-  lobbyGlassZ.position.set(0, 1.5, 0);
-  grp.add(lobbyGlassZ);
+  // 1. Walk-In Stone Ground-Floor Retail Lobby
+  const podiumH = 4.6;
+  const im = getSharedInteriorMats(THREE);
+  addTaggedCollider(() => {
+    buildWalkInShell(THREE, moduleRef, grp, {
+      cx,
+      cz,
+      baseY,
+      rotY,
+      width: width + 0.4,
+      depth: depth + 0.4,
+      wallHeight: podiumH - 0.14,
+      floorY: 0.08,
+      wallThick: 0.4,
+      doorSide: '+Z',
+      doorWidth: 3.1,
+      doorHeight: 3.2,
+      exteriorMat: pack.mats.stonePlinthMat,
+      interiorMat: im.plasterWall,
+      floorMat: im.marbleFloor,
+      ceilingMat: pack.mats.darkMetalMat,
+      frameMat: pack.mats.darkMetalMat,
+      glassMat: im.glassClear,
+      accentMat: neonMat,
+      floorKind: 'sky_lobby',
+      addRoofSlab: true,
+      registerWorld: true,
+      partPrefix: 'TowerLobby'
+    });
+    furnishInteriorByTheme(THREE, moduleRef, grp, {
+      theme: 'lobby',
+      cx,
+      cz,
+      baseY,
+      rotY,
+      width: width + 0.4,
+      depth: depth + 0.4,
+      floorY: 0.08,
+      wallHeight: podiumH - 0.14,
+      doorSide: '+Z',
+      registerWorld: true
+    });
+  });
 
   const canopy = new THREE.Mesh(new THREE.BoxGeometry(width + 1.4, 0.24, depth + 1.4), pack.mats.darkMetalMat);
   canopy.position.set(0, podiumH, 0);
@@ -1649,21 +1722,63 @@ export function buildDetailedMidriseTower(THREE, moduleRef, root, opts, pack, ma
 
   root.add(grp);
 
-  const bId = `bldg:tower_${Math.round(cx)}_${Math.round(cz)}`;
-  const cos = Math.abs(Math.cos(rotY));
-  const sin = Math.abs(Math.sin(rotY));
-  const effW = (width + 0.6) * cos + (depth + 0.6) * sin;
-  const effD = (width + 0.6) * sin + (depth + 0.6) * cos;
-  const addTaggedCollider = (fn) => (
-    typeof moduleRef.withBuilderTag === 'function' ? moduleRef.withBuilderTag(bId, fn) : fn()
-  );
-  addTaggedCollider(() => {
-    moduleRef.addCityCollider(cx - effW * 0.5, cx + effW * 0.5, cz - effD * 0.5, cz + effD * 0.5);
-  });
   moduleRef.registerChildBuildingTarget?.(bId, grp, {
     skipCenter: true,
     kind: 'building',
     label: `Midrise Tower (${Math.round(cx)}, ${Math.round(cz)})`
+  });
+
+  return grp;
+}
+
+/**
+ * Builds a full Walk-In Skyscraper with Ground Lobby, Reception, Lounge,
+ * Express Elevator to a walkable Penthouse Observation Deck, and modular parts.
+ */
+export function buildDetailedSkyscraper(THREE, moduleRef, root, opts, pack, mats) {
+  const {
+    cx = 0,
+    cz = 0,
+    baseY = 0.12,
+    rotY = 0,
+    width = 24,
+    depth = 22,
+    height = 74,
+    style = 'glass',
+    doorSide = '+Z',
+    label = 'Apex Skyscraper'
+  } = opts;
+
+  const bId = `bldg:skyscraper_${Math.round(cx)}_${Math.round(cz)}`;
+  const addTagged = (fn) => (
+    typeof moduleRef.withBuilderTag === 'function' ? moduleRef.withBuilderTag(bId, fn) : fn()
+  );
+
+  let grp;
+  addTagged(() => {
+    grp = buildDetailedSkyscraperGroup(THREE, moduleRef, {
+      cx,
+      cz,
+      baseY,
+      rotY,
+      width,
+      depth,
+      height,
+      style,
+      doorSide,
+      label,
+      registerWorld: true
+    }, pack, mats);
+  });
+
+  grp.position.set(cx, baseY, cz);
+  grp.rotation.y = rotY;
+  root.add(grp);
+
+  moduleRef.registerChildBuildingTarget?.(bId, grp, {
+    skipCenter: true,
+    kind: 'building',
+    label
   });
 
   return grp;

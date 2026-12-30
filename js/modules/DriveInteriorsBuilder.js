@@ -82,7 +82,8 @@ export class DriveInteriorsController {
     this.gltfLoader = moduleRef.gltfLoader || null;
     this.fbxLoader = moduleRef.fbxLoader || null;
 
-    this.floorRects = []; // { minX, maxX, minZ, maxZ, minYFilter, y }
+    this.floorRects = []; // { minX, maxX, minZ, maxZ, minYFilter, y, maxRoofY?, obb?, tag?, disabled?, kind? }
+    this.extraElevators = []; // { id, tag, builderTag, cx, cz, cos, sin, halfW, halfD, floorY, topY, y, targetY, moving, cabGroup, cabBaseY, scaleY, callX, callZ, label, disabled }
     this.storageUnits = []; // { id, label, floor, doorMesh, closedY, openY, openAmount, targetOpen, stashTaken, x, y, z, doorCollider }
     this.elevator = {
       minX: -24.6,
@@ -152,20 +153,159 @@ export class DriveInteriorsController {
     };
   }
 
+  _isPointInRect(r, x, z, pad = 0) {
+    if (r.disabled) return false;
+    if (x < r.minX - pad || x > r.maxX + pad || z < r.minZ - pad || z > r.maxZ + pad) return false;
+    if (!r.obb) return true;
+    const obb = r.obb;
+    const rdx = x - obb.cx;
+    const rdz = z - obb.cz;
+    const lx = rdx * obb.cos - rdz * obb.sin;
+    const lz = rdx * obb.sin + rdz * obb.cos;
+    return Math.abs(lx) <= obb.halfW + pad && Math.abs(lz) <= obb.halfD + pad;
+  }
+
+  addFloorRect(opts = {}) {
+    const tag = opts.tag || this.moduleRef?._activeBuilderTag || 'procedural';
+    const builderTag = opts.builderTag || this.moduleRef?._activeBuilderTag || tag;
+    if (Number.isFinite(opts.cx) && Number.isFinite(opts.cz) && Number.isFinite(opts.halfW) && Number.isFinite(opts.halfD)) {
+      const rotY = opts.rotY || 0;
+      const hw = Math.abs(opts.halfW);
+      const hd = Math.abs(opts.halfD);
+      const cos = Math.cos(rotY);
+      const sin = Math.sin(rotY);
+      const extX = Math.abs(hw * cos) + Math.abs(hd * sin);
+      const extZ = Math.abs(hw * sin) + Math.abs(hd * cos);
+      const rect = {
+        minX: opts.cx - extX,
+        maxX: opts.cx + extX,
+        minZ: opts.cz - extZ,
+        maxZ: opts.cz + extZ,
+        obb: Math.abs(rotY % (Math.PI * 2)) > 0.0005 ? { cx: opts.cx, cz: opts.cz, halfW: hw, halfD: hd, cos, sin } : null,
+        minYFilter: opts.minYFilter ?? -2,
+        y: opts.y ?? 0.14,
+        maxRoofY: opts.maxRoofY ?? null,
+        kind: opts.kind || 'interior',
+        tag,
+        builderTag,
+        disabled: false
+      };
+      this.floorRects.push(rect);
+      return rect;
+    }
+    const rect = {
+      minX: opts.minX ?? 0,
+      maxX: opts.maxX ?? 0,
+      minZ: opts.minZ ?? 0,
+      maxZ: opts.maxZ ?? 0,
+      obb: null,
+      minYFilter: opts.minYFilter ?? -2,
+      y: opts.y ?? 0.14,
+      maxRoofY: opts.maxRoofY ?? null,
+      kind: opts.kind || 'interior',
+      tag,
+      builderTag,
+      disabled: false
+    };
+    this.floorRects.push(rect);
+    return rect;
+  }
+
+  removeFloorRectsByTag(tag) {
+    if (!tag) return;
+    this.floorRects = this.floorRects.filter((r) => r.tag !== tag && r.builderTag !== tag);
+  }
+
+  setFloorRectsDisabledByTag(tag, disabled) {
+    if (!tag) return;
+    for (let i = 0; i < this.floorRects.length; i += 1) {
+      const r = this.floorRects[i];
+      if (r.tag === tag || r.builderTag === tag) r.disabled = Boolean(disabled);
+    }
+    for (let i = 0; i < this.extraElevators.length; i += 1) {
+      const el = this.extraElevators[i];
+      if (el.tag === tag || el.builderTag === tag) el.disabled = Boolean(disabled);
+    }
+  }
+
+  registerElevator(opts = {}) {
+    const tag = opts.tag || this.moduleRef?._activeBuilderTag || 'procedural';
+    const builderTag = opts.builderTag || this.moduleRef?._activeBuilderTag || tag;
+    const rotY = opts.rotY || 0;
+    const cos = Math.cos(rotY);
+    const sin = Math.sin(rotY);
+    const halfW = Math.max(0.9, opts.halfW ?? 1.5);
+    const halfD = Math.max(0.9, opts.halfD ?? 1.5);
+    const cx = opts.cx ?? 0;
+    const cz = opts.cz ?? 0;
+    const extX = Math.abs(halfW * cos) + Math.abs(halfD * sin);
+    const extZ = Math.abs(halfW * sin) + Math.abs(halfD * cos);
+    const callLx = opts.callLx ?? 0;
+    const callLz = opts.callLz ?? (halfD + 1.15);
+    const callX = cx + callLx * cos + callLz * sin;
+    const callZ = cz - callLx * sin + callLz * cos;
+    const el = {
+      id: opts.id || `el_${tag}_${this.extraElevators.length}`,
+      tag,
+      builderTag,
+      cx,
+      cz,
+      rotY,
+      cos,
+      sin,
+      halfW,
+      halfD,
+      minX: cx - extX,
+      maxX: cx + extX,
+      minZ: cz - extZ,
+      maxZ: cz + extZ,
+      obb: Math.abs(rotY % (Math.PI * 2)) > 0.0005 ? { cx, cz, halfW, halfD, cos, sin } : null,
+      floorY: opts.floorY ?? 0.14,
+      topY: opts.topY ?? 18.0,
+      y: opts.floorY ?? 0.14,
+      targetY: opts.floorY ?? 0.14,
+      moving: false,
+      speed: Math.max(3.5, Math.abs((opts.topY ?? 18) - (opts.floorY ?? 0.14)) * 0.24),
+      cabGroup: opts.cabGroup || null,
+      cabBaseY: opts.cabBaseY ?? (opts.cabGroup?.position?.y ?? 0),
+      scaleY: opts.scaleY ?? 1,
+      callX,
+      callZ,
+      label: opts.label || 'Tower Elevator',
+      topLabel: opts.topLabel || 'Sky Penthouse',
+      groundLabel: opts.groundLabel || 'Ground Lobby',
+      disabled: false
+    };
+    this.extraElevators.push(el);
+    return el;
+  }
+
+  removeElevatorsByTag(tag) {
+    if (!tag) return;
+    this.extraElevators = this.extraElevators.filter((e) => e.tag !== tag && e.builderTag !== tag);
+  }
+
   sampleElevationAt(x, z, curY = 0.14) {
-    // Elevator cab takes priority when standing inside elevator footprint
+    // Elevator cabs take priority when standing inside elevator footprint
     const el = this.elevator;
     if (x >= el.minX - 0.15 && x <= el.maxX + 0.15 && z >= el.minZ - 0.15 && z <= el.maxZ + 0.15) {
       if (curY >= el.y - 1.2) {
         return el.y;
       }
     }
+    for (let i = 0; i < this.extraElevators.length; i += 1) {
+      const ex = this.extraElevators[i];
+      if (!ex.disabled && this._isPointInRect(ex, x, z, 0.22) && curY >= ex.y - 1.8 && curY <= ex.y + 3.2) {
+        return ex.y;
+      }
+    }
 
     let best = null;
     for (let i = 0; i < this.floorRects.length; i += 1) {
       const r = this.floorRects[i];
-      if (x >= r.minX && x <= r.maxX && z >= r.minZ && z <= r.maxZ) {
-        if (curY >= r.minYFilter) {
+      if (this._isPointInRect(r, x, z, 0)) {
+        const ceilingLimit = Number.isFinite(r.maxRoofY) ? r.maxRoofY : Infinity;
+        if (curY >= r.minYFilter && curY <= ceilingLimit) {
           if (best === null || r.y > best) best = r.y;
         }
       }
@@ -176,10 +316,11 @@ export class DriveInteriorsController {
   isPointInsideInterior(x, y, z) {
     for (let i = 0; i < this.floorRects.length; i += 1) {
       const r = this.floorRects[i];
-      if (x >= r.minX && x <= r.maxX && z >= r.minZ && z <= r.maxZ) {
-        if (y >= r.minYFilter && y <= r.y + 4.4) {
+      if (this._isPointInRect(r, x, z, 0)) {
+        const maxH = r.kind === 'sky_lobby' ? 6.8 : 4.4;
+        if (y >= r.minYFilter && y <= r.y + maxH) {
           const isClub = x <= -111.5 && x >= -141.0 && z >= -60.5 && z <= -31.5;
-          return { inside: true, kind: isClub ? 'club' : 'interior' };
+          return { inside: true, kind: isClub ? 'club' : (r.kind || 'interior') };
         }
       }
     }
@@ -1441,6 +1582,29 @@ export class DriveInteriorsController {
     return true;
   }
 
+  toggleExtraElevator(ex, playerPos) {
+    if (!ex) return false;
+    const midY = (ex.floorY + ex.topY) * 0.5;
+    const inCab = playerPos && this._isPointInRect(ex, playerPos.x, playerPos.z, 0.25) && Math.abs(playerPos.y - ex.y) < 1.8;
+    if (inCab) {
+      ex.targetY = ex.targetY > midY ? ex.floorY : ex.topY;
+    } else if (playerPos) {
+      const playerHigh = playerPos.y > midY;
+      const desired = playerHigh ? ex.topY : ex.floorY;
+      ex.targetY = Math.abs(ex.y - desired) < 0.35
+        ? (desired === ex.floorY ? ex.topY : ex.floorY)
+        : desired;
+    } else {
+      ex.targetY = ex.y > midY ? ex.floorY : ex.topY;
+    }
+    ex.moving = true;
+    this.moduleRef?.showPickupToast?.(
+      ex.targetY > midY ? `${ex.label}: Going up to ${ex.topLabel}` : `${ex.label}: Going down to ${ex.groundLabel}`,
+      'info'
+    );
+    return true;
+  }
+
   toggleStorageUnit(unit) {
     if (!unit) return false;
     unit.targetOpen = unit.targetOpen > 0.5 ? 0 : 1;
@@ -1480,6 +1644,27 @@ export class DriveInteriorsController {
         label: el.moving ? 'Elevator Moving...' : 'Call / Toggle Elevator',
         action: () => this.toggleElevatorRide(playerPos)
       };
+    }
+
+    // 1b. Skyscraper & Multi-Story Tower Elevators
+    for (let i = 0; i < this.extraElevators.length; i += 1) {
+      const ex = this.extraElevators[i];
+      if (ex.disabled) continue;
+      const midY = (ex.floorY + ex.topY) * 0.5;
+      if (this._isPointInRect(ex, px, pz, 0.25) && Math.abs(py - ex.y) < 1.8) {
+        return {
+          kind: 'elevator_ride',
+          label: ex.y > midY ? `Ride to ${ex.groundLabel}` : `Ride to ${ex.topLabel}`,
+          action: () => this.toggleExtraElevator(ex, playerPos)
+        };
+      }
+      if (Math.hypot(px - ex.callX, pz - ex.callZ) < 2.5 && (Math.abs(py - ex.floorY) < 2.4 || Math.abs(py - ex.topY) < 2.4)) {
+        return {
+          kind: 'elevator_call',
+          label: ex.moving ? `${ex.label} Moving...` : `Call ${ex.label}`,
+          action: () => this.toggleExtraElevator(ex, playerPos)
+        };
+      }
     }
 
     // 2. Storage Unit roll-up doors
@@ -1569,6 +1754,29 @@ export class DriveInteriorsController {
         const p = playerState.position;
         if (p.x >= el.minX - 0.1 && p.x <= el.maxX + 0.1 && p.z >= el.minZ - 0.1 && p.z <= el.maxZ + 0.1) {
           p.y += el.y - prevY;
+        }
+      }
+    }
+
+    // 1b. Animate Skyscraper / Multi-Story Tower Elevators
+    for (let i = 0; i < this.extraElevators.length; i += 1) {
+      const ex = this.extraElevators[i];
+      if (ex.disabled || !ex.moving) continue;
+      const prevY = ex.y;
+      const diff = ex.targetY - ex.y;
+      const step = Math.sign(diff) * Math.min(Math.abs(diff), dt * ex.speed);
+      ex.y += step;
+      if (Math.abs(ex.targetY - ex.y) < 0.025) {
+        ex.y = ex.targetY;
+        ex.moving = false;
+      }
+      if (ex.cabGroup) {
+        ex.cabGroup.position.y = ex.cabBaseY + (ex.y - ex.floorY) / (ex.scaleY || 1);
+      }
+      if (playerState && !playerState.isDriving) {
+        const p = playerState.position;
+        if (this._isPointInRect(ex, p.x, p.z, 0.25) && Math.abs(p.y - prevY) < 1.8) {
+          p.y += ex.y - prevY;
         }
       }
     }

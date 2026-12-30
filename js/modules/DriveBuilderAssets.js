@@ -53,6 +53,39 @@ export const BUILDER_CUSTOM_ASSETS_PALETTE = [
     h: 5.2,
     color: '#ff52c4'
   },
+  {
+    id: 'skyscraper_glass',
+    kind: 'building',
+    category: 'buildings',
+    label: 'Apex Glass Skyscraper',
+    desc: 'Walk-in marble lobby, express glass elevator & sky lounge deck',
+    w: 22,
+    l: 20,
+    h: 64,
+    color: '#4ea8ff'
+  },
+  {
+    id: 'skyscraper_artdeco',
+    kind: 'building',
+    category: 'buildings',
+    label: 'Art-Deco Crown Tower',
+    desc: 'Limestone stepped tower, walk-in atrium & penthouse elevator',
+    w: 22,
+    l: 20,
+    h: 58,
+    color: '#e6c57a'
+  },
+  {
+    id: 'skyscraper_cyber_penthouse',
+    kind: 'building',
+    category: 'buildings',
+    label: 'Neon Spire Penthouse',
+    desc: 'Dark chrome mega-tower, walk-in neon lobby & rooftop helipad',
+    w: 24,
+    l: 22,
+    h: 72,
+    color: '#ff4ad8'
+  },
 
   // --- 12 Modular Build Kit Pieces ---
   {

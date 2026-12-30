@@ -13,6 +13,8 @@
         METRO BUS poles & BUS ONLY street markings)
    ========================================================================== */
 
+import { buildWalkInShell, furnishInteriorByTheme, getSharedInteriorMats } from './DriveWalkInBuilder.js';
+
 function getHoodAndTransitAssets(THREE, moduleRef, mats) {
   if (mats._hoodTransitAssets) return mats._hoodTransitAssets;
 
@@ -820,11 +822,50 @@ function buildHoodBodega(THREE, moduleRef, parent, cx, cz, ha, mats) {
   const grp = new THREE.Group();
   grp.position.set(cx, 0.12, cz);
 
-  const shell = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), ha.cinderBlockMat);
-  shell.position.set(0, h * 0.5, 0);
-  shell.castShadow = !moduleRef.isSoftwareGl;
-  shell.receiveShadow = !moduleRef.isSoftwareGl;
-  grp.add(shell);
+  const bId = `bldg:bodega_${Math.round(cx)}_${Math.round(cz)}`;
+  const tagFn = (fn) => (typeof moduleRef.withBuilderTag === 'function' ? moduleRef.withBuilderTag(bId, fn) : fn());
+  const im = getSharedInteriorMats(THREE);
+
+  tagFn(() => {
+    buildWalkInShell(THREE, moduleRef, grp, {
+      cx,
+      cz,
+      baseY: 0.12,
+      rotY: 0,
+      width: w,
+      depth: d,
+      wallHeight: h,
+      floorY: 0.06,
+      wallThick: 0.36,
+      doorSide: '+Z',
+      doorWidth: 2.6,
+      doorHeight: 2.85,
+      exteriorMat: ha.cinderBlockMat,
+      interiorMat: im.plasterWall,
+      floorMat: im.checkeredFloor,
+      ceilingMat: ha.cinderBlockMat,
+      frameMat: ha.rustIronMat,
+      glassMat: im.glassClear,
+      accentMat: ha.neonOrangeBarMat,
+      floorKind: 'interior',
+      addRoofSlab: true,
+      registerWorld: true,
+      partPrefix: 'Bodega'
+    });
+    furnishInteriorByTheme(THREE, moduleRef, grp, {
+      theme: 'bodega',
+      cx,
+      cz,
+      baseY: 0.12,
+      rotY: 0,
+      width: w,
+      depth: d,
+      floorY: 0.06,
+      wallHeight: h,
+      doorSide: '+Z',
+      registerWorld: true
+    });
+  });
 
   // Corrugated security awning facing +Z (toward North Cross St z = -100) and +X (West Midtown Ave)
   const awning = new THREE.Mesh(new THREE.BoxGeometry(w + 1.4, 0.2, 2.8), ha.rustIronMat);
@@ -840,11 +881,8 @@ function buildHoodBodega(THREE, moduleRef, parent, cx, cz, ha, mats) {
   signFace.position.set(0, 4.45, d * 0.5 + 0.38);
   grp.add(signFace);
 
-  // Front glass windows with iron burglar bars + half-pulled roll-up shutter
+  // Front iron security bars over flanking window frames
   [-5.2, 5.2].forEach((wx) => {
-    const win = new THREE.Mesh(new THREE.BoxGeometry(4.4, 2.3, 0.16), ha.dimWarmWindowMat);
-    win.position.set(wx, 1.55, d * 0.5 + 0.04);
-    grp.add(win);
     for (let bx = -1.8; bx <= 1.81; bx += 0.45) {
       const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, 2.3, 5), ha.rustIronMat);
       bar.position.set(wx + bx, 1.55, d * 0.5 + 0.14);
@@ -856,12 +894,8 @@ function buildHoodBodega(THREE, moduleRef, parent, cx, cz, ha, mats) {
     grp.add(shutterRoll);
   });
 
-  // Front neon open strip + ice chest + sidewalk trash bin
-  const door = new THREE.Mesh(new THREE.BoxGeometry(2.2, 2.6, 0.18), ha.rustIronMat);
-  door.position.set(0, 1.32, d * 0.5 + 0.06);
-  grp.add(door);
   const doorNeon = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.22, 0.1), ha.neonOrangeBarMat);
-  doorNeon.position.set(0, 2.75, d * 0.5 + 0.18);
+  doorNeon.position.set(0, 3.1, d * 0.5 + 0.18);
   grp.add(doorNeon);
 
   const iceChest = new THREE.Mesh(new THREE.BoxGeometry(1.9, 1.05, 0.95), ha.acUnitMat);
@@ -882,11 +916,6 @@ function buildHoodBodega(THREE, moduleRef, parent, cx, cz, ha, mats) {
   }
 
   parent.add(grp);
-  const bId = `bldg:bodega_${Math.round(cx)}_${Math.round(cz)}`;
-  const tagFn = (fn) => (typeof moduleRef.withBuilderTag === 'function' ? moduleRef.withBuilderTag(bId, fn) : fn());
-  tagFn(() => {
-    moduleRef.addCityCollider(cx - w * 0.5 - 0.4, cx + w * 0.5 + 0.4, cz - d * 0.5 - 0.4, cz + d * 0.5 + 0.9, -2, 8);
-  });
   moduleRef.registerChildBuildingTarget?.(bId, grp, {
     skipCenter: true,
     kind: 'building',

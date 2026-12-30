@@ -12,6 +12,7 @@
    ========================================================================== */
 
 import { createCanvasTex, drawSignTexture } from './DriveArchitectureBuilder.js?v=6';
+import { buildWalkInShell, furnishInteriorByTheme, getSharedInteriorMats } from './DriveWalkInBuilder.js';
 
 const INTERIOR_ART_CACHE = new Map();
 
@@ -596,19 +597,58 @@ function buildLuxuryMansion(THREE, moduleRef, root, dm, mats, opts) {
   motorCourt.position.set(0, 0.01, d * 0.5 + 4.4);
   grp.add(motorCourt);
 
-  // Main Mansion Wing + Flanking Wing Pavilions
-  const plinth = new THREE.Mesh(new THREE.BoxGeometry(w + 0.6, 0.42, d + 0.6), dm.stoneWallMat);
-  plinth.position.set(0, 0.21, 0);
+  // Main Mansion Wing + Walk-In Ground Foyer & Salon (+Z Portico Entry)
+  const bId = `bldg:mansion_${Math.round(cx)}_${Math.round(cz)}`;
+  const tagFn = (fn) => (typeof moduleRef.withBuilderTag === 'function' ? moduleRef.withBuilderTag(bId, fn) : fn());
+  const im = getSharedInteriorMats(THREE);
+
+  const plinth = new THREE.Mesh(new THREE.BoxGeometry(w + 0.6, 0.14, d + 0.6), dm.stoneWallMat);
+  plinth.position.set(0, 0.07, 0);
   grp.add(plinth);
 
-  const body1 = new THREE.Mesh(new THREE.BoxGeometry(w, h1, d), dm.creamStuccoMat);
-  body1.position.set(0, 0.42 + h1 * 0.5, 0);
-  body1.castShadow = !moduleRef.isSoftwareGl;
-  body1.receiveShadow = !moduleRef.isSoftwareGl;
-  grp.add(body1);
+  tagFn(() => {
+    buildWalkInShell(THREE, moduleRef, grp, {
+      cx,
+      cz,
+      baseY: 0.12,
+      rotY,
+      width: w,
+      depth: d,
+      wallHeight: h1,
+      floorY: 0.06,
+      wallThick: 0.36,
+      doorSide: '+Z',
+      doorWidth: 2.8,
+      doorHeight: 3.1,
+      exteriorMat: dm.creamStuccoMat,
+      interiorMat: im.plasterWall,
+      floorMat: im.marbleFloor,
+      ceilingMat: dm.creamStuccoMat,
+      frameMat: dm.darkBronzeMat,
+      glassMat: im.glassClear,
+      accentMat: dm.goldAccentMat,
+      floorKind: 'interior',
+      addRoofSlab: true,
+      registerWorld: true,
+      partPrefix: 'Mansion'
+    });
+    furnishInteriorByTheme(THREE, moduleRef, grp, {
+      theme: 'lobby',
+      cx,
+      cz,
+      baseY: 0.12,
+      rotY,
+      width: w,
+      depth: d,
+      floorY: 0.06,
+      wallHeight: h1,
+      doorSide: '+Z',
+      registerWorld: true
+    });
+  });
 
   const body2 = new THREE.Mesh(new THREE.BoxGeometry(w * 0.72, h2, d * 0.84), dm.creamStuccoMat);
-  body2.position.set(0, 0.42 + h1 + h2 * 0.5, -0.25);
+  body2.position.set(0, 0.22 + h1 + h2 * 0.5, -0.25);
   body2.castShadow = !moduleRef.isSoftwareGl;
   grp.add(body2);
 
@@ -616,46 +656,37 @@ function buildLuxuryMansion(THREE, moduleRef, root, dm, mats, opts) {
   const mainRoof = new THREE.Mesh(new THREE.ConeGeometry(w * 0.58, 2.7, 4), dm.terracottaMat);
   mainRoof.rotation.y = Math.PI * 0.25;
   mainRoof.scale.set(1.0, 1.0, d / w);
-  mainRoof.position.set(0, 0.42 + h1 + h2 + 1.35, -0.25);
+  mainRoof.position.set(0, 0.22 + h1 + h2 + 1.35, -0.25);
   grp.add(mainRoof);
 
   [-w * 0.43, w * 0.43].forEach((wx) => {
     const wingRoof = new THREE.Mesh(new THREE.ConeGeometry(w * 0.24, 1.6, 4), dm.terracottaMat);
     wingRoof.rotation.y = Math.PI * 0.25;
-    wingRoof.position.set(wx, 0.42 + h1 + 0.8, 0);
+    wingRoof.position.set(wx, 0.22 + h1 + 0.8, 0);
     grp.add(wingRoof);
   });
 
   // Grand double-height Columned Portico (+Z front)
   const porticoRoof = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.45, 3.0), dm.stoneWallMat);
-  porticoRoof.position.set(0, 4.65, d * 0.5 + 1.4);
+  porticoRoof.position.set(0, 4.45, d * 0.5 + 1.4);
   grp.add(porticoRoof);
 
   const porticoPediment = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 3.2, 1.3, 4), dm.terracottaMat);
   porticoPediment.rotation.y = Math.PI * 0.25;
   porticoPediment.scale.set(1.25, 1, 0.72);
-  porticoPediment.position.set(0, 5.45, d * 0.5 + 1.4);
+  porticoPediment.position.set(0, 5.25, d * 0.5 + 1.4);
   grp.add(porticoPediment);
 
-  [-2.2, -0.95, 0.95, 2.2].forEach((px) => {
+  [-2.2, 2.2].forEach((px) => {
     const col = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.25, 4.4, 10), dm.stoneWallMat);
-    col.position.set(px, 2.45, d * 0.5 + 2.45);
+    col.position.set(px, 2.25, d * 0.5 + 2.45);
     grp.add(col);
   });
 
-  // Glowing Grand Entry Door + Flanking Estate Windows
-  const grandDoor = new THREE.Mesh(new THREE.BoxGeometry(1.75, 2.9, 0.18), dm.darkBronzeMat);
-  grandDoor.position.set(0, 1.85, d * 0.5 + 0.05);
-  grp.add(grandDoor);
-
-  [-w * 0.34, -w * 0.20, w * 0.20, w * 0.34].forEach((wx) => {
-    const w1 = new THREE.Mesh(new THREE.BoxGeometry(1.35, 2.1, 0.12), dm.warmWindowMat);
-    w1.position.set(wx, 2.25, d * 0.5 + 0.04);
-    grp.add(w1);
-  });
+  // Second story windows
   [-w * 0.24, 0, w * 0.24].forEach((wx) => {
     const w2 = new THREE.Mesh(new THREE.BoxGeometry(1.35, 1.8, 0.12), dm.warmWindowMat);
-    w2.position.set(wx, 0.42 + h1 + 1.85, d * 0.42 + 0.04);
+    w2.position.set(wx, 0.22 + h1 + 1.85, d * 0.42 + 0.04);
     grp.add(w2);
   });
 
@@ -682,11 +713,6 @@ function buildLuxuryMansion(THREE, moduleRef, root, dm, mats, opts) {
   }
 
   root.add(grp);
-  const bId = `bldg:mansion_${Math.round(cx)}_${Math.round(cz)}`;
-  const tagFn = (fn) => (typeof moduleRef.withBuilderTag === 'function' ? moduleRef.withBuilderTag(bId, fn) : fn());
-  tagFn(() => {
-    registerBuildingColliderRotated(moduleRef, cx, cz, w + 0.8, d + 2.0, rotY, -4, 16);
-  });
   moduleRef.registerChildBuildingTarget?.(bId, grp, {
     skipCenter: true,
     kind: 'building',
@@ -858,38 +884,71 @@ export function buildMansionGatedCommunity(THREE, moduleRef, root, mats) {
   const clubCx = 123.0;
   const clubCz = -128.0;
   const clubGrp = new THREE.Group();
-  const clubBody = new THREE.Mesh(new THREE.BoxGeometry(14.5, 5.2, 18.0), dm.creamStuccoMat);
-  clubBody.position.set(clubCx, 2.7, clubCz);
-  clubBody.castShadow = !moduleRef.isSoftwareGl;
-  clubGrp.add(clubBody);
+  clubGrp.position.set(clubCx, 0.14, clubCz);
+  const clubTagFn = (fn) => (typeof moduleRef.withBuilderTag === 'function' ? moduleRef.withBuilderTag('bldg:estates_clubhouse', fn) : fn());
+  const imClub = getSharedInteriorMats(THREE);
+
+  clubTagFn(() => {
+    buildWalkInShell(THREE, moduleRef, clubGrp, {
+      cx: clubCx,
+      cz: clubCz,
+      baseY: 0.14,
+      rotY: 0,
+      width: 14.5,
+      depth: 18.0,
+      wallHeight: 5.0,
+      floorY: 0.06,
+      wallThick: 0.36,
+      doorSide: '+X',
+      doorWidth: 3.2,
+      doorHeight: 3.3,
+      exteriorMat: dm.creamStuccoMat,
+      interiorMat: imClub.plasterWall,
+      floorMat: imClub.marbleFloor,
+      ceilingMat: dm.creamStuccoMat,
+      frameMat: dm.darkBronzeMat,
+      glassMat: imClub.glassClear,
+      accentMat: dm.goldAccentMat,
+      floorKind: 'interior',
+      addRoofSlab: true,
+      registerWorld: true,
+      partPrefix: 'Clubhouse'
+    });
+    furnishInteriorByTheme(THREE, moduleRef, clubGrp, {
+      theme: 'clubhouse',
+      cx: clubCx,
+      cz: clubCz,
+      baseY: 0.14,
+      rotY: 0,
+      width: 14.5,
+      depth: 18.0,
+      floorY: 0.06,
+      wallHeight: 5.0,
+      doorSide: '+X',
+      registerWorld: true
+    });
+  });
+
   const clubRoof = new THREE.Mesh(new THREE.ConeGeometry(12.2, 2.6, 4), dm.terracottaMat);
   clubRoof.rotation.y = Math.PI * 0.25;
   clubRoof.scale.set(0.85, 1.0, 1.05);
-  clubRoof.position.set(clubCx, 6.55, clubCz);
+  clubRoof.position.set(0, 6.45, 0);
   clubGrp.add(clubRoof);
   // East facing Clubhouse Porte-Cochere & Sign
   const clubCanopy = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.38, 8.6), dm.stoneWallMat);
-  clubCanopy.position.set(clubCx + 9.1, 3.6, clubCz);
+  clubCanopy.position.set(9.1, 3.6, 0);
   clubGrp.add(clubCanopy);
-  [clubCz - 3.6, clubCz + 3.6].forEach((pz) => {
+  [-3.6, 3.6].forEach((pz) => {
     const col = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.28, 3.5, 10), dm.stoneWallMat);
-    col.position.set(clubCx + 10.8, 1.85, pz);
+    col.position.set(10.8, 1.85, pz);
     clubGrp.add(col);
   });
-  const clubGlass = new THREE.Mesh(new THREE.BoxGeometry(0.16, 2.8, 10.5), dm.warmWindowMat);
-  clubGlass.position.set(clubCx + 7.28, 1.7, clubCz);
-  clubGrp.add(clubGlass);
   const clubSign = new THREE.Mesh(new THREE.BoxGeometry(0.28, 1.35, 7.2), dm.clubhouseSignMat);
-  clubSign.position.set(clubCx + 11.2, 4.45, clubCz);
+  clubSign.position.set(11.2, 4.45, 0);
   clubGrp.add(clubSign);
   grp.add(clubGrp);
-  const clubTagFn = (fn) => (typeof moduleRef.withBuilderTag === 'function' ? moduleRef.withBuilderTag('bldg:estates_clubhouse', fn) : fn());
-  clubTagFn(() => {
-    moduleRef.addCityCollider(clubCx - 7.5, clubCx + 7.6, clubCz - 9.2, clubCz + 9.2, -2, 10);
-  });
   moduleRef.registerChildBuildingTarget?.('bldg:estates_clubhouse', clubGrp, {
-    cx: clubCx,
-    cz: clubCz,
+    skipCenter: true,
     kind: 'building',
     label: 'Estates Clubhouse'
   });
@@ -972,94 +1031,120 @@ export function buildCityMallDistrict(THREE, moduleRef, root, mats) {
     }
   });
 
-  // Main Mall Building Complex (x = 138..185, z = -88..-14)
+  // Main Mall Building Complex (Walk-In Grand Galleria Atrium facing -X West Valet)
   const mallCx = 161.5;
   const mallCz = -51.0;
   const mallW = 46.0;
   const mallD = 72.0;
   const mallH = 11.4;
   const mallGrp = new THREE.Group();
+  mallGrp.position.set(mallCx, 0.14, mallCz);
   const mallTagFn = (fn) => (typeof moduleRef.withBuilderTag === 'function' ? moduleRef.withBuilderTag('bldg:mall_building', fn) : fn());
+  const imMall = getSharedInteriorMats(THREE);
 
-  const mallBody = new THREE.Mesh(new THREE.BoxGeometry(mallW, mallH, mallD), dm.slateStoneMat);
-  mallBody.position.set(mallCx, 0.14 + mallH * 0.5, mallCz);
-  mallBody.castShadow = !moduleRef.isSoftwareGl;
-  mallBody.receiveShadow = !moduleRef.isSoftwareGl;
-  mallGrp.add(mallBody);
   mallTagFn(() => {
-    moduleRef.addCityCollider(mallCx - mallW * 0.5 - 0.4, mallCx + mallW * 0.5 + 0.4, mallCz - mallD * 0.5 - 0.4, mallCz + mallD * 0.5 + 0.4, -2, 18);
+    buildWalkInShell(THREE, moduleRef, mallGrp, {
+      cx: mallCx,
+      cz: mallCz,
+      baseY: 0.14,
+      rotY: 0,
+      width: mallW,
+      depth: mallD,
+      wallHeight: mallH,
+      floorY: 0.06,
+      wallThick: 0.55,
+      doorSide: '-X',
+      doorWidth: 6.4,
+      doorHeight: 4.4,
+      exteriorMat: dm.slateStoneMat,
+      interiorMat: imMall.plasterWall,
+      floorMat: imMall.marbleFloor,
+      ceilingMat: dm.stoneWallMat,
+      frameMat: dm.darkBronzeMat,
+      glassMat: imMall.glassClear,
+      accentMat: mats.neonPinkMat,
+      floorKind: 'sky_lobby',
+      addRoofSlab: true,
+      registerWorld: true,
+      partPrefix: 'Mall'
+    });
+    furnishInteriorByTheme(THREE, moduleRef, mallGrp, {
+      theme: 'mall',
+      cx: mallCx,
+      cz: mallCz,
+      baseY: 0.14,
+      rotY: 0,
+      width: mallW,
+      depth: mallD,
+      floorY: 0.06,
+      wallHeight: mallH,
+      doorSide: '-X',
+      registerWorld: true
+    });
   });
 
   // Upper Cladding & Glowing Neon Ribbons
   const roofCornice = new THREE.Mesh(new THREE.BoxGeometry(mallW + 1.4, 0.6, mallD + 1.4), dm.stoneWallMat);
-  roofCornice.position.set(mallCx, 0.14 + mallH + 0.25, mallCz);
+  roofCornice.position.set(0, mallH + 0.25, 0);
   mallGrp.add(roofCornice);
 
   const neonPinkTrim = new THREE.Mesh(new THREE.BoxGeometry(mallW + 1.7, 0.26, mallD + 1.7), mats.neonPinkMat);
-  neonPinkTrim.position.set(mallCx, 0.14 + mallH + 0.58, mallCz);
+  neonPinkTrim.position.set(0, mallH + 0.58, 0);
   mallGrp.add(neonPinkTrim);
 
   const neonCyanMid = new THREE.Mesh(new THREE.BoxGeometry(mallW + 0.8, 0.22, mallD + 0.8), mats.neonCyanMat);
-  neonCyanMid.position.set(mallCx, 6.2, mallCz);
+  neonCyanMid.position.set(0, 6.2, 0);
   mallGrp.add(neonCyanMid);
 
   // Central Barrel-Vault Glass Atrium & Rotunda Skylight
   const atriumGlass = new THREE.Mesh(new THREE.CylinderGeometry(8.8, 8.8, 28.0, 16, 1, false, 0, Math.PI), dm.glassAtriumMat);
   atriumGlass.rotation.z = Math.PI * 0.5;
   atriumGlass.rotation.y = Math.PI * 0.5;
-  atriumGlass.position.set(mallCx - 3.0, 0.14 + mallH + 0.2, mallCz);
+  atriumGlass.position.set(-3.0, mallH + 0.2, 0);
   mallGrp.add(atriumGlass);
 
-  // Grand West-Facing Glass Entrance Facade & Porte-Cochere Canopy
-  const frontX = mallCx - mallW * 0.5;
-  const lobbyGlass = new THREE.Mesh(new THREE.BoxGeometry(0.28, 8.8, 22.0), dm.glassAtriumMat);
-  lobbyGlass.position.set(frontX - 0.1, 4.7, mallCz);
-  mallGrp.add(lobbyGlass);
-
   // Flanking illuminated Mall Retail Window Bays
+  const frontLocalX = -mallW * 0.5;
+  const frontX = mallCx + frontLocalX;
   [-24.5, 24.5].forEach((zOff) => {
-    const shopWin = new THREE.Mesh(new THREE.BoxGeometry(0.22, 4.2, 16.5), dm.warmWindowMat);
-    shopWin.position.set(frontX - 0.08, 2.7, mallCz + zOff);
-    mallGrp.add(shopWin);
     const awning = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.22, 17.5), mats.neonAquaMat);
-    awning.position.set(frontX - 1.3, 5.2, mallCz + zOff);
+    awning.position.set(frontLocalX - 1.3, 5.2, zOff);
     mallGrp.add(awning);
   });
 
   // Porte-Cochere Drop-off Canopy + Grand Mall Marquee
   const canopy = new THREE.Mesh(new THREE.BoxGeometry(6.8, 0.65, 20.0), dm.slateStoneMat);
-  canopy.position.set(frontX - 3.4, 5.6, mallCz);
+  canopy.position.set(frontLocalX - 3.4, 5.6, 0);
   mallGrp.add(canopy);
   const canopyTrim = new THREE.Mesh(new THREE.BoxGeometry(7.0, 0.22, 20.2), mats.neonPinkMat);
-  canopyTrim.position.set(frontX - 3.4, 5.6, mallCz);
+  canopyTrim.position.set(frontLocalX - 3.4, 5.6, 0);
   mallGrp.add(canopyTrim);
 
-  [mallCz - 8.8, mallCz + 8.8].forEach((pz) => {
+  [-8.8, 8.8].forEach((pz) => {
     const col = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.36, 5.4, 10), dm.stoneWallMat);
-    col.position.set(frontX - 6.2, 2.8, pz);
+    col.position.set(frontLocalX - 6.2, 2.8, pz);
     mallGrp.add(col);
     mallTagFn(() => {
-      moduleRef.addCityCollider(frontX - 6.65, frontX - 5.75, pz - 0.45, pz + 0.45, -1, 6);
+      moduleRef.addCityCollider(mallCx + frontLocalX - 6.65, mallCx + frontLocalX - 5.75, mallCz + pz - 0.45, mallCz + pz + 0.45, -1, 6);
     });
   });
 
   const marqueeBox = new THREE.Mesh(new THREE.BoxGeometry(0.6, 2.7, 15.5), dm.darkBronzeMat);
-  marqueeBox.position.set(frontX - 0.5, 9.6, mallCz);
+  marqueeBox.position.set(frontLocalX - 0.5, 9.6, 0);
   mallGrp.add(marqueeBox);
   const marqueeFace = new THREE.Mesh(new THREE.BoxGeometry(0.68, 2.35, 14.8), dm.mallSignMat);
-  marqueeFace.position.set(frontX - 0.52, 9.6, mallCz);
+  marqueeFace.position.set(frontLocalX - 0.52, 9.6, 0);
   mallGrp.add(marqueeFace);
 
   // Rooftop HVAC Units + Palms
   [-18, 18].forEach((hz) => {
     const hvac = new THREE.Mesh(new THREE.BoxGeometry(5.5, 1.8, 4.4), dm.stoneWallMat);
-    hvac.position.set(mallCx + 8, 0.14 + mallH + 1.1, mallCz + hz);
+    hvac.position.set(8, mallH + 1.1, hz);
     mallGrp.add(hvac);
   });
   grp.add(mallGrp);
   moduleRef.registerChildBuildingTarget?.('bldg:mall_building', mallGrp, {
-    cx: mallCx,
-    cz: mallCz,
+    skipCenter: true,
     kind: 'building',
     label: 'CoreLite Galleria Mall Building'
   });
@@ -1145,87 +1230,118 @@ export function buildHospitalDistrict(THREE, moduleRef, root, mats) {
   const towerD = 48.0;
   const towerH = 22.0;
   const hospGrp = new THREE.Group();
+  hospGrp.position.set(towerCx, 0.14, towerCz);
   const hospTagFn = (fn) => (typeof moduleRef.withBuilderTag === 'function' ? moduleRef.withBuilderTag('bldg:hospital_tower', fn) : fn());
+  const imHosp = getSharedInteriorMats(THREE);
 
-  // Ground-floor Diagnostic Podium
-  const podium = new THREE.Mesh(new THREE.BoxGeometry(towerW + 2.0, 5.2, towerD + 16.0), dm.stoneWallMat);
-  podium.position.set(towerCx, 0.14 + 2.6, towerCz);
-  podium.castShadow = !moduleRef.isSoftwareGl;
-  podium.receiveShadow = !moduleRef.isSoftwareGl;
-  hospGrp.add(podium);
+  // Walk-In Ground-Floor ER & Diagnostic Podium (+X East facing ambulance drop-off)
+  const podW = towerW + 2.0;
+  const podD = towerD + 16.0;
   hospTagFn(() => {
-    moduleRef.addCityCollider(towerCx - towerW * 0.5 - 1.2, towerCx + towerW * 0.5 + 1.2, towerCz - towerD * 0.5 - 8.2, towerCz + towerD * 0.5 + 8.2, -2, 28);
+    buildWalkInShell(THREE, moduleRef, hospGrp, {
+      cx: towerCx,
+      cz: towerCz,
+      baseY: 0.14,
+      rotY: 0,
+      width: podW,
+      depth: podD,
+      wallHeight: 5.2,
+      floorY: 0.06,
+      wallThick: 0.48,
+      doorSide: '+X',
+      doorWidth: 4.8,
+      doorHeight: 3.6,
+      exteriorMat: dm.stoneWallMat,
+      interiorMat: imHosp.plasterWall,
+      floorMat: imHosp.marbleFloor,
+      ceilingMat: dm.stoneWallMat,
+      frameMat: imHosp.chrome,
+      glassMat: imHosp.glassClear,
+      accentMat: dm.redCrossMat,
+      floorKind: 'sky_lobby',
+      addRoofSlab: true,
+      registerWorld: true,
+      partPrefix: 'Hospital'
+    });
+    furnishInteriorByTheme(THREE, moduleRef, hospGrp, {
+      theme: 'hospital',
+      cx: towerCx,
+      cz: towerCz,
+      baseY: 0.14,
+      rotY: 0,
+      width: podW,
+      depth: podD,
+      floorY: 0.06,
+      wallHeight: 5.2,
+      doorSide: '+X',
+      registerWorld: true
+    });
   });
 
   // Upper 6-story Clinical Tower Shaft
   const shaft = new THREE.Mesh(new THREE.BoxGeometry(towerW - 4.0, towerH - 5.2, towerD - 6.0), dm.creamStuccoMat);
-  shaft.position.set(towerCx - 1.5, 0.14 + 5.2 + (towerH - 5.2) * 0.5, towerCz);
+  shaft.position.set(-1.5, 5.2 + (towerH - 5.2) * 0.5, 0);
   shaft.castShadow = !moduleRef.isSoftwareGl;
   hospGrp.add(shaft);
 
   // Horizontal Illuminated Window Strips across 5 clinical floors
-  const eastFaceX = towerCx - 1.5 + (towerW - 4.0) * 0.5;
+  const eastLocalX = -1.5 + (towerW - 4.0) * 0.5;
   for (let fl = 0; fl < 5; fl += 1) {
     const wy = 7.4 + fl * 3.1;
     const winBand = new THREE.Mesh(new THREE.BoxGeometry(0.24, 1.5, towerD - 10.0), dm.glassAtriumMat);
-    winBand.position.set(eastFaceX + 0.08, wy, towerCz);
+    winBand.position.set(eastLocalX + 0.08, wy, 0);
     hospGrp.add(winBand);
   }
 
   // Glowing 3D Red Cross Emblem on East Tower Facade
   const crossV = new THREE.Mesh(new THREE.BoxGeometry(0.38, 6.2, 1.85), dm.redCrossMat);
-  crossV.position.set(eastFaceX + 0.25, 16.5, towerCz);
+  crossV.position.set(eastLocalX + 0.25, 16.5, 0);
   hospGrp.add(crossV);
   const crossH = new THREE.Mesh(new THREE.BoxGeometry(0.38, 1.85, 6.2), dm.redCrossMat);
-  crossH.position.set(eastFaceX + 0.25, 16.5, towerCz);
+  crossH.position.set(eastLocalX + 0.25, 16.5, 0);
   hospGrp.add(crossH);
 
   // ER Ambulance Canopy & Drop-Off Portico (+X East face toward Forecourt)
-  const podEastX = towerCx + (towerW + 2.0) * 0.5;
+  const podEastLocalX = podW * 0.5;
   const erCanopy = new THREE.Mesh(new THREE.BoxGeometry(7.2, 0.65, 17.5), dm.slateStoneMat);
-  erCanopy.position.set(podEastX + 3.6, 4.75, towerCz);
+  erCanopy.position.set(podEastLocalX + 3.6, 4.75, 0);
   hospGrp.add(erCanopy);
   const erRedTrim = new THREE.Mesh(new THREE.BoxGeometry(7.4, 0.24, 17.7), dm.redCrossMat);
-  erRedTrim.position.set(podEastX + 3.6, 4.75, towerCz);
+  erRedTrim.position.set(podEastLocalX + 3.6, 4.75, 0);
   hospGrp.add(erRedTrim);
 
-  [towerCz - 7.8, towerCz + 7.8].forEach((pz) => {
+  [-7.8, 7.8].forEach((pz) => {
     const col = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.36, 4.6, 10), dm.stoneWallMat);
-    col.position.set(podEastX + 6.4, 2.4, pz);
+    col.position.set(podEastLocalX + 6.4, 2.4, pz);
     hospGrp.add(col);
     hospTagFn(() => {
-      moduleRef.addCityCollider(podEastX + 5.9, podEastX + 6.9, pz - 0.5, pz + 0.5, -1, 6);
+      moduleRef.addCityCollider(towerCx + podEastLocalX + 5.9, towerCx + podEastLocalX + 6.9, towerCz + pz - 0.5, towerCz + pz + 0.5, -1, 6);
     });
   });
 
-  const erLobbyGlass = new THREE.Mesh(new THREE.BoxGeometry(0.22, 3.6, 14.0), dm.warmWindowMat);
-  erLobbyGlass.position.set(podEastX + 0.06, 2.0, towerCz);
-  hospGrp.add(erLobbyGlass);
-
+  const podEastX = towerCx + podEastLocalX;
   const erSign = new THREE.Mesh(new THREE.BoxGeometry(0.42, 1.45, 9.2), dm.erSignMat);
-  erSign.position.set(podEastX + 7.3, 5.1, towerCz);
+  erSign.position.set(podEastLocalX + 7.3, 5.1, 0);
   hospGrp.add(erSign);
 
   const hospSign = new THREE.Mesh(new THREE.BoxGeometry(0.45, 2.2, 13.5), dm.hospitalSignMat);
-  hospSign.position.set(eastFaceX + 0.35, 21.8, towerCz);
+  hospSign.position.set(eastLocalX + 0.35, 21.8, 0);
   hospGrp.add(hospSign);
 
   // Rooftop Helipad with 'H' Marking & Beacon Rim
-  const roofY = 0.14 + towerH;
   const helipadBase = new THREE.Mesh(new THREE.CylinderGeometry(8.5, 8.8, 0.45, 16), dm.slateStoneMat);
-  helipadBase.position.set(towerCx - 1.5, roofY + 0.22, towerCz);
+  helipadBase.position.set(-1.5, towerH + 0.22, 0);
   hospGrp.add(helipadBase);
   const helipadTop = new THREE.Mesh(new THREE.CylinderGeometry(7.8, 7.8, 0.08, 24), dm.helipadMat);
-  helipadTop.position.set(towerCx - 1.5, roofY + 0.46, towerCz);
+  helipadTop.position.set(-1.5, towerH + 0.46, 0);
   hospGrp.add(helipadTop);
   const heliGlow = new THREE.Mesh(new THREE.TorusGeometry(8.1, 0.14, 8, 28), mats.neonCyanMat);
   heliGlow.rotation.x = Math.PI * 0.5;
-  heliGlow.position.set(towerCx - 1.5, roofY + 0.48, towerCz);
+  heliGlow.position.set(-1.5, towerH + 0.48, 0);
   hospGrp.add(heliGlow);
   grp.add(hospGrp);
   moduleRef.registerChildBuildingTarget?.('bldg:hospital_tower', hospGrp, {
-    cx: towerCx,
-    cz: towerCz,
+    skipCenter: true,
     kind: 'building',
     label: 'Biscayne Medical Center Tower'
   });
@@ -1306,65 +1422,97 @@ export function buildPoliceStationDistrict(THREE, moduleRef, root, mats) {
   const hqD = 36.0;
   const hqH = 10.6;
   const hqGrp = new THREE.Group();
+  hqGrp.position.set(hqCx, 0.14, hqCz);
   const pdTagFn = (fn) => (typeof moduleRef.withBuilderTag === 'function' ? moduleRef.withBuilderTag('bldg:police_hq', fn) : fn());
+  const imPd = getSharedInteriorMats(THREE);
 
-  const plinth = new THREE.Mesh(new THREE.BoxGeometry(hqW + 1.0, 0.5, hqD + 1.0), dm.slateStoneMat);
-  plinth.position.set(hqCx, 0.35, hqCz);
-  hqGrp.add(plinth);
-
-  const body = new THREE.Mesh(new THREE.BoxGeometry(hqW, hqH, hqD), dm.slateStoneMat);
-  body.position.set(hqCx, 0.6 + hqH * 0.5, hqCz);
-  body.castShadow = !moduleRef.isSoftwareGl;
-  body.receiveShadow = !moduleRef.isSoftwareGl;
-  hqGrp.add(body);
   pdTagFn(() => {
-    moduleRef.addCityCollider(hqCx - hqW * 0.5 - 0.5, hqCx + hqW * 0.5 + 0.5, hqCz - hqD * 0.5 - 0.5, hqCz + hqD * 0.5 + 0.5, -2, 16);
+    buildWalkInShell(THREE, moduleRef, hqGrp, {
+      cx: hqCx,
+      cz: hqCz,
+      baseY: 0.14,
+      rotY: 0,
+      width: hqW,
+      depth: hqD,
+      wallHeight: 5.4,
+      floorY: 0.06,
+      wallThick: 0.48,
+      doorSide: '-X',
+      doorWidth: 4.4,
+      doorHeight: 3.4,
+      exteriorMat: dm.slateStoneMat,
+      interiorMat: imPd.plasterWall,
+      floorMat: imPd.marbleFloor,
+      ceilingMat: dm.stoneWallMat,
+      frameMat: dm.darkBronzeMat,
+      glassMat: imPd.glassClear,
+      accentMat: dm.policeBlueMat,
+      floorKind: 'sky_lobby',
+      addRoofSlab: true,
+      registerWorld: true,
+      partPrefix: 'PoliceHQ'
+    });
+    furnishInteriorByTheme(THREE, moduleRef, hqGrp, {
+      theme: 'police',
+      cx: hqCx,
+      cz: hqCz,
+      baseY: 0.14,
+      rotY: 0,
+      width: hqW,
+      depth: hqD,
+      floorY: 0.06,
+      wallHeight: 5.4,
+      doorSide: '-X',
+      registerWorld: true
+    });
   });
 
+  // Upper 2nd-story precinct block sitting cleanly above walk-in 1F lobby
+  const upperBody = new THREE.Mesh(new THREE.BoxGeometry(hqW, hqH - 5.4, hqD), dm.slateStoneMat);
+  upperBody.position.set(0, 5.4 + (hqH - 5.4) * 0.5, 0);
+  upperBody.castShadow = !moduleRef.isSoftwareGl;
+  hqGrp.add(upperBody);
+
   const cornice = new THREE.Mesh(new THREE.BoxGeometry(hqW + 1.2, 0.55, hqD + 1.2), dm.stoneWallMat);
-  cornice.position.set(hqCx, 0.6 + hqH + 0.25, hqCz);
+  cornice.position.set(0, hqH + 0.25, 0);
   hqGrp.add(cornice);
 
   // Monumental West Front Entrance Columns & Cobalt Police Fins
-  const frontX = hqCx - hqW * 0.5;
+  const frontLocalX = -hqW * 0.5;
+  const frontX = hqCx + frontLocalX;
   [-12, -6, 6, 12].forEach((zOff) => {
     const fin = new THREE.Mesh(new THREE.BoxGeometry(0.65, hqH + 0.2, 0.9), dm.stoneWallMat);
-    fin.position.set(frontX - 0.25, 0.6 + hqH * 0.5, hqCz + zOff);
+    fin.position.set(frontLocalX - 0.25, hqH * 0.5, zOff);
     hqGrp.add(fin);
     const blueBar = new THREE.Mesh(new THREE.BoxGeometry(0.24, hqH - 1.2, 0.28), dm.policeBlueMat);
-    blueBar.position.set(frontX - 0.62, 0.6 + hqH * 0.5, hqCz + zOff);
+    blueBar.position.set(frontLocalX - 0.62, hqH * 0.5, zOff);
     hqGrp.add(blueBar);
   });
 
-  const lobbyDoor = new THREE.Mesh(new THREE.BoxGeometry(0.24, 3.6, 8.2), dm.glassAtriumMat);
-  lobbyDoor.position.set(frontX - 0.08, 2.4, hqCz);
-  hqGrp.add(lobbyDoor);
-
   const canopy = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.45, 11.2), dm.darkBronzeMat);
-  canopy.position.set(frontX - 2.2, 4.5, hqCz);
+  canopy.position.set(frontLocalX - 2.2, 4.5, 0);
   hqGrp.add(canopy);
   const canopyBlueStrip = new THREE.Mesh(new THREE.BoxGeometry(4.55, 0.2, 11.4), dm.policeBlueMat);
-  canopyBlueStrip.position.set(frontX - 2.2, 4.5, hqCz);
+  canopyBlueStrip.position.set(frontLocalX - 2.2, 4.5, 0);
   hqGrp.add(canopyBlueStrip);
 
   const signBox = new THREE.Mesh(new THREE.BoxGeometry(0.55, 2.1, 13.5), dm.darkBronzeMat);
-  signBox.position.set(frontX - 0.45, 8.2, hqCz);
+  signBox.position.set(frontLocalX - 0.45, 8.2, 0);
   hqGrp.add(signBox);
   const signFace = new THREE.Mesh(new THREE.BoxGeometry(0.62, 1.8, 12.8), dm.policeSignMat);
-  signFace.position.set(frontX - 0.48, 8.2, hqCz);
+  signFace.position.set(frontLocalX - 0.48, 8.2, 0);
   hqGrp.add(signFace);
 
   // Rooftop Communications Mast & Beacon
   const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.26, 7.5, 8), dm.darkBronzeMat);
-  mast.position.set(hqCx + 6, 0.6 + hqH + 4.1, hqCz - 5);
+  mast.position.set(6, hqH + 4.1, -5);
   hqGrp.add(mast);
   const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.38, 10, 8), dm.policeBlueMat);
-  beacon.position.set(hqCx + 6, 0.6 + hqH + 8.0, hqCz - 5);
+  beacon.position.set(6, hqH + 8.0, -5);
   hqGrp.add(beacon);
   grp.add(hqGrp);
   moduleRef.registerChildBuildingTarget?.('bldg:police_hq', hqGrp, {
-    cx: hqCx,
-    cz: hqCz,
+    skipCenter: true,
     kind: 'building',
     label: 'Metro Police Precinct 04 HQ'
   });
@@ -1443,73 +1591,141 @@ export function buildUniversityDistrict(THREE, moduleRef, root, mats) {
   grp.add(fPillar);
   moduleRef.addCityCollider(134.3, 141.7, 146.3, 153.7, -1, 5);
 
-  // North Science & Library Pavilion (115..148, 114..131)
-  const addCampusWing = (bId, label, wx, wz, ww, wd, wh) => {
+  // North & South Campus Pavilions with Walk-In Interiors facing the Quad
+  const imUni = getSharedInteriorMats(THREE);
+  const addCampusWing = (bId, label, wx, wz, ww, wd, wh, doorSide = '+Z') => {
     const wGrp = new THREE.Group();
-    const base = new THREE.Mesh(new THREE.BoxGeometry(ww + 0.5, 0.45, wd + 0.5), dm.stoneWallMat);
-    base.position.set(wx, 0.32, wz);
-    wGrp.add(base);
-    const body = new THREE.Mesh(new THREE.BoxGeometry(ww, wh, wd), dm.brickMat);
-    body.position.set(wx, 0.55 + wh * 0.5, wz);
-    body.castShadow = !moduleRef.isSoftwareGl;
-    wGrp.add(body);
+    wGrp.position.set(wx, 0.14, wz);
+    const wingTagFn = (fn) => (typeof moduleRef.withBuilderTag === 'function' ? moduleRef.withBuilderTag(bId, fn) : fn());
+    wingTagFn(() => {
+      buildWalkInShell(THREE, moduleRef, wGrp, {
+        cx: wx,
+        cz: wz,
+        baseY: 0.14,
+        rotY: 0,
+        width: ww,
+        depth: wd,
+        wallHeight: 4.5,
+        floorY: 0.06,
+        wallThick: 0.38,
+        doorSide,
+        doorWidth: 3.4,
+        doorHeight: 3.1,
+        exteriorMat: dm.brickMat,
+        interiorMat: imUni.plasterWall,
+        floorMat: imUni.woodFloor,
+        ceilingMat: dm.stoneWallMat,
+        frameMat: dm.darkBronzeMat,
+        glassMat: imUni.glassClear,
+        accentMat: dm.goldAccentMat,
+        floorKind: 'interior',
+        addRoofSlab: true,
+        registerWorld: true,
+        partPrefix: 'UniWing'
+      });
+      furnishInteriorByTheme(THREE, moduleRef, wGrp, {
+        theme: 'university',
+        cx: wx,
+        cz: wz,
+        baseY: 0.14,
+        rotY: 0,
+        width: ww,
+        depth: wd,
+        floorY: 0.06,
+        wallHeight: 4.5,
+        doorSide,
+        registerWorld: true
+      });
+    });
+    if (wh > 4.6) {
+      const up = new THREE.Mesh(new THREE.BoxGeometry(ww, wh - 4.5, wd), dm.brickMat);
+      up.position.set(0, 4.5 + (wh - 4.5) * 0.5, 0);
+      wGrp.add(up);
+    }
     const trim = new THREE.Mesh(new THREE.BoxGeometry(ww + 0.7, 0.42, wd + 0.7), dm.stoneWallMat);
-    trim.position.set(wx, 0.55 + wh + 0.2, wz);
+    trim.position.set(0, wh + 0.2, 0);
     wGrp.add(trim);
     const roof = new THREE.Mesh(new THREE.ConeGeometry(ww * 0.56, 2.2, 4), dm.slateStoneMat);
     roof.rotation.y = Math.PI * 0.25;
     roof.scale.set(1.0, 1.0, wd / ww);
-    roof.position.set(wx, 0.55 + wh + 1.5, wz);
+    roof.position.set(0, wh + 1.5, 0);
     wGrp.add(roof);
-    [-ww * 0.3, 0, ww * 0.3].forEach((ox) => {
-      const win = new THREE.Mesh(new THREE.BoxGeometry(2.4, 2.4, wd + 0.14), dm.warmWindowMat);
-      win.position.set(wx + ox, 3.0, wz);
-      wGrp.add(win);
-    });
     grp.add(wGrp);
-    const wingTagFn = (fn) => (typeof moduleRef.withBuilderTag === 'function' ? moduleRef.withBuilderTag(bId, fn) : fn());
-    wingTagFn(() => {
-      moduleRef.addCityCollider(wx - ww * 0.5 - 0.4, wx + ww * 0.5 + 0.4, wz - wd * 0.5 - 0.4, wz + wd * 0.5 + 0.4, -2, 16);
-    });
-    moduleRef.registerChildBuildingTarget?.(bId, wGrp, { cx: wx, cz: wz, kind: 'building', label });
+    moduleRef.registerChildBuildingTarget?.(bId, wGrp, { skipCenter: true, kind: 'building', label });
   };
 
-  addCampusWing('bldg:uni_library', 'University Science Library', 131.5, 122.5, 31.0, 14.5, 7.6); // North Science Library
-  addCampusWing('bldg:uni_union', 'University Student Union', 131.5, 177.5, 31.0, 14.5, 7.2); // South Student Union
+  addCampusWing('bldg:uni_library', 'University Science Library', 131.5, 122.5, 31.0, 14.5, 7.6, '+Z'); // North Science Library opens South into quad
+  addCampusWing('bldg:uni_union', 'University Student Union', 131.5, 177.5, 31.0, 14.5, 7.2, '-Z'); // South Student Union opens North into quad
 
-  // East Monumental Founders Hall + Grand Clocktower (x = 154..185, z = 119..181)
+  // East Monumental Founders Hall + Walk-In Lobby + Grand Clocktower (x = 154..185, z = 119..181)
   const hallCx = 169.5;
   const hallCz = 150.0;
   const hallW = 30.0;
   const hallD = 58.0;
   const hallH = 11.2;
   const hallGrp = new THREE.Group();
+  hallGrp.position.set(hallCx, 0.14, hallCz);
   const uniTagFn = (fn) => (typeof moduleRef.withBuilderTag === 'function' ? moduleRef.withBuilderTag('bldg:uni_founders', fn) : fn());
 
-  const hallBase = new THREE.Mesh(new THREE.BoxGeometry(hallW + 0.8, 0.55, hallD + 0.8), dm.stoneWallMat);
-  hallBase.position.set(hallCx, 0.36, hallCz);
-  hallGrp.add(hallBase);
-  const hallBody = new THREE.Mesh(new THREE.BoxGeometry(hallW, hallH, hallD), dm.brickMat);
-  hallBody.position.set(hallCx, 0.64 + hallH * 0.5, hallCz);
-  hallBody.castShadow = !moduleRef.isSoftwareGl;
-  hallBody.receiveShadow = !moduleRef.isSoftwareGl;
-  hallGrp.add(hallBody);
   uniTagFn(() => {
-    moduleRef.addCityCollider(hallCx - hallW * 0.5 - 0.5, hallCx + hallW * 0.5 + 0.5, hallCz - hallD * 0.5 - 0.5, hallCz + hallD * 0.5 + 0.5, -2, 26);
+    buildWalkInShell(THREE, moduleRef, hallGrp, {
+      cx: hallCx,
+      cz: hallCz,
+      baseY: 0.14,
+      rotY: 0,
+      width: hallW,
+      depth: hallD,
+      wallHeight: 5.4,
+      floorY: 0.06,
+      wallThick: 0.48,
+      doorSide: '-X',
+      doorWidth: 4.8,
+      doorHeight: 3.8,
+      exteriorMat: dm.brickMat,
+      interiorMat: imUni.plasterWall,
+      floorMat: imUni.marbleFloor,
+      ceilingMat: dm.stoneWallMat,
+      frameMat: dm.darkBronzeMat,
+      glassMat: imUni.glassClear,
+      accentMat: dm.goldAccentMat,
+      floorKind: 'sky_lobby',
+      addRoofSlab: true,
+      registerWorld: true,
+      partPrefix: 'FoundersHall'
+    });
+    furnishInteriorByTheme(THREE, moduleRef, hallGrp, {
+      theme: 'university',
+      cx: hallCx,
+      cz: hallCz,
+      baseY: 0.14,
+      rotY: 0,
+      width: hallW,
+      depth: hallD,
+      floorY: 0.06,
+      wallHeight: 5.4,
+      doorSide: '-X',
+      registerWorld: true
+    });
   });
 
+  const hallUpper = new THREE.Mesh(new THREE.BoxGeometry(hallW, hallH - 5.4, hallD), dm.brickMat);
+  hallUpper.position.set(0, 5.4 + (hallH - 5.4) * 0.5, 0);
+  hallUpper.castShadow = !moduleRef.isSoftwareGl;
+  hallGrp.add(hallUpper);
+
   const hallCornice = new THREE.Mesh(new THREE.BoxGeometry(hallW + 1.2, 0.5, hallD + 1.2), dm.stoneWallMat);
-  hallCornice.position.set(hallCx, 0.64 + hallH + 0.25, hallCz);
+  hallCornice.position.set(0, hallH + 0.25, 0);
   hallGrp.add(hallCornice);
 
   // Classical Limestone Portico & Columns facing West Quad
-  const frontX = hallCx - hallW * 0.5;
+  const frontLocalX = -hallW * 0.5;
+  const frontX = hallCx + frontLocalX;
   const porticoRoof = new THREE.Mesh(new THREE.BoxGeometry(4.8, 0.55, 16.5), dm.stoneWallMat);
-  porticoRoof.position.set(frontX - 2.3, 8.8, hallCz);
+  porticoRoof.position.set(frontLocalX - 2.3, 8.8, 0);
   hallGrp.add(porticoRoof);
   [-6.8, -3.4, 3.4, 6.8].forEach((pz) => {
     const col = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.38, 8.2, 12), dm.stoneWallMat);
-    col.position.set(frontX - 4.1, 4.6, hallCz + pz);
+    col.position.set(frontLocalX - 4.1, 4.6, pz);
     hallGrp.add(col);
     uniTagFn(() => {
       moduleRef.addCityCollider(frontX - 4.6, frontX - 3.6, hallCz + pz - 0.5, hallCz + pz + 0.5, -1, 10);
@@ -1518,34 +1734,28 @@ export function buildUniversityDistrict(THREE, moduleRef, root, mats) {
 
   // Grand Illuminated Windows across Founders Hall
   [-21, -13, 13, 21].forEach((pz) => {
-    const wLow = new THREE.Mesh(new THREE.BoxGeometry(0.2, 3.2, 3.8), dm.warmWindowMat);
-    wLow.position.set(frontX - 0.08, 3.2, hallCz + pz);
-    hallGrp.add(wLow);
     const wUp = new THREE.Mesh(new THREE.BoxGeometry(0.2, 2.8, 3.8), dm.warmWindowMat);
-    wUp.position.set(frontX - 0.08, 8.0, hallCz + pz);
+    wUp.position.set(frontLocalX - 0.08, 8.0, pz);
     hallGrp.add(wUp);
   });
-  const mainEntryDoor = new THREE.Mesh(new THREE.BoxGeometry(0.24, 4.2, 5.2), dm.darkBronzeMat);
-  mainEntryDoor.position.set(frontX - 0.06, 2.7, hallCz);
-  hallGrp.add(mainEntryDoor);
 
   // Central Illuminated Four-Faced Clocktower rising 25m
-  const towerY0 = 0.64 + hallH + 0.4;
+  const towerY0 = hallH + 0.4;
   const clockShaft = new THREE.Mesh(new THREE.BoxGeometry(7.6, 8.6, 7.6), dm.stoneWallMat);
-  clockShaft.position.set(hallCx - 5.0, towerY0 + 4.3, hallCz);
+  clockShaft.position.set(-5.0, towerY0 + 4.3, 0);
   hallGrp.add(clockShaft);
   const spire = new THREE.Mesh(new THREE.ConeGeometry(4.8, 6.2, 4), dm.goldAccentMat);
   spire.rotation.y = Math.PI * 0.25;
-  spire.position.set(hallCx - 5.0, towerY0 + 8.6 + 3.1, hallCz);
+  spire.position.set(-5.0, towerY0 + 8.6 + 3.1, 0);
   hallGrp.add(spire);
 
   // 4 Glowing Clock Faces
   const clockY = towerY0 + 5.6;
   const clockFaces = [
-    { x: hallCx - 5.0 - 3.85, z: hallCz, ry: -Math.PI * 0.5 },
-    { x: hallCx - 5.0 + 3.85, z: hallCz, ry: Math.PI * 0.5 },
-    { x: hallCx - 5.0, z: hallCz + 3.85, ry: 0 },
-    { x: hallCx - 5.0, z: hallCz - 3.85, ry: Math.PI }
+    { x: -5.0 - 3.85, z: 0, ry: -Math.PI * 0.5 },
+    { x: -5.0 + 3.85, z: 0, ry: Math.PI * 0.5 },
+    { x: -5.0, z: 3.85, ry: 0 },
+    { x: -5.0, z: -3.85, ry: Math.PI }
   ];
   clockFaces.forEach(({ x, z, ry }) => {
     const dial = new THREE.Mesh(new THREE.CylinderGeometry(1.75, 1.75, 0.14, 20), dm.clockMat);
@@ -1556,12 +1766,11 @@ export function buildUniversityDistrict(THREE, moduleRef, root, mats) {
   });
 
   const uniSign = new THREE.Mesh(new THREE.BoxGeometry(0.55, 1.95, 14.5), dm.universitySignMat);
-  uniSign.position.set(frontX - 4.5, 10.1, hallCz);
+  uniSign.position.set(frontLocalX - 4.5, 10.1, 0);
   hallGrp.add(uniSign);
   grp.add(hallGrp);
   moduleRef.registerChildBuildingTarget?.('bldg:uni_founders', hallGrp, {
-    cx: hallCx,
-    cz: hallCz,
+    skipCenter: true,
     kind: 'building',
     label: 'University Founders Hall & Clocktower'
   });

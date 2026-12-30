@@ -19,6 +19,12 @@
    ========================================================================== */
 
 import { createCanvasTex, drawSignTexture } from './DriveArchitectureBuilder.js?v=6';
+import {
+  buildWalkInShell,
+  furnishInteriorByTheme,
+  buildDetailedSkyscraperGroup,
+  getSharedInteriorMats
+} from './DriveWalkInBuilder.js';
 
 export const EAST_ISLAND_MIN_X = 438.0;
 export const EAST_ISLAND_MAX_X = 815.0;
@@ -565,23 +571,59 @@ export function buildEastIslandDistricts(host, root, mats, landmarkAssets) {
     clubPad.position.set(540, 0.12, -160);
     grp.add(clubPad);
     const clubGrp = new THREE.Group();
-    const clubBody = new THREE.Mesh(new THREE.BoxGeometry(22, 7.2, 34), arch.mats.stuccoWhiteMat);
-    clubBody.position.set(542, 3.6, -160);
-    clubGrp.add(clubBody);
+    clubGrp.position.set(542, 0.14, -160);
+    const imIsl = getSharedInteriorMats(THREE);
+    host.withBuilderTag?.('bldg:island_yacht_club', () => {
+      buildWalkInShell(THREE, host, clubGrp, {
+        cx: 542,
+        cz: -160,
+        baseY: 0.14,
+        rotY: 0,
+        width: 22,
+        depth: 34,
+        wallHeight: 7.0,
+        floorY: 0.06,
+        wallThick: 0.42,
+        doorSide: '-X',
+        doorWidth: 3.8,
+        doorHeight: 3.4,
+        exteriorMat: arch.mats.stuccoWhiteMat,
+        interiorMat: imIsl.plasterWall,
+        floorMat: imIsl.woodFloor,
+        ceilingMat: arch.mats.stuccoWhiteMat,
+        frameMat: darkMetal,
+        glassMat: imIsl.glassClear,
+        accentMat: neonAquaMat,
+        floorKind: 'interior',
+        addRoofSlab: true,
+        registerWorld: true,
+        partPrefix: 'YachtClub'
+      });
+      furnishInteriorByTheme(THREE, host, clubGrp, {
+        theme: 'yacht_club',
+        cx: 542,
+        cz: -160,
+        baseY: 0.14,
+        rotY: 0,
+        width: 22,
+        depth: 34,
+        floorY: 0.06,
+        wallHeight: 7.0,
+        doorSide: '-X',
+        registerWorld: true
+      });
+    });
     const clubRoof = new THREE.Mesh(new THREE.BoxGeometry(25, 0.6, 37), neonAquaMat);
-    clubRoof.position.set(542, 7.4, -160);
+    clubRoof.position.set(0, 7.26, 0);
     clubGrp.add(clubRoof);
     const clubSign = new THREE.Mesh(
       new THREE.BoxGeometry(0.4, 2.0, 12.0),
       mkSignMat('SUNCOAST OYSTER', 'HARBOR MARINA & YACHT CLUB', '#38f2e8', '#d2fffb')
     );
-    clubSign.position.set(530.7, 5.2, -160);
+    clubSign.position.set(-11.3, 5.2, 0);
     clubGrp.add(clubSign);
     grp.add(clubGrp);
-    host.withBuilderTag?.('bldg:island_yacht_club', () => {
-      host.addCityCollider(531, 553, -177, -143, -2, 12);
-    });
-    host.registerChildBuildingTarget?.('bldg:island_yacht_club', clubGrp, { cx: 542, cz: -160, kind: 'building', label: 'Suncoast Yacht Club' });
+    host.registerChildBuildingTarget?.('bldg:island_yacht_club', clubGrp, { skipCenter: true, kind: 'building', label: 'Suncoast Yacht Club' });
 
     const marinaTag = host.createWorldTagSprite('HARBOR MARINA & YACHT CLUB', 'Suncoast Oyster Bar · Boats & Slips', '#38f2e8', 1.0);
     marinaTag.position.set(540, 10.6, -160);
@@ -612,34 +654,35 @@ export function buildEastIslandDistricts(host, root, mats, landmarkAssets) {
     slab.position.set(615, 0.1, -98);
     grp.add(slab);
 
-    // Diagrid Twin Glass Tech Towers (split East/West clear of Rail Corridor at x = 615!)
+    // Detailed Walk-In Tech Skyscrapers (with ground lobbies & working rooftop elevators!)
     [
-      { cx: 590, cz: -148, w: 24, d: 34, h: 36, accent: neonCyanMat },
-      { cx: 590, cz: -60, w: 24, d: 34, h: 28, accent: neonPinkMat },
-      { cx: 642, cz: -148, w: 24, d: 34, h: 42, accent: neonAquaMat },
-      { cx: 642, cz: -56, w: 24, d: 34, h: 32, accent: neonCyanMat }
+      { cx: 590, cz: -148, w: 22, d: 28, h: 52, style: 'glass', doorSide: '+Z' },
+      { cx: 590, cz: -60, w: 22, d: 28, h: 42, style: 'cyber', doorSide: '+Z' },
+      { cx: 642, cz: -148, w: 22, d: 28, h: 58, style: 'cyber', doorSide: '-X' },
+      { cx: 642, cz: -56, w: 22, d: 28, h: 46, style: 'glass', doorSide: '-X' }
     ].forEach((t, idx) => {
-      const tGrp = new THREE.Group();
-      const tower = new THREE.Mesh(new THREE.BoxGeometry(t.w, t.h, t.d), arch.mats.glassCyanMat);
-      tower.position.set(t.cx, t.h * 0.5, t.cz);
-      tGrp.add(tower);
-      for (let ry = 8; ry < t.h; ry += 8) {
-        const ring = new THREE.Mesh(new THREE.BoxGeometry(t.w + 0.6, 0.35, t.d + 0.6), t.accent);
-        ring.position.set(t.cx, ry, t.cz);
-        tGrp.add(ring);
-      }
-      const spire = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.45, 9.0, 8), steelMat);
-      spire.position.set(t.cx, t.h + 4.5, t.cz);
-      tGrp.add(spire);
-      const cube = new THREE.Mesh(new THREE.OctahedronGeometry(2.2, 0), t.accent);
-      cube.position.set(t.cx, t.h + 9.2, t.cz);
-      tGrp.add(cube);
-      grp.add(tGrp);
       const tId = `bldg:island_tech_${idx + 1}`;
-      host.withBuilderTag?.(tId, () => {
-        host.addCityCollider(t.cx - t.w * 0.5, t.cx + t.w * 0.5, t.cz - t.d * 0.5, t.cz + t.d * 0.5, -2, t.h);
-      });
-      host.registerChildBuildingTarget?.(tId, tGrp, { cx: t.cx, cz: t.cz, kind: 'building', label: `Starlight Tech Tower #${idx + 1}` });
+      let tGrp;
+      const buildTower = () => {
+        tGrp = buildDetailedSkyscraperGroup(THREE, host, {
+          cx: t.cx,
+          cz: t.cz,
+          baseY: 0.14,
+          rotY: 0,
+          width: t.w,
+          depth: t.d,
+          height: t.h,
+          style: t.style,
+          doorSide: t.doorSide,
+          label: `Starlight Tech Skyscraper #${idx + 1}`,
+          registerWorld: true
+        }, arch, mats);
+      };
+      if (typeof host.withBuilderTag === 'function') host.withBuilderTag(tId, buildTower);
+      else buildTower();
+      tGrp.position.set(t.cx, 0.14, t.cz);
+      grp.add(tGrp);
+      host.registerChildBuildingTarget?.(tId, tGrp, { skipCenter: true, kind: 'building', label: `Starlight Tech Skyscraper #${idx + 1}` });
     });
 
     const techTag = host.createWorldTagSprite('STARLIGHT TECH DISTRICT', 'Cyber Innovation Towers', '#62eeff', 1.0);
@@ -667,38 +710,79 @@ export function buildEastIslandDistricts(host, root, mats, landmarkAssets) {
       metalness: 0.85
     });
 
-    // Grand Art Deco Casino Resort Tower
+    // Grand Art Deco Walk-In Casino Resort Tower
     const casGrp = new THREE.Group();
-    const mainHall = new THREE.Mesh(new THREE.BoxGeometry(46, 12, 74), arch.mats.stuccoCoralMat || arch.mats.stuccoWhiteMat);
-    mainHall.position.set(722, 6, -98);
-    casGrp.add(mainHall);
+    const casCx = 722;
+    const casCz = -98;
+    casGrp.position.set(casCx, 0.14, casCz);
+    const imCas = getSharedInteriorMats(THREE);
+    host.withBuilderTag?.('bldg:island_casino', () => {
+      buildWalkInShell(THREE, host, casGrp, {
+        cx: casCx,
+        cz: casCz,
+        baseY: 0.14,
+        rotY: 0,
+        width: 46,
+        depth: 74,
+        wallHeight: 8.5,
+        floorY: 0.06,
+        wallThick: 0.55,
+        doorSide: '-X',
+        doorWidth: 6.4,
+        doorHeight: 4.5,
+        exteriorMat: arch.mats.stuccoCoralMat || arch.mats.stuccoWhiteMat,
+        interiorMat: imCas.plasterWall,
+        floorMat: imCas.marbleFloor,
+        ceilingMat: goldMat,
+        frameMat: goldMat,
+        glassMat: imCas.glassClear,
+        accentMat: goldMat,
+        floorKind: 'sky_lobby',
+        addRoofSlab: true,
+        registerWorld: true,
+        partPrefix: 'Casino'
+      });
+      furnishInteriorByTheme(THREE, host, casGrp, {
+        theme: 'casino',
+        cx: casCx,
+        cz: casCz,
+        baseY: 0.14,
+        rotY: 0,
+        width: 46,
+        depth: 74,
+        floorY: 0.06,
+        wallHeight: 8.5,
+        doorSide: '-X',
+        registerWorld: true
+      });
+    });
+    const upperHallBand = new THREE.Mesh(new THREE.BoxGeometry(46, 3.5, 74), arch.mats.stuccoCoralMat || arch.mats.stuccoWhiteMat);
+    upperHallBand.position.set(0, 8.5 + 1.75, 0);
+    casGrp.add(upperHallBand);
     const towerUpper = new THREE.Mesh(new THREE.BoxGeometry(28, 34, 44), arch.mats.stuccoWhiteMat);
-    towerUpper.position.set(728, 29, -98);
+    towerUpper.position.set(6, 29, 0);
     casGrp.add(towerUpper);
     const goldCrown = new THREE.Mesh(new THREE.CylinderGeometry(8, 14, 6, 12), goldMat);
-    goldCrown.position.set(728, 49, -98);
+    goldCrown.position.set(6, 49, 0);
     casGrp.add(goldCrown);
 
     // Valet Porte-Cochere Arch facing Casino Row Ave (x = 665)
     const archRoof = new THREE.Mesh(new THREE.BoxGeometry(18, 1.1, 34), goldMat);
-    archRoof.position.set(690, 5.4, -98);
+    archRoof.position.set(-32, 5.4, 0);
     casGrp.add(archRoof);
-    [-112, -84].forEach((cz) => {
+    [-14, 14].forEach((cz) => {
       const col = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 0.78, 5.4, 10), arch.mats.fasciaWhiteMat);
-      col.position.set(683, 2.7, cz);
+      col.position.set(-39, 2.7, cz);
       casGrp.add(col);
     });
     const casinoSign = new THREE.Mesh(
       new THREE.BoxGeometry(0.5, 3.2, 20),
       mkSignMat('CORAL SANDS', 'CASINO · RESORT · NIGHTCLUB', '#ffcf58', '#ff70c8')
     );
-    casinoSign.position.set(681, 7.6, -98);
+    casinoSign.position.set(-41, 7.6, 0);
     casGrp.add(casinoSign);
     grp.add(casGrp);
-    host.withBuilderTag?.('bldg:island_casino', () => {
-      host.addCityCollider(700, 746, -135, -61, -2, 46);
-    });
-    host.registerChildBuildingTarget?.('bldg:island_casino', casGrp, { cx: 718, cz: -98, kind: 'building', label: 'Coral Sands Casino Resort' });
+    host.registerChildBuildingTarget?.('bldg:island_casino', casGrp, { skipCenter: true, kind: 'building', label: 'Coral Sands Casino Resort' });
 
     // Glowing Resort Fountain in North Courtyard
     const basin = new THREE.Mesh(new THREE.CylinderGeometry(7.2, 7.8, 0.85, 20), concreteMat);
@@ -868,24 +952,64 @@ export function buildEastIslandDistricts(host, root, mats, landmarkAssets) {
       { cx: 690, cz: 156, col: 1 },
       { cx: 740, cz: 156, col: 0 }
     ];
+    const imHav = getSharedInteriorMats(THREE);
     shopSpecs.forEach((sp, idx) => {
       const shGrp = new THREE.Group();
+      shGrp.position.set(sp.cx, 0.14, sp.cz);
       const wallMat = new THREE.MeshStandardMaterial({ color: shopColors[sp.col], roughness: 0.72, metalness: 0.05 });
-      const b = new THREE.Mesh(new THREE.BoxGeometry(22, 7.6, 26), wallMat);
-      b.position.set(sp.cx, 3.8, sp.cz);
-      shGrp.add(b);
-      const awning = new THREE.Mesh(new THREE.BoxGeometry(24, 0.45, 28), darkMetal);
-      awning.position.set(sp.cx, 4.4, sp.cz);
-      shGrp.add(awning);
-      const trim = new THREE.Mesh(new THREE.BoxGeometry(22.4, 0.26, 26.4), neonGoldMat);
-      trim.position.set(sp.cx, 7.5, sp.cz);
-      shGrp.add(trim);
-      grp.add(shGrp);
+      const doorSide = sp.cx < 715 ? '+X' : '-X';
       const shId = `bldg:island_havana_shop_${idx + 1}`;
       host.withBuilderTag?.(shId, () => {
-        host.addCityCollider(sp.cx - 11.2, sp.cx + 11.2, sp.cz - 13.2, sp.cz + 13.2, -2, 9);
+        buildWalkInShell(THREE, host, shGrp, {
+          cx: sp.cx,
+          cz: sp.cz,
+          baseY: 0.14,
+          rotY: 0,
+          width: 22,
+          depth: 26,
+          wallHeight: 5.0,
+          floorY: 0.06,
+          wallThick: 0.38,
+          doorSide,
+          doorWidth: 3.2,
+          doorHeight: 3.2,
+          exteriorMat: wallMat,
+          interiorMat: imHav.plasterWall,
+          floorMat: imHav.woodFloor,
+          ceilingMat: wallMat,
+          frameMat: darkMetal,
+          glassMat: imHav.glassClear,
+          accentMat: neonGoldMat,
+          floorKind: 'interior',
+          addRoofSlab: true,
+          registerWorld: true,
+          partPrefix: 'HavanaShop'
+        });
+        furnishInteriorByTheme(THREE, host, shGrp, {
+          theme: idx % 2 === 0 ? 'bistro' : 'shop',
+          cx: sp.cx,
+          cz: sp.cz,
+          baseY: 0.14,
+          rotY: 0,
+          width: 22,
+          depth: 26,
+          floorY: 0.06,
+          wallHeight: 5.0,
+          doorSide,
+          registerWorld: true
+        });
       });
-      host.registerChildBuildingTarget?.(shId, shGrp, { cx: sp.cx, cz: sp.cz, kind: 'building', label: `Little Havana Shop #${idx + 1}` });
+      const upperBand = new THREE.Mesh(new THREE.BoxGeometry(22, 2.6, 26), wallMat);
+      upperBand.position.set(0, 5.0 + 1.3, 0);
+      shGrp.add(upperBand);
+      const awning = new THREE.Mesh(new THREE.BoxGeometry(24, 0.45, 28), darkMetal);
+      awning.position.set(0, 4.4, 0);
+      shGrp.add(awning);
+      const trim = new THREE.Mesh(new THREE.BoxGeometry(22.4, 0.26, 26.4), neonGoldMat);
+      trim.position.set(0, 7.5, 0);
+      shGrp.add(trim);
+      grp.add(shGrp);
+      host.registerChildBuildingTarget?.(shId, shGrp, { skipCenter: true, kind: 'building', label: `Little Havana Shop #${idx + 1}` });
     });
 
     // Overhead Market String-Light Festoons spanning the pedestrian plaza between rows

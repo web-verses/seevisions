@@ -115,6 +115,69 @@ function sanitizeMatEdit(rawMat) {
   };
 }
 
+function sanitizeGlbUrl(rawUrl) {
+  const s = String(rawUrl || '').trim().slice(0, 260).replace(/^\/+(?=(?:assets|public\/assets|public\/uploads\/models)\/)/i, '');
+  if (
+    /^(?:assets|public\/assets|public\/uploads\/models)\/[a-zA-Z0-9_./%+\-(), ]+\.(?:glb|gltf)$/i.test(s) ||
+    /^https:\/\/raw\.githubusercontent\.com\/web-verses\/seevisions\/[a-zA-Z0-9_./%+\-(),]+\.(?:glb|gltf)$/i.test(s)
+  ) {
+    return s;
+  }
+  return '';
+}
+
+function sanitizeSwapAsset(rawSwap) {
+  if (!rawSwap || typeof rawSwap !== 'object' || Array.isArray(rawSwap)) return null;
+  const presetId = String(rawSwap.presetId || '').trim().slice(0, 64);
+  const glbUrl = sanitizeGlbUrl(rawSwap.glbUrl);
+  if (!presetId && !glbUrl) return null;
+  const label = String(rawSwap.label || '').trim().slice(0, 64);
+  const kind = String(rawSwap.kind || 'building').trim().slice(0, 24);
+  return {
+    ...(presetId ? { presetId } : {}),
+    ...(glbUrl ? { glbUrl } : {}),
+    ...(label ? { label } : {}),
+    ...(kind ? { kind } : {})
+  };
+}
+
+function sanitizeBuilderConfig(rawCfg) {
+  if (!rawCfg || typeof rawCfg !== 'object' || Array.isArray(rawCfg)) return null;
+  const doorSide = ['+Z', '-Z', '+X', '-X'].includes(rawCfg.doorSide) ? rawCfg.doorSide : '+Z';
+  const theme = String(rawCfg.theme || 'shop').trim().slice(0, 24) || 'shop';
+  const template = String(rawCfg.template || 'shop').trim().slice(0, 32) || 'shop';
+  const slotsOut = {};
+  if (rawCfg.slots && typeof rawCfg.slots === 'object' && !Array.isArray(rawCfg.slots)) {
+    ['entry', 'entrance', 'facade', 'roof', 'interior'].forEach((slotKey) => {
+      const slotVal = rawCfg.slots[slotKey];
+      if (!slotVal || typeof slotVal !== 'object') return;
+      const normalizedKey = slotKey === 'entrance' ? 'entry' : slotKey;
+      const presetId = String(slotVal.presetId || '').trim().slice(0, 64);
+      const glbUrl = sanitizeGlbUrl(slotVal.glbUrl);
+      if (presetId || glbUrl) {
+        slotsOut[normalizedKey] = {
+          ...(presetId ? { presetId } : {}),
+          ...(glbUrl ? { glbUrl } : {}),
+          ...(slotVal.label ? { label: String(slotVal.label).trim().slice(0, 64) } : {})
+        };
+      }
+    });
+  }
+  return {
+    template,
+    width: clampFinite(rawCfg.width, 6, 60, 16),
+    depth: clampFinite(rawCfg.depth, 6, 60, 14),
+    floors: Math.round(clampFinite(rawCfg.floors, 1, 40, 2)),
+    storyHeight: Math.round(clampFinite(rawCfg.storyHeight, 3.0, 6.0, 3.8) * 10) / 10,
+    doorSide,
+    walkIn: rawCfg.walkIn !== false,
+    penthouse: Boolean(rawCfg.penthouse),
+    theme,
+    label: String(rawCfg.label || 'Custom Building').trim().slice(0, 64),
+    ...(Object.keys(slotsOut).length > 0 ? { slots: slotsOut } : {})
+  };
+}
+
 function sanitizePartEdits(rawMap) {
   if (!rawMap || typeof rawMap !== 'object' || Array.isArray(rawMap)) return null;
   const out = {};
@@ -124,6 +187,7 @@ function sanitizePartEdits(rawMap) {
     const idxStr = String(rawIdx || '').trim();
     if (!/^\d{1,3}$/.test(idxStr) || !pe || typeof pe !== 'object') continue;
     const mat = sanitizeMatEdit(pe.mat);
+    const swap = sanitizeSwapAsset(pe.swap);
     const entry = {
       x: clampFinite(pe.x, -2000, 2000, 0),
       y: clampFinite(pe.y, -500, 500, 0),
@@ -137,6 +201,7 @@ function sanitizePartEdits(rawMap) {
     };
     if (pe.hidden) entry.hidden = true;
     if (mat) entry.mat = mat;
+    if (swap) entry.swap = swap;
     out[idxStr] = entry;
   }
   return Object.keys(out).length > 0 ? out : null;
@@ -156,6 +221,7 @@ function sanitizePartEdits(rawMap) {
       }
       const partEdits = sanitizePartEdits(ov.partEdits);
       const mat = sanitizeMatEdit(ov.mat);
+      const swapAsset = sanitizeSwapAsset(ov.swapAsset);
       overrides[key] = {
         x: clampFinite(ov.x, -2000, 2000, 0),
         y: clampFinite(ov.y, -100, 400, 0),
@@ -165,7 +231,8 @@ function sanitizePartEdits(rawMap) {
         sy: clampFinite(ov.sy, 0.1, 20, 1),
         sz: clampFinite(ov.sz, 0.1, 20, 1),
         ...(mat ? { mat } : {}),
-        ...(partEdits ? { partEdits } : {})
+        ...(partEdits ? { partEdits } : {}),
+        ...(swapAsset ? { swapAsset } : {})
       };
     }
   }
@@ -179,15 +246,11 @@ function sanitizePartEdits(rawMap) {
       const id = String(it.id || `item_${i + 1}`).trim().slice(0, 64);
       if (!id || seenPlacedIds.has(id)) continue;
       seenPlacedIds.add(id);
-      const rawGlbUrl = String(it.glbUrl || '').trim().slice(0, 260);
-      const glbUrl = (
-        /^(?:assets|public\/assets)\/[a-zA-Z0-9_./%+\-(), ]+\.(?:glb|gltf)$/i.test(rawGlbUrl) ||
-        /^https:\/\/raw\.githubusercontent\.com\/web-verses\/seevisions\/[a-zA-Z0-9_./%+\-(),]+\.(?:glb|gltf)$/i.test(rawGlbUrl)
-      )
-        ? rawGlbUrl
-        : '';
+      const glbUrl = sanitizeGlbUrl(it.glbUrl);
       const partEdits = sanitizePartEdits(it.partEdits);
       const mat = sanitizeMatEdit(it.mat);
+      const swapAsset = sanitizeSwapAsset(it.swapAsset);
+      const builderConfig = sanitizeBuilderConfig(it.builderConfig);
       placedItems.push({
         id,
         kind: String(it.kind || 'building').slice(0, 24),
@@ -206,7 +269,9 @@ function sanitizePartEdits(rawMap) {
         h: clampFinite(it.h, 0.5, 200, 8),
         ...(glbUrl ? { glbUrl } : {}),
         ...(mat ? { mat } : {}),
-        ...(partEdits ? { partEdits } : {})
+        ...(partEdits ? { partEdits } : {}),
+        ...(swapAsset ? { swapAsset } : {}),
+        ...(builderConfig ? { builderConfig } : {})
       });
     }
   }

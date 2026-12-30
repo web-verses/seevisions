@@ -39,8 +39,14 @@ import {
   buildNeighborhoodHouse,
   buildShopBuilding,
   buildRestaurantBuilding,
-  buildDetailedMidriseTower
+  buildDetailedMidriseTower,
+  buildDetailedSkyscraper
 } from './DriveArchitectureBuilder.js?v=6';
+import {
+  buildWalkInShell,
+  furnishInteriorByTheme,
+  getSharedInteriorMats
+} from './DriveWalkInBuilder.js';
 import {
   createCityLandmarkAssets,
   buildConstructionZone,
@@ -9498,10 +9504,44 @@ export class Driving3DModule {
     this._colliderGridDirty = true;
   }
 
+  addRotatedCityCollider(cx, cz, halfW, halfD, rotY = 0, minY = -8.0, maxY = 12.0, tag = 'procedural') {
+    const hw = Math.max(0.04, Math.abs(halfW));
+    const hd = Math.max(0.04, Math.abs(halfD));
+    const normalizedRot = ((rotY % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+    if (normalizedRot < 0.0005 || Math.abs(normalizedRot - Math.PI * 2) < 0.0005 || Math.abs(normalizedRot - Math.PI) < 0.0005) {
+      this.addCityCollider(cx - hw, cx + hw, cz - hd, cz + hd, minY, maxY, tag);
+      return;
+    }
+    if (Math.abs(normalizedRot - Math.PI * 0.5) < 0.0005 || Math.abs(normalizedRot - Math.PI * 1.5) < 0.0005) {
+      this.addCityCollider(cx - hd, cx + hd, cz - hw, cz + hw, minY, maxY, tag);
+      return;
+    }
+    const cos = Math.cos(rotY);
+    const sin = Math.sin(rotY);
+    const extX = Math.abs(hw * cos) + Math.abs(hd * sin);
+    const extZ = Math.abs(hw * sin) + Math.abs(hd * cos);
+    this.cityColliders.push({
+      minX: cx - extX,
+      maxX: cx + extX,
+      minZ: cz - extZ,
+      maxZ: cz + extZ,
+      minY,
+      maxY,
+      obb: { cx, cz, halfW: hw, halfD: hd, cos, sin },
+      tag,
+      builderTag: this._activeBuilderTag || tag,
+      disabled: false,
+      _qStamp: 0
+    });
+    this._colliderGridDirty = true;
+  }
+
   clearCityCollidersByTag(tag) {
     if (!Array.isArray(this.cityColliders)) return;
     this.cityColliders = this.cityColliders.filter((c) => c.tag !== tag);
     this._colliderGridDirty = true;
+    this.interiorsController?.removeFloorRectsByTag?.(tag);
+    this.interiorsController?.removeElevatorsByTag?.(tag);
   }
 
   getNearbyCityColliders(x, z, pad = 2.6) {
@@ -10097,67 +10137,83 @@ export class Driving3DModule {
     kiosk.position.set(kioskX, padY, kioskZ);
     const kioskTagId = `bldg:gas_kiosk_${Math.round(cx)}_${Math.round(cz)}`;
     const arch = mats.archPack;
+    const kioskOrigin = { cx: cx + kioskX, cz: cz + kioskZ, baseY: padY, rotY: 0 };
+    const wm = getSharedInteriorMats(THREE);
 
-    const kioskPlinth = new THREE.Mesh(new THREE.BoxGeometry(6.8, 0.34, 16.8), arch.mats.stonePlinthMat);
-    kioskPlinth.position.y = 0.17;
-    kiosk.add(kioskPlinth);
+    this.withBuilderTag(kioskTagId, () => {
+      const kioskPlinth = new THREE.Mesh(new THREE.BoxGeometry(7.2, 0.34, 16.8), arch.mats.stonePlinthMat);
+      kioskPlinth.position.y = 0.01;
+      kiosk.add(kioskPlinth);
 
-    const kioskBody = new THREE.Mesh(new THREE.BoxGeometry(6.4, 4.6, 16.4), mats.shopMat);
-    kioskBody.position.y = 2.45;
-    kioskBody.castShadow = !this.isSoftwareGl;
-    kioskBody.receiveShadow = !this.isSoftwareGl;
-    kioskBody.userData = { editSlot: 'buildings', editTarget: 'shop' };
-    kiosk.add(kioskBody);
+      buildWalkInShell(THREE, this, kiosk, {
+        ...kioskOrigin,
+        width: 6.8,
+        depth: 16.4,
+        wallHeight: 4.5,
+        floorY: 0.18,
+        wallThick: 0.32,
+        doorSide: '+Z',
+        doorWidth: 2.6,
+        doorHeight: 2.65,
+        exteriorMat: mats.shopMat,
+        interiorMat: wm.plasterWall,
+        floorMat: wm.checkeredFloor,
+        ceilingMat: wm.plasterWall,
+        frameMat: arch.mats.darkMetalMat,
+        glassMat: mats.buildingWindowMat || mats.windowWarmMat,
+        accentMat: mats.neonCyanMat,
+        partPrefix: 'GasMart'
+      });
 
-    const kioskParapet = new THREE.Mesh(new THREE.BoxGeometry(7.2, 0.44, 17.2), mats.trimMat);
-    kioskParapet.position.set(-kioskDir * 0.25, 4.82, 0);
+      furnishInteriorByTheme(THREE, this, kiosk, {
+        ...kioskOrigin,
+        theme: 'bodega',
+        width: 6.8,
+        depth: 16.4,
+        floorY: 0.18,
+        doorSide: '+Z'
+      });
+    });
+
+    const kioskParapet = new THREE.Mesh(new THREE.BoxGeometry(7.4, 0.44, 17.2), mats.trimMat);
+    kioskParapet.position.set(-kioskDir * 0.25, 4.86, 0);
     kioskParapet.castShadow = !this.isSoftwareGl;
     kiosk.add(kioskParapet);
 
     const kioskAwning = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.18, 15.8), arch.mats.awningMaterials.teal);
-    kioskAwning.position.set(-kioskDir * 3.7, 3.55, 0);
+    kioskAwning.position.set(-kioskDir * 3.85, 3.65, 0);
     kioskAwning.rotation.z = kioskDir * 0.22;
     kioskAwning.castShadow = !this.isSoftwareGl;
     kiosk.add(kioskAwning);
 
     const kioskNeon = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.28, 16.2), mats.neonPinkMat);
-    kioskNeon.position.set(-kioskDir * 3.8, 4.82, 0);
+    kioskNeon.position.set(-kioskDir * 3.95, 4.86, 0);
     kiosk.add(kioskNeon);
 
-    const kioskGlass = new THREE.Mesh(new THREE.BoxGeometry(0.18, 2.2, 11.4), mats.buildingWindowMat || mats.windowWarmMat);
-    kioskGlass.position.set(-kioskDir * 3.22, 1.45, 0);
+    const kioskGlass = new THREE.Mesh(new THREE.BoxGeometry(0.18, 2.2, 11.4), wm.glassClear);
+    kioskGlass.position.set(-kioskDir * 3.45, 1.55, 0);
     kiosk.add(kioskGlass);
 
     // Mullions & side ice chest
     [-3.6, 0, 3.6].forEach((mz) => {
       const mul = new THREE.Mesh(new THREE.BoxGeometry(0.22, 2.24, 0.14), arch.mats.darkMetalMat);
-      mul.position.set(-kioskDir * 3.22, 1.45, mz);
+      mul.position.set(-kioskDir * 3.45, 1.55, mz);
       kiosk.add(mul);
     });
 
     const iceChest = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.15, 2.1), arch.mats.fasciaWhiteMat);
-    iceChest.position.set(-kioskDir * 3.65, 0.72, 6.4);
+    iceChest.position.set(-kioskDir * 3.9, 0.72, 6.2);
     kiosk.add(iceChest);
 
     const kioskHvac = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.85, 2.2), arch.mats.chromeMat);
-    kioskHvac.position.set(0.4, 5.4, -2.5);
+    kioskHvac.position.set(0.4, 5.45, -2.5);
     kiosk.add(kioskHvac);
-
-    const storeDoor = new THREE.Mesh(new THREE.BoxGeometry(2.6, 2.4, 0.16), mats.neonCyanMat);
-    storeDoor.position.set(0, 1.4, 8.22);
-    kiosk.add(storeDoor);
 
     grp.add(kiosk);
     this.registerChildBuildingTarget(kioskTagId, kiosk, {
       skipCenter: true,
       kind: 'building',
       label: `${label} Store`
-    });
-
-    const kWx = cx + kioskX;
-    const kWz = cz + kioskZ;
-    this.withBuilderTag(kioskTagId, () => {
-      this.addCityCollider(kWx - 3.4, kWx + 3.4, kWz - 8.4, kWz + 8.4);
     });
 
     // Compact, Realistic 2-Stall Customer Store Parking Area (3.3m wide x 6.8m deep per stall)
@@ -10708,15 +10764,32 @@ export class Driving3DModule {
       const ox = cx - (w > 34 ? w * 0.16 : 0);
       const oz = cz - (d > 34 ? d * 0.14 : 0);
 
+      const isDowntownTowerBlock = (districtType === 6 || districtType === 8 || districtType === 12) && w >= 28 && d >= 28;
       if (!this.isNearCurvedRoad(ox, oz, Math.max(primaryW, primaryD) * 0.62)) {
-        buildDetailedMidriseTower(THREE, this, blkGrp, {
-          cx: ox,
-          cz: oz,
-          width: primaryW,
-          depth: primaryD,
-          height: primaryH,
-          accent: districtType % 4 === 0 ? 'aqua' : 'pink'
-        }, arch, mats);
+        if (isDowntownTowerBlock) {
+          const towerStyles = ['glass', 'artdeco', 'cyber'];
+          const styleIdx = Math.abs(Math.round(districtType / 2)) % towerStyles.length;
+          buildDetailedSkyscraper(THREE, this, blkGrp, {
+            cx: ox,
+            cz: oz,
+            rotY: cx > 0 ? -Math.PI / 2 : Math.PI / 2,
+            width: Math.min(24, Math.max(18, primaryW + 3)),
+            depth: Math.min(22, Math.max(17, primaryD + 3)),
+            height: 48 + (Math.abs(districtType) % 3) * 10,
+            style: towerStyles[styleIdx],
+            doorSide: '+Z',
+            label: styleIdx === 0 ? 'Biscayne Apex Tower' : (styleIdx === 1 ? 'Deco Crown Plaza' : 'Neon Spire Tower')
+          }, arch, mats);
+        } else {
+          buildDetailedMidriseTower(THREE, this, blkGrp, {
+            cx: ox,
+            cz: oz,
+            width: primaryW,
+            depth: primaryD,
+            height: primaryH,
+            accent: districtType % 4 === 0 ? 'aqua' : 'pink'
+          }, arch, mats);
+        }
       }
 
       if (w > 34 || d > 34) {
@@ -23374,6 +23447,42 @@ export class Driving3DModule {
         ) {
           continue;
         }
+        if (box.obb) {
+          const obb = box.obb;
+          const rdx = this.playerX - obb.cx;
+          const rdz = this.playerZ - obb.cz;
+          const lx = rdx * obb.cos - rdz * obb.sin;
+          const lz = rdx * obb.sin + rdz * obb.cos;
+          const clx = Math.max(-obb.halfW, Math.min(obb.halfW, lx));
+          const clz = Math.max(-obb.halfD, Math.min(obb.halfD, lz));
+          const ldx = lx - clx;
+          const ldz = lz - clz;
+          const dSq = ldx * ldx + ldz * ldz;
+          if (dSq < footRadiusSq) {
+            let lnx = 0;
+            let lnz = 0;
+            let push = 0;
+            if (dSq > 0.00001) {
+              const d = Math.sqrt(dSq);
+              lnx = ldx / d;
+              lnz = ldz / d;
+              push = footRadius - d;
+            } else {
+              const pxL = obb.halfW - Math.abs(lx);
+              const pzL = obb.halfD - Math.abs(lz);
+              if (pxL < pzL) {
+                lnx = lx >= 0 ? 1 : -1;
+                push = footRadius + pxL;
+              } else {
+                lnz = lz >= 0 ? 1 : -1;
+                push = footRadius + pzL;
+              }
+            }
+            this.playerX += (lnx * obb.cos + lnz * obb.sin) * push;
+            this.playerZ += (-lnx * obb.sin + lnz * obb.cos) * push;
+          }
+          continue;
+        }
         const cx = Math.max(box.minX, Math.min(box.maxX, this.playerX));
         const cz = Math.max(box.minZ, Math.min(box.maxZ, this.playerZ));
         const dx = this.playerX - cx;
@@ -24040,31 +24149,65 @@ export class Driving3DModule {
           for (let c = 0; c < spineOffsets.length; c += 1) {
             const sx = this.carX + fwdX * spineOffsets[c];
             const sz = this.carZ + fwdZ * spineOffsets[c];
-            const closestX = Math.max(box.minX, Math.min(box.maxX, sx));
-            const closestZ = Math.max(box.minZ, Math.min(box.maxZ, sz));
-            const dx = sx - closestX;
-            const dz = sz - closestZ;
-            const distSq = dx * dx + dz * dz;
-            if (distSq >= carRadiusSq) continue;
-
             let nx = 0;
             let nz = 0;
             let overlap = 0;
-            if (distSq > 0.00001) {
-              const dist = Math.sqrt(distSq);
-              nx = dx / dist;
-              nz = dz / dist;
-              overlap = carRadius - dist;
+
+            if (box.obb) {
+              const obb = box.obb;
+              const rdx = sx - obb.cx;
+              const rdz = sz - obb.cz;
+              const lx = rdx * obb.cos - rdz * obb.sin;
+              const lz = rdx * obb.sin + rdz * obb.cos;
+              const clx = Math.max(-obb.halfW, Math.min(obb.halfW, lx));
+              const clz = Math.max(-obb.halfD, Math.min(obb.halfD, lz));
+              const ldx = lx - clx;
+              const ldz = lz - clz;
+              const distSq = ldx * ldx + ldz * ldz;
+              if (distSq >= carRadiusSq) continue;
+              let lnx = 0;
+              let lnz = 0;
+              if (distSq > 0.00001) {
+                const dist = Math.sqrt(distSq);
+                lnx = ldx / dist;
+                lnz = ldz / dist;
+                overlap = carRadius - dist;
+              } else {
+                const pxL = obb.halfW - Math.abs(lx);
+                const pzL = obb.halfD - Math.abs(lz);
+                if (pxL < pzL) {
+                  lnx = lx >= 0 ? 1 : -1;
+                  overlap = carRadius + pxL;
+                } else {
+                  lnz = lz >= 0 ? 1 : -1;
+                  overlap = carRadius + pzL;
+                }
+              }
+              nx = lnx * obb.cos + lnz * obb.sin;
+              nz = -lnx * obb.sin + lnz * obb.cos;
             } else {
-              const dL = sx - box.minX;
-              const dR = box.maxX - sx;
-              const dT = sz - box.minZ;
-              const dB = box.maxZ - sz;
-              const minEdge = Math.min(dL, dR, dT, dB);
-              if (minEdge === dL) { nx = -1; nz = 0; overlap = carRadius + dL; }
-              else if (minEdge === dR) { nx = 1; nz = 0; overlap = carRadius + dR; }
-              else if (minEdge === dT) { nx = 0; nz = -1; overlap = carRadius + dT; }
-              else { nx = 0; nz = 1; overlap = carRadius + dB; }
+              const closestX = Math.max(box.minX, Math.min(box.maxX, sx));
+              const closestZ = Math.max(box.minZ, Math.min(box.maxZ, sz));
+              const dx = sx - closestX;
+              const dz = sz - closestZ;
+              const distSq = dx * dx + dz * dz;
+              if (distSq >= carRadiusSq) continue;
+              if (distSq > 0.00001) {
+                const dist = Math.sqrt(distSq);
+                nx = dx / dist;
+                nz = dz / dist;
+                overlap = carRadius - dist;
+              } else {
+                const dL = sx - box.minX;
+                const dR = box.maxX - sx;
+                const dT = sz - box.minZ;
+                const dB = box.maxZ - sz;
+                const minEdge = Math.min(dL, dR, dT, dB);
+                if (minEdge === dL) { nx = -1; nz = 0; overlap = carRadius + dL; }
+                else if (minEdge === dR) { nx = 1; nz = 0; overlap = carRadius + dR; }
+                else if (minEdge === dT) { nx = 0; nz = -1; overlap = carRadius + dT; }
+                else { nx = 0; nz = 1; overlap = carRadius + dB; }
+              }
             }
 
             this.carX += nx * overlap;

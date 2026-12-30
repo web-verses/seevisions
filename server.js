@@ -319,6 +319,8 @@ app.get('/api/drive/building-assets', async (req, res) => {
   }
 });
 
+const MODEL_UPLOAD_DIR = path.join(__dirname, 'public', 'uploads', 'models');
+
 app.get('/api/world-builder/assets', async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   try {
@@ -338,9 +340,10 @@ app.get('/api/world-builder/assets', async (req, res) => {
       'public/assets',
       new Set(['aistudio'])
     );
+    const uploadedModels = await scanDirectoryForGlbAssets(MODEL_UPLOAD_DIR, 'public/uploads/models');
     const seenUrls = new Set();
     const assets = [];
-    [...rootAssets, ...publicAssets].forEach((item) => {
+    [...uploadedModels, ...rootAssets, ...publicAssets].forEach((item) => {
       if (seenUrls.has(item.url)) return;
       seenUrls.add(item.url);
       assets.push(item);
@@ -355,6 +358,82 @@ app.get('/api/world-builder/assets', async (req, res) => {
     res.status(500).json({ ok: false, assets: [] });
   }
 });
+
+app.post(
+  '/api/world-builder/upload-model',
+  express.raw({ type: ['model/gltf-binary', 'model/gltf+json', 'application/octet-stream', 'application/json', '*/*'], limit: '35mb' }),
+  async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      const buf = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+      if (!buf.length) {
+        return res.status(400).json({ ok: false, error: 'Empty model file.' });
+      }
+      if (buf.length > 35 * 1024 * 1024) {
+        return res.status(413).json({ ok: false, error: 'Model exceeds 35 MB upload limit.' });
+      }
+
+      const rawName = decodeURIComponent(String(req.headers['x-model-filename'] || 'custom_asset.glb'));
+      const extRaw = path.extname(rawName).toLowerCase();
+      const isGlbMagic = buf.length >= 12 && buf.toString('ascii', 0, 4) === 'glTF';
+      let ext = '';
+      if (extRaw === '.glb' || isGlbMagic) {
+        if (!isGlbMagic) {
+          return res.status(400).json({ ok: false, error: 'Invalid .glb binary header.' });
+        }
+        ext = '.glb';
+      } else if (extRaw === '.gltf') {
+        try {
+          const parsed = JSON.parse(buf.toString('utf8'));
+          if (!parsed || typeof parsed !== 'object' || !parsed.asset) {
+            return res.status(400).json({ ok: false, error: 'Invalid .gltf JSON structure.' });
+          }
+          ext = '.gltf';
+        } catch (_parseErr) {
+          return res.status(400).json({ ok: false, error: 'Malformed .gltf JSON.' });
+        }
+      } else {
+        return res.status(400).json({ ok: false, error: 'Only .glb or .gltf files are supported.' });
+      }
+
+      const rawTitle = decodeURIComponent(String(req.headers['x-model-label'] || ''));
+      const stem = path.basename(rawName, path.extname(rawName))
+        .toLowerCase()
+        .replace(/[^a-z0-9_-]+/g, '_')
+        .replace(/^_+|_+$/g, '')
+        .slice(0, 40) || 'custom_asset';
+      const safeFileName = `${Date.now().toString(36)}_${stem}${ext}`;
+
+      await fs.mkdir(MODEL_UPLOAD_DIR, { recursive: true });
+      const destPath = path.resolve(MODEL_UPLOAD_DIR, safeFileName);
+      if (!destPath.startsWith(path.resolve(MODEL_UPLOAD_DIR) + path.sep)) {
+        return res.status(400).json({ ok: false, error: 'Invalid destination path.' });
+      }
+      await fs.writeFile(destPath, buf);
+
+      const relPath = `public/uploads/models/${safeFileName}`;
+      const label = (rawTitle || formatDiscoveredBuildingLabel(rawName)).trim().slice(0, 64);
+      res.json({
+        ok: true,
+        asset: {
+          id: `up_${safeFileName.replace(/\.(glb|gltf)$/i, '')}`,
+          fileName: safeFileName,
+          relPath,
+          label,
+          category: 'buildings',
+          kind: 'building',
+          url: relPath,
+          glbUrl: relPath,
+          fileSizeBytes: buf.length,
+          order: 10
+        }
+      });
+    } catch (err) {
+      console.error('Model upload error:', err);
+      res.status(500).json({ ok: false, error: 'Failed to save model.' });
+    }
+  }
+);
 
 // ============================================================================
 // SHARED TV VIDEO UPLOAD & "SAVED FOR EVERYONE" CATALOG

@@ -34,6 +34,10 @@ import {
   computeAutoMaterialForPart
 } from './DriveBuilderAssets.js?v=2';
 import {
+  buildDetailedSkyscraperGroup,
+  buildConfigurableBuildingGroup
+} from './DriveWalkInBuilder.js';
+import {
   DriveBuilderThumbnailService,
   buildSvgFallbackThumbnail
 } from './DriveBuilderThumbnails.js?v=1';
@@ -615,6 +619,20 @@ export class DriveWorldBuilder {
     this._matUndoSnapshot = null;
     this._roadUndoSnapshot = null;
     this._pendingAttachPromises = new Set();
+
+    this.builderDraftConfig = {
+      template: 'modern_tower',
+      width: 18,
+      depth: 16,
+      floors: 4,
+      storyHeight: 3.8,
+      doorSide: '+Z',
+      walkIn: true,
+      penthouse: false,
+      theme: 'glass',
+      label: 'Custom Modular Building',
+      slots: {}
+    };
   }
 
   getTHREE() {
@@ -1143,6 +1161,16 @@ export class DriveWorldBuilder {
           preview.add(sub);
         }
       });
+    } else if (presetId === 'custom_building') {
+      const cfg = this.builderDraftConfig || {};
+      preview = this.buildItemGroup(THREE, {
+        presetId: 'custom_building',
+        w: cfg.width || 18,
+        l: cfg.depth || 16,
+        h: (cfg.floors || 4) * (cfg.storyHeight || 3.8),
+        color: '#52ecff',
+        builderConfig: cfg
+      }, this.getArchPack(), mats);
     } else {
       const spec = this.getPalette().find((p) => p.id === presetId);
       if (!spec) return null;
@@ -1223,61 +1251,263 @@ export class DriveWorldBuilder {
       s = s.replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim();
       return s;
     };
-    group.traverse((obj) => {
-      if (!obj || !obj.isMesh || seen.has(obj)) return;
-      if (obj.userData?.isBuilderGizmo || obj.userData?.isGlbPlaceholder) return;
-      seen.add(obj);
-      const idx = parts.length;
-      obj.userData = { ...(obj.userData || {}), builderPartIndex: idx };
-      const rawName = obj.name || '';
-      const isGeneric = /^(?:object|mesh|node|cube|plane|sphere|cylinder)[_\s.-]*\d*$/i.test(rawName);
-      const parentName = !isGeneric || !obj.parent?.name ? '' : obj.parent.name;
-      const matName = Array.isArray(obj.material) ? obj.material[0]?.name : obj.material?.name;
-      const label = cleanPartLabel(!isGeneric && rawName ? rawName : (matName || parentName || rawName)) || `Part ${idx + 1}`;
-      parts.push({ idx, mesh: obj, label });
-    });
+    const visit = (obj) => {
+      if (!obj || obj.userData?.isBuilderGizmo || obj.userData?.isGlbPlaceholder || obj.userData?.isPluginPlaceholder) return;
+      if (obj.userData?._isPartSwapContainer) {
+        if (!seen.has(obj)) {
+          seen.add(obj);
+          const idx = parts.length;
+          obj.userData.builderPartIndex = idx;
+          if (obj.userData._origMeshRef) {
+            obj.userData._origMeshRef.userData.builderPartIndex = idx;
+          }
+          obj.traverse((ch) => {
+            if (ch && ch.isMesh) {
+              ch.userData = { ...(ch.userData || {}), builderPartIndex: idx };
+            }
+          });
+          const label = obj.userData._swapLabel || cleanPartLabel(obj.name) || `Part ${idx + 1}`;
+          parts.push({
+            idx,
+            mesh: obj,
+            origMesh: obj.userData._origMeshRef || null,
+            isSwapped: true,
+            label
+          });
+        }
+        return;
+      }
+      if (obj.isMesh && !obj.userData?._hiddenBySwap && !seen.has(obj)) {
+        seen.add(obj);
+        const idx = parts.length;
+        obj.userData = { ...(obj.userData || {}), builderPartIndex: idx };
+        const rawName = obj.name || '';
+        const isGeneric = /^(?:object|mesh|node|cube|plane|sphere|cylinder)[_\s.-]*\d*$/i.test(rawName);
+        const parentName = !isGeneric || !obj.parent?.name ? '' : obj.parent.name;
+        const matName = Array.isArray(obj.material) ? obj.material[0]?.name : obj.material?.name;
+        const label = cleanPartLabel(!isGeneric && rawName ? rawName : (matName || parentName || rawName)) || `Part ${idx + 1}`;
+        parts.push({ idx, mesh: obj, label });
+      }
+      if (Array.isArray(obj.children)) {
+        const snapshot = [...obj.children];
+        for (let i = 0; i < snapshot.length; i += 1) {
+          visit(snapshot[i]);
+        }
+      }
+    };
+    visit(group);
     return parts;
+  }
+
+  _buildReplacementNodeForSwap(THREE, swapSpec) {
+    if (!THREE || !swapSpec) return null;
+    const pid = swapSpec.presetId || '';
+    const glbUrl = swapSpec.glbUrl || '';
+    const mats = this.createBuilderMaterials();
+    const arch = this.getArchPack();
+    const customGrp = pid ? buildCustomBuilderAsset(THREE, pid, { w: 4, l: 4, h: 4, color: '#52ecff' }, this.host) : null;
+    if (customGrp) return { node: customGrp, asyncGlbUrl: null };
+    if (pid && !glbUrl && pid !== 'custom_building') {
+      const built = this.buildItemGroup(THREE, { presetId: pid, w: 6, l: 6, h: 6, color: '#52ecff' }, arch, mats);
+      if (built) return { node: built, asyncGlbUrl: null };
+    }
+    if (glbUrl) {
+      const cached = this.glbResolvedTemplates.get(glbUrl);
+      if (cached?.template) {
+        return { node: cached.template.clone(true), asyncGlbUrl: null };
+      }
+      return { node: null, asyncGlbUrl: glbUrl };
+    }
+    return null;
+  }
+
+  _fitReplacementIntoGeomBox(THREE, repNode, targetGeomBox) {
+    if (!THREE || !repNode || !targetGeomBox || targetGeomBox.isEmpty()) return;
+    const tgtSize = new THREE.Vector3();
+    const tgtCenter = new THREE.Vector3();
+    targetGeomBox.getSize(tgtSize);
+    targetGeomBox.getCenter(tgtCenter);
+
+    repNode.updateMatrixWorld(true);
+    const repBox = new THREE.Box3().setFromObject(repNode);
+    if (repBox.isEmpty()) return;
+    const repSize = new THREE.Vector3();
+    const repCenter = new THREE.Vector3();
+    repBox.getSize(repSize);
+
+    const sx = Math.max(0.08, tgtSize.x) / Math.max(0.08, repSize.x);
+    const sy = Math.max(0.08, tgtSize.y) / Math.max(0.08, repSize.y);
+    const sz = Math.max(0.08, tgtSize.z) / Math.max(0.08, repSize.z);
+    repNode.scale.set(repNode.scale.x * sx, repNode.scale.y * sy, repNode.scale.z * sz);
+    repNode.updateMatrixWorld(true);
+
+    const scaledBox = new THREE.Box3().setFromObject(repNode);
+    scaledBox.getCenter(repCenter);
+    repNode.position.set(
+      repNode.position.x + (tgtCenter.x - repCenter.x),
+      repNode.position.y + (tgtCenter.y - repCenter.y),
+      repNode.position.z + (tgtCenter.z - repCenter.z)
+    );
+  }
+
+  _mountSwapContainerForPart(group, origMesh, swapSpec, idx) {
+    const THREE = this.getTHREE();
+    if (!THREE || !origMesh || !origMesh.parent || !swapSpec) return origMesh;
+    const swapKey = `${swapSpec.presetId || ''}|${swapSpec.glbUrl || ''}`;
+    if (!origMesh.geometry?.boundingBox) origMesh.geometry?.computeBoundingBox?.();
+    const geomBox = origMesh.geometry?.boundingBox
+      ? origMesh.geometry.boundingBox.clone()
+      : new THREE.Box3(new THREE.Vector3(-0.5, -0.5, -0.5), new THREE.Vector3(0.5, 0.5, 0.5));
+
+    const container = new THREE.Group();
+    container.name = origMesh.name || `SwappedPart_${idx + 1}`;
+    container.userData = {
+      _isPartSwapContainer: true,
+      _origMeshRef: origMesh,
+      _swapKey: swapKey,
+      _swapLabel: swapSpec.label || swapSpec.presetId || 'Swapped Asset',
+      builderPartIndex: idx,
+      _basePartTf: { ...(origMesh.userData._basePartTf || {}) }
+    };
+    const base = origMesh.userData._basePartTf;
+    if (base) {
+      container.position.set(base.x, base.y, base.z);
+      container.rotation.set(base.rx, base.ry, base.rz);
+      container.scale.set(base.sx, base.sy, base.sz);
+    }
+
+    const built = this._buildReplacementNodeForSwap(THREE, swapSpec);
+    if (built?.node) {
+      this._fitReplacementIntoGeomBox(THREE, built.node, geomBox);
+      container.add(built.node);
+    } else if (built?.asyncGlbUrl) {
+      const phSize = new THREE.Vector3();
+      const phCenter = new THREE.Vector3();
+      geomBox.getSize(phSize);
+      geomBox.getCenter(phCenter);
+      const ph = new THREE.Mesh(
+        new THREE.BoxGeometry(Math.max(0.2, phSize.x), Math.max(0.2, phSize.y), Math.max(0.2, phSize.z)),
+        new THREE.MeshBasicMaterial({ color: 0x52ecff, wireframe: true, transparent: true, opacity: 0.5 })
+      );
+      ph.position.copy(phCenter);
+      ph.userData = { isGlbPlaceholder: true };
+      container.add(ph);
+
+      const loadP = (async () => {
+        const res = await this.ensureGlbTemplateLoaded(built.asyncGlbUrl, swapSpec.kind || 'prop');
+        if (!res?.template || !container.parent) return;
+        const toRem = container.children.filter((c) => c.userData?.isGlbPlaceholder);
+        toRem.forEach((c) => {
+          container.remove(c);
+          c.geometry?.dispose?.();
+          c.material?.dispose?.();
+        });
+        const rep = res.template.clone(true);
+        this._fitReplacementIntoGeomBox(THREE, rep, geomBox);
+        container.add(rep);
+        this.collectSelectableParts(group);
+        if (this.selectedRef?.group === group) {
+          this.updateSelectionOutline();
+        }
+      })();
+      this._pendingAttachPromises.add(loadP);
+      loadP.finally(() => this._pendingAttachPromises.delete(loadP));
+    }
+
+    origMesh.visible = false;
+    origMesh.userData._hiddenBySwap = true;
+    origMesh.parent.add(container);
+    container.traverse((ch) => {
+      if (ch && ch.isMesh) {
+        ch.userData = { ...(ch.userData || {}), builderPartIndex: idx };
+      }
+    });
+    return container;
+  }
+
+  _unmountSwapContainer(swapContainer) {
+    if (!swapContainer || !swapContainer.userData?._isPartSwapContainer) return null;
+    const orig = swapContainer.userData._origMeshRef || null;
+    if (swapContainer.parent) {
+      swapContainer.parent.remove(swapContainer);
+    }
+    this.host?.disposeObject3D?.(swapContainer, true);
+    if (orig) {
+      delete orig.userData._hiddenBySwap;
+      orig.visible = true;
+    }
+    return orig;
   }
 
   applyPartEditsToGroup(group, partEdits = null, objectMat = null) {
     const THREE = this.getTHREE();
     if (!group) return;
-    const parts = this.collectSelectableParts(group);
+    let parts = this.collectSelectableParts(group);
     const maxAnisotropy = this.host?.maxAnisotropy || 4;
+    let structureChanged = false;
+
     for (let i = 0; i < parts.length; i += 1) {
-      const { idx, mesh } = parts[i];
-      if (!mesh.userData._basePartTf) {
-        mesh.userData._basePartTf = {
-          x: mesh.position.x,
-          y: mesh.position.y,
-          z: mesh.position.z,
-          rx: mesh.rotation.x,
-          ry: mesh.rotation.y,
-          rz: mesh.rotation.z,
-          sx: mesh.scale.x,
-          sy: mesh.scale.y,
-          sz: mesh.scale.z
+      const part = parts[i];
+      const idx = part.idx;
+      const pe = partEdits && partEdits[String(idx)];
+      let activeNode = part.mesh;
+
+      if (!activeNode.userData._basePartTf) {
+        activeNode.userData._basePartTf = {
+          x: activeNode.position.x,
+          y: activeNode.position.y,
+          z: activeNode.position.z,
+          rx: activeNode.rotation.x,
+          ry: activeNode.rotation.y,
+          rz: activeNode.rotation.z,
+          sx: activeNode.scale.x,
+          sy: activeNode.scale.y,
+          sz: activeNode.scale.z
         };
       }
-      const base = mesh.userData._basePartTf;
-      const pe = partEdits && partEdits[String(idx)];
+
+      if (pe?.swap) {
+        const wantKey = `${pe.swap.presetId || ''}|${pe.swap.glbUrl || ''}`;
+        if (!activeNode.userData._isPartSwapContainer) {
+          activeNode = this._mountSwapContainerForPart(group, activeNode, pe.swap, idx);
+          structureChanged = true;
+        } else if (activeNode.userData._swapKey !== wantKey) {
+          const orig = this._unmountSwapContainer(activeNode);
+          if (orig) {
+            activeNode = this._mountSwapContainerForPart(group, orig, pe.swap, idx);
+            structureChanged = true;
+          }
+        }
+      } else if (activeNode.userData?._isPartSwapContainer) {
+        const orig = this._unmountSwapContainer(activeNode);
+        if (orig) {
+          activeNode = orig;
+          structureChanged = true;
+        }
+      }
+
+      const base = activeNode.userData._basePartTf || part.mesh.userData._basePartTf;
       if (pe) {
-        mesh.position.set(pe.x, pe.y, pe.z);
-        mesh.rotation.set(pe.rx, pe.ry, pe.rz);
-        mesh.scale.set(pe.sx, pe.sy, pe.sz);
-        mesh.visible = !pe.hidden;
-      } else {
-        mesh.position.set(base.x, base.y, base.z);
-        mesh.rotation.set(base.rx, base.ry, base.rz);
-        mesh.scale.set(base.sx, base.sy, base.sz);
-        mesh.visible = true;
+        activeNode.position.set(pe.x, pe.y, pe.z);
+        activeNode.rotation.set(pe.rx, pe.ry, pe.rz);
+        activeNode.scale.set(pe.sx, pe.sy, pe.sz);
+        activeNode.visible = !pe.hidden;
+      } else if (base) {
+        activeNode.position.set(base.x, base.y, base.z);
+        activeNode.rotation.set(base.rx, base.ry, base.rz);
+        activeNode.scale.set(base.sx, base.sy, base.sz);
+        activeNode.visible = true;
       }
       const activeMat = pe?.mat || objectMat || null;
       if (THREE) {
-        applyMaterialEditToObject(THREE, mesh, activeMat, { maxAnisotropy });
+        applyMaterialEditToObject(THREE, activeNode, activeMat, { maxAnisotropy });
       }
-      mesh.matrixAutoUpdate = true;
-      mesh.updateMatrix();
+      activeNode.matrixAutoUpdate = true;
+      activeNode.updateMatrix();
+    }
+
+    if (structureChanged) {
+      parts = this.collectSelectableParts(group);
     }
   }
 
@@ -1711,6 +1941,7 @@ export class DriveWorldBuilder {
         </div>
         <div class="builder-cat-tabs" id="builder-cat-tabs">
           <button type="button" class="builder-cat-btn is-active" data-bcat="all">All</button>
+          <button type="button" class="builder-cat-btn" data-bcat="builder" title="Build custom multi-story walk-in buildings with plug-in slots">Build</button>
           <button type="button" class="builder-cat-btn" data-bcat="buildings">Buildings</button>
           <button type="button" class="builder-cat-btn" data-bcat="kit">Build Kit</button>
           <button type="button" class="builder-cat-btn" data-bcat="blueprints">Blueprints</button>
@@ -2188,9 +2419,299 @@ export class DriveWorldBuilder {
     } catch (_err) {}
   }
 
+  async uploadBuilderModelFile(file) {
+    if (!file) return null;
+    this.setStatus(`Uploading "${file.name}"...`);
+    try {
+      const buf = await file.arrayBuffer();
+      const res = await fetch('/api/world-builder/upload-model', {
+        method: 'POST',
+        headers: {
+          'Content-Type': file.name.toLowerCase().endsWith('.gltf') ? 'model/gltf+json' : 'model/gltf-binary',
+          'X-Model-Filename': encodeURIComponent(file.name),
+          'X-Model-Label': encodeURIComponent(file.name.replace(/\.(glb|gltf)$/i, ''))
+        },
+        body: buf
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.ok || !data.asset) {
+        throw new Error(data?.error || `HTTP ${res.status}`);
+      }
+      await this.refreshDiscoveredAssets({ silent: true, syncGitHub: false });
+      const exists = this.discoveredAssets.some((a) => a.glbUrl === data.asset.glbUrl);
+      if (!exists) {
+        this.discoveredAssets.unshift({
+          ...data.asset,
+          isAutoAsset: true,
+          w: 14,
+          l: 14,
+          h: 12,
+          color: '#52ecff'
+        });
+      }
+      this.setStatus(`Uploaded "${data.asset.label}" — ready in Toolbox, Plug-Ins & Swapper!`);
+      return data.asset;
+    } catch (err) {
+      this.setStatus(`Model upload failed: ${err?.message || 'error'}`);
+      return null;
+    }
+  }
+
+  getSwapAssetOptions(mode = 'whole') {
+    const palette = this.getPalette();
+    const out = [];
+    const seen = new Set();
+    const pushItem = (opt) => {
+      const key = `${opt.presetId || ''}|${opt.glbUrl || ''}`;
+      if (!key || key === '|' || seen.has(key)) return;
+      seen.add(key);
+      out.push(opt);
+    };
+    if (mode === 'part') {
+      palette
+        .filter((p) => p.category === 'kit' || p.category === 'props' || p.glbUrl || p.id === 'city_condo_glb' || p.id === 'vizcayne_tower_glb')
+        .forEach((p) => {
+          pushItem({
+            value: p.id,
+            presetId: p.id,
+            glbUrl: p.glbUrl || '',
+            kind: p.kind || 'prop',
+            label: `${p.label}${p.category === 'kit' ? ' (Kit)' : p.glbUrl ? '' : ' (Prop)'}`
+          });
+        });
+    } else {
+      palette
+        .filter((p) => p.kind !== 'road')
+        .forEach((p) => {
+          pushItem({
+            value: p.id,
+            presetId: p.id,
+            glbUrl: p.glbUrl || '',
+            kind: p.kind || 'building',
+            label: p.label
+          });
+        });
+    }
+    return out;
+  }
+
+  renderBuildingBuilderStudio() {
+    if (!this.paletteGridEl) return;
+    const cfg = this.builderDraftConfig;
+    const pluginChoices = [
+      { id: '', label: 'None (Standard)', glbUrl: '', kind: 'prop' },
+      ...this.getSwapAssetOptions('part')
+    ];
+    const renderSlotOptions = (slotKey) => {
+      const cur = cfg.slots?.[slotKey];
+      const curKey = cur ? (cur.presetId || cur.glbUrl || '') : '';
+      return pluginChoices.map((ch) => {
+        const val = ch.presetId || ch.glbUrl || '';
+        const isSel = val && curKey && (val === cur.presetId || (ch.glbUrl && ch.glbUrl === cur.glbUrl));
+        return `<option value="${val}" data-glb="${ch.glbUrl || ''}" data-kind="${ch.kind || 'prop'}" data-label="${ch.label}"${isSel ? ' selected' : ''}>${ch.label}</option>`;
+      }).join('');
+    };
+
+    const selItem = this.selectedRef?.kind === 'item'
+      ? (this.layout.placedItems || []).find((it) => it.id === this.selectedRef.id)
+      : null;
+    const canUpdateSel = Boolean(selItem && selItem.presetId === 'custom_building');
+    const isStampActive = this.stampPresetId === 'custom_building';
+
+    this.paletteGridEl.innerHTML = `
+      <div class="builder-studio-form">
+        <div class="builder-studio-sec">
+          <span class="builder-studio-title">Building Blueprint</span>
+          <label class="builder-studio-field">
+            <span>Name</span>
+            <input type="text" id="inp-bs-label" maxlength="60" value="${(cfg.label || 'Custom Building').replace(/"/g, '&quot;')}" />
+          </label>
+          <div class="builder-studio-row2">
+            <label class="builder-studio-field">
+              <span>Template</span>
+              <select id="sel-bs-template">
+                <option value="modern_tower"${cfg.template === 'modern_tower' ? ' selected' : ''}>Modern Tower</option>
+                <option value="skyscraper"${cfg.template === 'skyscraper' ? ' selected' : ''}>Skyscraper (Elevator)</option>
+                <option value="retail_shop"${cfg.template === 'retail_shop' ? ' selected' : ''}>Walk-In Shop</option>
+                <option value="bistro"${cfg.template === 'bistro' ? ' selected' : ''}>Cafe / Bistro</option>
+                <option value="loft"${cfg.template === 'loft' ? ' selected' : ''}>Urban Loft</option>
+                <option value="warehouse"${cfg.template === 'warehouse' ? ' selected' : ''}>Warehouse</option>
+              </select>
+            </label>
+            <label class="builder-studio-field">
+              <span>Theme</span>
+              <select id="sel-bs-theme">
+                <option value="glass"${cfg.theme === 'glass' ? ' selected' : ''}>Glass</option>
+                <option value="stucco"${cfg.theme === 'stucco' ? ' selected' : ''}>Miami Stucco</option>
+                <option value="brick"${cfg.theme === 'brick' ? ' selected' : ''}>Urban Brick</option>
+                <option value="cyber"${cfg.theme === 'cyber' ? ' selected' : ''}>Cyber Neon</option>
+                <option value="artdeco"${cfg.theme === 'artdeco' ? ' selected' : ''}>Art-Deco</option>
+              </select>
+            </label>
+          </div>
+          <div class="builder-studio-row2">
+            <label class="builder-studio-field">
+              <span>Width (m)</span>
+              <input type="number" id="inp-bs-width" min="8" max="48" step="1" value="${cfg.width}" />
+            </label>
+            <label class="builder-studio-field">
+              <span>Depth (m)</span>
+              <input type="number" id="inp-bs-depth" min="8" max="48" step="1" value="${cfg.depth}" />
+            </label>
+          </div>
+          <div class="builder-studio-row2">
+            <label class="builder-studio-field">
+              <span>Stories</span>
+              <input type="number" id="inp-bs-floors" min="1" max="32" step="1" value="${cfg.floors}" />
+            </label>
+            <label class="builder-studio-field">
+              <span>Story Ht (m)</span>
+              <input type="number" id="inp-bs-flh" min="3.1" max="5.5" step="0.1" value="${cfg.storyHeight}" />
+            </label>
+          </div>
+          <div class="builder-studio-row2">
+            <label class="builder-studio-field">
+              <span>Door Side</span>
+              <select id="sel-bs-door">
+                <option value="+Z"${cfg.doorSide === '+Z' ? ' selected' : ''}>Front (+Z)</option>
+                <option value="-Z"${cfg.doorSide === '-Z' ? ' selected' : ''}>Back (-Z)</option>
+                <option value="+X"${cfg.doorSide === '+X' ? ' selected' : ''}>East (+X)</option>
+                <option value="-X"${cfg.doorSide === '-X' ? ' selected' : ''}>West (-X)</option>
+              </select>
+            </label>
+            <div class="builder-studio-checks">
+              <label><input type="checkbox" id="chk-bs-walkin"${cfg.walkIn !== false ? ' checked' : ''} /> Walk-In</label>
+              <label><input type="checkbox" id="chk-bs-penthouse"${cfg.penthouse ? ' checked' : ''} /> Penthouse</label>
+            </div>
+          </div>
+        </div>
+
+        <div class="builder-studio-sec">
+          <div class="builder-parts-head">
+            <span class="builder-studio-title">Plug-In Asset Slots</span>
+            <button type="button" class="builder-act-btn" id="btn-bs-upload-glb" title="Upload your own .glb or .gltf model">+ Upload .GLB</button>
+            <input type="file" id="inp-bs-glb-file" accept=".glb,.gltf" style="display:none" />
+          </div>
+          <label class="builder-plugin-row"><span>Entrance</span><select data-bs-slot="entry">${renderSlotOptions('entry')}</select></label>
+          <label class="builder-plugin-row"><span>Facade</span><select data-bs-slot="facade">${renderSlotOptions('facade')}</select></label>
+          <label class="builder-plugin-row"><span>Roof</span><select data-bs-slot="roof">${renderSlotOptions('roof')}</select></label>
+          <label class="builder-plugin-row"><span>Interior</span><select data-bs-slot="interior">${renderSlotOptions('interior')}</select></label>
+        </div>
+
+        <div class="builder-studio-actions">
+          <button type="button" class="builder-pal-spawn" id="btn-bs-build-drop">Build &amp; Drop</button>
+          <button type="button" class="builder-pal-stamp${isStampActive ? ' is-active' : ''}" id="btn-bs-build-stamp">${isStampActive ? 'Aiming Map...' : 'Place on Map'}</button>
+          ${canUpdateSel ? `<button type="button" class="builder-pal-spawn is-full-span" id="btn-bs-update-sel">Update Selected Building</button>` : ''}
+        </div>
+      </div>
+    `;
+
+    const syncDraftFromForm = () => {
+      const form = this.paletteGridEl;
+      if (!form) return;
+      cfg.label = String(form.querySelector('#inp-bs-label')?.value || 'Custom Building').trim() || 'Custom Building';
+      cfg.template = form.querySelector('#sel-bs-template')?.value || 'modern_tower';
+      cfg.theme = form.querySelector('#sel-bs-theme')?.value || 'glass';
+      cfg.width = Math.max(8, Math.min(48, parseFloat(form.querySelector('#inp-bs-width')?.value) || 18));
+      cfg.depth = Math.max(8, Math.min(48, parseFloat(form.querySelector('#inp-bs-depth')?.value) || 16));
+      cfg.floors = Math.max(1, Math.min(32, Math.round(parseFloat(form.querySelector('#inp-bs-floors')?.value) || 4)));
+      cfg.storyHeight = Math.max(3.1, Math.min(5.5, parseFloat(form.querySelector('#inp-bs-flh')?.value) || 3.8));
+      cfg.doorSide = form.querySelector('#sel-bs-door')?.value || '+Z';
+      cfg.walkIn = Boolean(form.querySelector('#chk-bs-walkin')?.checked);
+      cfg.penthouse = Boolean(form.querySelector('#chk-bs-penthouse')?.checked);
+      const nextSlots = {};
+      form.querySelectorAll('[data-bs-slot]').forEach((sel) => {
+        const slotKey = sel.dataset.bsSlot;
+        const opt = sel.selectedOptions?.[0];
+        const val = sel.value;
+        if (!val || !opt) return;
+        const glbUrl = opt.dataset.glb || '';
+        const kind = opt.dataset.kind || 'prop';
+        const label = opt.dataset.label || val;
+        nextSlots[slotKey] = {
+          presetId: val,
+          ...(glbUrl ? { glbUrl } : {}),
+          kind,
+          label
+        };
+      });
+      cfg.slots = nextSlots;
+      if (this.stampPresetId === 'custom_building') {
+        this.clearStampGhost();
+      }
+    };
+
+    this.paletteGridEl.querySelectorAll('input, select').forEach((el) => {
+      el.addEventListener('change', syncDraftFromForm);
+    });
+
+    const uploadBtn = this.paletteGridEl.querySelector('#btn-bs-upload-glb');
+    const fileInp = this.paletteGridEl.querySelector('#inp-bs-glb-file');
+    uploadBtn?.addEventListener('click', (e) => {
+      fileInp?.click();
+      e.currentTarget.blur();
+    });
+    fileInp?.addEventListener('change', async (e) => {
+      const f = e.target?.files?.[0];
+      if (!f) return;
+      const asset = await this.uploadBuilderModelFile(f);
+      fileInp.value = '';
+      if (asset) {
+        this.renderBuildingBuilderStudio();
+      }
+    });
+
+    this.paletteGridEl.querySelector('#btn-bs-build-drop')?.addEventListener('click', (e) => {
+      syncDraftFromForm();
+      this.stampPresetId = null;
+      this.clearStampGhost();
+      this.hideGroundTarget();
+      this.spawnPresetInFrontOfCamera('custom_building');
+      e.currentTarget.blur();
+    });
+
+    this.paletteGridEl.querySelector('#btn-bs-build-stamp')?.addEventListener('click', (e) => {
+      syncDraftFromForm();
+      this.stampPresetId = this.stampPresetId === 'custom_building' ? null : 'custom_building';
+      if (!this.stampPresetId) {
+        this.clearStampGhost();
+        this.hideGroundTarget();
+      } else {
+        if (this.gizmoMode === 'brush') this.setGizmoMode('translate');
+        this.setStatus('Aim on the map & click to place your Custom Building (R rotates, Esc cancels).');
+      }
+      this.updateStampBanner();
+      this.renderBuildingBuilderStudio();
+      e.currentTarget.blur();
+    });
+
+    this.paletteGridEl.querySelector('#btn-bs-update-sel')?.addEventListener('click', (e) => {
+      syncDraftFromForm();
+      if (!selItem) return;
+      this.pushUndoSnapshot();
+      const nextCfg = JSON.parse(JSON.stringify(cfg));
+      selItem.builderConfig = nextCfg;
+      selItem.label = nextCfg.label || 'Custom Building';
+      selItem.w = nextCfg.width || 18;
+      selItem.l = nextCfg.depth || 16;
+      selItem.h = Math.max(4, (nextCfg.floors || 4) * (nextCfg.storyHeight || 3.8) + (nextCfg.penthouse ? 3.8 : 0));
+      delete selItem.partEdits;
+      this.markDirtyAndSaveDraft();
+      this.applyLayout({ rebuildMinimap: true });
+      this.selectByRef('item', selItem.id);
+      this.setStatus(`Updated "${selItem.label}" geometry & plug-in slots.`);
+      e.currentTarget.blur();
+    });
+  }
+
   refreshPalette() {
     if (!this.paletteGridEl) return;
     const q = this.paletteSearch || '';
+
+    if (this.paletteFilter === 'builder') {
+      this.renderBuildingBuilderStudio();
+      return;
+    }
 
     if (this.paletteFilter === 'blueprints') {
       const bps = this.loadSavedBlueprints().filter((b) => {
@@ -3172,6 +3693,40 @@ export class DriveWorldBuilder {
         <button type="button" class="builder-act-btn builder-act-danger" id="btn-binsp-remove">${isPartSelected ? 'Delete Part' : multiCount ? `Delete (${multiCount})` : kind === 'builtin' ? 'Remove' : 'Delete'}</button>
       </div>
 
+      ${kind !== 'road' ? (() => {
+        const swapOpts = this.getSwapAssetOptions(isPartSelected ? 'part' : 'whole');
+        const activeSwap = isPartSelected
+          ? (partEdits?.[String(partIndex)]?.swap || null)
+          : (kind === 'builtin' ? (this.layout.overrides?.[id]?.swapAsset || null) : (itemRec ? { presetId: itemRec.presetId, glbUrl: itemRec.glbUrl || '' } : null));
+        const activeVal = activeSwap?.presetId || activeSwap?.glbUrl || '';
+        const hasBuiltinSwap = Boolean(!isPartSelected && kind === 'builtin' && this.layout.overrides?.[id]?.swapAsset);
+        const hasPartSwap = Boolean(isPartSelected && partEdits?.[String(partIndex)]?.swap);
+        return `
+          <div class="builder-swap-box">
+            <div class="builder-parts-head">
+              <span class="builder-parts-title">${isPartSelected ? 'Swap Part Asset' : 'Swap Building / Model'}</span>
+              <button type="button" class="builder-act-btn" id="btn-bswap-upload" title="Upload .GLB/.GLTF to swap in">+ .GLB</button>
+              <input type="file" id="inp-bswap-glb" accept=".glb,.gltf" style="display:none" />
+            </div>
+            <div class="builder-swap-row">
+              <select id="sel-bswap-asset">
+                ${swapOpts.map((o) => {
+                  const isSel = activeVal && (o.presetId === activeVal || (o.glbUrl && o.glbUrl === activeVal));
+                  return `<option value="${o.presetId}" data-glb="${o.glbUrl || ''}" data-kind="${o.kind || 'building'}" data-label="${o.label}"${isSel ? ' selected' : ''}>${o.label}</option>`;
+                }).join('')}
+              </select>
+              <button type="button" class="builder-act-btn builder-act-publish" id="btn-bswap-apply">Swap</button>
+            </div>
+            ${!isPartSelected ? `
+              <div class="builder-swap-opts">
+                <label><input type="checkbox" id="chk-bswap-fit" checked /> Auto-Fit Original Bounds</label>
+                ${hasBuiltinSwap ? `<button type="button" class="builder-act-btn" id="btn-bswap-restore">Restore Stock</button>` : ''}
+              </div>
+            ` : (hasPartSwap ? `<div class="builder-swap-opts"><span>Replaced with ${activeSwap.label || activeSwap.presetId}</span><button type="button" class="builder-act-btn" id="btn-bswap-restore">Reset Part Swap</button></div>` : '')}
+          </div>
+        `;
+      })() : ''}
+
       ${curMat ? `
         <div class="builder-mat-box">
           <div class="builder-parts-head">
@@ -3593,8 +4148,166 @@ export class DriveWorldBuilder {
       });
     });
 
+    const swapUploadBtn = this.inspectorBodyEl.querySelector('#btn-bswap-upload');
+    const swapFileInp = this.inspectorBodyEl.querySelector('#inp-bswap-glb');
+    swapUploadBtn?.addEventListener('click', (e) => {
+      swapFileInp?.click();
+      e.currentTarget.blur();
+    });
+    swapFileInp?.addEventListener('change', async (e) => {
+      const f = e.target?.files?.[0];
+      if (!f) return;
+      const asset = await this.uploadBuilderModelFile(f);
+      swapFileInp.value = '';
+      if (asset) {
+        this.applyAssetSwapToSelected({
+          presetId: asset.id,
+          glbUrl: asset.glbUrl,
+          label: asset.label,
+          kind: isPartSelected ? 'prop' : 'building'
+        }, { fitBounds: Boolean(this.inspectorBodyEl.querySelector('#chk-bswap-fit')?.checked ?? true) });
+      }
+    });
+
+    this.inspectorBodyEl.querySelector('#btn-bswap-apply')?.addEventListener('click', (e) => {
+      const sel = this.inspectorBodyEl?.querySelector('#sel-bswap-asset');
+      const opt = sel?.selectedOptions?.[0];
+      if (!sel || !opt) return;
+      const swapSpec = {
+        presetId: sel.value,
+        glbUrl: opt.dataset.glb || '',
+        label: opt.dataset.label || sel.value,
+        kind: opt.dataset.kind || 'building'
+      };
+      const fitBounds = Boolean(this.inspectorBodyEl.querySelector('#chk-bswap-fit')?.checked ?? true);
+      this.applyAssetSwapToSelected(swapSpec, { fitBounds });
+      e.currentTarget.blur();
+    });
+
+    this.inspectorBodyEl.querySelector('#btn-bswap-restore')?.addEventListener('click', (e) => {
+      this.applyAssetSwapToSelected(null);
+      e.currentTarget.blur();
+    });
+
     if (kind === 'road' || String(id).startsWith('road:')) {
       this.bindGlobalRoadEvents(roadStyle);
+    }
+  }
+
+  applyAssetSwapToSelected(swapSpec, { fitBounds = true } = {}) {
+    if (!this.selectedRef?.group) return;
+    const THREE = this.getTHREE();
+    const { kind, id, group, partIndex, targetObj } = this.selectedRef;
+    if (kind === 'road') return;
+    const isPartSelected = Number.isInteger(partIndex) && targetObj && targetObj !== group;
+
+    this.pushUndoSnapshot();
+
+    if (isPartSelected) {
+      const pEdits = this.getPartEditsMap(kind, id, { create: Boolean(swapSpec) });
+      const key = String(partIndex);
+      if (swapSpec) {
+        const base = targetObj.userData?._basePartTf || {
+          x: Math.round(targetObj.position.x * 1000) / 1000,
+          y: Math.round(targetObj.position.y * 1000) / 1000,
+          z: Math.round(targetObj.position.z * 1000) / 1000,
+          rx: Math.round(targetObj.rotation.x * 1000) / 1000,
+          ry: Math.round(targetObj.rotation.y * 1000) / 1000,
+          rz: Math.round(targetObj.rotation.z * 1000) / 1000,
+          sx: Math.round(targetObj.scale.x * 1000) / 1000,
+          sy: Math.round(targetObj.scale.y * 1000) / 1000,
+          sz: Math.round(targetObj.scale.z * 1000) / 1000
+        };
+        const prev = pEdits[key] || { ...base };
+        prev.swap = {
+          ...(swapSpec.presetId ? { presetId: swapSpec.presetId } : {}),
+          ...(swapSpec.glbUrl ? { glbUrl: swapSpec.glbUrl } : {}),
+          ...(swapSpec.label ? { label: swapSpec.label } : {}),
+          ...(swapSpec.kind ? { kind: swapSpec.kind } : {})
+        };
+        pEdits[key] = prev;
+      } else if (pEdits?.[key]) {
+        delete pEdits[key].swap;
+      }
+      this.applyPartEditsToGroup(group, pEdits, this.getObjectMatForRef(kind, id));
+      if (kind === 'item') this.rebuildCustomColliders();
+      this.markDirtyAndSaveDraft();
+      this.selectByRef(kind, id, partIndex);
+      this.setStatus(swapSpec ? `Swapped part #${partIndex + 1} to "${swapSpec.label}".` : `Restored original part #${partIndex + 1}.`);
+      return;
+    }
+
+    // Whole Object / Built-In Building Swap
+    const oldBox = THREE ? this.computeVisibleBox3(group) : null;
+    const oldSize = oldBox && !oldBox.isEmpty() ? oldBox.getSize(new THREE.Vector3()) : null;
+
+    if (kind === 'item') {
+      const rec = (this.layout.placedItems || []).find((it) => it.id === id);
+      if (!rec || !swapSpec) return;
+      const spec = this.getPalette().find((p) => p.id === swapSpec.presetId);
+      rec.presetId = swapSpec.presetId || spec?.id || rec.presetId;
+      rec.label = swapSpec.label || spec?.label || rec.presetId;
+      rec.kind = swapSpec.kind || spec?.kind || rec.kind;
+      if (swapSpec.glbUrl || spec?.glbUrl) rec.glbUrl = swapSpec.glbUrl || spec?.glbUrl;
+      else delete rec.glbUrl;
+      rec.w = spec?.w || rec.w || 14;
+      rec.l = spec?.l || rec.l || 14;
+      rec.h = spec?.h || rec.h || 12;
+      delete rec.partEdits;
+      if (rec.presetId !== 'custom_building') delete rec.builderConfig;
+
+      if (fitBounds && oldSize && THREE) {
+        const temp = this.buildItemGroup(THREE, rec, this.getArchPack(), this.createBuilderMaterials());
+        const nBox = this.computeVisibleBox3(temp);
+        if (!nBox.isEmpty()) {
+          const nSize = nBox.getSize(new THREE.Vector3());
+          rec.sx = Math.max(0.2, Math.min(8, Math.round((oldSize.x / Math.max(0.4, nSize.x)) * 100) / 100));
+          rec.sy = Math.max(0.2, Math.min(8, Math.round((oldSize.y / Math.max(0.4, nSize.y)) * 100) / 100));
+          rec.sz = Math.max(0.2, Math.min(8, Math.round((oldSize.z / Math.max(0.4, nSize.z)) * 100) / 100));
+        }
+        this.host?.disposeObject3D?.(temp, true);
+      } else {
+        rec.sx = 1;
+        rec.sy = 1;
+        rec.sz = 1;
+      }
+
+      this.markDirtyAndSaveDraft();
+      this.applyLayout({ rebuildMinimap: true });
+      this.selectByRef('item', id);
+      this.setStatus(`Swapped "${rec.label}" seamlessly in-place.`);
+      return;
+    }
+
+    if (kind === 'builtin') {
+      let ov = this.layout.overrides[id];
+      if (!ov) {
+        ov = {
+          x: Math.round(group.position.x * 100) / 100,
+          y: Math.round(group.position.y * 100) / 100,
+          z: Math.round(group.position.z * 100) / 100,
+          rotY: Math.round(group.rotation.y * 1000) / 1000,
+          sx: Math.round(group.scale.x * 1000) / 1000,
+          sy: Math.round(group.scale.y * 1000) / 1000,
+          sz: Math.round(group.scale.z * 1000) / 1000
+        };
+        this.layout.overrides[id] = ov;
+      }
+      if (swapSpec) {
+        ov.swapAsset = {
+          ...(swapSpec.presetId ? { presetId: swapSpec.presetId } : {}),
+          ...(swapSpec.glbUrl ? { glbUrl: swapSpec.glbUrl } : {}),
+          ...(swapSpec.label ? { label: swapSpec.label } : {}),
+          ...(swapSpec.kind ? { kind: swapSpec.kind } : {})
+        };
+      } else {
+        delete ov.swapAsset;
+      }
+      delete ov.partEdits;
+      this.markDirtyAndSaveDraft();
+      this.applyLayout({ rebuildMinimap: true });
+      this.selectByRef('builtin', id);
+      this.setStatus(swapSpec ? `Swapped stock building to "${swapSpec.label}".` : 'Restored original city building.');
     }
   }
 
@@ -3774,6 +4487,7 @@ export class DriveWorldBuilder {
         restored += 1;
         if (
           !pe.mat &&
+          !pe.swap &&
           Math.abs(pe.x) < 0.001 && Math.abs(pe.y) < 0.001 && Math.abs(pe.z) < 0.001 &&
           Math.abs(pe.rx) < 0.001 && Math.abs(pe.ry) < 0.001 && Math.abs(pe.rz) < 0.001 &&
           Math.abs(pe.sx - 1) < 0.001 && Math.abs(pe.sy - 1) < 0.001 && Math.abs(pe.sz - 1) < 0.001
@@ -3824,6 +4538,7 @@ export class DriveWorldBuilder {
       if (partEdits) {
         const key = String(partIndex);
         const prevMat = partEdits[key]?.mat;
+        const prevSwap = partEdits[key]?.swap;
         partEdits[key] = {
           x: Math.round(targetObj.position.x * 1000) / 1000,
           y: Math.round(targetObj.position.y * 1000) / 1000,
@@ -3835,7 +4550,8 @@ export class DriveWorldBuilder {
           sy: Math.round(targetObj.scale.y * 1000) / 1000,
           sz: Math.round(targetObj.scale.z * 1000) / 1000,
           ...(targetObj.visible ? {} : { hidden: true }),
-          ...(prevMat ? { mat: prevMat } : {})
+          ...(prevMat ? { mat: prevMat } : {}),
+          ...(prevSwap ? { swap: prevSwap } : {})
         };
         if (kind === 'item') this.rebuildCustomColliders();
         else if (kind === 'builtin') this.syncBuiltInColliderOverride(id);
@@ -3871,6 +4587,7 @@ export class DriveWorldBuilder {
         const existingOv = this.layout.overrides[eId];
         const existingPartEdits = existingOv?.partEdits;
         const existingMat = existingOv?.mat;
+        const existingSwapAsset = existingOv?.swapAsset;
         this.layout.overrides[eId] = {
           x: rx,
           y: ry,
@@ -3880,7 +4597,8 @@ export class DriveWorldBuilder {
           sy: Math.round(eGroup.scale.y * 1000) / 1000,
           sz: Math.round(eGroup.scale.z * 1000) / 1000,
           ...(existingPartEdits ? { partEdits: existingPartEdits } : {}),
-          ...(existingMat ? { mat: existingMat } : {})
+          ...(existingMat ? { mat: existingMat } : {}),
+          ...(existingSwapAsset ? { swapAsset: existingSwapAsset } : {})
         };
         this.syncBuiltInColliderOverride(eId);
         anyBuiltinChanged = true;
@@ -3938,6 +4656,58 @@ export class DriveWorldBuilder {
   }
 
   spawnPresetAt(presetId, pose = {}, opts = {}) {
+    if (presetId === 'custom_building') {
+      if (this.layout.placedItems.length >= 600) {
+        this.setStatus('Maximum placed object limit (600) reached.');
+        return null;
+      }
+      if (!opts?.skipUndo) {
+        this.pushUndoSnapshot();
+      }
+      const cfg = JSON.parse(JSON.stringify(opts.builderConfig || this.builderDraftConfig || {}));
+      const w = cfg.width || 18;
+      const l = cfg.depth || 16;
+      const fl = cfg.floors || 4;
+      const flH = cfg.storyHeight || 3.8;
+      const h = Math.max(4, fl * flH + (cfg.penthouse ? 3.8 : 0));
+      const id = makeShortId('obj');
+      const itemRec = {
+        id,
+        kind: 'building',
+        presetId: 'custom_building',
+        label: cfg.label || 'Custom Building',
+        x: Number.isFinite(pose.x) ? pose.x : 0,
+        y: Number.isFinite(pose.y) ? pose.y : 0,
+        z: Number.isFinite(pose.z) ? pose.z : 0,
+        rotY: Number.isFinite(pose.rotY) ? pose.rotY : 0,
+        sx: 1,
+        sy: 1,
+        sz: 1,
+        color: '#52ecff',
+        w,
+        l,
+        h,
+        builderConfig: cfg
+      };
+      this.layout.placedItems.push(itemRec);
+      if (opts?.appendOnly) {
+        this.ensureSceneRoots();
+        this.mountSinglePlacedItem(itemRec);
+        this.layoutDirty = true;
+      } else {
+        this.markDirtyAndSaveDraft();
+        this.applyLayout({ rebuildMinimap: !opts?.skipMinimap });
+      }
+      if (!opts?.skipSelect) {
+        this.explorerTab = 'placed';
+        this.selectByRef('item', id);
+      }
+      if (!opts?.quiet) {
+        this.setStatus(`Built & Placed: ${itemRec.label} (${fl} floors${cfg.walkIn !== false ? ', Walk-In' : ''})`);
+      }
+      return itemRec;
+    }
+
     const spec = this.getPalette().find((p) => p.id === presetId);
     if (!spec) return null;
 
@@ -4092,7 +4862,9 @@ export class DriveWorldBuilder {
         id: newId,
         y: Math.round((orig.y + stepH * i) * 1000) / 1000,
         ...(orig.partEdits ? { partEdits: JSON.parse(JSON.stringify(orig.partEdits)) } : {}),
-        ...(orig.mat ? { mat: JSON.parse(JSON.stringify(orig.mat)) } : {})
+        ...(orig.mat ? { mat: JSON.parse(JSON.stringify(orig.mat)) } : {}),
+        ...(orig.builderConfig ? { builderConfig: JSON.parse(JSON.stringify(orig.builderConfig)) } : {}),
+        ...(orig.swapAsset ? { swapAsset: JSON.parse(JSON.stringify(orig.swapAsset)) } : {})
       });
       createdIds.push(newId);
     }
@@ -4130,7 +4902,9 @@ export class DriveWorldBuilder {
         x: Math.round((orig.x + stepX) * 1000) / 1000,
         z: Math.round((orig.z + stepZ) * 1000) / 1000,
         ...(orig.partEdits ? { partEdits: JSON.parse(JSON.stringify(orig.partEdits)) } : {}),
-        ...(orig.mat ? { mat: JSON.parse(JSON.stringify(orig.mat)) } : {})
+        ...(orig.mat ? { mat: JSON.parse(JSON.stringify(orig.mat)) } : {}),
+        ...(orig.builderConfig ? { builderConfig: JSON.parse(JSON.stringify(orig.builderConfig)) } : {}),
+        ...(orig.swapAsset ? { swapAsset: JSON.parse(JSON.stringify(orig.swapAsset)) } : {})
       };
       this.layout.placedItems.push(copy);
       this.markDirtyAndSaveDraft();
@@ -4180,6 +4954,7 @@ export class DriveWorldBuilder {
             parts.push({
               kind: 'item',
               presetId: it.presetId,
+              label: it.label,
               dx: Math.round((it.x - ax) * 100) / 100,
               dy: Math.round((it.y - ay) * 100) / 100,
               dz: Math.round((it.z - az) * 100) / 100,
@@ -4193,7 +4968,9 @@ export class DriveWorldBuilder {
               h: it.h,
               ...(it.glbUrl ? { glbUrl: it.glbUrl } : {}),
               ...(it.mat ? { mat: JSON.parse(JSON.stringify(it.mat)) } : {}),
-              ...(it.partEdits ? { partEdits: JSON.parse(JSON.stringify(it.partEdits)) } : {})
+              ...(it.partEdits ? { partEdits: JSON.parse(JSON.stringify(it.partEdits)) } : {}),
+              ...(it.builderConfig ? { builderConfig: JSON.parse(JSON.stringify(it.builderConfig)) } : {}),
+              ...(it.swapAsset ? { swapAsset: JSON.parse(JSON.stringify(it.swapAsset)) } : {})
             });
           }
         } else if (r.kind === 'road') {
@@ -4221,6 +4998,7 @@ export class DriveWorldBuilder {
           parts.push({
             kind: 'item',
             presetId: it.presetId,
+            label: it.label,
             dx: Math.round((it.x - ax) * 100) / 100,
             dy: Math.round((it.y - ay) * 100) / 100,
             dz: Math.round((it.z - az) * 100) / 100,
@@ -4234,7 +5012,9 @@ export class DriveWorldBuilder {
             h: it.h,
             ...(it.glbUrl ? { glbUrl: it.glbUrl } : {}),
             ...(it.mat ? { mat: JSON.parse(JSON.stringify(it.mat)) } : {}),
-            ...(it.partEdits ? { partEdits: JSON.parse(JSON.stringify(it.partEdits)) } : {})
+            ...(it.partEdits ? { partEdits: JSON.parse(JSON.stringify(it.partEdits)) } : {}),
+            ...(it.builderConfig ? { builderConfig: JSON.parse(JSON.stringify(it.builderConfig)) } : {}),
+            ...(it.swapAsset ? { swapAsset: JSON.parse(JSON.stringify(it.swapAsset)) } : {})
           });
         }
       });
@@ -4316,7 +5096,7 @@ export class DriveWorldBuilder {
           id: objId,
           kind: spec?.kind || 'building',
           presetId: p.presetId,
-          label: spec?.label || p.presetId,
+          label: p.label || spec?.label || p.builderConfig?.label || p.presetId,
           x: wx,
           y: wy,
           z: wz,
@@ -4330,7 +5110,9 @@ export class DriveWorldBuilder {
           h: p.h || spec?.h || 8,
           ...(p.glbUrl || spec?.glbUrl ? { glbUrl: p.glbUrl || spec?.glbUrl } : {}),
           ...(p.mat ? { mat: JSON.parse(JSON.stringify(p.mat)) } : {}),
-          ...(p.partEdits ? { partEdits: JSON.parse(JSON.stringify(p.partEdits)) } : {})
+          ...(p.partEdits ? { partEdits: JSON.parse(JSON.stringify(p.partEdits)) } : {}),
+          ...(p.builderConfig ? { builderConfig: JSON.parse(JSON.stringify(p.builderConfig)) } : {}),
+          ...(p.swapAsset ? { swapAsset: JSON.parse(JSON.stringify(p.swapAsset)) } : {})
         });
         createdRefs.push({ kind: 'item', id: objId });
       }
@@ -4372,7 +5154,9 @@ export class DriveWorldBuilder {
         x: orig.x + (inPlace ? 0 : 6),
         z: orig.z + (inPlace ? 0 : 6),
         ...(orig.partEdits ? { partEdits: JSON.parse(JSON.stringify(orig.partEdits)) } : {}),
-        ...(orig.mat ? { mat: JSON.parse(JSON.stringify(orig.mat)) } : {})
+        ...(orig.mat ? { mat: JSON.parse(JSON.stringify(orig.mat)) } : {}),
+        ...(orig.builderConfig ? { builderConfig: JSON.parse(JSON.stringify(orig.builderConfig)) } : {}),
+        ...(orig.swapAsset ? { swapAsset: JSON.parse(JSON.stringify(orig.swapAsset)) } : {})
       };
       this.layout.placedItems.push(copy);
       this.markDirtyAndSaveDraft();
@@ -4410,6 +5194,7 @@ export class DriveWorldBuilder {
       if (partEdits) {
         const key = String(partIndex);
         const prevMat = partEdits[key]?.mat;
+        const prevSwap = partEdits[key]?.swap;
         partEdits[key] = {
           x: Math.round(targetObj.position.x * 1000) / 1000,
           y: Math.round(targetObj.position.y * 1000) / 1000,
@@ -4421,7 +5206,8 @@ export class DriveWorldBuilder {
           sy: Math.round(targetObj.scale.y * 1000) / 1000,
           sz: Math.round(targetObj.scale.z * 1000) / 1000,
           hidden: true,
-          ...(prevMat ? { mat: prevMat } : {})
+          ...(prevMat ? { mat: prevMat } : {}),
+          ...(prevSwap ? { swap: prevSwap } : {})
         };
         targetObj.visible = false;
         if (kind === 'item') this.rebuildCustomColliders();
@@ -4610,6 +5396,95 @@ export class DriveWorldBuilder {
   // APPLY LAYOUT TO SCENE, COLLIDERS, ROADS, AND MINIMAP
   // --------------------------------------------------------------------------
 
+  applyBuiltinSwapAsset(tgt, swapAsset = null) {
+    const THREE = this.getTHREE();
+    if (!THREE || !tgt?.group) return;
+    const grp = tgt.group;
+    const prevSwapRoot = grp.children.find((ch) => ch.userData?._isBuiltinSwapRoot);
+    const wantKey = swapAsset ? `${swapAsset.presetId || ''}|${swapAsset.glbUrl || ''}` : '';
+
+    if (!swapAsset) {
+      if (prevSwapRoot) {
+        grp.remove(prevSwapRoot);
+        this.host?.disposeObject3D?.(prevSwapRoot, true);
+      }
+      grp.children.forEach((ch) => {
+        if (ch.userData?._hiddenByBuiltinSwap) {
+          delete ch.userData._hiddenByBuiltinSwap;
+          ch.visible = true;
+        }
+      });
+      return;
+    }
+
+    if (prevSwapRoot && prevSwapRoot.userData._swapKey === wantKey) {
+      return;
+    }
+
+    // Unhide temporarily to measure stock bounds accurately before hiding
+    grp.children.forEach((ch) => {
+      if (ch.userData?._hiddenByBuiltinSwap) {
+        delete ch.userData._hiddenByBuiltinSwap;
+        ch.visible = true;
+      }
+    });
+    if (prevSwapRoot) {
+      grp.remove(prevSwapRoot);
+      this.host?.disposeObject3D?.(prevSwapRoot, true);
+    }
+
+    grp.updateMatrixWorld(true);
+    const stockLocalBox = new THREE.Box3();
+    const tmpBox = new THREE.Box3();
+    const invWorld = grp.matrixWorld.clone().invert();
+    grp.traverse((obj) => {
+      if (!obj.isMesh || !obj.visible || obj.userData?.isBuilderGizmo || !obj.geometry) return;
+      if (!obj.geometry.boundingBox) obj.geometry.computeBoundingBox();
+      if (obj.geometry.boundingBox) {
+        tmpBox.copy(obj.geometry.boundingBox).applyMatrix4(obj.matrixWorld).applyMatrix4(invWorld);
+        stockLocalBox.union(tmpBox);
+      }
+    });
+
+    grp.children.forEach((ch) => {
+      ch.userData = { ...(ch.userData || {}), _hiddenByBuiltinSwap: true };
+      ch.visible = false;
+    });
+
+    const swapRoot = this.buildItemGroup(THREE, {
+      presetId: swapAsset.presetId,
+      glbUrl: swapAsset.glbUrl || '',
+      kind: swapAsset.kind || 'building',
+      label: swapAsset.label || 'Swapped Building',
+      w: 16,
+      l: 16,
+      h: 14,
+      color: '#52ecff'
+    }, this.getArchPack(), this.createBuilderMaterials());
+    swapRoot.userData = {
+      ...(swapRoot.userData || {}),
+      _isBuiltinSwapRoot: true,
+      _swapKey: wantKey
+    };
+
+    if (!stockLocalBox.isEmpty()) {
+      const sSize = stockLocalBox.getSize(new THREE.Vector3());
+      const sCenter = stockLocalBox.getCenter(new THREE.Vector3());
+      swapRoot.updateMatrixWorld(true);
+      const rBox = new THREE.Box3().setFromObject(swapRoot);
+      if (!rBox.isEmpty()) {
+        const rSize = rBox.getSize(new THREE.Vector3());
+        const rCenter = rBox.getCenter(new THREE.Vector3());
+        const sx = Math.max(0.2, Math.min(6, sSize.x / Math.max(0.5, rSize.x)));
+        const sy = Math.max(0.2, Math.min(6, sSize.y / Math.max(0.5, rSize.y)));
+        const sz = Math.max(0.2, Math.min(6, sSize.z / Math.max(0.5, rSize.z)));
+        swapRoot.scale.set(sx, sy, sz);
+        swapRoot.position.set(sCenter.x - rCenter.x * sx, stockLocalBox.min.y - rBox.min.y * sy, sCenter.z - rCenter.z * sz);
+      }
+    }
+    grp.add(swapRoot);
+  }
+
   applyLayout({ rebuildMinimap = true } = {}) {
     const host = this.host;
     if (!host?.scene || !this.getTHREE()) return;
@@ -4631,11 +5506,13 @@ export class DriveWorldBuilder {
           tgt.group.position.set(ov.x, ov.y, ov.z);
           tgt.group.rotation.y = ov.rotY;
           tgt.group.scale.set(ov.sx, ov.sy, ov.sz);
+          this.applyBuiltinSwapAsset(tgt, ov.swapAsset || null);
           this.applyPartEditsToGroup(tgt.group, ov.partEdits || null, ov.mat || null);
         } else {
           tgt.group.position.set(tgt.defaultPos.x, tgt.defaultPos.y, tgt.defaultPos.z);
           tgt.group.rotation.y = tgt.defaultRotY;
           tgt.group.scale.set(tgt.defaultScale.x, tgt.defaultScale.y, tgt.defaultScale.z);
+          this.applyBuiltinSwapAsset(tgt, null);
           this.applyPartEditsToGroup(tgt.group, null, null);
         }
         this.syncBuiltInColliderOverride(id);
@@ -4697,6 +5574,7 @@ export class DriveWorldBuilder {
         }
       }
     }
+    host.interiorsController?.setFloorRectsDisabledByTag?.(builderId, Boolean(disabled));
     if (changed) host._colliderGridDirty = true;
   }
 
@@ -4730,6 +5608,7 @@ export class DriveWorldBuilder {
         box._baseMaxZ = box.maxZ;
         box._baseMinY = box.minY;
         box._baseMaxY = box.maxY;
+        if (box.obb) box._baseObb = { ...box.obb };
       }
       const corners = [
         [box._baseMinX, box._baseMinZ],
@@ -4755,6 +5634,21 @@ export class DriveWorldBuilder {
       box.maxX = maxX;
       box.minZ = minZ;
       box.maxZ = maxZ;
+      if (box._baseObb) {
+        const lx = (box._baseObb.cx - tgt.defaultPos.x) * relSx;
+        const lz = (box._baseObb.cz - tgt.defaultPos.z) * relSz;
+        const wx = px + lx * cosR + lz * sinR;
+        const wz = pz - lx * sinR + lz * cosR;
+        const nextAngle = Math.atan2(box._baseObb.sin, box._baseObb.cos) + dRot;
+        box.obb = {
+          cx: wx,
+          cz: wz,
+          halfW: box._baseObb.halfW * Math.abs(relSx),
+          halfD: box._baseObb.halfD * Math.abs(relSz),
+          cos: Math.cos(nextAngle),
+          sin: Math.sin(nextAngle)
+        };
+      }
       if (box._baseMinY !== undefined) {
         const dy = py - tgt.defaultPos.y;
         box.minY = dy + box._baseMinY * relSy;
@@ -4783,6 +5677,48 @@ export class DriveWorldBuilder {
         }
       }
     }
+
+    const ic = host.interiorsController;
+    if (ic && Array.isArray(ic.floorRects)) {
+      for (let i = 0; i < ic.floorRects.length; i += 1) {
+        const fr = ic.floorRects[i];
+        if (fr.builderTag !== builderId && fr.tag !== builderId) continue;
+        transformBox(fr);
+        if (fr._baseY === undefined) {
+          fr._baseY = fr.y;
+          fr._baseMaxRoofY = fr.maxRoofY;
+        }
+        const dy = py - tgt.defaultPos.y;
+        fr.y = dy + fr._baseY * relSy;
+        if (Number.isFinite(fr._baseMaxRoofY)) {
+          fr.maxRoofY = dy + fr._baseMaxRoofY * relSy;
+        }
+      }
+    }
+    if (ic && Array.isArray(ic.extraElevators)) {
+      for (let i = 0; i < ic.extraElevators.length; i += 1) {
+        const el = ic.extraElevators[i];
+        if (el.builderTag !== builderId && el.tag !== builderId) continue;
+        if (el._baseCx === undefined) {
+          el._baseCx = el.cx;
+          el._baseCz = el.cz;
+          el._baseRotY = el.rotY || 0;
+          el._baseFloorY = el.floorY;
+          el._baseTopY = el.topY;
+        }
+        const lx = (el._baseCx - tgt.defaultPos.x) * relSx;
+        const lz = (el._baseCz - tgt.defaultPos.z) * relSz;
+        el.cx = px + lx * cosR + lz * sinR;
+        el.cz = pz - lx * sinR + lz * cosR;
+        el.rotY = el._baseRotY + dRot;
+        el.cos = Math.cos(el.rotY);
+        el.sin = Math.sin(el.rotY);
+        const dy = py - tgt.defaultPos.y;
+        el.floorY = dy + el._baseFloorY * relSy;
+        el.topY = dy + el._baseTopY * relSy;
+        el.scaleY = relSy;
+      }
+    }
   }
 
   getArchPack() {
@@ -4806,6 +5742,7 @@ export class DriveWorldBuilder {
     grp.rotation.y = it.rotY || 0;
     grp.scale.set(it.sx || 1, it.sy || 1, it.sz || 1);
     grp.userData = {
+      ...(grp.userData || {}),
       builderId: it.id,
       builderKind: it.kind || 'building',
       builderLabel: it.label || it.presetId,
@@ -4852,6 +5789,85 @@ export class DriveWorldBuilder {
     this.customItemGroups.forEach((grp, id) => {
       const it = this.layout.placedItems.find((p) => p.id === id);
       if (!it || it.presetId === 'neon_arch' || it.presetId === 'kit_garage_bay' || it.presetId === 'kit_neon_trim_bar') return;
+
+      const walkSpec = grp.userData?.localWalkInSpec;
+      if (walkSpec && (walkSpec.colliders?.length || walkSpec.floorRects?.length)) {
+        const px = grp.position.x || 0;
+        const py = grp.position.y || 0;
+        const pz = grp.position.z || 0;
+        const rotY = grp.rotation.y || 0;
+        const sx = grp.scale.x || 1;
+        const sy = grp.scale.y || 1;
+        const sz = grp.scale.z || 1;
+        const cos = Math.cos(rotY);
+        const sin = Math.sin(rotY);
+
+        (walkSpec.colliders || []).forEach((c) => {
+          const lx = (c.lx || 0) * sx;
+          const lz = (c.lz || 0) * sz;
+          const wx = px + lx * cos + lz * sin;
+          const wz = pz - lx * sin + lz * cos;
+          host.addRotatedCityCollider?.(
+            wx,
+            wz,
+            Math.max(0.15, (c.halfW || 0.5) * Math.abs(sx)),
+            Math.max(0.15, (c.halfD || 0.5) * Math.abs(sz)),
+            rotY,
+            py + (c.minY ?? 0) * sy,
+            py + (c.maxY ?? 4) * sy,
+            'builder_custom_item'
+          );
+        });
+
+        (walkSpec.floorRects || []).forEach((fr) => {
+          const lx = (fr.lx || 0) * sx;
+          const lz = (fr.lz || 0) * sz;
+          const wx = px + lx * cos + lz * sin;
+          const wz = pz - lx * sin + lz * cos;
+          host.interiorsController?.addFloorRect?.({
+            cx: wx,
+            cz: wz,
+            halfW: Math.max(0.5, (fr.halfW || 1) * Math.abs(sx)),
+            halfD: Math.max(0.5, (fr.halfD || 1) * Math.abs(sz)),
+            rotY,
+            y: py + (fr.y ?? 0.14) * sy,
+            minYFilter: py + (fr.y ?? 0.14) * sy - 2.2,
+            maxRoofY: Number.isFinite(fr.maxRoofY) ? py + fr.maxRoofY * sy : null,
+            kind: fr.kind || 'interior',
+            tag: 'builder_custom_item',
+            builderTag: 'builder_custom_item'
+          });
+        });
+
+        (walkSpec.elevators || []).forEach((el) => {
+          const lx = (el.lx || 0) * sx;
+          const lz = (el.lz || 0) * sz;
+          const wx = px + lx * cos + lz * sin;
+          const wz = pz - lx * sin + lz * cos;
+          host.interiorsController?.registerElevator?.({
+            id: `${id}_${el.id}`,
+            cx: wx,
+            cz: wz,
+            rotY,
+            halfW: Math.max(0.9, (el.halfW || 1.5) * Math.abs(sx)),
+            halfD: Math.max(0.9, (el.halfD || 1.5) * Math.abs(sz)),
+            floorY: py + (el.floorY ?? 0.14) * sy,
+            topY: py + (el.topY ?? 18) * sy,
+            cabGroup: el.cabGroup || null,
+            cabBaseY: el.cabBaseY ?? 0.14,
+            scaleY: sy,
+            callLx: (el.callLx || 0) * sx,
+            callLz: (el.callLz || 2.5) * sz,
+            label: el.label || `${it.label || 'Tower'} Elevator`,
+            topLabel: el.topLabel || 'Sky Penthouse Deck',
+            groundLabel: el.groundLabel || 'Ground Lobby',
+            tag: 'builder_custom_item',
+            builderTag: 'builder_custom_item'
+          });
+        });
+        return;
+      }
+
       const box = this.computeVisibleBox3(grp);
       if (box.isEmpty()) return;
       const pad = it.kind === 'prop' ? 0.05 : 0.2;
@@ -5261,6 +6277,34 @@ export class DriveWorldBuilder {
       return grp;
     }
 
+    if (pid === 'skyscraper_glass' || pid === 'skyscraper_artdeco' || pid === 'skyscraper_cyber_penthouse') {
+      const style = pid === 'skyscraper_artdeco' ? 'artdeco' : pid === 'skyscraper_cyber_penthouse' ? 'penthouse' : 'glass';
+      return buildDetailedSkyscraperGroup(THREE, noopHost, {
+        cx: 0,
+        cz: 0,
+        baseY: 0,
+        rotY: 0,
+        width: item.w || (style === 'penthouse' ? 24 : 22),
+        depth: item.l || (style === 'penthouse' ? 22 : 20),
+        height: item.h || (style === 'penthouse' ? 72 : style === 'artdeco' ? 58 : 64),
+        style,
+        doorSide: '+Z',
+        label: item.label || 'Skyscraper',
+        registerWorld: false
+      }, arch, mats);
+    }
+
+    if (pid === 'custom_building') {
+      const cfg = item.builderConfig || this.builderDraftConfig || {};
+      const built = buildConfigurableBuildingGroup(THREE, noopHost, cfg, arch, mats, {
+        registerWorld: false,
+        origin: { cx: 0, cz: 0, baseY: 0, rotY: 0 },
+        resolveTemplateMesh: (slotSpec, bounds) => this._resolvePluginSlotNode(THREE, slotSpec, bounds)
+      });
+      this._attachPendingPluginGlbs(built);
+      return built;
+    }
+
     const customAssetGroup = buildCustomBuilderAsset(THREE, pid, item, this.host);
     if (customAssetGroup) {
       return customAssetGroup;
@@ -5297,6 +6341,76 @@ export class DriveWorldBuilder {
     box.position.y = (item.h || 8) * 0.5;
     grp.add(box);
     return grp;
+  }
+
+  _fitPluginNodeBottomCenter(THREE, node, targetW = 3, targetH = 3, targetD = 3) {
+    if (!THREE || !node) return;
+    node.updateMatrixWorld(true);
+    const b = new THREE.Box3().setFromObject(node);
+    if (b.isEmpty()) return;
+    const sz = b.getSize(new THREE.Vector3());
+    const scaleX = (targetW || 3) / Math.max(0.2, sz.x);
+    const scaleY = (targetH || 3) / Math.max(0.2, sz.y);
+    const scaleZ = (targetD || 3) / Math.max(0.2, sz.z);
+    const uni = Math.min(scaleX, scaleY, scaleZ);
+    node.scale.multiplyScalar(uni);
+    node.updateMatrixWorld(true);
+    const b2 = new THREE.Box3().setFromObject(node);
+    const c2 = b2.getCenter(new THREE.Vector3());
+    node.position.set(node.position.x - c2.x, node.position.y - b2.min.y, node.position.z - c2.z);
+  }
+
+  _resolvePluginSlotNode(THREE, slotSpec, bounds = {}) {
+    if (!THREE || !slotSpec) return null;
+    const pid = slotSpec.presetId || '';
+    const glbUrl = slotSpec.glbUrl || '';
+    const { targetW = 3, targetH = 3, targetD = 3 } = bounds;
+    let inner = null;
+    if (pid) {
+      inner = buildCustomBuilderAsset(THREE, pid, { w: targetW, l: targetD, h: targetH, color: '#52ecff' }, this.host);
+    }
+    if (!inner && glbUrl) {
+      const cached = this.glbResolvedTemplates.get(glbUrl);
+      if (cached?.template) {
+        inner = cached.template.clone(true);
+      }
+    }
+    if (!inner) return null;
+    const wrap = new THREE.Group();
+    wrap.add(inner);
+    this._fitPluginNodeBottomCenter(THREE, inner, targetW, targetH, targetD);
+    return wrap;
+  }
+
+  _attachPendingPluginGlbs(rootGroup) {
+    const THREE = this.getTHREE();
+    if (!THREE || !rootGroup) return;
+    const pendingNodes = [];
+    rootGroup.traverse((ch) => {
+      if (ch.userData?.pendingPluginGlb) pendingNodes.push(ch);
+    });
+    pendingNodes.forEach((slotGrp) => {
+      const cfg = slotGrp.userData.pendingPluginGlb;
+      const loadP = (async () => {
+        const res = await this.ensureGlbTemplateLoaded(cfg.glbUrl, cfg.kind || 'prop');
+        if (!res?.template || !slotGrp.parent) return;
+        const phs = slotGrp.children.filter((c) => c.userData?.isPluginPlaceholder);
+        phs.forEach((c) => {
+          slotGrp.remove(c);
+          c.geometry?.dispose?.();
+          c.material?.dispose?.();
+        });
+        const rep = res.template.clone(true);
+        this._fitPluginNodeBottomCenter(THREE, rep, cfg.targetW, cfg.targetH, cfg.targetD);
+        slotGrp.add(rep);
+        this.collectSelectableParts(rootGroup);
+        if (this.selectedRef?.group === rootGroup) {
+          this.updateSelectionOutline();
+        }
+      })();
+      this._pendingAttachPromises.add(loadP);
+      loadP.finally(() => this._pendingAttachPromises.delete(loadP));
+    });
   }
 
   async ensureGlbTemplateLoaded(glbUrl, itemKind = 'building') {
