@@ -15,6 +15,56 @@ const HOST = '0.0.0.0';
 // Expose only the static site asset directories and HTML entry points.
 app.use(express.json({ type: ['application/json', 'text/plain'], limit: '32kb' }));
 app.use('/assets', express.static(path.join(__dirname, 'assets')));
+const ASSETS_GITHUB_REPO = (process.env.GITHUB_ASSET_REPO || 'web-verses/seevisions').trim();
+const ASSETS_GITHUB_BRANCH = (process.env.GITHUB_ASSET_BRANCH || 'main').trim();
+const assetsDownloadInFlight = new Map();
+
+app.get('/assets/*', async (req, res, next) => {
+  const relSub = String(req.params[0] || '').replace(/\\/g, '/');
+  if (!relSub || relSub.includes('..') || relSub.includes('\0')) return next();
+  if (!/\.(glb|gltf|fbx|png|jpe?g|webp|svg|mp3|m4a|wav|ogg)$/i.test(relSub)) return next();
+
+  const localAssetsRoot = path.resolve(__dirname, 'assets');
+  const destPath = path.resolve(localAssetsRoot, relSub);
+  if (!destPath.startsWith(localAssetsRoot + path.sep)) return next();
+
+  try {
+    await fs.access(destPath);
+    return res.sendFile(destPath);
+  } catch (_missing) {}
+
+  try {
+    let fetchPromise = assetsDownloadInFlight.get(relSub);
+    if (!fetchPromise) {
+      fetchPromise = (async () => {
+        const encodedSub = relSub.split('/').map((seg) => encodeURIComponent(seg)).join('/');
+        const rawUrl = `https://raw.githubusercontent.com/${ASSETS_GITHUB_REPO}/${encodeURIComponent(ASSETS_GITHUB_BRANCH)}/assets/${encodedSub}`;
+        const upstream = await fetch(rawUrl, {
+          headers: { 'User-Agent': 'CoreLite-Server' },
+          signal: AbortSignal.timeout(45000)
+        });
+        if (!upstream.ok) {
+          throw new Error(`Upstream HTTP ${upstream.status}`);
+        }
+        const buf = Buffer.from(await upstream.arrayBuffer());
+        await fs.mkdir(path.dirname(destPath), { recursive: true });
+        const tmp = `${destPath}.tmp_${Date.now()}`;
+        await fs.writeFile(tmp, buf);
+        await fs.rename(tmp, destPath);
+        return destPath;
+      })().finally(() => {
+        assetsDownloadInFlight.delete(relSub);
+      });
+      assetsDownloadInFlight.set(relSub, fetchPromise);
+    }
+    const savedPath = await fetchPromise;
+    return res.sendFile(savedPath);
+  } catch (err) {
+    console.warn(`Asset fallback miss for assets/${relSub}:`, err?.message || err);
+    return next();
+  }
+});
+
 app.use('/public', express.static(path.join(__dirname, 'public')));
 for (const dir of ['js', 'stories', 'styles']) {
   app.use(`/${dir}`, express.static(path.join(__dirname, dir), {

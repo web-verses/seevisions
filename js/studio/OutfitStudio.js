@@ -10,6 +10,7 @@ import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 
 import {
   BONE_OPTIONS,
@@ -62,11 +63,15 @@ class OutfitStudioApp {
     this.dracoLoader = new DRACOLoader();
     this.dracoLoader.setDecoderPath('./vendor/three/examples/jsm/libs/draco/gltf/');
     this.gltfLoader.setDRACOLoader(this.dracoLoader);
+    if (MeshoptDecoder) {
+      this.gltfLoader.setMeshoptDecoder(MeshoptDecoder);
+    }
     this.fbxLoader = new FBXLoader();
 
     // Character state
     this.currentCharacterUrl = 'assets/ntaleel.glb';
     this.currentCharacterBlobKey = null;
+    this._avatarLoadSeq = 0;
     this.rigRoot = new THREE.Group();
     this.modelRoot = null;
     this.bones = {};
@@ -324,13 +329,30 @@ class OutfitStudioApp {
   }
 
   async loadCharacterFromUrl(url) {
+    const seq = ++this._avatarLoadSeq;
     this.showLoading('Loading Avatar...');
     try {
       const gltf = await this.loadGltfFromUrl(url);
+      if (seq !== this._avatarLoadSeq) return;
       this.currentCharacterUrl = url;
       this.currentCharacterBlobKey = null;
       this.setupCharacterGltf(gltf);
     } catch (err) {
+      if (seq !== this._avatarLoadSeq) return;
+      const isIris = /iris/i.test(url);
+      const localFallback = isIris ? 'assets/fashioncharacter___rigged.glb' : 'assets/character___rigged.glb';
+      if (url !== localFallback) {
+        console.warn(`Primary avatar (${url}) failed, trying ${localFallback}:`, err);
+        try {
+          const gltf = await this.loadGltfFromUrl(localFallback);
+          if (seq !== this._avatarLoadSeq) return;
+          this.currentCharacterUrl = localFallback;
+          this.currentCharacterBlobKey = null;
+          this.setupCharacterGltf(gltf);
+          this.showToast(`Loaded fallback rig (${localFallback.split('/').pop()})`);
+          return;
+        } catch (_fbErr) {}
+      }
       console.error('Avatar load failed:', err);
       this.showToast('Could not load avatar GLB.');
       this.hideLoading();
@@ -338,9 +360,11 @@ class OutfitStudioApp {
   }
 
   async loadCharacterFromBuffer(buffer, name = 'Custom Avatar') {
+    const seq = ++this._avatarLoadSeq;
     this.showLoading(`Loading ${name}...`);
     try {
       const gltf = await this.loadGltfFromBuffer(buffer);
+      if (seq !== this._avatarLoadSeq) return;
       const blobKey = `char_${Date.now().toString(36)}`;
       await saveBlobRecord(blobKey, buffer);
       this.currentCharacterUrl = name;
@@ -348,6 +372,7 @@ class OutfitStudioApp {
       this.setupCharacterGltf(gltf);
       this.showToast(`Loaded custom avatar: ${name}`);
     } catch (err) {
+      if (seq !== this._avatarLoadSeq) return;
       console.error('Custom avatar load failed:', err);
       this.showToast('Invalid avatar .GLB file.');
       this.hideLoading();
