@@ -1,5 +1,12 @@
 import { WEAPON_CATALOG } from './DriveWeaponsSystem.js?v=3';
 import { getQualityProfile, loadGltfCached, loadFbxCached } from './DrivePerfOptimizer.js?v=2';
+import {
+  buildStorageFacilityUpgradesAndAnnex,
+  buildConnectingAlleyway,
+  buildLaundromatComplex,
+  createEpoxyConcreteTexture,
+  createCorrugatedSidingTexture
+} from './DriveLaundromatAndAlleyBuilder.js?v=1';
 
 function createSignCanvasTexture(THREE, title, subtitle, primary = '#ff4ad8', secondary = '#52ecff', bg = '#120d22') {
   const c = document.createElement('canvas');
@@ -85,6 +92,7 @@ export class DriveInteriorsController {
     this.floorRects = []; // { minX, maxX, minZ, maxZ, minYFilter, y, maxRoofY?, obb?, tag?, disabled?, kind? }
     this.extraElevators = []; // { id, tag, builderTag, cx, cz, cos, sin, halfW, halfD, floorY, topY, y, targetY, moving, cabGroup, cabBaseY, scaleY, callX, callZ, label, disabled }
     this.storageUnits = []; // { id, label, floor, doorMesh, closedY, openY, openAmount, targetOpen, stashTaken, x, y, z, doorCollider }
+    this.swingDoors = []; // { id, label, pivot, closedRotY, openRotY, openAmount, targetOpen, doorCollider, interactX, interactZ, fy, doorTopY, interactRadius }
     this.elevator = {
       minX: -24.6,
       maxX: -20.8,
@@ -148,6 +156,7 @@ export class DriveInteriorsController {
       clothing_store: { x: -20.5, z: 26.0, label: 'Neon Threads Boutique' },
       gun_store: { x: -20.5, z: 57.0, label: 'CoreLite Armory' },
       storage_lockup: { x: -18.5, z: 81.0, label: 'CoreLite Self-Storage' },
+      laundromat: { x: -91.5, z: 81.0, label: 'Suds & Spin Laundromat' },
       coffee_shop: { x: 20.5, z: -62.0, label: 'Midnight Roast Coffee' },
       night_club: { x: -112.0, z: -46.0, label: 'Cotton Club Night Club' }
     };
@@ -316,6 +325,7 @@ export class DriveInteriorsController {
   isPointInsideInterior(x, y, z) {
     for (let i = 0; i < this.floorRects.length; i += 1) {
       const r = this.floorRects[i];
+      if (r.kind === 'exterior') continue;
       if (this._isPointInRect(r, x, z, 0)) {
         const maxH = r.kind === 'sky_lobby' ? 6.8 : 4.4;
         if (y >= r.minYFilter && y <= r.y + maxH) {
@@ -446,10 +456,120 @@ export class DriveInteriorsController {
     this._addWallBox(grp, minX + t, maxX - t, maxZ - t, maxZ, floorY, roofY, sideMat);
   }
 
+  createSwingingDoor(grp, opts) {
+    const THREE = this.THREE;
+    const {
+      id,
+      label = 'Door',
+      xWall,
+      zCenter,
+      zDir = 1,
+      width = 2.2,
+      height = 2.7,
+      floorY = 0.14,
+      swingAngle = Math.PI * 0.52,
+      startsOpen = false,
+      doorMat,
+      frameMat,
+      hasWindow = false,
+      hasCrashBar = false,
+      interactRadius = 2.6
+    } = opts;
+
+    const pivot = new THREE.Group();
+    pivot.userData = { noBatch: true };
+    const hingeZ = zCenter - zDir * (width * 0.5);
+    pivot.position.set(xWall, floorY, hingeZ);
+
+    const leaf = new THREE.Mesh(new THREE.BoxGeometry(0.10, height, width), doorMat);
+    leaf.position.set(0, height * 0.5, zDir * (width * 0.5));
+    leaf.castShadow = !this.moduleRef.isSoftwareGl;
+    leaf.receiveShadow = true;
+    pivot.add(leaf);
+
+    if (hasWindow) {
+      const glassMat = new THREE.MeshStandardMaterial({
+        color: 0x8ccbe6,
+        transparent: true,
+        opacity: 0.45,
+        roughness: 0.15,
+        metalness: 0.15
+      });
+      const win = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.72, Math.min(0.68, width * 0.36)), glassMat);
+      win.position.set(0, height * 0.62, zDir * (width * 0.62));
+      pivot.add(win);
+    }
+
+    if (hasCrashBar) {
+      const bar = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.08, width * 0.74), frameMat || doorMat);
+      bar.position.set(0, 1.02, zDir * (width * 0.5));
+      pivot.add(bar);
+    } else {
+      const handle = new THREE.Mesh(new THREE.BoxGeometry(0.20, 0.24, 0.06), frameMat || doorMat);
+      handle.position.set(0, 1.06, zDir * (width * 0.84));
+      pivot.add(handle);
+    }
+
+    const initAmt = startsOpen ? 1 : 0;
+    pivot.rotation.y = initAmt * swingAngle;
+    grp.add(pivot);
+
+    const doorTopY = floorY + height;
+    const zMin = Math.min(hingeZ, hingeZ + zDir * width);
+    const zMax = Math.max(hingeZ, hingeZ + zDir * width);
+    const doorCollider = this.moduleRef.addCityCollider(
+      xWall - 0.16,
+      xWall + 0.16,
+      zMin,
+      zMax,
+      startsOpen ? -999 : floorY,
+      startsOpen ? -998 : doorTopY
+    );
+
+    const doorObj = {
+      id,
+      label,
+      pivot,
+      closedRotY: 0,
+      openRotY: swingAngle,
+      openAmount: initAmt,
+      targetOpen: initAmt,
+      doorCollider,
+      interactX: xWall,
+      interactZ: zCenter,
+      fy: floorY,
+      doorTopY,
+      interactRadius
+    };
+    this.swingDoors.push(doorObj);
+    return doorObj;
+  }
+
+  toggleSwingDoor(door) {
+    if (!door) return false;
+    const nextTarget = door.targetOpen > 0.5 ? 0 : 1;
+    // Toggle matching double-door leaves together (e.g. laundromat front double doors)
+    const groupBase = door.id?.replace(/_(l|r)$/, '');
+    const matching = groupBase && groupBase !== door.id
+      ? this.swingDoors.filter((d) => d.id.startsWith(groupBase))
+      : [door];
+    matching.forEach((d) => {
+      d.targetOpen = nextTarget;
+    });
+    this.moduleRef?.playInteractionAudio?.('tap');
+    this.moduleRef?.showPickupToast?.(
+      nextTarget > 0.5 ? `Opened ${door.label}` : `Closed ${door.label}`,
+      'info'
+    );
+    return true;
+  }
+
   buildAllInteriors(root, mats) {
     this.buildClothingBoutiqueInterior(root, mats);
     this.buildGunStoreInterior(root, mats);
     this.buildStorageLockupBuilding(root, mats);
+    buildConnectingAlleyway(this, root, mats);
+    buildLaundromatComplex(this, root, mats);
     this.buildCoffeeShopInterior(root, mats);
     this.buildNightClubInterior(root, mats);
     this.moduleRef.worldBuilder?.applyLayout?.({ rebuildMinimap: false });
@@ -787,35 +907,53 @@ export class DriveInteriorsController {
     const roofY = 8.2;
 
     const terraceMat = mats?.sidewalkMat || new THREE.MeshStandardMaterial({ color: 0x353b48, roughness: 0.78 });
-    const terrace = new THREE.Mesh(new THREE.BoxGeometry(26, 0.24, 24), terraceMat);
-    terrace.position.set(cx, 0.0, cz);
+    const terrace = new THREE.Mesh(new THREE.BoxGeometry(31.8, 0.24, 27.0), terraceMat);
+    terrace.position.set(-32.6, 0.0, 79.4);
     terrace.receiveShadow = true;
     grp.add(terrace);
-    this.moduleRef.addCurbArea?.(minX - 2, maxX + 2, minZ - 2, maxZ + 2, 0.14);
+    this.moduleRef.addCurbArea?.(-48.5, -16.7, 65.9, 92.9, 0.14);
 
-    const extMat = new THREE.MeshStandardMaterial({ color: 0x2a3444, roughness: 0.58, metalness: 0.25 });
+    const sidingTex = createCorrugatedSidingTexture(THREE, '#2a3444');
+    const epoxyTex = createEpoxyConcreteTexture(THREE, '#3c4452', '#282f3a');
+    const extMat = new THREE.MeshStandardMaterial({ map: sidingTex, roughness: 0.52, metalness: 0.34 });
     const intMat = new THREE.MeshStandardMaterial({ color: 0x323d4e, roughness: 0.65 });
-    const concreteMat = new THREE.MeshStandardMaterial({ color: 0x454c59, roughness: 0.8 });
+    const concreteMat = new THREE.MeshStandardMaterial({ map: epoxyTex, roughness: 0.76, metalness: 0.08 });
     const steelMat = new THREE.MeshStandardMaterial({ color: 0x627084, metalness: 0.72, roughness: 0.35 });
     const amberNeon = new THREE.MeshBasicMaterial({ color: 0xffc14a });
+    const roofMat = new THREE.MeshStandardMaterial({ color: 0x1e2530, roughness: 0.5 });
 
-    // Outer 2-story shell with open doorway facing +X (x = -19.0, z: 78.6..83.4)
-    this._buildOpenableBoxBuilding(grp, {
-      minX,
-      maxX,
-      minZ,
-      maxZ,
-      floorY: f1Y,
-      wallH: roofY - f1Y,
-      doorSide: '+X',
-      doorCenter: 81.0,
-      doorWidth: 4.8,
-      doorHeight: 3.3,
-      wallMat: extMat,
-      interiorWallMat: intMat,
-      floorMat: concreteMat,
-      roofMat: new THREE.MeshStandardMaterial({ color: 0x1e2530, roughness: 0.5 })
-    });
+    // Outer 2-story shell with open front entrance (+X at z=81.0) & 1F north archway into Rear Locker Annex
+    const w = maxX - minX;
+    const d = maxZ - minZ;
+    const t = 0.36;
+    const floorMesh = new THREE.Mesh(new THREE.BoxGeometry(w + 0.4, 0.28, d + 0.4), concreteMat);
+    floorMesh.position.set(cx, f1Y - 0.14, cz);
+    floorMesh.receiveShadow = true;
+    grp.add(floorMesh);
+    this.floorRects.push({ minX: minX - 0.3, maxX: maxX + 0.3, minZ: minZ - 0.3, maxZ: maxZ + 0.3, minYFilter: -2, y: f1Y, kind: 'interior' });
+
+    const roofMesh = new THREE.Mesh(new THREE.BoxGeometry(w + 0.8, 0.45, d + 0.8), roofMat);
+    roofMesh.position.set(cx, roofY + 0.22, cz);
+    roofMesh.castShadow = !this.moduleRef.isSoftwareGl;
+    grp.add(roofMesh);
+    this.moduleRef.addCityCollider(minX - 0.4, maxX + 0.4, minZ - 0.4, maxZ + 0.4, roofY - 0.15, roofY + 1.2);
+
+    // West wall (-X, separates main units 101-103/201-203 from Rear Locker Annex) & South wall (+Z)
+    this._addWallBox(grp, minX, minX + t, minZ, maxZ, f1Y, roofY, intMat);
+    this._addWallBox(grp, minX + t, maxX - t, maxZ - t, maxZ, f1Y, roofY, extMat);
+
+    // East wall (+X, front entrance facing Grand Ocean Blvd: z = 78.6..83.4, doorHeight = 3.3)
+    const d1 = 81.0 - 2.4;
+    const d2 = 81.0 + 2.4;
+    this._addWallBox(grp, maxX - t, maxX, minZ, d1, f1Y, roofY, extMat);
+    this._addWallBox(grp, maxX - t, maxX, d2, maxZ, f1Y, roofY, extMat);
+    this._addWallBox(grp, maxX - t, maxX, d1, d2, f1Y + 3.3, roofY, extMat, false);
+    this.moduleRef.addCityCollider(maxX - t, maxX, d1, d2, f1Y + 3.3, roofY + 0.5);
+
+    // North wall (-Z at z=71.0): 7.4m open arched corridor on 1F (x: -33.6..-26.2) into North Hall & Rear Locker Annex
+    this._addWallBox(grp, minX + t, -33.6, minZ, minZ + t, f1Y, f1Y + 3.4, intMat);
+    this._addWallBox(grp, -26.2, maxX - t, minZ, minZ + t, f1Y, f1Y + 3.4, intMat);
+    this._addWallBox(grp, minX + t, maxX - t, minZ, minZ + t, f1Y + 3.4, roofY, extMat);
 
     const signTex = createSignCanvasTexture(THREE, 'CORELITE STORAGE', '2-STORY LOCK-UP · ELEVATOR & UNITS', '#f2b950', '#9ee8ff', '#161c26');
     const signMesh = new THREE.Mesh(new THREE.BoxGeometry(0.28, 1.35, 10.2), new THREE.MeshBasicMaterial({ map: signTex }));
@@ -982,6 +1120,8 @@ export class DriveInteriorsController {
       });
     });
 
+    buildStorageFacilityUpgradesAndAnnex(this, grp, mats);
+
     if (!this.moduleRef.isSoftwareGl) {
       const sLight = new THREE.PointLight(0xffd288, 9.0, 26, 1.3);
       sLight.position.set(-28.0, 3.6, cz);
@@ -990,7 +1130,7 @@ export class DriveInteriorsController {
       this.moduleRef.registerStreamLight?.(sLight, -28.0, cz, 48);
     }
     if (typeof this.moduleRef.createWorldTagSprite === 'function') {
-      const tag = this.moduleRef.createWorldTagSprite('CORELITE SELF-STORAGE', 'Elevator & 2F Lock-Ups (E)', '#f2b950', 0.94);
+      const tag = this.moduleRef.createWorldTagSprite('CORELITE SELF-STORAGE', 'Elevator, Units & Rear Alley (E)', '#f2b950', 0.94);
       tag.position.set(maxX + 0.8, 8.6, cz);
       grp.add(tag);
     }
@@ -998,7 +1138,7 @@ export class DriveInteriorsController {
     root.add(grp);
     this.moduleRef.registerChildBuildingTarget?.(bId, grp, { skipCenter: true, kind: 'building', label: 'CoreLite Self-Storage' });
     this.moduleRef.batchStaticGroup?.(grp);
-    this.moduleRef.registerStreamChunk?.(grp, cx, cz, 165);
+    this.moduleRef.registerStreamChunk?.(grp, -32.6, cz, 175);
     };
     if (typeof this.moduleRef.withBuilderTag === 'function') this.moduleRef.withBuilderTag(bId, buildFn);
     else buildFn();
@@ -1391,6 +1531,7 @@ export class DriveInteriorsController {
       });
 
       let mixer = null;
+      let idleAction = null;
       if (fbxData?.fbxObj && fbxData?.anim && bones.mixamorigHips) {
         const baked = this._retargetIdleClip(
           fbxData.fbxObj,
@@ -1402,9 +1543,9 @@ export class DriveInteriorsController {
         );
         if (baked) {
           mixer = new THREE.AnimationMixer(model);
-          const action = mixer.clipAction(baked);
-          action.setLoop(THREE.LoopRepeat);
-          action.play();
+          idleAction = mixer.clipAction(baked);
+          idleAction.setLoop(THREE.LoopRepeat);
+          idleAction.play();
         }
       }
 
@@ -1419,10 +1560,116 @@ export class DriveInteriorsController {
         root.add(tag);
       }
 
-      this.npcs.push({ id, name, root, mixer, bones, phase: Math.random() * 6.28 });
+      this.npcs.push({
+        id,
+        name,
+        root,
+        model,
+        mixer,
+        bones,
+        restLocalQuats,
+        restLocalPositions,
+        idleAction,
+        walkAction: null,
+        walkLoadStarted: false,
+        homePos: pos.clone(),
+        homeYaw: yaw,
+        phase: Math.random() * 6.28,
+        cinematicState: null
+      });
     } catch (err) {
       console.warn('[DriveInteriorsBuilder] Failed spawning NPC', id, err);
     }
+  }
+
+  async ensureNpcsLoaded() {
+    if (!this._npcsLoadStarted) {
+      this._npcsLoadStarted = true;
+      await this._loadSharedIdleFbxAndAttachNpcs();
+    }
+    return this.npcs;
+  }
+
+  getNpc(id) {
+    const key = String(id || '').toLowerCase();
+    return this.npcs.find((n) => String(n?.id || '').toLowerCase() === key) || null;
+  }
+
+  async ensureNpcWalkClip(npc) {
+    if (!npc || npc.walkAction || npc.walkLoadStarted || !npc.mixer || !npc.bones?.mixamorigHips) return null;
+    npc.walkLoadStarted = true;
+    try {
+      const fbxLoader = await this._getFbxLoader().catch(() => null);
+      if (!fbxLoader) return null;
+      const walkFbx = await loadFbxCached(fbxLoader, './assets/Walking.fbx', 'Walking.fbx').catch(() => null);
+      const anim = walkFbx?.animations?.[0];
+      if (!anim) return null;
+      const baked = this._retargetIdleClip(
+        walkFbx,
+        anim,
+        npc.bones,
+        npc.restLocalQuats,
+        npc.restLocalPositions,
+        npc.model
+      );
+      if (baked) {
+        const walkAction = npc.mixer.clipAction(baked);
+        walkAction.setLoop(this.THREE.LoopRepeat);
+        walkAction.setEffectiveWeight(0);
+        walkAction.play();
+        npc.walkAction = walkAction;
+        return walkAction;
+      }
+    } catch (_err) {}
+    return null;
+  }
+
+  directNpc(id, cmd = {}) {
+    const npc = this.getNpc(id);
+    if (!npc) return false;
+    if (!npc.cinematicState) {
+      npc.cinematicState = {
+        active: true,
+        targetPos: null,
+        targetYaw: null,
+        walkSpeed: 2.2,
+        gesture: null,
+        posture: 'standing',
+        talking: false,
+        talkPhase: 0
+      };
+    }
+    const cs = npc.cinematicState;
+    cs.active = true;
+    if (cmd.targetPos) {
+      cs.targetPos = { x: Number(cmd.targetPos.x), y: Number(cmd.targetPos.y ?? npc.root.position.y), z: Number(cmd.targetPos.z) };
+      this.ensureNpcWalkClip(npc);
+    }
+    if (cmd.targetYaw !== undefined && cmd.targetYaw !== null) {
+      cs.targetYaw = Number(cmd.targetYaw);
+    }
+    if (Number.isFinite(cmd.walkSpeed)) {
+      cs.walkSpeed = Math.max(0.6, Number(cmd.walkSpeed));
+    }
+    if (cmd.gesture) {
+      cs.gesture = { kind: String(cmd.gesture).toLowerCase(), timer: 0, duration: Math.max(0.35, Number(cmd.gestureDuration || 1.4)) };
+    }
+    if (cmd.posture) {
+      cs.posture = String(cmd.posture).toLowerCase();
+    }
+    if (cmd.talking !== undefined) {
+      cs.talking = Boolean(cmd.talking);
+    }
+    return true;
+  }
+
+  clearNpcDirection(id = null) {
+    const list = id ? [this.getNpc(id)].filter(Boolean) : this.npcs;
+    list.forEach((npc) => {
+      npc.cinematicState = null;
+      if (npc.idleAction) npc.idleAction.setEffectiveWeight(1);
+      if (npc.walkAction) npc.walkAction.setEffectiveWeight(0);
+    });
   }
 
   _retargetIdleClip(fbxObj, rawClip, targetBones, targetRestLocalQuats, targetRestLocalPositions, model) {
@@ -1712,6 +1959,26 @@ export class DriveInteriorsController {
       }
     }
 
+    // 2b. Hinged Facility & Laundromat Doors (Storage Rear, Laundromat Rear, Interior Employee Door, Front Doors)
+    let bestDoor = null;
+    let bestDoorDist = Infinity;
+    for (let i = 0; i < this.swingDoors.length; i += 1) {
+      const d = this.swingDoors[i];
+      if (Math.abs(py - d.fy) > 1.45) continue;
+      const dist = Math.hypot(px - d.interactX, pz - d.interactZ);
+      if (dist < (d.interactRadius || 2.6) && dist < bestDoorDist) {
+        bestDoor = d;
+        bestDoorDist = dist;
+      }
+    }
+    if (bestDoor) {
+      return {
+        kind: 'swing_door',
+        label: bestDoor.targetOpen > 0.5 ? `Close ${bestDoor.label}` : `Open ${bestDoor.label}`,
+        action: () => this.toggleSwingDoor(bestDoor)
+      };
+    }
+
     // 3. Boutique 3D Clothing Stand
     const dStand = Math.hypot(px - this.boutiqueStandPos.x, pz - this.boutiqueStandPos.z);
     if (dStand < 2.7 && py < 2.0) {
@@ -1839,6 +2106,23 @@ export class DriveInteriorsController {
       }
     }
 
+    // 2b. Animate Hinged Facility & Laundromat Swinging Doors & update colliders
+    for (let i = 0; i < this.swingDoors.length; i += 1) {
+      const d = this.swingDoors[i];
+      if (Math.abs(d.openAmount - d.targetOpen) > 0.005) {
+        const dir = Math.sign(d.targetOpen - d.openAmount);
+        d.openAmount = Math.max(0, Math.min(1, d.openAmount + dir * dt * 3.1));
+        if (d.pivot) {
+          d.pivot.rotation.y = d.closedRotY + (d.openRotY - d.closedRotY) * d.openAmount;
+        }
+        if (d.doorCollider) {
+          const openNow = d.openAmount > 0.55;
+          d.doorCollider.minY = openNow ? -999 : d.fy;
+          d.doorCollider.maxY = openNow ? -998 : d.doorTopY;
+        }
+      }
+    }
+
     // 3. Coffee cup visibility synced with mission stage
     if (this.coffeeCupMesh) {
       const stage = this.moduleRef?.streetMission?.stage;
@@ -1883,15 +2167,80 @@ export class DriveInteriorsController {
       }
     }
 
-    // 5. Update NPCs (Zack & Mickey) only when player is near their building
+    // 5. Update NPCs (Zack & Mickey) when player is near or actively directed by cinematics
     for (let i = 0; i < this.npcs.length; i += 1) {
       const npc = this.npcs[i];
-      const nearNpc = !pPos || (Math.hypot(pPos.x - npc.root.position.x, pPos.z - npc.root.position.z) < 42);
+      const cs = npc.cinematicState;
+      const nearNpc = !pPos || cs?.active || (Math.hypot(pPos.x - npc.root.position.x, pPos.z - npc.root.position.z) < 42);
       if (!nearNpc) continue;
+
+      let walkingNow = false;
+      if (cs?.active && npc.root) {
+        if (cs.targetPos) {
+          const dx = cs.targetPos.x - npc.root.position.x;
+          const dz = cs.targetPos.z - npc.root.position.z;
+          const dist = Math.hypot(dx, dz);
+          if (dist > 0.14) {
+            walkingNow = true;
+            const stepDist = Math.min(dist, (cs.walkSpeed || 2.2) * dt);
+            npc.root.position.x += (dx / dist) * stepDist;
+            npc.root.position.z += (dz / dist) * stepDist;
+            const moveYaw = Math.atan2(dx, dz);
+            let yDiff = moveYaw - npc.root.rotation.y;
+            yDiff = Math.atan2(Math.sin(yDiff), Math.cos(yDiff));
+            npc.root.rotation.y += yDiff * (1 - Math.exp(-10 * dt));
+          } else {
+            cs.targetPos = null;
+          }
+        }
+        if (!walkingNow && typeof cs.targetYaw === 'number') {
+          // Zack/Mickey GLB faces +Z at rotY=0 (model.rotation.y=0), so face-yaw is +Math.PI relative to -Z convention
+          const glbYaw = cs.targetYaw + Math.PI;
+          let yDiff = glbYaw - npc.root.rotation.y;
+          yDiff = Math.atan2(Math.sin(yDiff), Math.cos(yDiff));
+          npc.root.rotation.y += yDiff * (1 - Math.exp(-9 * dt));
+        }
+      }
+
       if (npc.mixer) {
+        if (npc.idleAction && npc.walkAction) {
+          const wWalk = walkingNow ? 1 : 0;
+          const curW = npc.walkAction.getEffectiveWeight();
+          const nextW = curW + (wWalk - curW) * (1 - Math.exp(-10 * dt));
+          npc.walkAction.setEffectiveWeight(nextW);
+          npc.idleAction.setEffectiveWeight(1 - nextW);
+        }
         npc.mixer.update(dt);
       } else if (npc.root) {
         npc.root.position.y = (npc.id === 'zack' ? this.zackPos.y : this.mickeyPos.y) + Math.sin(this._neonElapsed * 2.2 + npc.phase) * 0.015;
+      }
+
+      if (cs?.active && npc.bones) {
+        if (cs.talking) {
+          cs.talkPhase = (cs.talkPhase + dt * 5.2) % 62.8;
+          const nod = Math.sin(cs.talkPhase) * 0.07;
+          if (npc.bones.mixamorigHead) npc.bones.mixamorigHead.rotation.x += nod;
+        }
+        if (cs.gesture) {
+          cs.gesture.timer += dt;
+          if (cs.gesture.timer >= cs.gesture.duration) {
+            cs.gesture = null;
+          } else {
+            const p = cs.gesture.timer / cs.gesture.duration;
+            const env = Math.min(1, p / 0.2) * Math.min(1, (1 - p) / 0.25);
+            const g = cs.gesture.kind;
+            if (g === 'nod' && npc.bones.mixamorigHead) {
+              npc.bones.mixamorigHead.rotation.x += Math.sin(p * Math.PI * 3.0) * 0.22 * env;
+            } else if (g === 'shake_head' && npc.bones.mixamorigHead) {
+              npc.bones.mixamorigHead.rotation.y += Math.sin(p * Math.PI * 4.0) * 0.28 * env;
+            } else if ((g === 'explain' || g === 'talk_gesture') && npc.bones.mixamorigRightForeArm) {
+              npc.bones.mixamorigRightForeArm.rotation.x -= 0.52 * env + Math.sin(p * Math.PI * 2.5) * 0.16 * env;
+            } else if (g === 'shrug' && npc.bones.mixamorigLeftArm && npc.bones.mixamorigRightArm) {
+              npc.bones.mixamorigLeftArm.rotation.z -= 0.22 * env;
+              npc.bones.mixamorigRightArm.rotation.z += 0.22 * env;
+            }
+          }
+        }
       }
     }
   }

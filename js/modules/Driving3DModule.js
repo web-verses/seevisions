@@ -195,6 +195,12 @@ import {
   runConcurrencyQueue,
   driveDiagnostics
 } from './DrivePerfOptimizer.js?v=2';
+import { DriveStoryState } from './DriveStoryState.js?v=1';
+import { DriveCinematicCamera } from './DriveCinematicCamera.js?v=1';
+import { DriveCinematicActors } from './DriveCinematicActors.js?v=1';
+import { DriveCinematicUI } from './DriveCinematicUI.js?v=1';
+import { DriveCinematicDirector } from './DriveCinematicDirector.js?v=1';
+import { registerDefaultCinematicScenes } from './DriveCinematicScenes.js?v=1';
 
 const THREE_JSDELIVR_BASE = 'https://cdn.jsdelivr.net/npm/three@0.188.0';
 const THREE_ESMSH_BASE = 'https://esm.sh/three@0.188.0';
@@ -700,6 +706,10 @@ export class Driving3DModule {
     this.fbxLoader = null;
     this.dracoLoader = null;
     this.footThirdPerson = false;
+    this.isCrouching = false;
+    this.crouchBlend = 0;
+    this.isCrouching = false;
+    this.crouchBlend = 0;
 
     this.weaponsSystem = null;
     this.interiorsController = null;
@@ -877,6 +887,8 @@ export class Driving3DModule {
     this.footVelX = 0;
     this.footVelZ = 0;
     this.footBobPhase = 0;
+    this.isCrouching = false;
+    this.crouchBlend = 0;
     this.footDragging = false;
     this.footDragLast = { x: 0, y: 0 };
     this.isPointerLocked = false;
@@ -1034,6 +1046,17 @@ export class Driving3DModule {
     this._phoneTouchLastY = 0;
     this.outfitState = loadSavedOutfitState();
     this.boutiqueTarget = 'taleel';
+
+    // Live Gameplay Cinematics & Interactive Story System
+    this.cinematicControlMode = 'full'; // 'full' | 'camera_directed' | 'limited_walk' | 'locked'
+    this.cinematicWalkBounds = null;
+    this.storyState = null;
+    this.cinematicCamera = null;
+    this.cinematicActors = null;
+    this.cinematicUI = null;
+    this.cinematicDirector = null;
+    this._storyDialogueActive = false;
+    this._cinematicAutoThrottle = null;
 
     // Purchasable Underbody Neon Underglow VFX (zero-PointLight GPU additive projection)
     this.underglowPoolTex = null;
@@ -1312,7 +1335,7 @@ export class Driving3DModule {
       }
     };
     this.boundMouseMove = (e) => {
-      if (!this.isActive || !this.isOnFoot || !this.isPointerLocked || this.swapDrawerOpen || this.isInsideBuilding || this.isPhoneOpen || this.activeShopMode) return;
+      if (!this.isActive || !this.isOnFoot || !this.isPointerLocked || this.swapDrawerOpen || this.isInsideBuilding || this.isPhoneOpen || this.activeShopMode || this.cinematicControlMode === 'locked' || this.cinematicCamera?.isOwningCamera?.()) return;
       const dx = (e.movementX || 0) * 0.0022;
       const dy = (e.movementY || 0) * 0.002;
       if (this.footThirdPerson) {
@@ -1362,7 +1385,166 @@ export class Driving3DModule {
   init(context) {
     this.context = context;
     this.stageEl = document.getElementById('driving-stage');
+    if (!this.storyState) {
+      const relMod = context?.engine?.moduleManager?.getModule?.('relationship') || null;
+      this.storyState = new DriveStoryState({
+        storyId: context?.stateManager?.storyId || 'default_story',
+        stateManager: context?.stateManager || null,
+        conditionEngine: context?.conditionEngine || null,
+        relationshipModule: relMod,
+        isStoryMode: () => this.isStoryInstance()
+      });
+    }
+    if (!this.cinematicActors) {
+      this.cinematicActors = new DriveCinematicActors(this);
+    }
+    if (!this.cinematicUI) {
+      this.cinematicUI = new DriveCinematicUI({
+        stageEl: this.stageEl,
+        onSfx: (kind) => {
+          if (kind === 'choice_open' || kind === 'hover' || kind === 'tap' || kind === 'choice_confirm') {
+            this.playInteractionAudio?.('choice');
+          }
+        }
+      });
+    }
+    if (!this.cinematicDirector) {
+      this.cinematicDirector = new DriveCinematicDirector({ moduleRef: this });
+      registerDefaultCinematicScenes(this.cinematicDirector);
+    }
     this.registerEffects();
+  }
+
+  resolveCinematicActorPose(actorId) {
+    const id = String(actorId || '').toLowerCase();
+    if (id === 'taleel' || id === 'player') {
+      return {
+        x: this.isOnFoot ? this.playerX : this.carX,
+        y: (this.isOnFoot ? this.playerY : this.carY) || 0,
+        z: this.isOnFoot ? this.playerZ : this.carZ,
+        yaw: this.isOnFoot ? this.playerYaw : this.carYaw,
+        height: this.isOnFoot ? 1.74 : 1.32
+      };
+    }
+    if (id === 'iris') {
+      if (this.irisPassenger?.ready) {
+        return {
+          x: this.irisPassenger.worldX ?? this.playerX,
+          y: this.irisPassenger.worldY ?? this.playerY ?? 0,
+          z: this.irisPassenger.worldZ ?? this.playerZ,
+          yaw: this.irisPassenger.worldYaw ?? this.playerYaw,
+          height: 1.66
+        };
+      }
+      return {
+        x: this.isOnFoot ? (this.playerX + 0.8) : this.carX,
+        y: (this.isOnFoot ? this.playerY : this.carY) || 0,
+        z: this.isOnFoot ? (this.playerZ + 0.4) : this.carZ,
+        yaw: this.isOnFoot ? this.playerYaw : this.carYaw,
+        height: 1.66
+      };
+    }
+    if (id === 'zack' || id === 'mickey') {
+      const npcs = this.interiorsController?.npcs || [];
+      const npc = npcs.find((n) => String(n?.id || '').toLowerCase() === id);
+      if (npc?.root) {
+        return {
+          x: npc.root.position.x,
+          y: npc.root.position.y,
+          z: npc.root.position.z,
+          yaw: npc.root.rotation.y || 0,
+          height: 1.74
+        };
+      }
+      if (id === 'zack') return { x: 30.2, y: 0.14, z: -66.0, yaw: 0, height: 1.74 };
+      return { x: -130.6, y: 0.14, z: -37.5, yaw: 0, height: 1.74 };
+    }
+    if (id === 'car' || id === 'hero_car') {
+      return { x: this.carX, y: this.carY || 0, z: this.carZ, yaw: this.carYaw, height: 1.35 };
+    }
+    return null;
+  }
+
+  setCinematicControlMode(mode = 'full', bounds = null) {
+    const allowed = ['full', 'camera_directed', 'limited_walk', 'locked'];
+    const next = allowed.includes(mode) ? mode : 'full';
+    this.cinematicControlMode = next;
+    this.cinematicWalkBounds = (next === 'limited_walk' && bounds && typeof bounds === 'object')
+      ? {
+          x: Number(bounds.x ?? this.playerX),
+          z: Number(bounds.z ?? this.playerZ),
+          radius: Math.max(1.2, Number(bounds.radius || 4.8)),
+          maxSpeed: Math.max(1.0, Number(bounds.maxSpeed || 2.15))
+        }
+      : null;
+
+    if (next === 'locked' || next === 'limited_walk') {
+      this.isAiming = false;
+      this.isTriggerHeld = false;
+      if (this.weaponWheelOpen) this.closeWeaponWheel(false);
+      if (next === 'locked') {
+        this.resetInputs();
+        if (document.pointerLockElement && typeof document.exitPointerLock === 'function') {
+          try { document.exitPointerLock(); } catch (_err) {}
+        }
+      }
+    }
+  }
+
+  setCinematicAutoDrive(ctrl = null) {
+    if (!ctrl || typeof ctrl !== 'object') {
+      this._cinematicAutoThrottle = null;
+      return;
+    }
+    this._cinematicAutoThrottle = {
+      gas: Math.max(0, Math.min(1, Number(ctrl.gas || 0))),
+      brake: Math.max(0, Math.min(1, Number(ctrl.brake || 0))),
+      steer: Math.max(-1, Math.min(1, Number(ctrl.steer || 0)))
+    };
+  }
+
+  restoreGameplayControl({ instant = false, releaseDuration = 0.85 } = {}) {
+    this.cinematicControlMode = 'full';
+    this.cinematicWalkBounds = null;
+    this._cinematicAutoThrottle = null;
+    this._storyDialogueActive = false;
+    this.cinematicActors?.reset?.();
+    this.cinematicUI?.clearAll?.();
+    if (this.cinematicCamera) {
+      if (instant) {
+        this.cinematicCamera.reset();
+      } else {
+        this.cinematicCamera.beginRelease(releaseDuration, this.camera, this._camLookPos);
+      }
+    }
+  }
+
+  _updateAmbientStoryCinematics(dt) {
+    if (!this.isActive || !this.isStoryInstance() || !this.cinematicDirector || !this.storyState) return;
+    if (this._curbsideTriggeredThisSession || this.cinematicDirector.isPlaying()) return;
+    if (!this.isOnFoot || this.isInsideBuilding || this.isInCustomsGarage || this.isPhoneOpen || this.pauseMenuOpen || this.settingsPanelOpen || this.activeShopMode || this.worldBuilder?.isActive) {
+      return;
+    }
+
+    this._cinematicTriggerTimer = (this._cinematicTriggerTimer || 0) + dt;
+    if (this._cinematicTriggerTimer < 0.65) return;
+    this._cinematicTriggerTimer = 0;
+
+    if (this.storyState.getSceneTriggerCount('motel_curbside_check_in') > 0) {
+      this._curbsideTriggeredThisSession = true;
+      return;
+    }
+
+    // Trigger once the player steps down onto ground level outside the motel near the hero car with Iris
+    if ((this.playerY || 0) >= 1.25 || !this.irisPassenger?.ready) return;
+    const distToCar = Math.hypot((this.playerX || 0) - (this.carX || 0), (this.playerZ || 0) - (this.carZ || 0));
+    const mx = this.motelLocation?.x ?? 22;
+    const mz = this.motelLocation?.z ?? 30;
+    const distToMotel = Math.hypot((this.playerX || 0) - mx, (this.playerZ || 0) - mz);
+    if (distToCar <= 7.2 && distToMotel <= 32) {
+      this._curbsideTriggeredThisSession = true;
+      this.cinematicDirector.playScene('motel_curbside_check_in');
+    }
   }
 
   registerEffects() {
@@ -1825,6 +2007,13 @@ export class Driving3DModule {
     this.raycaster = new threeMod.Raycaster();
     this._pointerNdc = new threeMod.Vector2();
     this._dummyObj = new threeMod.Object3D();
+    this.cinematicCamera = new DriveCinematicCamera({
+      THREE: threeMod,
+      resolveActorPose: (actorId) => this.resolveCinematicActorPose(actorId),
+      getCarPose: () => ({ x: this.carX, y: this.carY || 0, z: this.carZ, yaw: this.carYaw, speed: this.speed || 0 }),
+      getColliders: () => this.cityColliders || [],
+      sampleGroundY: (x, z, fb) => this.sampleElevationAt(x, z, fb)
+    });
   }
 
   async ensureRgbeLoader() {
@@ -2132,6 +2321,31 @@ export class Driving3DModule {
     this.busSystem = null;
     this.inBusRide = false;
     this.worldBuilder = new DriveWorldBuilder(this);
+    this.cinematicControlMode = 'full';
+    this.cinematicWalkBounds = null;
+    this._storyDialogueActive = false;
+    this._cinematicAutoThrottle = null;
+    this._cinematicTriggerTimer = 0;
+    this._curbsideTriggeredThisSession = false;
+    this.cinematicDirector?.stopScene?.({ immediate: true });
+    this.cinematicCamera?.reset?.();
+    this.cinematicActors?.reset?.();
+    if (this.storyState) {
+      this.storyState.attachRuntime({
+        storyId: this.context?.stateManager?.storyId || 'default_story',
+        stateManager: this.context?.stateManager || null,
+        conditionEngine: this.context?.conditionEngine || null,
+        relationshipModule: this.context?.engine?.moduleManager?.getModule?.('relationship') || null,
+        isStoryMode: () => this.isStoryInstance()
+      });
+    }
+    if (typeof window !== 'undefined') {
+      if (this.isStoryInstance()) {
+        window.__coreliteCinematics = { director: this.cinematicDirector, state: this.storyState };
+      } else if (window.__coreliteCinematics) {
+        delete window.__coreliteCinematics;
+      }
+    }
     this._lastHeatUiKey = '';
     this.outfitState = loadSavedOutfitState();
     this.boutiqueTarget = 'taleel';
@@ -2597,6 +2811,7 @@ export class Driving3DModule {
         footSpeed: this.footSpeed,
         footBobPhase: this.footBobPhase,
         isSprinting,
+        crouchBlend: this.crouchBlend || 0,
         isRefueling: this.isRefueling,
         carBodyGroup: this.carBodyGroup,
         steerWheelObj,
@@ -2616,11 +2831,14 @@ export class Driving3DModule {
 
     const onPhoneCall = Boolean(this.isPhoneOpen && this.phoneSystem?.screen === 'call');
     const taleelVoiceActive = onPhoneCall || Boolean(this._taleelGiftTalking);
-    this.firstPersonArms?.setTalking?.(taleelVoiceActive, 0.92);
+    if (!this._storyDialogueActive) {
+      this.firstPersonArms?.setTalking?.(taleelVoiceActive, 0.92);
+    }
     if (this._giftVoiceActive) {
       this.irisPassenger?.setTalking?.(Boolean(this._irisGiftTalking), 0.92);
     }
 
+    const irisCinNav = this.cinematicActors?.getIrisUpdateParams?.() || null;
     if (this.irisPassenger) {
       this.irisPassenger.update(dt, {
         isCompanionActive: this.isStoryInstance(),
@@ -2646,13 +2864,17 @@ export class Driving3DModule {
         boutiqueStandPos: boutiquePos,
         boutiqueStandYaw: boutiqueYaw,
         kissTargetPos: isKissingNow ? this._kissIrisTargetPos : null,
-        kissTargetYaw: isKissingNow ? this._kissIrisTargetYaw : null
+        kissTargetYaw: isKissingNow ? this._kissIrisTargetYaw : null,
+        cinematicTargetPos: irisCinNav?.targetPos || null,
+        cinematicTargetYaw: irisCinNav?.targetYaw ?? null,
+        cinematicWalkSpeed: irisCinNav?.walkSpeed ?? null
       });
     }
 
     // Natural ambient conversation & expressions when Taleel and Iris are riding or walking together
     if (
       this.isStoryInstance() &&
+      !this._storyDialogueActive &&
       !onPhoneCall &&
       !this._giftVoiceActive &&
       !this.isInsideBuilding &&
@@ -2926,6 +3148,9 @@ export class Driving3DModule {
     this.stopSettingsMenuMusic(true);
     this.fullMapOpen = false;
     this.settingsPanelOpen = false;
+    this.cinematicDirector?.stopScene?.({ immediate: true });
+    this.restoreGameplayControl({ instant: true });
+    this.cinematicUI?.dispose?.();
     this.stopIrisGiftExchange();
     this.policeSystem?.dispose?.();
     this.insideZone = null;
@@ -3452,6 +3677,11 @@ export class Driving3DModule {
               <span class="pause-btn-sub">Exit to Story Selection Menu</span>
             </a>
           </div>
+          <div class="pause-cinematic-scenes is-hidden" id="pause-story-scenes-section">
+            <div class="pause-section-label">Story Cinematics &amp; Bonds</div>
+            <div class="pause-story-rel-row" id="pause-story-rel-row"></div>
+            <div class="pause-menu-grid" id="pause-story-scenes-grid"></div>
+          </div>
           <div class="pause-footer-hint">Press Tab, Esc, or PS5 Options to Resume</div>
         </div>
       </section>
@@ -3648,6 +3878,7 @@ export class Driving3DModule {
                 <div><strong>PS5 Touchpad</strong><span>Expand Full City Map &amp; Legend</span></div>
                 <div><strong>G / PS5 Triangle</strong><span>Exit / Get in Car</span></div>
                 <div><strong>Shift / PS5 L3 (On-Foot)</strong><span>Run / Sprint</span></div>
+                <div><strong>Ctrl / Z (On-Foot)</strong><span>Crouch / Stand</span></div>
                 <div><strong>C / PS5 L3 (Car) / R3 (Foot)</strong><span>Cycle Camera View</span></div>
                 <div><strong>U</strong><span>Hide / Show HUD UI</span></div>
               </div>
@@ -4358,6 +4589,7 @@ export class Driving3DModule {
     this.heatStarEls = Array.from(document.querySelectorAll('#driving-heat-stars .driving-heat-star'));
     this.heatStateTagEl = document.getElementById('driving-heat-tag');
     this.syncHeatHUD();
+    this.cinematicUI?.attachStage?.(this.stageEl);
     this.radioWidgetEl = null;
     this.radioToggleBtnEl = null;
     this.radioPrevBtnEl = null;
@@ -5120,7 +5352,9 @@ export class Driving3DModule {
           (this.footLookPointerId === null || e.pointerId === this.footLookPointerId) &&
           !this.isPointerLocked &&
           !this.swapDrawerOpen &&
-          !this.isInsideBuilding
+          !this.isInsideBuilding &&
+          this.cinematicControlMode !== 'locked' &&
+          !this.cinematicCamera?.isOwningCamera?.()
         ) {
           const dx = e.clientX - this.footDragLast.x;
           const dy = e.clientY - this.footDragLast.y;
@@ -5186,6 +5420,8 @@ export class Driving3DModule {
           !this.swapDrawerOpen &&
           !this.isInsideBuilding &&
           !this.activeShopMode &&
+          !this.cinematicUI?.isBlockingInput?.() &&
+          this.cinematicControlMode !== 'locked' &&
           this.renderer?.domElement?.requestPointerLock
         ) {
           try {
@@ -5497,10 +5733,51 @@ export class Driving3DModule {
       }
     }
     this.pauseMenuOpen = next;
+    if (next) {
+      this._renderPauseStoryScenes();
+    }
     this.pausePanelEl?.classList.toggle('is-hidden', !next);
     this._syncPauseMenuFocus();
     this.syncPauseMenuMusic();
     this.syncTouchControlsVisibility();
+  }
+
+  _renderPauseStoryScenes() {
+    const wrap = document.getElementById('pause-story-scenes-section');
+    const relRow = document.getElementById('pause-story-rel-row');
+    const grid = document.getElementById('pause-story-scenes-grid');
+    if (!wrap || !grid) return;
+
+    if (!this.isStoryInstance() || !this.cinematicDirector) {
+      wrap.classList.add('is-hidden');
+      return;
+    }
+
+    wrap.classList.remove('is-hidden');
+    if (relRow && this.storyState) {
+      const chars = ['iris', 'zack', 'mickey'];
+      relRow.innerHTML = chars.map((id) => {
+        const st = this.storyState.getCharacterState(id);
+        const label = id.charAt(0).toUpperCase() + id.slice(1);
+        return `<span class="pause-story-rel-chip"><strong>${label}</strong> · Trust ${st.trust} · ${st.attitude}</span>`;
+      }).join('');
+    }
+
+    const scenes = this.cinematicDirector.listScenes();
+    grid.innerHTML = scenes.map((sc) => `
+      <button type="button" class="pause-menu-btn" data-pause-item data-cinematic-scene-id="${sc.id}">
+        <span class="pause-btn-title">${sc.title}</span>
+        <span class="pause-btn-sub">${sc.seenCount > 0 ? 'Replay Live Scene' : 'Play Live Scene'}${sc.subtitle ? ` · ${sc.subtitle}` : ''}</span>
+      </button>
+    `).join('');
+
+    grid.querySelectorAll('[data-cinematic-scene-id]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const sceneId = btn.dataset.cinematicSceneId;
+        this.togglePauseMenu(false);
+        this.cinematicDirector?.playScene?.(sceneId, { force: true, replay: true });
+      });
+    });
   }
 
   _syncPauseMenuFocus() {
@@ -10257,7 +10534,7 @@ export class Driving3DModule {
   }
 
   addCityCollider(minX, maxX, minZ, maxZ, minY = -8.0, maxY = 12.0, tag = 'procedural') {
-    this.cityColliders.push({
+    const box = {
       minX: Math.min(minX, maxX),
       maxX: Math.max(minX, maxX),
       minZ: Math.min(minZ, maxZ),
@@ -10268,8 +10545,10 @@ export class Driving3DModule {
       builderTag: this._activeBuilderTag || tag,
       disabled: false,
       _qStamp: 0
-    });
+    };
+    this.cityColliders.push(box);
     this._colliderGridDirty = true;
+    return box;
   }
 
   addRotatedCityCollider(cx, cz, halfW, halfD, rotY = 0, minY = -8.0, maxY = 12.0, tag = 'procedural') {
@@ -13030,16 +13309,16 @@ export class Driving3DModule {
           }, { cx: -74, cz: 28 });
           runTaggedBlock('bldg:plaza_midtown', 'Midtown Sunken Plaza', 'building', (grp) => {
             buildSunkenStonePlazaWithStairs(THREE, this, grp, {
-              cx: -75,
-              cz: 72,
-              outerW: 32,
-              outerD: 36,
-              pitW: 19,
-              pitD: 21,
+              cx: -74,
+              cz: 53,
+              outerW: 30,
+              outerD: 22,
+              pitW: 16,
+              pitD: 12,
               stairSides: ['north', 'south', 'east', 'west'],
               label: 'MIDTOWN SUNKEN PLAZA'
             }, mats, landmarkAssets);
-          }, { cx: -75, cz: 72 });
+          }, { cx: -74, cz: 53 });
         } else if (key === '1:3') {
           runTaggedBlock('bldg:civic_terrace', 'Elevated Civic Terrace', 'building', (grp) => {
             buildElevatedCivicTerrace(THREE, this, grp, mats, landmarkAssets);
@@ -21501,13 +21780,18 @@ export class Driving3DModule {
 
   handleTalkZack() {
     const st = this.streetMission?.stage;
-    this.firstPersonArms?.triggerTalk?.(2.4, 0.9);
     if (st === 'text_zack' || st === 'get_coffee') {
+      this.firstPersonArms?.triggerTalk?.(2.4, 0.9);
       this.playInteractionAudio('choice');
       this.showPickupToast('Zack: "Yo, grab my coffee off the counter first, man."', 'info');
       return;
     }
     if (st === 'meet_zack') {
+      if (this.isStoryInstance() && this.cinematicDirector && !this.cinematicDirector.isPlaying()) {
+        this.cinematicDirector.playScene('zack_coffee_negotiation', { force: true });
+        return;
+      }
+      this.firstPersonArms?.triggerTalk?.(2.4, 0.9);
       this.streetMission.stage = 'text_mickey';
       this.firstPersonArms?.clearHeldFood?.();
       this.adjustCash(220, 'Coffee Delivery for Zack');
@@ -21519,14 +21803,19 @@ export class Driving3DModule {
       this.updateMissionAndGpsUI(true);
       return;
     }
+    this.firstPersonArms?.triggerTalk?.(2.4, 0.9);
     this.playInteractionAudio('choice');
     this.showPickupToast('Zack: "Hit up Mickey at Cotton Club whenever you\'re ready."', 'info');
   }
 
   handleTalkMickey() {
     const st = this.streetMission?.stage;
-    this.firstPersonArms?.triggerTalk?.(2.5, 0.92);
     if (st === 'meet_mickey') {
+      if (this.isStoryInstance() && this.cinematicDirector && !this.cinematicDirector.isPlaying()) {
+        this.cinematicDirector.playScene('mickey_vip_standoff', { force: true });
+        return;
+      }
+      this.firstPersonArms?.triggerTalk?.(2.5, 0.92);
       this.streetMission.stage = 'complete';
       this.adjustCash(450, 'Cotton Club VIP Drop (Mickey)');
       this.playInteractionAudio('purchase');
@@ -21535,6 +21824,7 @@ export class Driving3DModule {
       this.updateMissionAndGpsUI(true);
       return;
     }
+    this.firstPersonArms?.triggerTalk?.(2.5, 0.92);
     if (st === 'complete') {
       this.playInteractionAudio('choice');
       this.showPickupToast('Mickey: "You\'re locked in with us now, Taleel."', 'info');
@@ -22991,6 +23281,38 @@ export class Driving3DModule {
     this.syncDriveMultiplayer(performance.now(), true);
   }
 
+  canStandFromCrouch() {
+    const px = this.playerX;
+    const pz = this.playerZ;
+    const py = this.playerY || 0;
+    const nearBoxes = this.getNearbyCityColliders?.(px, pz, 1.0) || [];
+    for (let i = 0; i < nearBoxes.length; i += 1) {
+      const box = nearBoxes[i];
+      if (box.disabled) continue;
+      if ((py + 1.66) < box.minY || (py + 1.08) > box.maxY) continue;
+      if (px + 0.36 >= box.minX && px - 0.36 <= box.maxX && pz + 0.36 >= box.minZ && pz - 0.36 <= box.maxZ) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  toggleFootCrouch() {
+    if (!this.isOnFoot || this.inRideShare || this.inBusRide || this.activeShopMode) return false;
+    if (this.isCrouching) {
+      if (!this.canStandFromCrouch()) {
+        if (this.statusBadgeEl) {
+          this.statusBadgeEl.textContent = 'Low overhead clearance — stay crouched to pass under.';
+        }
+        return false;
+      }
+      this.isCrouching = false;
+    } else {
+      this.isCrouching = true;
+    }
+    return true;
+  }
+
   canTriggerEnterOrBoard() {
     if (this.activeShopMode) return false;
     if (this.inBusRide) return true;
@@ -23308,6 +23630,28 @@ export class Driving3DModule {
       return;
     }
 
+    if (this.cinematicUI?.handleKeyDown?.(e, { allowWasd: this.cinematicControlMode === 'locked' })) {
+      return;
+    }
+
+    if (this.cinematicControlMode === 'locked') {
+      if (e.code === 'KeyU') {
+        e.preventDefault();
+        if (!e.repeat) this.toggleHideUi();
+      } else if (e.code === 'KeyH') {
+        e.preventDefault();
+        this.toggleHudDock();
+      }
+      return;
+    }
+
+    if (this.cinematicControlMode === 'limited_walk') {
+      if (e.code === 'KeyG' || e.code === 'KeyQ' || e.code === 'Digit1' || e.code === 'Digit2' || e.code === 'Digit3' || e.code === 'KeyP' || e.code === 'KeyL' || e.code === 'KeyE') {
+        e.preventDefault();
+        return;
+      }
+    }
+
     if (e.code === 'KeyP') {
       e.preventDefault();
       if (!e.repeat) this.togglePhone();
@@ -23453,6 +23797,13 @@ export class Driving3DModule {
         this.weaponsSystem?.toggleFireMode?.();
         this.syncWeaponHUD();
         if (this.weaponWheelOpen) this.renderWeaponWheel();
+        return;
+      }
+      if (e.code === 'ControlLeft' || e.code === 'ControlRight' || e.code === 'KeyZ') {
+        e.preventDefault();
+        if (this.cinematicControlMode !== 'locked') {
+          this.toggleFootCrouch();
+        }
         return;
       }
     }
@@ -24060,6 +24411,36 @@ export class Driving3DModule {
       } else if (justPressed(4)) {
         // Tap L1 again when already open -> confirm highlighted weapon
         this.closeWeaponWheel(true);
+      }
+    } else if (this.cinematicControlMode === 'locked' || this.cinematicUI?.isBlockingInput?.()) {
+      const stickY = axes[1] || 0;
+      const cinLocked = this.cinematicControlMode === 'locked';
+      const cinUp = justPressed(12) || (cinLocked && stickY < -0.58 && this._gpMenuCooldown <= 0);
+      const cinDown = justPressed(13) || (cinLocked && stickY > 0.58 && this._gpMenuCooldown <= 0);
+      const cinConfirm = justPressed(0);
+      if (cinUp || cinDown || cinConfirm) {
+        this.cinematicUI?.handleGamepadInput?.({ up: cinUp, down: cinDown, confirm: cinConfirm });
+        if (cinUp || cinDown) this._gpMenuCooldown = 0.22;
+      }
+      if (cinLocked) {
+        zeroMovementInputs();
+        if (justPressed(9)) {
+          this.togglePauseMenu(true);
+        }
+      } else {
+        if (this.isOnFoot) {
+          this.gamepad.walkX = this.applyStickDeadzone(axes[0] || 0, 0.12, 1.25);
+          this.gamepad.walkY = -this.applyStickDeadzone(axes[1] || 0, 0.12, 1.25);
+          this.gamepad.lookX = this.applyStickDeadzone(axes[2] || 0, 0.13, 1.25);
+          this.gamepad.lookY = this.applyStickDeadzone(axes[3] || 0, 0.13, 1.25);
+        } else {
+          this.gamepad.steer = -this.applyStickDeadzone(axes[0] || 0, 0.10, 1.35);
+          this.gamepad.gas = btnVal(7) > 0.04 ? btnVal(7) : 0;
+          this.gamepad.brake = btnVal(6) > 0.04 ? btnVal(6) : 0;
+        }
+        if (justPressed(9)) {
+          this.togglePauseMenu(true);
+        }
       }
     } else if (this.isOnFoot) {
       // First-Person / Third-Person On-Foot PS5 DualSense Controls:
@@ -25073,9 +25454,12 @@ export class Driving3DModule {
       }
 
       this.pollGamepad(dt);
+      this.cinematicUI?.update?.(dt);
+      this._updateAmbientStoryCinematics(dt);
       this.updateRaceMode(dt);
       const tPhys0 = performance.now();
       this.updatePhysics(dt);
+      this.cinematicActors?.update?.(dt);
       const physicsMs = performance.now() - tPhys0;
       this.updateRemotePlayers(dt);
       const tWorld0 = performance.now();
@@ -26010,9 +26394,10 @@ export class Driving3DModule {
 
       // Controller right stick look when on foot:
       // In 3rd-person, orbit footCamYaw/footCamPitch freely around player without spinning Taleel!
-      const lookX = this.gamepad?.lookX || 0;
-      const lookY = this.gamepad?.lookY || 0;
-      const aimingWeapon = Boolean(this.isAiming && this.weaponsSystem?.getEquippedSpec?.() && !this.isPhoneOpen);
+      const lookBlockedByCinematic = Boolean(this.cinematicControlMode === 'locked' || this.cinematicCamera?.isOwningCamera?.());
+      const lookX = lookBlockedByCinematic ? 0 : (this.gamepad?.lookX || 0);
+      const lookY = lookBlockedByCinematic ? 0 : (this.gamepad?.lookY || 0);
+      const aimingWeapon = Boolean(this.isAiming && this.weaponsSystem?.getEquippedSpec?.() && !this.isPhoneOpen && this.cinematicControlMode !== 'limited_walk' && this.cinematicControlMode !== 'locked');
       const isKissing = Boolean(this.firstPersonArms?.kissActive);
 
       if (this.footThirdPerson || isKissing) {
@@ -26037,15 +26422,25 @@ export class Driving3DModule {
 
       const keyFwd = ((this.keys.gas || this.touch.gas) ? 1 : 0) - ((this.keys.brake || this.touch.brake) ? 1 : 0);
       const keyStrafe = ((this.keys.right || this.touch.right) ? 1 : 0) - ((this.keys.left || this.touch.left) ? 1 : 0);
-      const fwdRaw = Math.max(-1, Math.min(1, keyFwd + (this.touch.walkY || 0) + (this.gamepad?.walkY || 0)));
-      const strafeRaw = Math.max(-1, Math.min(1, keyStrafe + (this.touch.walkX || 0) + (this.gamepad?.walkX || 0)));
+      const rawFwdInput = this.cinematicControlMode === 'locked' ? 0 : Math.max(-1, Math.min(1, keyFwd + (this.touch.walkY || 0) + (this.gamepad?.walkY || 0)));
+      const rawStrafeInput = this.cinematicControlMode === 'locked' ? 0 : Math.max(-1, Math.min(1, keyStrafe + (this.touch.walkX || 0) + (this.gamepad?.walkX || 0)));
+      const fwdRaw = rawFwdInput;
+      const strafeRaw = rawStrafeInput;
       const moveLen = Math.hypot(fwdRaw, strafeRaw);
       if (isKissing && moveLen > 0.38 && (this.firstPersonArms?.kissTimer || 0) > 0.35) {
         this.firstPersonArms?.cancelKiss?.();
         this.irisPassenger?.cancelKiss?.();
       }
-      const running = Boolean(this.keys.boost || this.touch.boost || this.touch.sprint || this.gamepad?.sprint) && moveLen > 0.05;
-      const targetWalkSpeed = running ? 8.4 : 4.6;
+      const wantSprint = Boolean(this.keys.boost || this.touch.boost || this.touch.sprint || this.gamepad?.sprint) && moveLen > 0.05 && this.cinematicControlMode !== 'limited_walk' && this.cinematicControlMode !== 'locked';
+      if (wantSprint && this.isCrouching && this.canStandFromCrouch()) {
+        this.isCrouching = false;
+      }
+      const running = wantSprint && !this.isCrouching;
+      this.crouchBlend += ((this.isCrouching ? 1 : 0) - (this.crouchBlend || 0)) * (1 - Math.exp(-12.0 * dt));
+      if (this.crouchBlend < 0.002 && !this.isCrouching) this.crouchBlend = 0;
+      const targetWalkSpeed = this.cinematicControlMode === 'limited_walk'
+        ? (this.cinematicWalkBounds?.maxSpeed || 2.15)
+        : (this.isCrouching ? 2.65 : (running ? 8.4 : 4.6));
 
       const moveBasisYaw = this.footThirdPerson ? this.footCamYaw : this.playerYaw;
       const pySin = Math.sin(moveBasisYaw);
@@ -26074,32 +26469,45 @@ export class Driving3DModule {
         return;
       }
 
-      if (moveLen > 0.04 && !this.firstPersonArms?.kissActive) {
+      if (moveLen > 0.04 && !this.firstPersonArms?.kissActive && this.cinematicControlMode !== 'locked') {
         const nf = fwdRaw / Math.max(1, moveLen);
         const ns = strafeRaw / Math.max(1, moveLen);
         targetVx = (pFwdX * nf + pRightX * ns) * targetWalkSpeed;
         targetVz = (pFwdZ * nf + pRightZ * ns) * targetWalkSpeed;
       }
 
-      const velBlend = 1 - Math.exp(-(moveLen > 0.04 ? 14.0 : 12.0) * dt);
-      this.footVelX += (targetVx - this.footVelX) * velBlend;
-      this.footVelZ += (targetVz - this.footVelZ) * velBlend;
-      this.footSpeed = Math.hypot(this.footVelX, this.footVelZ);
+      if (this.cinematicControlMode !== 'locked') {
+        const velBlend = 1 - Math.exp(-(moveLen > 0.04 ? 14.0 : 12.0) * dt);
+        this.footVelX += (targetVx - this.footVelX) * velBlend;
+        this.footVelZ += (targetVz - this.footVelZ) * velBlend;
+        this.footSpeed = Math.hypot(this.footVelX, this.footVelZ);
 
-      // In 3rd person, smoothly turn Taleel toward walking direction ONLY when moving (never rotate when orbiting right stick!)
-      if (this.footThirdPerson && !this.firstPersonArms?.kissActive && !aimingWeapon && moveLen > 0.04 && this.footSpeed > 0.22) {
-        const desiredMoveYaw = Math.atan2(-this.footVelX, -this.footVelZ);
-        let mYawDiff = desiredMoveYaw - this.playerYaw;
-        mYawDiff = Math.atan2(Math.sin(mYawDiff), Math.cos(mYawDiff));
-        this.playerYaw += mYawDiff * (1 - Math.exp(-12.5 * dt));
+        // In 3rd person, smoothly turn Taleel toward walking direction ONLY when moving (never rotate when orbiting right stick!)
+        if (this.footThirdPerson && !this.firstPersonArms?.kissActive && !aimingWeapon && moveLen > 0.04 && this.footSpeed > 0.22) {
+          const desiredMoveYaw = Math.atan2(-this.footVelX, -this.footVelZ);
+          let mYawDiff = desiredMoveYaw - this.playerYaw;
+          mYawDiff = Math.atan2(Math.sin(mYawDiff), Math.cos(mYawDiff));
+          this.playerYaw += mYawDiff * (1 - Math.exp(-12.5 * dt));
+        }
+
+        if (this.footSpeed > 0.15) {
+          this.footBobPhase += dt * (running ? 13.2 : 8.8) * Math.min(1.2, this.footSpeed / targetWalkSpeed);
+        }
+
+        this.playerX += this.footVelX * dt;
+        this.playerZ += this.footVelZ * dt;
+
+        if (this.cinematicControlMode === 'limited_walk' && this.cinematicWalkBounds) {
+          const b = this.cinematicWalkBounds;
+          const dx = this.playerX - b.x;
+          const dz = this.playerZ - b.z;
+          const dist = Math.hypot(dx, dz);
+          if (dist > b.radius && dist > 0.001) {
+            this.playerX = b.x + (dx / dist) * b.radius;
+            this.playerZ = b.z + (dz / dist) * b.radius;
+          }
+        }
       }
-
-      if (this.footSpeed > 0.15) {
-        this.footBobPhase += dt * (running ? 13.2 : 8.8) * Math.min(1.2, this.footSpeed / targetWalkSpeed);
-      }
-
-      this.playerX += this.footVelX * dt;
-      this.playerZ += this.footVelZ * dt;
 
       // World boundaries (keep Coastal Bridges, Starlight Key East Island, City Skyways & Interstate Bridges open)
       const onFootBridge = this.isInHighwayBridgeCorridor(this.playerX, this.playerZ, 22.0) || this.isInCoastalOrSkywayCorridor(this.playerX, this.playerZ, 22.0);
@@ -26123,10 +26531,12 @@ export class Driving3DModule {
       const footRadiusSq = footRadius * footRadius;
       const customsDoorOpen = (this.customsDoorOpenRatio ?? 0) > 0.55;
       const nearFootBoxes = this.getNearbyCityColliders(this.playerX, this.playerZ, 1.4);
+      const playerHeadOffset = 1.65 - 0.58 * (this.crouchBlend || 0);
       for (let i = 0; i < nearFootBoxes.length; i += 1) {
         const box = nearFootBoxes[i];
+        if (box.disabled) continue;
         if (box.isCustomsDoor && customsDoorOpen) continue;
-        if ((this.playerY + 1.65) < box.minY || (this.playerY - 0.15) > box.maxY) continue;
+        if ((this.playerY + playerHeadOffset) < box.minY || (this.playerY - 0.15) > box.maxY) continue;
         if (
           this.playerX + 1.0 < box.minX || this.playerX - 1.0 > box.maxX ||
           this.playerZ + 1.0 < box.minZ || this.playerZ - 1.0 > box.maxZ
@@ -26358,17 +26768,21 @@ export class Driving3DModule {
       return;
     }
 
-    const steerLeft = this.keys.left || this.touch.left;
-    const steerRight = this.keys.right || this.touch.right;
-    const gasLevel = this.fuel > 0
-      ? Math.max((this.keys.gas || this.touch.gas) ? 1 : 0, this.gamepad?.gas || 0)
-      : 0;
+    const cinLockedCar = this.cinematicControlMode === 'locked';
+    const cinAuto = cinLockedCar ? this._cinematicAutoThrottle : null;
+    const steerLeft = cinLockedCar ? ((cinAuto?.steer || 0) > 0.15) : (this.keys.left || this.touch.left);
+    const steerRight = cinLockedCar ? ((cinAuto?.steer || 0) < -0.15) : (this.keys.right || this.touch.right);
+    const gasLevel = cinLockedCar
+      ? (this.fuel > 0 ? (cinAuto?.gas || 0) : 0)
+      : (this.fuel > 0 ? Math.max((this.keys.gas || this.touch.gas) ? 1 : 0, this.gamepad?.gas || 0) : 0);
     const gas = gasLevel > 0.02;
-    const brakeLevel = Math.max((this.keys.brake || this.touch.brake) ? 1 : 0, this.gamepad?.brake || 0);
+    const brakeLevel = cinLockedCar
+      ? (cinAuto?.brake || 0)
+      : Math.max((this.keys.brake || this.touch.brake) ? 1 : 0, this.gamepad?.brake || 0);
     const brake = brakeLevel > 0.02;
-    const handbrake = this.keys.handbrake || this.touch.handbrake || Boolean(this.gamepad?.handbrake);
-    const boost = (this.keys.boost || this.touch.boost || Boolean(this.gamepad?.boost)) && this.fuel > 0;
-    const wantRefuel = this.keys.refuel || this.touch.refuel || Boolean(this.gamepad?.refuel) || this.autoRefuelLatch;
+    const handbrake = cinLockedCar ? false : (this.keys.handbrake || this.touch.handbrake || Boolean(this.gamepad?.handbrake));
+    const boost = cinLockedCar ? false : ((this.keys.boost || this.touch.boost || Boolean(this.gamepad?.boost)) && this.fuel > 0);
+    const wantRefuel = cinLockedCar ? false : (this.keys.refuel || this.touch.refuel || Boolean(this.gamepad?.refuel) || this.autoRefuelLatch);
 
     // 1. Check active parking lots, roadside bays, food shops, gas stations, pumps, and road elevation
     const ZONE_PRIORITY = {
@@ -27859,6 +28273,15 @@ export class Driving3DModule {
       return;
     }
 
+    if (this.cinematicCamera?.isOwningCamera?.()) {
+      if (this.cinematicCamera.update(dt, this.camera, this._camLookPos)) {
+        if (this.skyDomeMesh) {
+          this.skyDomeMesh.position.set(this.camera.position.x, 0, this.camera.position.z);
+        }
+        return;
+      }
+    }
+
     if (this.isInCustomsGarage) {
       const targetFov = this.customsCamPreset === 'rim' ? 46 : 52;
       const fovBlend = 1 - Math.exp(-5.0 * dt);
@@ -28046,9 +28469,10 @@ export class Driving3DModule {
         const anchorZ = kissCamActive && this.irisPassenger?.ready
           ? (this.playerZ + this.irisPassenger.worldZ) * 0.5
           : this.playerZ;
+        const crouchCamDrop = 0.44 * (this.crouchBlend || 0);
         const shoulderOff = aimingWeapon ? 0.44 : (kissCamActive ? 0.12 : 0.22);
         const pivotX = anchorX + rightX * shoulderOff;
-        const pivotY = baseY + (aimingWeapon ? 1.52 : (kissCamActive ? 1.48 : 1.46)) + Math.abs(Math.sin(this.footBobPhase)) * 0.02 * strideAmp;
+        const pivotY = baseY + (aimingWeapon ? 1.52 : (kissCamActive ? 1.48 : 1.46)) - crouchCamDrop + Math.abs(Math.sin(this.footBobPhase)) * 0.02 * strideAmp;
         const pivotZ = anchorZ + rightZ * shoulderOff;
         const desiredDist = aimingWeapon ? 1.42 : (kissCamActive ? 1.62 : (running ? 2.25 : 1.85));
 
@@ -28090,7 +28514,7 @@ export class Driving3DModule {
         this.camera.lookAt(this._camLookPos);
       } else {
         const eyeX = this.playerX + rightX * swayX;
-        const eyeY = (this.playerY || 0) + 1.66 + bobY;
+        const eyeY = (this.playerY || 0) + 1.66 - 0.52 * (this.crouchBlend || 0) + bobY;
         const eyeZ = this.playerZ + rightZ * swayX;
 
         this.camera.position.set(eyeX, eyeY, eyeZ);
@@ -28102,6 +28526,7 @@ export class Driving3DModule {
         this.camera.lookAt(this._camLookPos);
       }
       this.applyPhoneZoomCamera(dt);
+      this.cinematicCamera?.applyReleaseBlend?.(dt, this.camera, this._camLookPos);
       if (this.skyDomeMesh) {
         this.skyDomeMesh.position.set(this.camera.position.x, 0, this.camera.position.z);
       }
@@ -28364,6 +28789,7 @@ export class Driving3DModule {
     }
 
     this.applyPhoneZoomCamera(dt);
+    this.cinematicCamera?.applyReleaseBlend?.(dt, this.camera, this._camLookPos);
 
     if (this.skyDomeMesh) {
       this.skyDomeMesh.position.set(this.camera.position.x, 0, this.camera.position.z);
@@ -31876,7 +32302,8 @@ export class Driving3DModule {
     }
     pushPoi('Neon Threads Boutique', '3D Clothing Store', -30, 26, '#ff4ad8');
     pushPoi('CoreLite Armory', 'Gun Store, Mods & Ammo', -30, 57, '#ffaa38');
-    pushPoi('CoreLite Storage Lock-Up', '2-Story Elevator & Units', -30, 81, '#f2b950');
+    pushPoi('CoreLite Storage Lock-Up', '2-Story Elevator, Units & Alley', -30, 81, '#f2b950');
+    pushPoi('Suds & Spin Laundromat', '24HR Laundromat · Rear Alley Access', -92, 81, '#52ecff');
     pushPoi('Midnight Roast Coffee', 'Coffee Shop · Zack', 30, -62, '#ff9f43');
     pushPoi('Cotton Club Night Club', 'VIP Club · Mickey', -126, -46, '#ff4ad8');
 

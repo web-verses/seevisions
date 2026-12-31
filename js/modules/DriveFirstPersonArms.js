@@ -62,7 +62,13 @@ const DRIVEN_FACIAL_MORPHS = [
   'cheekSquintRight',
   'browInnerUp',
   'browOuterUpLeft',
-  'browOuterUpRight'
+  'browOuterUpRight',
+  'browDownLeft',
+  'browDownRight',
+  'mouthFrownLeft',
+  'mouthFrownRight',
+  'eyeWideLeft',
+  'eyeWideRight'
 ];
 
 function dampAlpha(rate, dt) {
@@ -173,6 +179,13 @@ export class DriveFirstPersonArms {
     this.foodPropGroup = null;
     this.eatActive = false;
     this.eatTimer = 0;
+    this.cinematicExpression = 'neutral';
+    this.cinematicExpressionTimer = 0;
+    this.cinematicExpressionBlend = 0;
+    this.cinematicGesture = null; // { kind, timer, duration }
+    this.cinematicPosture = 'standing'; // 'standing' | 'sit' | 'lean'
+    this.cinematicLookYaw = 0;
+    this.cinematicLookPitch = 0;
     this.eatDuration = 2.15;
     this.eatBlend = 0;
     this.holdFoodBlend = 0;
@@ -1268,8 +1281,114 @@ export class DriveFirstPersonArms {
   }
 
   triggerExpression(kind = 'smile', durationSec = 2.4) {
-    if (kind === 'smile' || kind === 'happy') {
-      this.smileTimer = Math.max(this.smileTimer, Math.max(0.4, Number(durationSec) || 2.4));
+    const normalized = String(kind || 'neutral').toLowerCase();
+    const dur = Number(durationSec);
+    if (normalized === 'neutral' || (Number.isFinite(dur) && dur <= 0)) {
+      this.cinematicExpression = 'neutral';
+      this.cinematicExpressionTimer = 0;
+      this.smileTimer = 0;
+      return;
+    }
+    const safeDur = Math.max(0.4, Number.isFinite(dur) ? dur : 2.6);
+    if (normalized === 'smile' || normalized === 'happy') {
+      this.smileTimer = Math.max(this.smileTimer, safeDur);
+    }
+    this.cinematicExpression = normalized;
+    this.cinematicExpressionTimer = safeDur;
+  }
+
+  triggerGesture(kind = 'nod', durationSec = 1.4) {
+    const normalized = String(kind || 'nod').toLowerCase();
+    const dur = Math.max(0.35, Number(durationSec) || 1.4);
+    this.cinematicGesture = { kind: normalized, timer: 0, duration: dur };
+  }
+
+  setCinematicPosture(posture = 'standing') {
+    const allowed = ['standing', 'sit', 'lean'];
+    this.cinematicPosture = allowed.includes(posture) ? posture : 'standing';
+  }
+
+  setCinematicLookOffset(yaw = 0, pitch = 0) {
+    this.cinematicLookYaw = Math.max(-0.85, Math.min(0.85, Number(yaw) || 0));
+    this.cinematicLookPitch = Math.max(-0.4, Math.min(0.4, Number(pitch) || 0));
+  }
+
+  clearCinematicOverrides() {
+    this.cinematicExpression = 'neutral';
+    this.cinematicExpressionTimer = 0;
+    this.cinematicGesture = null;
+    this.cinematicPosture = 'standing';
+    this.cinematicLookYaw = 0;
+    this.cinematicLookPitch = 0;
+    this.setTalking(false);
+  }
+
+  _applyCinematicPoseOverlay(dt) {
+    // 1. Subtle head gaze toward dialogue partner
+    if (Math.abs(this.cinematicLookYaw) > 0.008 || Math.abs(this.cinematicLookPitch) > 0.008) {
+      this._applyWorldBoneOffset('mixamorigNeck', this.cinematicLookPitch * 0.45, this.cinematicLookYaw * 0.45, 0, 1.0);
+      this._applyWorldBoneOffset('mixamorigHead', this.cinematicLookPitch * 0.55, this.cinematicLookYaw * 0.55, 0, 1.0);
+    }
+
+    // 2. Seated or leaning posture offsets (used when sitting on benches/curbs or leaning against car/wall)
+    if (this.cinematicPosture === 'sit' && this.currentMode !== 'car_passenger' && this.currentMode !== 'car_interior' && this.currentMode !== 'car_exterior') {
+      this._applyWorldBoneOffset('mixamorigSpine', -0.08, 0, 0, 1.0);
+      this._applyWorldBoneOffset('mixamorigLeftUpLeg', 1.46, 0.03, -0.03, 1.0);
+      this._applyWorldBoneOffset('mixamorigRightUpLeg', 1.46, -0.03, 0.03, 1.0);
+      this._applyWorldBoneOffset('mixamorigLeftLeg', -1.42, 0, 0, 1.0);
+      this._applyWorldBoneOffset('mixamorigRightLeg', -1.42, 0, 0, 1.0);
+    } else if (this.cinematicPosture === 'lean') {
+      this._applyWorldBoneOffset('mixamorigSpine', -0.11, 0.04, -0.06, 1.0);
+      this._applyWorldBoneOffset('mixamorigSpine1', -0.05, 0, -0.04, 1.0);
+      this._applyWorldBoneOffset('mixamorigLeftArm', 0.14, 0, 0.12, 1.0);
+      this._applyWorldBoneOffset('mixamorigRightArm', 0.16, 0, -0.12, 1.0);
+    }
+
+    // 3. Timed procedural gestures (nod, shake_head, explain, shrug, point, wave, lean_in)
+    if (!this.cinematicGesture) return;
+    const g = this.cinematicGesture;
+    g.timer += dt;
+    if (g.timer >= g.duration) {
+      this.cinematicGesture = null;
+      return;
+    }
+    const p = g.timer / g.duration;
+    const fadeIn = Math.min(1, p / 0.18);
+    const fadeOut = Math.min(1, (1 - p) / 0.22);
+    const env = fadeIn * fadeOut;
+
+    if (g.kind === 'nod') {
+      const pitch = Math.sin(p * Math.PI * 3.0) * 0.22 * env;
+      this._applyWorldBoneOffset('mixamorigNeck', pitch * 0.4, 0, 0, 1.0);
+      this._applyWorldBoneOffset('mixamorigHead', pitch * 0.65, 0, 0, 1.0);
+    } else if (g.kind === 'shake_head') {
+      const yaw = Math.sin(p * Math.PI * 4.0) * 0.28 * env;
+      this._applyWorldBoneOffset('mixamorigNeck', 0, yaw * 0.35, 0, 1.0);
+      this._applyWorldBoneOffset('mixamorigHead', 0, yaw * 0.65, 0, 1.0);
+    } else if (g.kind === 'explain' || g.kind === 'talk_gesture') {
+      const wave = Math.sin(p * Math.PI * 2.5) * env;
+      this._applyWorldBoneOffset('mixamorigSpine1', 0.04 * env, 0.05 * wave, 0, 1.0);
+      this._applyWorldBoneOffset('mixamorigRightArm', 0.34 * env, 0.12 * env, -0.22 * env, 1.0);
+      this._applyWorldBoneOffset('mixamorigRightForeArm', 0.68 * env + 0.18 * wave, 0, 0, 1.0);
+      this._applyWorldBoneOffset('mixamorigLeftForeArm', 0.42 * env - 0.14 * wave, 0, 0, 1.0);
+    } else if (g.kind === 'shrug') {
+      this._applyWorldBoneOffset('mixamorigLeftShoulder', 0, 0, -0.14 * env, 1.0);
+      this._applyWorldBoneOffset('mixamorigRightShoulder', 0, 0, 0.14 * env, 1.0);
+      this._applyWorldBoneOffset('mixamorigLeftArm', 0.22 * env, -0.18 * env, 0.28 * env, 1.0);
+      this._applyWorldBoneOffset('mixamorigRightArm', 0.22 * env, 0.18 * env, -0.28 * env, 1.0);
+      this._applyWorldBoneOffset('mixamorigLeftForeArm', 0.72 * env, 0, 0, 1.0);
+      this._applyWorldBoneOffset('mixamorigRightForeArm', 0.72 * env, 0, 0, 1.0);
+    } else if (g.kind === 'point') {
+      this._applyWorldBoneOffset('mixamorigRightArm', 0.92 * env, -0.06 * env, -0.15 * env, 1.0);
+      this._applyWorldBoneOffset('mixamorigRightForeArm', 0.22 * env, 0, 0, 1.0);
+    } else if (g.kind === 'wave') {
+      const w = Math.sin(p * Math.PI * 5.0) * 0.26 * env;
+      this._applyWorldBoneOffset('mixamorigRightArm', 0.35 * env, 0, -1.05 * env, 1.0);
+      this._applyWorldBoneOffset('mixamorigRightForeArm', 1.15 * env, 0, w, 1.0);
+    } else if (g.kind === 'lean_in') {
+      this._applyWorldBoneOffset('mixamorigSpine', 0.18 * env, 0, 0, 1.0);
+      this._applyWorldBoneOffset('mixamorigSpine1', 0.12 * env, 0, 0, 1.0);
+      this._applyWorldBoneOffset('mixamorigNeck', -0.08 * env, 0, 0, 1.0);
     }
   }
 
@@ -1486,15 +1605,54 @@ export class DriveFirstPersonArms {
       mouthPucker = Math.max(mouthPucker, bell * 0.50);
     }
 
+    if (this.cinematicExpressionTimer > 0) {
+      this.cinematicExpressionTimer = Math.max(0, this.cinematicExpressionTimer - stepDt);
+      if (this.cinematicExpressionTimer === 0) {
+        this.cinematicExpression = 'neutral';
+      }
+    }
+    const exprActive = this.cinematicExpression !== 'neutral' && this.cinematicExpressionTimer > 0;
+    this.cinematicExpressionBlend += ((exprActive ? 1 : 0) - (this.cinematicExpressionBlend || 0)) * dampAlpha(8.0, stepDt);
+
+    let extraBrowInner = 0;
+    let extraBrowOuter = 0;
+    let browDown = 0;
+    let mouthFrown = 0;
+    let eyeWide = 0;
+    let exprSmileScale = 1.0;
+    const eb = this.cinematicExpressionBlend || 0;
+    if (eb > 0.01) {
+      if (this.cinematicExpression === 'concerned') {
+        extraBrowInner = 0.55 * eb;
+        mouthFrown = 0.34 * eb;
+        exprSmileScale = Math.max(0, 1 - eb);
+      } else if (this.cinematicExpression === 'serious') {
+        browDown = 0.38 * eb;
+        mouthFrown = 0.16 * eb;
+        exprSmileScale = Math.max(0, 1 - eb * 0.9);
+      } else if (this.cinematicExpression === 'angry') {
+        browDown = 0.72 * eb;
+        mouthFrown = 0.42 * eb;
+        exprSmileScale = 0;
+      } else if (this.cinematicExpression === 'surprised') {
+        extraBrowInner = 0.65 * eb;
+        extraBrowOuter = 0.58 * eb;
+        eyeWide = 0.52 * eb;
+        jawOpen = Math.max(jawOpen, 0.24 * eb);
+      }
+    }
+
     const finalBlink = Math.max(blinkAmt, kissEyesClosed);
-    const smileAmt = 0.06 + this.smileBlend * 0.38 + this.talkBlend * 0.07;
-    const squintAmt = Math.max(finalBlink * 0.16 + this.smileBlend * 0.18, kissSquint);
+    const smileAmt = (0.06 + this.smileBlend * 0.38 + this.talkBlend * 0.07) * exprSmileScale;
+    const squintAmt = Math.max(finalBlink * 0.16 + this.smileBlend * 0.18 + browDown * 0.22, kissSquint);
 
     const m = this._morphValues;
     m.set('eyeBlinkLeft', finalBlink);
     m.set('eyeBlinkRight', finalBlink);
     m.set('eyeSquintLeft', squintAmt);
     m.set('eyeSquintRight', squintAmt);
+    m.set('eyeWideLeft', eyeWide);
+    m.set('eyeWideRight', eyeWide);
     m.set('jawOpen', jawOpen);
     m.set('mouthClose', mouthClose);
     m.set('mouthFunnel', mouthFunnel);
@@ -1507,11 +1665,15 @@ export class DriveFirstPersonArms {
     m.set('mouthStretchRight', mouthStretch);
     m.set('mouthSmileLeft', smileAmt);
     m.set('mouthSmileRight', smileAmt);
-    m.set('cheekSquintLeft', this.smileBlend * 0.16);
-    m.set('cheekSquintRight', this.smileBlend * 0.16);
-    m.set('browInnerUp', browInner);
-    m.set('browOuterUpLeft', browOuter);
-    m.set('browOuterUpRight', browOuter);
+    m.set('mouthFrownLeft', mouthFrown);
+    m.set('mouthFrownRight', mouthFrown);
+    m.set('cheekSquintLeft', this.smileBlend * 0.16 * exprSmileScale);
+    m.set('cheekSquintRight', this.smileBlend * 0.16 * exprSmileScale);
+    m.set('browInnerUp', Math.max(browInner, extraBrowInner));
+    m.set('browOuterUpLeft', Math.max(browOuter, extraBrowOuter));
+    m.set('browOuterUpRight', Math.max(browOuter, extraBrowOuter));
+    m.set('browDownLeft', browDown);
+    m.set('browDownRight', browDown);
 
     this._applyFacialMorphValues(m);
   }
@@ -1919,6 +2081,18 @@ export class DriveFirstPersonArms {
       }
     }
 
+    const crouchW = Math.max(0, Math.min(1, state.crouchBlend || 0));
+    if (crouchW > 0.01) {
+      this.modelRoot.position.y -= 0.34 * crouchW;
+      this.rigRoot.updateWorldMatrix(true, false);
+      this.modelRoot.updateWorldMatrix(false, false);
+      this._applyWorldBoneOffset('mixamorigSpine', 0.26 * crouchW, 0, 0, 1.0);
+      this._applyWorldBoneOffset('mixamorigLeftUpLeg', 0.68 * crouchW, 0.05 * crouchW, 0, 1.0);
+      this._applyWorldBoneOffset('mixamorigRightUpLeg', 0.68 * crouchW, -0.05 * crouchW, 0, 1.0);
+      this._applyWorldBoneOffset('mixamorigLeftLeg', -1.08 * crouchW, 0, 0, 1.0);
+      this._applyWorldBoneOffset('mixamorigRightLeg', -1.08 * crouchW, 0, 0, 1.0);
+    }
+
     // If refuel, Phone Open, Weapon Aiming/Holding, or holding/eating food in 3rd-person, pose arms cleanly (skip while kissing)
     const refuelTarget = isRefueling && this.phoneBlend < 0.2 && this.kissBlend < 0.05 ? 1 : 0;
     this.smoothedReachRight += (refuelTarget - this.smoothedReachRight) * dampAlpha(10, dt);
@@ -2020,6 +2194,7 @@ export class DriveFirstPersonArms {
       this._solveArmIK(this.sides.right, wGoal, this._qRightGoal, this._polePos, 0.84);
     }
 
+    this._applyCinematicPoseOverlay(dt);
     this.rigRoot.updateMatrixWorld(true);
   }
 
@@ -2920,7 +3095,10 @@ export class DriveIrisPassenger extends DriveFirstPersonArms {
         sampleGroundY,
         resolveFootCollider,
         kissTargetPos,
-        kissTargetYaw
+        kissTargetYaw,
+        cinematicTargetPos: state.cinematicTargetPos || null,
+        cinematicTargetYaw: state.cinematicTargetYaw ?? null,
+        cinematicWalkSpeed: state.cinematicWalkSpeed ?? null
       });
       this.wasOnFoot = true;
       this._syncFoodAttachment();
@@ -3058,7 +3236,10 @@ export class DriveIrisPassenger extends DriveFirstPersonArms {
       sampleGroundY,
       resolveFootCollider,
       kissTargetPos = null,
-      kissTargetYaw = null
+      kissTargetYaw = null,
+      cinematicTargetPos = null,
+      cinematicTargetYaw = null,
+      cinematicWalkSpeed = null
     } = opts;
 
     this.currentMode = 'foot_companion';
@@ -3108,6 +3289,36 @@ export class DriveIrisPassenger extends DriveFirstPersonArms {
         kYawDiff = Math.atan2(Math.sin(kYawDiff), Math.cos(kYawDiff));
         this.worldYaw += kYawDiff * dampAlpha(18, dt);
       }
+    } else if (cinematicTargetPos) {
+      const dxC = cinematicTargetPos.x - this.worldX;
+      const dzC = cinematicTargetPos.z - this.worldZ;
+      const distC = Math.hypot(dxC, dzC);
+      let targetVx = 0;
+      let targetVz = 0;
+      const moveCap = Number(cinematicWalkSpeed) > 0 ? Number(cinematicWalkSpeed) : 2.35;
+      if (distC > 0.14) {
+        const sp = Math.min(moveCap, Math.max(0.95, distC * 2.2));
+        targetVx = (dxC / distC) * sp;
+        targetVz = (dzC / distC) * sp;
+      }
+      const velAlpha = dampAlpha(12, dt);
+      this.velX += (targetVx - this.velX) * velAlpha;
+      this.velZ += (targetVz - this.velZ) * velAlpha;
+      this.moveSpeed = Math.hypot(this.velX, this.velZ);
+      this.worldX += this.velX * dt;
+      this.worldZ += this.velZ * dt;
+      this.worldY = typeof sampleGroundY === 'function'
+        ? sampleGroundY(this.worldX, this.worldZ, this.worldY || playerY)
+        : playerY;
+      let desiredYaw = this.worldYaw;
+      if (this.moveSpeed > 0.35 && distC > 0.28) {
+        desiredYaw = Math.atan2(-this.velX, -this.velZ);
+      } else if (typeof cinematicTargetYaw === 'number') {
+        desiredYaw = cinematicTargetYaw;
+      }
+      let yawDiff = desiredYaw - this.worldYaw;
+      yawDiff = Math.atan2(Math.sin(yawDiff), Math.cos(yawDiff));
+      this.worldYaw += yawDiff * dampAlpha(10.5, dt);
     } else {
       // Desired companion spot slightly behind & beside Taleel
       const goalX = playerX + pRightX * 1.25 - pFwdX * 1.05;
@@ -3234,6 +3445,7 @@ export class DriveIrisPassenger extends DriveFirstPersonArms {
       this._solveArmIK(this.sides.right, this._v2, this._qRightGoal, this._polePos, 0.84);
     }
 
+    this._applyCinematicPoseOverlay(dt);
     this.rigRoot.updateMatrixWorld(true);
   }
 }
