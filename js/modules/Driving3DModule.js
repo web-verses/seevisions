@@ -22,7 +22,8 @@ import {
   createMiamiSidewalkPaverSet,
   loadTextureFromDataUrl,
   readFileAsDataUrl,
-  createAaaSkyShaderMaterial
+  createAaaSkyShaderMaterial,
+  resolveSkyCelestialUniforms
 } from './DriveTextureLibrary.js?v=40';
 import {
   DEFAULT_MIAMI_ROAD_STYLE,
@@ -1519,32 +1520,8 @@ export class Driving3DModule {
     }
   }
 
-  _updateAmbientStoryCinematics(dt) {
-    if (!this.isActive || !this.isStoryInstance() || !this.cinematicDirector || !this.storyState) return;
-    if (this._curbsideTriggeredThisSession || this.cinematicDirector.isPlaying()) return;
-    if (!this.isOnFoot || this.isInsideBuilding || this.isInCustomsGarage || this.isPhoneOpen || this.pauseMenuOpen || this.settingsPanelOpen || this.activeShopMode || this.worldBuilder?.isActive) {
-      return;
-    }
-
-    this._cinematicTriggerTimer = (this._cinematicTriggerTimer || 0) + dt;
-    if (this._cinematicTriggerTimer < 0.65) return;
-    this._cinematicTriggerTimer = 0;
-
-    if (this.storyState.getSceneTriggerCount('motel_curbside_check_in') > 0) {
-      this._curbsideTriggeredThisSession = true;
-      return;
-    }
-
-    // Trigger once the player steps down onto ground level outside the motel near the hero car with Iris
-    if ((this.playerY || 0) >= 1.25 || !this.irisPassenger?.ready) return;
-    const distToCar = Math.hypot((this.playerX || 0) - (this.carX || 0), (this.playerZ || 0) - (this.carZ || 0));
-    const mx = this.motelLocation?.x ?? 22;
-    const mz = this.motelLocation?.z ?? 30;
-    const distToMotel = Math.hypot((this.playerX || 0) - mx, (this.playerZ || 0) - mz);
-    if (distToCar <= 7.2 && distToMotel <= 32) {
-      this._curbsideTriggeredThisSession = true;
-      this.cinematicDirector.playScene('motel_curbside_check_in');
-    }
+  _updateAmbientStoryCinematics(_dt) {
+    // Built-in curbside mission cutscene removed; director remains available for registered scenes.
   }
 
   registerEffects() {
@@ -5753,6 +5730,12 @@ export class Driving3DModule {
       return;
     }
 
+    const scenes = this.cinematicDirector.listScenes();
+    if (!scenes.length) {
+      wrap.classList.add('is-hidden');
+      return;
+    }
+
     wrap.classList.remove('is-hidden');
     if (relRow && this.storyState) {
       const chars = ['iris', 'zack', 'mickey'];
@@ -5763,7 +5746,6 @@ export class Driving3DModule {
       }).join('');
     }
 
-    const scenes = this.cinematicDirector.listScenes();
     grid.innerHTML = scenes.map((sc) => `
       <button type="button" class="pause-menu-btn" data-pause-item data-cinematic-scene-id="${sc.id}">
         <span class="pause-btn-title">${sc.title}</span>
@@ -8737,14 +8719,6 @@ export class Driving3DModule {
         overheadStrip.rotation.x = Math.PI * 0.5;
         envScene.add(overheadStrip);
 
-        const moonDisc = new THREE.Mesh(
-          new THREE.CircleGeometry(2.4, 24),
-          new THREE.MeshBasicMaterial({ color: 0x7689a8, side: THREE.DoubleSide })
-        );
-        moonDisc.position.set(-8, 13.5, -8);
-        moonDisc.lookAt(0, 0, 0);
-        envScene.add(moonDisc);
-
         nextRt = this.pmremGenerator.fromScene(envScene, 0.018);
         this.disposeObject3D(envScene, false);
       } else {
@@ -8779,9 +8753,10 @@ export class Driving3DModule {
       lite: Boolean(this._qualityProfile?.ultraLiteFragment)
     });
     const skyDome = new THREE.Mesh(
-      new THREE.SphereGeometry(620, 32, 20),
+      new THREE.SphereGeometry(45, 48, 32),
       this.skyDomeMat
     );
+    skyDome.renderOrder = -100;
     skyDome.frustumCulled = false;
     this.scene.add(skyDome);
     this.skyDomeMesh = skyDome;
@@ -12556,7 +12531,7 @@ export class Driving3DModule {
     this.skyState.timeOfDayHours = wrapped;
     this.skyState.dayNightEnabled = Boolean(this.dayNightEnabled);
     this.skyState.dayNightSpeed = Number(this.dayNightSpeed || 1);
-    this.applyDayNightVisuals(true);
+    this.applyDayNightVisuals(Boolean(persist));
     this.syncSkyEditorUI();
     if (persist) {
       DriveGarageStore.saveSky(this.skyState);
@@ -12566,7 +12541,7 @@ export class Driving3DModule {
   applyDayNightVisuals(forceHeavy = false) {
     const preset = this.getActiveSkyPreset();
     const nightFactor = this.getDayNightFactor(preset);
-    this.updateSkyUniforms();
+    this.updateSkyUniforms(preset);
     if (this.scene) {
       if (!this.customSkyTexture) {
         if (!this.scene.background || !this.scene.background.isColor) {
@@ -12582,8 +12557,10 @@ export class Driving3DModule {
     }
     this.baseHemiIntensity = 1.12 + (1 - nightFactor) * 0.46 + (this._qualityProfile?.disablePinkRimLight ? 0.12 : 0);
     if (this.lightingRefs.moonKey) {
+      const ldY = Array.isArray(preset.lightDir) ? preset.lightDir[1] : 0.4;
+      const elevAtten = Math.max(0.28, Math.min(1, (Math.max(0, ldY) + 0.04) / 0.16));
       this.lightingRefs.moonKey.color.setHex(preset.lightColor ?? 0xbad0ff);
-      this.lightingRefs.moonKey.intensity = 0.56 + (1 - nightFactor) * 1.44;
+      this.lightingRefs.moonKey.intensity = (0.56 + (1 - nightFactor) * 1.44) * elevAtten;
     }
     if (this.lightingRefs.pinkRim) {
       this.lightingRefs.pinkRim.color.setHex(preset.cityBounce ?? 0xf062c9);
@@ -12610,13 +12587,16 @@ export class Driving3DModule {
     const lastNight = this._lastStreetLightNightFactor ?? -1;
     if (forceHeavy || Math.abs(lastNight - nightFactor) >= 0.045) {
       this._lastStreetLightNightFactor = nightFactor;
-      this.updateCityStreetLightsForSky(preset);
+      this.updateCityStreetLightsForSky(preset, forceHeavy);
     }
     if (this.scene) {
       this.scene.environmentIntensity = Math.max(0.32, 0.56 - (1 - nightFactor) * 0.14);
     }
     const skipLivePmrem = Boolean(this._qualityProfile?.constrained || this._perfTier >= 1);
-    if (forceHeavy || (!skipLivePmrem && Math.abs(((this._lastEnvSyncHour ?? -99) - this.timeOfDayHours)) >= 2.2)) {
+    const prevEnvHour = this._lastEnvSyncHour ?? -99;
+    const rawHourDiff = Math.abs(this.timeOfDayHours - prevEnvHour);
+    const circHourDiff = prevEnvHour < 0 ? 99 : Math.min(rawHourDiff, 24 - rawHourDiff);
+    if (forceHeavy || (!skipLivePmrem && circHourDiff >= 2.5)) {
       this._lastEnvSyncHour = this.timeOfDayHours;
       this._carProbeNeedsRefresh = true;
       this.updateSkyEnvironment();
@@ -12841,9 +12821,11 @@ export class Driving3DModule {
     }
   }
 
-  updateCityStreetLightsForSky(preset) {
+  updateCityStreetLightsForSky(preset, forceStreaming = false) {
     const nightFactor = this.getDayNightFactor(preset);
     const isLit = nightFactor > 0.08;
+    const wasLit = this._lastStreetLightsLit;
+    this._lastStreetLightsLit = isLit;
     if (this._roadWeatherUniforms?.uNightWindowWeight) {
       this._roadWeatherUniforms.uNightWindowWeight.value = nightFactor;
     }
@@ -12922,7 +12904,9 @@ export class Driving3DModule {
       this.bloomPass.strength = baseBloom * (nightFactor < 0.5 ? 0.55 : 1.0) + (this._autoExposure?.bloomSurge || 0);
     }
 
-    this.updateWorldStreaming(true);
+    if (forceStreaming || wasLit !== isLit) {
+      this.updateWorldStreaming(true);
+    }
   }
 
   buildProceduralSideScenery() {
@@ -20259,18 +20243,21 @@ export class Driving3DModule {
     }
   }
 
-  updateSkyUniforms() {
+  updateSkyUniforms(presetOverride = null) {
     if (!this.skyDomeMat) return;
-    const preset = this.getActiveSkyPreset();
+    const preset = presetOverride || this.getActiveSkyPreset();
+    const celestial = resolveSkyCelestialUniforms(preset);
     const u = this.skyDomeMat.uniforms;
     u.uTopColor.value.setHex(preset.top);
     u.uMidColor.value.setHex(preset.mid);
     u.uHorizonColor.value.setHex(preset.horizon);
     u.uCityBounceColor.value.setHex(preset.cityBounce ?? 0xd846b8);
     u.uLightColor.value.setHex(preset.lightColor ?? 0xdce9ff);
-    if (preset.lightDir) {
-      u.uLightDir.value.set(...preset.lightDir).normalize();
-    }
+    u.uLightDir.value.set(...celestial.lightDir).normalize();
+    if (u.uSunDir) u.uSunDir.value.set(...celestial.sunDir).normalize();
+    if (u.uMoonDir) u.uMoonDir.value.set(...celestial.moonDir).normalize();
+    if (u.uSunStrength) u.uSunStrength.value = celestial.sunStrength;
+    if (u.uMoonStrength) u.uMoonStrength.value = celestial.moonStrength;
     u.uSunSize.value = preset.sunSize ?? 0.0;
     u.uCloudDensity.value = this.skyState.cloudDensity;
     u.uCloudSpeed.value = this.skyState.cloudSpeed;
@@ -21787,10 +21774,6 @@ export class Driving3DModule {
       return;
     }
     if (st === 'meet_zack') {
-      if (this.isStoryInstance() && this.cinematicDirector && !this.cinematicDirector.isPlaying()) {
-        this.cinematicDirector.playScene('zack_coffee_negotiation', { force: true });
-        return;
-      }
       this.firstPersonArms?.triggerTalk?.(2.4, 0.9);
       this.streetMission.stage = 'text_mickey';
       this.firstPersonArms?.clearHeldFood?.();
@@ -21811,10 +21794,6 @@ export class Driving3DModule {
   handleTalkMickey() {
     const st = this.streetMission?.stage;
     if (st === 'meet_mickey') {
-      if (this.isStoryInstance() && this.cinematicDirector && !this.cinematicDirector.isPlaying()) {
-        this.cinematicDirector.playScene('mickey_vip_standoff', { force: true });
-        return;
-      }
       this.firstPersonArms?.triggerTalk?.(2.5, 0.92);
       this.streetMission.stage = 'complete';
       this.adjustCash(450, 'Cotton Club VIP Drop (Mickey)');
@@ -25143,7 +25122,7 @@ export class Driving3DModule {
       if (this.bmwDashDisplayGroup) this.bmwDashDisplayGroup.visible = false;
       if (this.rainLines) this.rainLines.visible = false;
       if (this.skyDomeMesh) {
-        this.skyDomeMesh.position.set(targetCam.position.x, 0, targetCam.position.z);
+        this.skyDomeMesh.position.set(targetCam.position.x, targetCam.position.y, targetCam.position.z);
       }
 
       try {
@@ -25157,7 +25136,7 @@ export class Driving3DModule {
         if (this.bmwDashDisplayGroup) this.bmwDashDisplayGroup.visible = prevDashVis;
         if (this.rainLines) this.rainLines.visible = prevRainVis;
         if (this.skyDomeMesh) {
-          this.skyDomeMesh.position.set(this.camera.position.x, 0, this.camera.position.z);
+          this.skyDomeMesh.position.set(this.camera.position.x, this.camera.position.y, this.camera.position.z);
         }
       }
     }
@@ -25218,7 +25197,7 @@ export class Driving3DModule {
           mv.cam.lookAt(this._frontCamWorldLook);
           mv.cam.updateMatrixWorld(true);
           if (this.skyDomeMesh) {
-            this.skyDomeMesh.position.set(mv.cam.position.x, 0, mv.cam.position.z);
+            this.skyDomeMesh.position.set(mv.cam.position.x, mv.cam.position.y, mv.cam.position.z);
           }
           this.renderer.setRenderTarget(mv.rt);
           this.renderer.clear();
@@ -25231,7 +25210,7 @@ export class Driving3DModule {
         if (this.bmwDashDisplayGroup) this.bmwDashDisplayGroup.visible = prevDashVis;
         if (this.rainLines) this.rainLines.visible = prevRainVis;
         if (this.skyDomeMesh) {
-          this.skyDomeMesh.position.set(this.camera.position.x, 0, this.camera.position.z);
+          this.skyDomeMesh.position.set(this.camera.position.x, this.camera.position.y, this.camera.position.z);
         }
       }
     }
@@ -25693,16 +25672,20 @@ export class Driving3DModule {
         const activePreset = this.getActiveSkyPreset();
         const focusY = this.isOnFoot ? this.playerY : this.carY;
         const indoorsNow = Boolean(this.isInsideBuilding || this.isInCustomsGarage || (focusY || 0) < -1.8);
-        if (volLvl > 0 && !indoorsNow && activePreset?.lightDir && this._sunWorldVec && this._sunNdcVec) {
+        if (volLvl > 0 && !indoorsNow && this._sunWorldVec && this._sunNdcVec) {
+          const celestial = resolveSkyCelestialUniforms(activePreset);
+          const useSun = celestial.sunStrength >= celestial.moonStrength;
+          const ld = useSun ? celestial.sunDir : celestial.moonDir;
+          const celStrength = useSun ? celestial.sunStrength : celestial.moonStrength * 0.42;
           this.camera.getWorldDirection(this._vecA);
-          const ld = activePreset.lightDir;
           this._sunWorldVec.set(ld[0], ld[1], ld[2]).normalize();
           const fwdDot = this._vecA.dot(this._sunWorldVec);
-          if (fwdDot > 0.05) {
+          const elevFade = Math.max(0, Math.min(1, (this._sunWorldVec.y - 0.005) / 0.12));
+          if (fwdDot > 0.05 && elevFade > 0.01 && celStrength > 0.01) {
             this._sunNdcVec.copy(this.camera.position).addScaledVector(this._sunWorldVec, 420);
             this._sunNdcVec.project(this.camera);
             gu.uSunScreenPos.value.set(this._sunNdcVec.x * 0.5 + 0.5, this._sunNdcVec.y * 0.5 + 0.5);
-            gu.uSunWeight.value = Math.min(1.0, (fwdDot - 0.05) * 1.45) * (activePreset.isDay ? 1.0 : 0.42);
+            gu.uSunWeight.value = Math.min(1.0, (fwdDot - 0.05) * 1.45) * elevFade * celStrength;
           } else {
             gu.uSunWeight.value = 0.0;
           }
@@ -28276,7 +28259,7 @@ export class Driving3DModule {
     if (this.cinematicCamera?.isOwningCamera?.()) {
       if (this.cinematicCamera.update(dt, this.camera, this._camLookPos)) {
         if (this.skyDomeMesh) {
-          this.skyDomeMesh.position.set(this.camera.position.x, 0, this.camera.position.z);
+          this.skyDomeMesh.position.set(this.camera.position.x, this.camera.position.y, this.camera.position.z);
         }
         return;
       }
@@ -28342,7 +28325,7 @@ export class Driving3DModule {
       this.camera.lookAt(this._camLookPos);
 
       if (this.skyDomeMesh) {
-        this.skyDomeMesh.position.set(this.camera.position.x, 0, this.camera.position.z);
+        this.skyDomeMesh.position.set(this.camera.position.x, this.camera.position.y, this.camera.position.z);
       }
       return;
     }
@@ -28351,7 +28334,7 @@ export class Driving3DModule {
     if (this.raceState === 'cutscene' && activeRaceCircuit) {
       this.updateRaceCutsceneCamera(dt);
       if (this.skyDomeMesh) {
-        this.skyDomeMesh.position.set(this.camera.position.x, 0, this.camera.position.z);
+        this.skyDomeMesh.position.set(this.camera.position.x, this.camera.position.y, this.camera.position.z);
       }
       return;
     }
@@ -28369,7 +28352,7 @@ export class Driving3DModule {
         this._camLookPos.lerp(camTargets.look, blend);
         this.camera.lookAt(this._camLookPos);
         if (this.skyDomeMesh) {
-          this.skyDomeMesh.position.set(this.camera.position.x, 0, this.camera.position.z);
+          this.skyDomeMesh.position.set(this.camera.position.x, this.camera.position.y, this.camera.position.z);
         }
         return;
       }
@@ -28389,7 +28372,7 @@ export class Driving3DModule {
       this._camLookPos.lerp(this._vecB, blend);
       this.camera.lookAt(this._camLookPos);
       if (this.skyDomeMesh) {
-        this.skyDomeMesh.position.set(this.camera.position.x, 0, this.camera.position.z);
+        this.skyDomeMesh.position.set(this.camera.position.x, this.camera.position.y, this.camera.position.z);
       }
       return;
     }
@@ -28397,7 +28380,7 @@ export class Driving3DModule {
     if (this.isOnFoot) {
       if (this.motelRoomSystem?.updateCamera?.(this.camera, dt)) {
         if (this.skyDomeMesh) {
-          this.skyDomeMesh.position.set(this.camera.position.x, 0, this.camera.position.z);
+          this.skyDomeMesh.position.set(this.camera.position.x, this.camera.position.y, this.camera.position.z);
         }
         return;
       }
@@ -28411,7 +28394,7 @@ export class Driving3DModule {
         this._camLookPos.lerp(this.interiorsController.boutiqueCamLookAt, blend);
         this.camera.lookAt(this._camLookPos);
         if (this.skyDomeMesh) {
-          this.skyDomeMesh.position.set(this.camera.position.x, 0, this.camera.position.z);
+          this.skyDomeMesh.position.set(this.camera.position.x, this.camera.position.y, this.camera.position.z);
         }
         return;
       }
@@ -28428,7 +28411,7 @@ export class Driving3DModule {
           this._camLookPos.lerp(slot.lookAt, blend);
           this.camera.lookAt(this._camLookPos);
           if (this.skyDomeMesh) {
-            this.skyDomeMesh.position.set(this.camera.position.x, 0, this.camera.position.z);
+            this.skyDomeMesh.position.set(this.camera.position.x, this.camera.position.y, this.camera.position.z);
           }
           return;
         }
@@ -28528,7 +28511,7 @@ export class Driving3DModule {
       this.applyPhoneZoomCamera(dt);
       this.cinematicCamera?.applyReleaseBlend?.(dt, this.camera, this._camLookPos);
       if (this.skyDomeMesh) {
-        this.skyDomeMesh.position.set(this.camera.position.x, 0, this.camera.position.z);
+        this.skyDomeMesh.position.set(this.camera.position.x, this.camera.position.y, this.camera.position.z);
       }
       return;
     }
@@ -28792,7 +28775,7 @@ export class Driving3DModule {
     this.cinematicCamera?.applyReleaseBlend?.(dt, this.camera, this._camLookPos);
 
     if (this.skyDomeMesh) {
-      this.skyDomeMesh.position.set(this.camera.position.x, 0, this.camera.position.z);
+      this.skyDomeMesh.position.set(this.camera.position.x, this.camera.position.y, this.camera.position.z);
     }
   }
 

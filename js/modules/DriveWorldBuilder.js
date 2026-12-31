@@ -7525,7 +7525,7 @@ export class DriveWorldBuilder {
     );
 
     if (this.host.skyDomeMesh) {
-      this.host.skyDomeMesh.position.set(cam.position.x, 0, cam.position.z);
+      this.host.skyDomeMesh.position.set(cam.position.x, cam.position.y, cam.position.z);
     }
 
     // Keep nearby stream chunks visible as camera flies across the city

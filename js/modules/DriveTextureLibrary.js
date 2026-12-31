@@ -410,15 +410,21 @@ export function evaluateDayNightCycle(timeHours = 18.6, weatherPreset = null) {
   }
   const t = rawT * rawT * (3 - 2 * rawT);
 
-  // Smooth orbital solar arc (06:00 East horizon -> 12:30 zenith -> 19:00 West horizon), lunar opposite arc at night
-  const isSunArc = h >= 5.5 && h <= 19.35;
-  const arcPhase = isSunArc
-    ? ((h - 5.5) / (19.35 - 5.5)) * Math.PI
-    : ((((h > 19.35 ? h - 19.35 : h + (24 - 19.35)) / 10.15)) * Math.PI);
-  const celestialElev = Math.max(0.11, Math.sin(arcPhase) * (isSunArc ? 0.84 : 0.44));
-  const celestialX = Math.cos(arcPhase) * (isSunArc ? 0.86 : 0.48);
-  const celestialZ = -0.68 - Math.sin(arcPhase) * 0.25;
-  const invLen = 1 / Math.hypot(celestialX, celestialElev, celestialZ);
+  // Continuous 24-hour orbital sun path (rises East ~06:00, high noon ~12:30, sets West ~19:00, travels smoothly below horizon at night)
+  const sunHourAngle = ((h - 12.5) / 24) * Math.PI * 2;
+  const sunRawX = -Math.sin(sunHourAngle);
+  const sunRawY = Math.cos(sunHourAngle) * 0.88 + 0.114;
+  const sunRawZ = -0.44 - 0.16 * (Math.cos(sunHourAngle) * 0.5 + 0.5);
+  const sunInvLen = 1 / Math.hypot(sunRawX, sunRawY, sunRawZ);
+  const sunDir = [sunRawX * sunInvLen, sunRawY * sunInvLen, sunRawZ * sunInvLen];
+
+  // Continuous 24-hour orbital moon path (rises East ~18:45, midnight peak ~00:45, sets West ~06:45, travels below horizon by day)
+  const moonHourAngle = ((h - 0.75) / 24) * Math.PI * 2;
+  const moonRawX = -Math.sin(moonHourAngle);
+  const moonRawY = Math.cos(moonHourAngle) * 0.72;
+  const moonRawZ = -0.55 - 0.12 * Math.cos(moonHourAngle);
+  const moonInvLen = 1 / Math.hypot(moonRawX, moonRawY, moonRawZ);
+  const moonDir = [moonRawX * moonInvLen, moonRawY * moonInvLen, moonRawZ * moonInvLen];
 
   let top = lerpHexColors(kfA.top, kfB.top, t);
   let mid = lerpHexColors(kfA.mid, kfB.mid, t);
@@ -438,6 +444,14 @@ export function evaluateDayNightCycle(timeHours = 18.6, weatherPreset = null) {
   const hasRain = Boolean(weatherPreset?.rain);
   const hasLightning = Boolean(weatherPreset?.lightning);
   const auroraIntensity = (weatherPreset?.auroraIntensity || 0) * Math.max(0, nightFactor);
+
+  // Smooth horizon extinction for sun and moon (no popping at horizon or underground)
+  const sunElevRaw = Math.max(0, Math.min(1, (sunDir[1] + 0.03) / 0.11));
+  const sunStrength = sunElevRaw * sunElevRaw * (3 - 2 * sunElevRaw) * (hasRain ? 0.22 : 1.0);
+  const moonElevRaw = Math.max(0, Math.min(1, (moonDir[1] + 0.03) / 0.10));
+  const moonElevSmooth = moonElevRaw * moonElevRaw * (3 - 2 * moonElevRaw);
+  const moonStrength = moonElevSmooth * (0.28 + 0.72 * nightFactor) * (hasRain ? 0.2 : 1.0);
+  const lightDir = sunDir[1] >= moonDir[1] ? sunDir : moonDir;
 
   if (hasRain) {
     // Rainstorm dims and cools daytime haze softly while preserving GTA 6 atmospheric feel
@@ -466,7 +480,11 @@ export function evaluateDayNightCycle(timeHours = 18.6, weatherPreset = null) {
     bg,
     fogColor,
     fogDensity,
-    lightDir: [celestialX * invLen, celestialElev * invLen, celestialZ * invLen],
+    lightDir,
+    sunDir,
+    moonDir,
+    sunStrength,
+    moonStrength,
     sunSize,
     sunIntensity,
     hemiIntensity,
@@ -899,12 +917,39 @@ export function readFileAsDataUrl(file) {
   });
 }
 
+export function resolveSkyCelestialUniforms(preset) {
+  const lightDir = preset?.lightDir || [0.16, 0.28, -0.94];
+  const hasExplicit = Array.isArray(preset?.sunDir) && Array.isArray(preset?.moonDir);
+  if (hasExplicit) {
+    return {
+      lightDir,
+      sunDir: preset.sunDir,
+      moonDir: preset.moonDir,
+      sunStrength: preset.sunStrength ?? 0.0,
+      moonStrength: preset.moonStrength ?? 0.0
+    };
+  }
+  const isDay = Boolean(preset?.isDay);
+  const rainDim = preset?.rain ? 0.25 : 1.0;
+  return {
+    lightDir,
+    sunDir: isDay ? lightDir : [0.0, -0.6, -0.8],
+    moonDir: !isDay ? lightDir : [0.0, -0.6, -0.8],
+    sunStrength: isDay ? rainDim : 0.0,
+    moonStrength: !isDay ? (preset?.rain ? 0.22 : 0.92) : 0.0
+  };
+}
+
 export function createAaaSkyShaderMaterial(THREE, preset, overrides = {}) {
-  const lightDir = new THREE.Vector3(...(preset.lightDir || [0.16, 0.28, -0.94])).normalize();
+  const celestial = resolveSkyCelestialUniforms(preset);
+  const lightDir = new THREE.Vector3(...celestial.lightDir).normalize();
+  const sunDir = new THREE.Vector3(...celestial.sunDir).normalize();
+  const moonDir = new THREE.Vector3(...celestial.moonDir).normalize();
   const isLite = Boolean(overrides.lite);
   return new THREE.ShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,
+    depthFunc: THREE.LessEqualDepth,
     fog: false,
     uniforms: {
       uTime: { value: 0 },
@@ -914,6 +959,10 @@ export function createAaaSkyShaderMaterial(THREE, preset, overrides = {}) {
       uCityBounceColor: { value: new THREE.Color(preset.cityBounce ?? 0xd846b8) },
       uLightColor: { value: new THREE.Color(preset.lightColor ?? 0xdce9ff) },
       uLightDir: { value: lightDir },
+      uSunDir: { value: sunDir },
+      uMoonDir: { value: moonDir },
+      uSunStrength: { value: celestial.sunStrength },
+      uMoonStrength: { value: celestial.moonStrength },
       uSunSize: { value: preset.sunSize ?? 0.0 },
       uCloudDensity: { value: overrides.cloudDensity ?? preset.cloudDensity ?? 0.55 },
       uCloudSpeed: { value: overrides.cloudSpeed ?? preset.cloudSpeed ?? 0.45 },
@@ -925,9 +974,11 @@ export function createAaaSkyShaderMaterial(THREE, preset, overrides = {}) {
     vertexShader: `
       varying vec3 vLocalDir;
       void main() {
-        vLocalDir = normalize(position);
-        vec4 wp = modelMatrix * vec4(position, 1.0);
-        gl_Position = projectionMatrix * viewMatrix * wp;
+        vec3 dir = normalize(position);
+        vLocalDir = dir;
+        vec3 worldPos = cameraPosition + dir * 45.0;
+        vec4 clipPos = projectionMatrix * viewMatrix * vec4(worldPos, 1.0);
+        gl_Position = vec4(clipPos.xy, clipPos.w * 0.99996, clipPos.w);
       }
     `,
     fragmentShader: isLite
@@ -939,6 +990,10 @@ export function createAaaSkyShaderMaterial(THREE, preset, overrides = {}) {
       uniform vec3 uCityBounceColor;
       uniform vec3 uLightColor;
       uniform vec3 uLightDir;
+      uniform vec3 uSunDir;
+      uniform vec3 uMoonDir;
+      uniform float uSunStrength;
+      uniform float uMoonStrength;
       uniform float uSunSize;
       uniform float uCloudDensity;
       uniform float uCloudSpeed;
@@ -955,6 +1010,12 @@ export function createAaaSkyShaderMaterial(THREE, preset, overrides = {}) {
         return fract(p.x * p.y);
       }
 
+      vec3 hash33(vec3 p) {
+        p = fract(p * vec3(443.897, 441.423, 437.195));
+        p += dot(p, p.yxz + 19.19);
+        return fract((p.xxy + p.yxx) * p.zyx);
+      }
+
       float noise2(vec2 p) {
         vec2 i = floor(p);
         vec2 f = fract(p);
@@ -966,71 +1027,66 @@ export function createAaaSkyShaderMaterial(THREE, preset, overrides = {}) {
         return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
       }
 
-      float fbmLite(vec2 p) {
-        float val = 0.5 * noise2(p);
-        p = p * 2.04 + vec2(13.1, 7.7);
-        val += 0.25 * noise2(p);
-        return val * 1.3333;
-      }
-
-      float _b = 0.0;
       void main() {
-        vec3 dir = normalize(vLocalDir);
+        vec3 dir = dot(vLocalDir, vLocalDir) > 0.000001 ? normalize(vLocalDir) : vec3(0.0, 1.0, 0.0);
         float y = clamp(dir.y, -0.25, 1.0);
-        if (y < -0.2) {
-          gl_FragColor = vec4(uHorizonColor, 1.0);
-          return;
-        }
         float h = max(y, 0.0);
+        float aboveHorizon = smoothstep(-0.015, 0.025, dir.y);
 
         vec3 sky = mix(uHorizonColor, uMidColor, smoothstep(0.0, 0.26, h));
         sky = mix(sky, uTopColor, smoothstep(0.24, 0.88, h));
 
-        vec3 lDir = normalize(uLightDir);
-        float sunDot = max(dot(dir, lDir), 0.0);
-        float s2 = sunDot * sunDot;
-        float s4 = s2 * s2;
-        float s16 = s4 * s4;
-        s16 = s16 * s16;
-        float s32 = s16 * s16;
-        float s64 = s32 * s32;
+        vec3 sDir = dot(uSunDir, uSunDir) > 0.000001 ? normalize(uSunDir) : vec3(0.0, -1.0, 0.0);
+        float sDot = dot(dir, sDir);
+        float sunDot = max(sDot, 0.0001);
+        float sunAng = sDot > 0.0 ? length(dir - sDir) : 2.0;
+        float sunDisc = (1.0 - smoothstep(0.0086, 0.0104, sunAng)) * aboveHorizon * uSunStrength;
+        float sunCorona = exp(-sunAng * 38.0) * 0.34 * aboveHorizon * uSunStrength;
+        float sunLow = 1.0 - smoothstep(0.02, 0.45, max(sDir.y, 0.0));
+        float sunMie = (pow(sunDot, 5.0) * (0.16 + 0.22 * sunLow) * uHorizonGlow + pow(sunDot, 32.0) * 0.24) * uSunStrength;
+        vec3 sunTint = mix(vec3(1.0, 0.62, 0.34), vec3(1.0, 0.97, 0.90), smoothstep(0.0, 0.28, max(sDir.y, 0.0)));
+        sky += mix(uHorizonColor, sunTint, 0.68) * sunMie;
+        sky += sunTint * (sunDisc * 2.2 + sunCorona);
 
-        float mieWide = (s4 * sunDot) * 0.34 * uHorizonGlow;
-        float mieTight = (s32 * s4) * 0.44;
-        sky += mix(uHorizonColor, uLightColor, 0.65) * (mieWide + mieTight);
+        vec3 mDir = dot(uMoonDir, uMoonDir) > 0.000001 ? normalize(uMoonDir) : vec3(0.0, -1.0, 0.0);
+        float mDot = dot(dir, mDir);
+        float moonDot = max(mDot, 0.0001);
+        float moonAng = mDot > 0.0 ? length(dir - mDir) : 2.0;
+        float moonDisc = (1.0 - smoothstep(0.0074, 0.0090, moonAng)) * aboveHorizon * uMoonStrength;
+        float moonHalo = exp(-moonAng * 44.0) * 0.12 * aboveHorizon * uMoonStrength;
+        float moonMie = pow(moonDot, 10.0) * 0.10 * uHorizonGlow * uMoonStrength;
+        vec3 moonCol = mix(uLightColor, vec3(0.92, 0.95, 1.0), 0.55);
+        sky += mix(uHorizonColor, moonCol, 0.6) * moonMie;
+        sky += moonCol * (moonDisc * 1.15 + moonHalo);
 
         float horizonBand = (1.0 / (1.0 + h * h * 18.0)) * (1.0 - smoothstep(0.0, 0.32, h)) * uHorizonGlow;
         sky += uCityBounceColor * horizonBand * 0.14;
 
-        float discThreshold = mix(0.99935, 0.9985, clamp(uSunSize, 0.0, 1.0));
-        float disc = smoothstep(discThreshold - 0.00025, discThreshold + 0.00015, sunDot);
-        float corona = (s64 * s64) * 0.5;
-        sky += uLightColor * (disc * 1.15 + corona);
-
-        if (uStarIntensity > 0.01 && h > 0.06) {
-          vec2 starPlane = dir.xz / (h + 0.35);
-          vec2 sp = starPlane * 36.0;
-          vec2 id = floor(sp);
-          float rnd = hash21(id);
-          if (rnd > 0.968) {
-            vec2 gv = fract(sp) - 0.5;
-            float star = 1.0 - smoothstep(0.01, 0.04, dot(gv, gv));
-            sky += uLightColor * star * uStarIntensity * smoothstep(0.06, 0.32, h) * 0.95;
+        if (uStarIntensity > 0.01 && h > 0.04) {
+          vec3 sp = dir * 68.0;
+          vec3 id = floor(sp);
+          vec3 rnd = hash33(id);
+          if (rnd.x > 0.972) {
+            vec3 gv = fract(sp) - 0.5 - (rnd - 0.5) * 0.48;
+            float star = 1.0 - smoothstep(0.02, 0.14, length(gv));
+            float discOcc = 1.0 - clamp(sunDisc * 2.0 + moonDisc * 2.0, 0.0, 1.0);
+            sky += uLightColor * star * uStarIntensity * smoothstep(0.04, 0.28, h) * discOcc * 0.95;
           }
         }
 
-        if (uCloudDensity > 0.01 && h > 0.02) {
+        if (uCloudDensity > 0.01 && h > 0.01) {
           vec2 cloudPlane = dir.xz / (h + 0.16);
           vec2 drift = vec2(uTime * 0.022 * uCloudSpeed, uTime * 0.014 * uCloudSpeed);
           vec2 cUv = cloudPlane * 0.52 + drift;
           float n = noise2(cUv);
           float cover = mix(0.66, 0.28, clamp(uCloudDensity, 0.0, 1.0));
           float cloudAlpha = smoothstep(cover, cover + 0.28, n);
+          float lightScatter = max(pow(sunDot, 2.0) * uSunStrength, pow(moonDot, 2.0) * uMoonStrength * 0.65);
           vec3 cloudDark = mix(uTopColor, uHorizonColor, 0.38) * 0.45 + uCityBounceColor * 0.07;
-          vec3 cloudBright = mix(uHorizonColor, uLightColor, 0.62) * (0.48 + 0.30 * s2);
+          vec3 cloudBright = mix(uHorizonColor, uLightColor, 0.62) * (0.48 + 0.30 * lightScatter);
           cloudBright += uLightColor * uLightningFlash * 1.4;
           vec3 cloudColor = mix(cloudDark, cloudBright, clamp(n * 0.9, 0.0, 1.0));
-          sky = mix(sky, cloudColor, cloudAlpha * smoothstep(0.02, 0.18, h) * 0.85);
+          sky = mix(sky, cloudColor, cloudAlpha * smoothstep(0.01, 0.18, h) * 0.86);
         }
 
         if (y < 0.0) {
@@ -1048,6 +1104,10 @@ export function createAaaSkyShaderMaterial(THREE, preset, overrides = {}) {
       uniform vec3 uCityBounceColor;
       uniform vec3 uLightColor;
       uniform vec3 uLightDir;
+      uniform vec3 uSunDir;
+      uniform vec3 uMoonDir;
+      uniform float uSunStrength;
+      uniform float uMoonStrength;
       uniform float uSunSize;
       uniform float uCloudDensity;
       uniform float uCloudSpeed;
@@ -1062,6 +1122,12 @@ export function createAaaSkyShaderMaterial(THREE, preset, overrides = {}) {
         p = fract(p * vec2(123.34, 456.21));
         p += dot(p, p + 45.32);
         return fract(p.x * p.y);
+      }
+
+      vec3 hash33(vec3 p) {
+        p = fract(p * vec3(443.897, 441.423, 437.195));
+        p += dot(p, p.yxz + 19.19);
+        return fract((p.xxy + p.yxx) * p.zyx);
       }
 
       float noise2(vec2 p) {
@@ -1087,66 +1153,79 @@ export function createAaaSkyShaderMaterial(THREE, preset, overrides = {}) {
         return val;
       }
 
-      float starLayer(vec2 uv, float scale, float threshold) {
-        vec2 gv = fract(uv * scale) - 0.5;
-        vec2 id = floor(uv * scale);
-        float rnd = hash21(id);
-        float star = step(threshold, rnd);
-        vec2 off = vec2(hash21(id + 17.3), hash21(id + 91.7)) - 0.5;
-        float d = length(gv - off * 0.62);
-        float twinkle = 0.72 + 0.28 * sin(uTime * (1.5 + rnd * 3.5) + rnd * 40.0);
-        return star * (1.0 - smoothstep(0.01, 0.16, d)) * twinkle * (0.45 + 0.55 * fract(rnd * 37.0));
+      float starLayer3D(vec3 dir, float scale, float threshold) {
+        vec3 p = dir * scale;
+        vec3 id = floor(p);
+        vec3 f = fract(p) - 0.5;
+        vec3 rnd = hash33(id);
+        float star = step(threshold, rnd.x);
+        vec3 off = (rnd - 0.5) * 0.50;
+        float d = length(f - off);
+        float twinkle = 0.72 + 0.28 * sin(uTime * (1.4 + rnd.y * 3.2) + rnd.z * 40.0);
+        return star * (1.0 - smoothstep(0.015, 0.14, d)) * twinkle * (0.45 + 0.55 * fract(rnd.y * 37.0));
       }
 
       void main() {
         vec3 dir = dot(vLocalDir, vLocalDir) > 0.000001 ? normalize(vLocalDir) : vec3(0.0, 1.0, 0.0);
         float y = clamp(dir.y, -0.25, 1.0);
         float h = clamp(y, 0.0, 1.0);
+        float aboveHorizon = smoothstep(-0.015, 0.025, dir.y);
 
         // 1. Atmospheric gradient + Rayleigh/Mie scattering
         vec3 sky = mix(uHorizonColor, uMidColor, smoothstep(0.0, 0.26, h));
         sky = mix(sky, uTopColor, smoothstep(0.24, 0.88, h));
 
-        vec3 lDir = dot(uLightDir, uLightDir) > 0.000001 ? normalize(uLightDir) : vec3(0.0, 1.0, 0.0);
-        float sunDot = max(dot(dir, lDir), 0.0001);
+        // Sun scattering & small crisp circular solar disc
+        vec3 sDir = dot(uSunDir, uSunDir) > 0.000001 ? normalize(uSunDir) : vec3(0.0, -1.0, 0.0);
+        float sDot = dot(dir, sDir);
+        float sunDot = max(sDot, 0.0001);
+        float sunAng = sDot > 0.0 ? length(dir - sDir) : 2.0;
+        float sunLowFactor = 1.0 - smoothstep(0.02, 0.45, max(sDir.y, 0.0));
+        float sunMieWide = pow(sunDot, 5.0) * (0.18 + 0.24 * sunLowFactor) * uHorizonGlow * uSunStrength;
+        float sunMieTight = pow(sunDot, 36.0) * 0.28 * uSunStrength;
+        vec3 sunTint = mix(vec3(1.0, 0.62, 0.32), vec3(1.0, 0.97, 0.90), smoothstep(0.0, 0.28, max(sDir.y, 0.0)));
+        sky += mix(uHorizonColor, sunTint, 0.68) * (sunMieWide + sunMieTight);
 
-        // Mie forward scattering glow around moon / setting sun
-        float mieWide = pow(sunDot, 5.0) * 0.34 * uHorizonGlow;
-        float mieTight = pow(sunDot, 42.0) * 0.48;
-        sky += mix(uHorizonColor, uLightColor, 0.65) * (mieWide + mieTight);
+        float sunDisc = (1.0 - smoothstep(0.0086, 0.0104, sunAng)) * aboveHorizon * uSunStrength;
+        float sunCorona = exp(-sunAng * 38.0) * 0.36 * aboveHorizon * uSunStrength;
+        sky += sunTint * (sunDisc * 2.3 + sunCorona);
+
+        // Moon scattering & small crisp circular lunar disc
+        vec3 mDir = dot(uMoonDir, uMoonDir) > 0.000001 ? normalize(uMoonDir) : vec3(0.0, -1.0, 0.0);
+        float mDot = dot(dir, mDir);
+        float moonDot = max(mDot, 0.0001);
+        float moonAng = mDot > 0.0 ? length(dir - mDir) : 2.0;
+        float moonDisc = (1.0 - smoothstep(0.0074, 0.0090, moonAng)) * aboveHorizon * uMoonStrength;
+        float moonDetail = 0.88 + 0.12 * noise2((dir.xy - mDir.xy) * 260.0 + 4.2);
+        float moonHalo = exp(-moonAng * 44.0) * 0.13 * aboveHorizon * uMoonStrength;
+        float moonMie = pow(moonDot, 10.0) * 0.11 * uHorizonGlow * uMoonStrength;
+        vec3 moonCol = mix(uLightColor, vec3(0.92, 0.95, 1.0), 0.55);
+        sky += mix(uHorizonColor, moonCol, 0.6) * moonMie;
+        sky += moonCol * (moonDisc * moonDetail * 1.15 + moonHalo);
 
         // City bounce & horizon atmospheric haze
         float horizonBand = exp(-max(h, 0.0) * 10.5) * uHorizonGlow;
         sky += uCityBounceColor * horizonBand * 0.14;
 
-        // Moon or solar disc
-        float discThreshold = mix(0.99935, 0.9985, clamp(uSunSize, 0.0, 1.0));
-        float disc = smoothstep(discThreshold - 0.00025, discThreshold + 0.00015, sunDot);
-        float corona = pow(sunDot, 160.0) * 0.55;
-        sky += uLightColor * (disc * 1.15 + corona);
-
-        // 2. Procedural Starfield & Milky Way band
+        // 2. Seamless 3D Procedural Starfield & Milky Way band (zero atan UV seam)
         if (uStarIntensity > 0.01 && h > 0.02) {
-          float az = atan(dir.z, dir.x);
-          float el = asin(clamp(dir.y, -1.0, 1.0));
-          vec2 skyUv = vec2(az / 6.2831853 + 0.5, el / 3.1415926 + 0.5);
           float horizonFade = smoothstep(0.03, 0.32, h);
+          float discOcc = 1.0 - clamp(sunDisc * 2.0 + moonDisc * 2.0, 0.0, 1.0);
 
-          // Subtle Milky Way dust ribbon
-          float mwCoord = (skyUv.y - 0.58) + sin(skyUv.x * 6.2831853 + 0.6) * 0.14;
-          float mwBand = exp(-mwCoord * mwCoord * 42.0);
-          float mwTex = fbm(skyUv * vec2(12.0, 8.0) + 3.1);
-          sky += mix(uMidColor, uLightColor, 0.45) * mwBand * mwTex * 0.22 * uStarIntensity * horizonFade;
+          vec3 mwNormal = normalize(vec3(0.42, 0.58, -0.69));
+          float mwCoord = dot(dir, mwNormal);
+          float mwBand = exp(-mwCoord * mwCoord * 14.0);
+          float mwTex = fbm((dir.xy + dir.yz * 0.7) * 4.5 + 3.1);
+          sky += mix(uMidColor, uLightColor, 0.45) * mwBand * mwTex * 0.22 * uStarIntensity * horizonFade * discOcc;
 
-          float s1 = starLayer(skyUv, 140.0, 0.972);
-          float s2 = starLayer(skyUv + 0.37, 260.0, 0.982) * 0.7;
-          sky += uLightColor * (s1 + s2) * uStarIntensity * horizonFade;
+          float s1 = starLayer3D(dir, 82.0, 0.972);
+          float s2 = starLayer3D(dir + vec3(0.37, 0.19, 0.53), 145.0, 0.982) * 0.7;
+          sky += uLightColor * (s1 + s2) * uStarIntensity * horizonFade * discOcc;
         }
 
-        // 3. Optional Aurora Borealis curtains
+        // 3. Seamless Aurora Borealis curtains
         if (uAuroraIntensity > 0.01 && h > 0.06) {
-          float azA = atan(dir.z, dir.x);
-          vec2 aUv = vec2(azA * 2.2 + uTime * 0.025, h * 3.5);
+          vec2 aUv = vec2(dir.x * 2.3 - dir.z * 1.4 + uTime * 0.025, h * 3.5);
           float curtain = fbm(aUv + vec2(fbm(aUv * 1.6 - uTime * 0.04), 0.0));
           float bandMask = smoothstep(0.08, 0.24, h) * (1.0 - smoothstep(0.38, 0.75, h));
           float streak = smoothstep(0.42, 0.78, curtain) * bandMask;
@@ -1154,7 +1233,7 @@ export function createAaaSkyShaderMaterial(THREE, preset, overrides = {}) {
           sky += auroraCol * streak * uAuroraIntensity * 0.75;
         }
 
-        // 4. Multi-octave Volumetric-style Cloud Deck
+        // 4. Multi-octave Volumetric-style Cloud Deck (occludes stars, sun, and moon naturally)
         if (uCloudDensity > 0.01 && h > 0.005) {
           vec2 cloudPlane = dir.xz / (h + 0.14);
           vec2 drift = vec2(uTime * 0.022 * uCloudSpeed, uTime * 0.014 * uCloudSpeed);
@@ -1166,13 +1245,14 @@ export function createAaaSkyShaderMaterial(THREE, preset, overrides = {}) {
           float cover = mix(0.68, 0.28, clamp(uCloudDensity, 0.0, 1.0));
           float cloudAlpha = smoothstep(cover, cover + 0.28, n);
 
-          // Directional cloud lighting toward moon/sun + city underglow
-          vec2 lightStep = lDir.xz * 0.09;
+          vec2 activeLightXz = mix(mDir.xz, sDir.xz, step(mDir.y, sDir.y));
+          vec2 lightStep = activeLightXz * 0.09;
           float nLit = fbm(cUv + warp * 0.55 + lightStep);
           float rimLight = clamp((n - nLit) * 3.2 + 0.45, 0.0, 1.0);
 
+          float cloudLightGlow = max(pow(sunDot, 4.0) * uSunStrength, pow(moonDot, 4.0) * uMoonStrength * 0.65);
           vec3 cloudDark = mix(uTopColor, uHorizonColor, 0.38) * 0.45 + uCityBounceColor * 0.07;
-          vec3 cloudBright = mix(uHorizonColor, uLightColor, 0.62) * (0.48 + 0.32 * pow(sunDot, 4.0));
+          vec3 cloudBright = mix(uHorizonColor, uLightColor, 0.62) * (0.48 + 0.32 * cloudLightGlow);
           cloudBright += uLightColor * uLightningFlash * 1.4;
 
           vec3 cloudColor = mix(cloudDark, cloudBright, rimLight);
