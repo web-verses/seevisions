@@ -427,6 +427,10 @@ export class DriveAudioSynth {
   }
 
   playBump(intensity = 0.7) {
+    if (intensity >= 0.45) {
+      this.playCrashImpact(intensity, { isCarHit: false });
+      return;
+    }
     if (this.disposed || !this.ctx || !this.masterGain) return;
     if (this.ctx.state !== 'running' || !this.isSoundEnabled()) return;
     try {
@@ -446,6 +450,126 @@ export class DriveAudioSynth {
       env.connect(this.masterGain);
       osc.start(now);
       osc.stop(now + 0.24);
+    } catch (_err) {}
+  }
+
+  playCrashImpact(intensity = 0.75, { isCarHit = false } = {}) {
+    if (this.disposed || !this.ctx || !this.masterGain) return;
+    if (this.ctx.state !== 'running' || !this.isSoundEnabled()) return;
+    const nowMs = performance.now();
+    if (this._lastCrashAudioMs && nowMs - this._lastCrashAudioMs < 70) return;
+    this._lastCrashAudioMs = nowMs;
+
+    try {
+      const ctx = this.ctx;
+      const now = ctx.currentTime;
+      const amp = Math.max(0.15, Math.min(1.2, intensity));
+
+      // 1. Sub-bass structural chassis thud
+      const subOsc = ctx.createOscillator();
+      subOsc.type = 'triangle';
+      subOsc.frequency.setValueAtTime(96 + amp * 34, now);
+      subOsc.frequency.exponentialRampToValueAtTime(28, now + 0.24 + amp * 0.08);
+      const subGain = ctx.createGain();
+      subGain.gain.setValueAtTime(0.001, now);
+      subGain.gain.linearRampToValueAtTime(0.36 * amp, now + 0.009);
+      subGain.gain.exponentialRampToValueAtTime(0.0005, now + 0.30);
+      subOsc.connect(subGain);
+      subGain.connect(this.masterGain);
+      subOsc.start(now);
+      subOsc.stop(now + 0.32);
+
+      // 2. Band-limited sheet-metal crunch noise burst
+      if (this.noiseBuffer) {
+        const crunchSrc = ctx.createBufferSource();
+        crunchSrc.buffer = this.noiseBuffer;
+        const bp = ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.setValueAtTime(isCarHit ? 820 : 620, now);
+        bp.frequency.exponentialRampToValueAtTime(260, now + 0.28);
+        bp.Q.value = 1.1;
+
+        const cGain = ctx.createGain();
+        cGain.gain.setValueAtTime(0.001, now);
+        cGain.gain.linearRampToValueAtTime(0.32 * amp, now + 0.01);
+        cGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.24 + amp * 0.14);
+
+        crunchSrc.connect(bp);
+        bp.connect(cGain);
+        cGain.connect(this.masterGain);
+        const offset = Math.random() * Math.max(0.1, (this.noiseBuffer.duration || 1.5) - 0.5);
+        crunchSrc.start(now, offset, 0.42);
+        crunchSrc.stop(now + 0.44);
+
+        // 3. High-frequency glass/debris shatter tail for medium-to-hard collisions
+        if (amp > 0.42) {
+          const glassSrc = ctx.createBufferSource();
+          glassSrc.buffer = this.noiseBuffer;
+          const hp = ctx.createBiquadFilter();
+          hp.type = 'highpass';
+          hp.frequency.setValueAtTime(2600, now);
+          const gGain = ctx.createGain();
+          gGain.gain.setValueAtTime(0.0005, now + 0.015);
+          gGain.gain.linearRampToValueAtTime(0.14 * amp, now + 0.032);
+          gGain.gain.exponentialRampToValueAtTime(0.0005, now + 0.22 + amp * 0.18);
+          glassSrc.connect(hp);
+          hp.connect(gGain);
+          gGain.connect(this.masterGain);
+          glassSrc.start(now + 0.012, (offset + 0.4) % 1.4, 0.36);
+          glassSrc.stop(now + 0.40);
+        }
+      }
+
+      // 4. Metallic body-panel ring transients
+      const ringFreqs = isCarHit ? [310, 540, 890] : [260, 445];
+      for (let i = 0; i < ringFreqs.length; i += 1) {
+        const ring = ctx.createOscillator();
+        ring.type = i === 0 ? 'sawtooth' : 'sine';
+        const f0 = ringFreqs[i] * (0.94 + Math.random() * 0.14);
+        ring.frequency.setValueAtTime(f0, now);
+        ring.frequency.exponentialRampToValueAtTime(f0 * 0.68, now + 0.16);
+        const rGain = ctx.createGain();
+        rGain.gain.setValueAtTime(0.0008, now);
+        rGain.gain.linearRampToValueAtTime((i === 0 ? 0.09 : 0.06) * amp, now + 0.006);
+        rGain.gain.exponentialRampToValueAtTime(0.0004, now + 0.16);
+        ring.connect(rGain);
+        rGain.connect(this.masterGain);
+        ring.start(now);
+        ring.stop(now + 0.18);
+      }
+    } catch (_err) {}
+  }
+
+  playScrape(intensity = 0.5) {
+    if (this.disposed || !this.ctx || !this.masterGain || !this.noiseBuffer) return;
+    if (this.ctx.state !== 'running' || !this.isSoundEnabled()) return;
+    const nowMs = performance.now();
+    if (this._lastScrapeAudioMs && nowMs - this._lastScrapeAudioMs < 95) return;
+    this._lastScrapeAudioMs = nowMs;
+
+    try {
+      const ctx = this.ctx;
+      const now = ctx.currentTime;
+      const amp = Math.max(0.08, Math.min(0.75, intensity));
+      const src = ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(1450 + Math.random() * 450, now);
+      bp.Q.value = 3.2;
+
+      const env = ctx.createGain();
+      env.gain.setValueAtTime(0.0008, now);
+      env.gain.linearRampToValueAtTime(0.085 * amp, now + 0.015);
+      env.gain.exponentialRampToValueAtTime(0.0005, now + 0.11);
+
+      src.connect(bp);
+      bp.connect(env);
+      env.connect(this.masterGain);
+      const offset = Math.random() * Math.max(0.1, (this.noiseBuffer.duration || 1.5) - 0.3);
+      src.start(now, offset, 0.12);
+      src.stop(now + 0.13);
     } catch (_err) {}
   }
 

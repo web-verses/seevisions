@@ -754,7 +754,18 @@ export class DrivePoliceSystem {
     tc.chaseSpeed = 0;
     tc.chaseSteerYaw = 0;
     tc.hitTimer = 0;
+    tc.crashTimer = 0;
+    tc.crashVx = 0;
+    tc.crashVz = 0;
+    tc.crashYawVel = 0;
+    tc.crashRoll = 0;
+    tc.crashRollVel = 0;
+    tc.crashPitch = 0;
+    tc.crashPitchVel = 0;
     tc.isBraking = false;
+    if (tc.mesh) {
+      tc.mesh.rotation.z = 0;
+    }
     if (tc.policeRedMat) tc.policeRedMat.emissiveIntensity = 0.14;
     if (tc.policeBlueMat) tc.policeBlueMat.emissiveIntensity = 0.14;
     if (tc.policeRedHalosGroup) tc.policeRedHalosGroup.visible = false;
@@ -866,56 +877,119 @@ export class DrivePoliceSystem {
     let yawDiff = desiredYaw - tc.yaw;
     yawDiff = Math.atan2(Math.sin(yawDiff), Math.cos(yawDiff));
     const maxTurnRate = (2.1 + Math.min(1.0, this.heatStars * 0.15)) * dt;
-    tc.yaw += Math.max(-maxTurnRate, Math.min(maxTurnRate, yawDiff));
+    // Free-body knock-away physics when rammed/PIT-maneuvered by player
+    if ((tc.crashTimer || 0) > 0) {
+      tc.crashTimer = Math.max(0, tc.crashTimer - dt);
+      const drag = Math.exp(-2.35 * dt);
+      tc.crashVx = (tc.crashVx || 0) * drag;
+      tc.crashVz = (tc.crashVz || 0) * drag;
+      tc.crashYawVel = (tc.crashYawVel || 0) * Math.exp(-2.75 * dt);
+      tc.yaw += tc.crashYawVel * dt;
+      tc.fwdX = -Math.sin(tc.yaw);
+      tc.fwdZ = -Math.cos(tc.yaw);
+      tc.currentSpeed = Math.hypot(tc.crashVx, tc.crashVz);
+      tc.speed = tc.currentSpeed;
 
-    tc.fwdX = -Math.sin(tc.yaw);
-    tc.fwdZ = -Math.cos(tc.yaw);
-
-    // Woods/offroad traction drag keeps heavy patrol sedans from tearing blindly into deep forest
-    const inDeepWoods = this._isInWoodsArea(tc.x, tc.z);
-    const maxChaseSpeed = hasLOS
-      ? (inDeepWoods ? 17.5 : (24.0 + this.heatStars * 2.9))
-      : (searchingIdle ? 8.5 : (inDeepWoods ? 14.0 : 19.5));
-
-    let goalSpeed = hasLOS && distToGoal < 6.2
-      ? Math.max(3.5, tgtSpeed * 0.85)
-      : maxChaseSpeed;
-    if (Math.abs(yawDiff) > 0.72) goalSpeed *= 0.62;
-    if ((tc.hitTimer || 0) > 0.3) goalSpeed = 2.0;
-
-    tc.currentSpeed = (tc.currentSpeed || 0) + (goalSpeed - (tc.currentSpeed || 0)) * Math.min(1, 3.6 * dt);
-    tc.speed = tc.currentSpeed;
-
-    let nx = tc.x + tc.fwdX * tc.currentSpeed * dt;
-    let nz = tc.z + tc.fwdZ * tc.currentSpeed * dt;
-
-    const hitBoxes = host.getNearbyCityColliders?.(nx, nz, 1.5) || [];
-    for (let bi = 0; bi < hitBoxes.length; bi += 1) {
-      const b = hitBoxes[bi];
-      if ((tc.y || 0) + 1.8 < b.minY || (tc.y || 0) - 0.5 > b.maxY) continue;
-      const cx = Math.max(b.minX, Math.min(b.maxX, nx));
-      const cz = Math.max(b.minZ, Math.min(b.maxZ, nz));
-      const dx = nx - cx;
-      const dz = nz - cz;
-      const dSq = dx * dx + dz * dz;
-      const rad = 1.45;
-      if (dSq < rad * rad && dSq > 0.0001) {
-        const d = Math.sqrt(dSq);
-        const push = rad - d;
-        nx += (dx / d) * push;
-        nz += (dz / d) * push;
-        tc.currentSpeed *= 0.78;
+      let nx = tc.x + tc.crashVx * dt;
+      let nz = tc.z + tc.crashVz * dt;
+      const hitBoxes = host.getNearbyCityColliders?.(nx, nz, 1.55) || [];
+      for (let bi = 0; bi < hitBoxes.length; bi += 1) {
+        const b = hitBoxes[bi];
+        if ((tc.y || 0) + 1.8 < b.minY || (tc.y || 0) - 0.5 > b.maxY) continue;
+        const cx = Math.max(b.minX, Math.min(b.maxX, nx));
+        const cz = Math.max(b.minZ, Math.min(b.maxZ, nz));
+        const dx = nx - cx;
+        const dz = nz - cz;
+        const dSq = dx * dx + dz * dz;
+        const rad = 1.48;
+        if (dSq < rad * rad && dSq > 0.0001) {
+          const d = Math.sqrt(dSq);
+          const unx = dx / d;
+          const unz = dz / d;
+          nx += unx * (rad - d);
+          nz += unz * (rad - d);
+          const vn = tc.crashVx * unx + tc.crashVz * unz;
+          if (vn < 0) {
+            tc.crashVx = (tc.crashVx - 1.38 * vn * unx) * 0.65;
+            tc.crashVz = (tc.crashVz - 1.38 * vn * unz) * 0.65;
+            tc.crashYawVel += (unx * tc.fwdZ - unz * tc.fwdX) * Math.min(4, Math.abs(vn) * 0.35);
+          }
+        }
       }
-    }
 
-    tc.x = nx;
-    tc.z = nz;
-    tc.y = host.sampleElevationAt?.(nx, nz, py || 0) ?? 0;
-    tc.mesh?.position.set(tc.x, tc.y, tc.z);
-    if (tc.mesh) {
-      tc.mesh.rotation.order = 'YXZ';
-      tc.mesh.rotation.y = tc.yaw;
-      tc.mesh.rotation.x = 0;
+      tc.crashRollVel = ((tc.crashRollVel || 0) + (-tc.crashRoll * 72 - (tc.crashRollVel || 0) * 8.5) * dt);
+      tc.crashRoll = Math.max(-0.16, Math.min(0.16, (tc.crashRoll || 0) + tc.crashRollVel * dt));
+      tc.crashPitchVel = ((tc.crashPitchVel || 0) + (-tc.crashPitch * 72 - (tc.crashPitchVel || 0) * 8.5) * dt);
+      tc.crashPitch = Math.max(-0.14, Math.min(0.14, (tc.crashPitch || 0) + tc.crashPitchVel * dt));
+
+      tc.x = nx;
+      tc.z = nz;
+      tc.y = host.sampleElevationAt?.(nx, nz, py || 0) ?? 0;
+      tc.mesh?.position.set(tc.x, tc.y, tc.z);
+      if (tc.mesh) {
+        tc.mesh.rotation.order = 'YXZ';
+        tc.mesh.rotation.y = tc.yaw + (tc.extraRotY || 0);
+        tc.mesh.rotation.x = tc.crashPitch;
+        tc.mesh.rotation.z = tc.crashRoll;
+      }
+      if (tc.currentSpeed > 3.5 && Math.random() < Math.min(0.65, dt * 18)) {
+        host.emitTireSmokePuff?.(tc.x, (tc.y || 0) + 0.16, tc.z, tc.crashVx * 0.15, tc.crashVz * 0.15, 0.55, 0.35);
+      }
+    } else {
+      tc.crashRoll = (tc.crashRoll || 0) * Math.exp(-8 * dt);
+      tc.crashPitch = (tc.crashPitch || 0) * Math.exp(-8 * dt);
+      tc.yaw += Math.max(-maxTurnRate, Math.min(maxTurnRate, yawDiff));
+
+      tc.fwdX = -Math.sin(tc.yaw);
+      tc.fwdZ = -Math.cos(tc.yaw);
+
+      // Woods/offroad traction drag keeps heavy patrol sedans from tearing blindly into deep forest
+      const inDeepWoods = this._isInWoodsArea(tc.x, tc.z);
+      const maxChaseSpeed = hasLOS
+        ? (inDeepWoods ? 17.5 : (24.0 + this.heatStars * 2.9))
+        : (searchingIdle ? 8.5 : (inDeepWoods ? 14.0 : 19.5));
+
+      let goalSpeed = hasLOS && distToGoal < 6.2
+        ? Math.max(3.5, tgtSpeed * 0.85)
+        : maxChaseSpeed;
+      if (Math.abs(yawDiff) > 0.72) goalSpeed *= 0.62;
+      if ((tc.hitTimer || 0) > 0.3) goalSpeed = 2.0;
+
+      tc.currentSpeed = (tc.currentSpeed || 0) + (goalSpeed - (tc.currentSpeed || 0)) * Math.min(1, 3.6 * dt);
+      tc.speed = tc.currentSpeed;
+
+      let nx = tc.x + tc.fwdX * tc.currentSpeed * dt;
+      let nz = tc.z + tc.fwdZ * tc.currentSpeed * dt;
+
+      const hitBoxes = host.getNearbyCityColliders?.(nx, nz, 1.5) || [];
+      for (let bi = 0; bi < hitBoxes.length; bi += 1) {
+        const b = hitBoxes[bi];
+        if ((tc.y || 0) + 1.8 < b.minY || (tc.y || 0) - 0.5 > b.maxY) continue;
+        const cx = Math.max(b.minX, Math.min(b.maxX, nx));
+        const cz = Math.max(b.minZ, Math.min(b.maxZ, nz));
+        const dx = nx - cx;
+        const dz = nz - cz;
+        const dSq = dx * dx + dz * dz;
+        const rad = 1.45;
+        if (dSq < rad * rad && dSq > 0.0001) {
+          const d = Math.sqrt(dSq);
+          const push = rad - d;
+          nx += (dx / d) * push;
+          nz += (dz / d) * push;
+          tc.currentSpeed *= 0.78;
+        }
+      }
+
+      tc.x = nx;
+      tc.z = nz;
+      tc.y = host.sampleElevationAt?.(nx, nz, py || 0) ?? 0;
+      tc.mesh?.position.set(tc.x, tc.y, tc.z);
+      if (tc.mesh) {
+        tc.mesh.rotation.order = 'YXZ';
+        tc.mesh.rotation.y = tc.yaw + (tc.extraRotY || 0);
+        tc.mesh.rotation.x = tc.crashPitch;
+        tc.mesh.rotation.z = tc.crashRoll;
+      }
     }
 
     const strobePhase = (this.flashClock * 4.2 + (tc._strobeSeed || 0)) % 1.0;

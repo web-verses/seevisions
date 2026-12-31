@@ -2573,8 +2573,45 @@ body[data-font-size='large'] .choice-btn {
   color: #66eeff;
 }
 
+.driving-vital-row.is-chassis .driving-vital-val {
+  color: #69f0ae;
+}
+
+.driving-vital-row.is-chassis.is-warn .driving-vital-val {
+  color: #ffb86c;
+}
+
 .driving-vital-row.is-low .driving-vital-val {
   color: #ff6b6b;
+}
+
+.driving-chassis-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.driving-chassis-fix {
+  pointer-events: auto;
+  border: 1px solid rgba(255, 184, 108, 0.55);
+  background: rgba(255, 140, 66, 0.22);
+  color: #ffe3c2;
+  font-size: 0.56rem;
+  font-weight: 800;
+  letter-spacing: 0.07em;
+  line-height: 1;
+  padding: 0.16rem 0.34rem;
+  border-radius: 3px;
+  cursor: pointer;
+  transition: background 0.16s ease, transform 0.12s ease;
+}
+
+.driving-chassis-fix:hover {
+  background: rgba(255, 154, 78, 0.38);
+}
+
+.driving-chassis-fix:active {
+  transform: scale(0.95);
 }
 
 .driving-vital-bar {
@@ -2602,6 +2639,14 @@ body[data-font-size='large'] .choice-btn {
   background: linear-gradient(90deg, #00a8e8, #52ecff);
 }
 
+.driving-vital-row.is-chassis .driving-vital-fill {
+  background: linear-gradient(90deg, #16b978, #69f0ae);
+}
+
+.driving-vital-row.is-chassis.is-warn .driving-vital-fill {
+  background: linear-gradient(90deg, #e67e22, #ffae42);
+}
+
 .driving-vital-row.is-low .driving-vital-fill {
   background: linear-gradient(90deg, #e03e52, #ff7070);
 }
@@ -2616,7 +2661,7 @@ body[data-font-size='large'] .choice-btn {
 
 .driving-held-food-hud {
   position: absolute;
-  top: calc(env(safe-area-inset-top, 0px) + 6.1rem);
+  top: calc(env(safe-area-inset-top, 0px) + 8.1rem);
   left: clamp(0.85rem, 2.5vw, 1.75rem);
   z-index: 21;
   display: flex;
