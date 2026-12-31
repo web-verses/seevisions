@@ -1,0 +1,1962 @@
+/* ==========================================================================
+   CORELITE OUTFIT & ACCESSORY STUDIO — MAIN CONTROLLER
+   Lightweight standalone 3D avatar fitting, bone-attachment, auto-skinning,
+   UV texture/decal editing, and GLB/JSON export workspace.
+   ========================================================================== */
+
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { TransformControls } from 'three/addons/controls/TransformControls.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
+
+import {
+  BONE_OPTIONS,
+  SLOT_PRESETS,
+  measureCharacterMetrics,
+  normalizeImportedGlb,
+  computeAutoFitForSlot,
+  normalizeBoneName,
+  tryBindPreRiggedClothing,
+  buildCharacterSkinSampler,
+  autoSkinItemToCharacter,
+  applyAntiClipInflate
+} from './AutoFitAndSkinning.js?v=1';
+import {
+  discoverCharacterMaterials,
+  createDefaultMaterialState,
+  renderMaterialTexture
+} from './TextureDecalStudio.js?v=1';
+import {
+  saveBlobRecord,
+  loadBlobRecord,
+  loadSavedStudioPresets,
+  saveStudioPreset,
+  deleteStudioPreset,
+  exportObjectAsGlb,
+  exportRecipeAsJson
+} from './StudioExporter.js?v=1';
+
+const GITHUB_RAW_BASE = 'https://raw.githubusercontent.com/web-verses/seevisions/main/';
+
+class OutfitStudioApp {
+  constructor() {
+    this.canvas = document.getElementById('studio-canvas');
+    this.dropzone = document.getElementById('studio-dropzone');
+    this.dropOverlay = document.getElementById('drop-overlay');
+    this.loadingPill = document.getElementById('studio-loading');
+    this.loadingText = document.getElementById('studio-loading-text');
+    this.toastEl = document.getElementById('studio-toast');
+
+    this.scene = null;
+    this.camera = null;
+    this.renderer = null;
+    this.orbit = null;
+    this.transformControls = null;
+    this.gizmoHelper = null;
+    this.clock = new THREE.Clock();
+    this.raycaster = new THREE.Raycaster();
+
+    this.gltfLoader = new GLTFLoader();
+    this.dracoLoader = new DRACOLoader();
+    this.dracoLoader.setDecoderPath('./vendor/three/examples/jsm/libs/draco/gltf/');
+    this.gltfLoader.setDRACOLoader(this.dracoLoader);
+    this.fbxLoader = new FBXLoader();
+
+    // Character state
+    this.currentCharacterUrl = 'assets/ntaleel.glb';
+    this.currentCharacterBlobKey = null;
+    this.rigRoot = new THREE.Group();
+    this.modelRoot = null;
+    this.bones = {};
+    this.restLocalQuats = new Map();
+    this.restLocalPositions = new Map();
+    this.restWorldQuats = new Map();
+    this.hipsRestLocalY = 0.96;
+    this.primarySkeleton = null;
+    this.characterMetrics = null;
+    this.skinSampler = null;
+
+    // Animation state
+    this.mixer = null;
+    this.currentAction = null;
+    this.currentAnimUrl = 'assets/Breathing Idle.fbx';
+    this.animPaused = false;
+    this.fbxCache = new Map();
+
+    // Equipped 3D items
+    this.items = []; // { id, name, slotId, boneName, holder, contentGroup, rawSize, blobKey, isCustomBlob, scaleU, scaleVec, tintHex, roughness, metalness, autoSkinnedGroup, inflateMm, preRigged }
+    this.selectedItemId = null;
+    this.nextItemSeq = 1;
+
+    // Texture Studio state
+    this.materials = [];
+    this.selectedMatId = null;
+    this.materialStates = new Map(); // matId -> state
+    this.selectedDecalId = null;
+    this.nextDecalSeq = 1;
+    this.stampMode = false;
+
+    this.toastTimer = null;
+    this.uvDragging = false;
+
+    this.initThree();
+    this.populateStaticControls();
+    this.bindUI();
+    this.renderSavedPresetsList();
+    this.animate();
+
+    void this.loadCharacterFromUrl(this.currentCharacterUrl);
+  }
+
+  initThree() {
+    this.scene = new THREE.Scene();
+    this.scene.background = new THREE.Color(0x070912);
+
+    const w = this.dropzone.clientWidth || window.innerWidth - 372;
+    const h = this.dropzone.clientHeight || window.innerHeight - 56;
+    this.camera = new THREE.PerspectiveCamera(40, w / Math.max(1, h), 0.05, 60);
+    this.camera.position.set(0.35, 1.38, 2.75);
+
+    this.renderer = new THREE.WebGLRenderer({
+      canvas: this.canvas,
+      antialias: true,
+      powerPreference: 'high-performance'
+    });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+    this.renderer.setSize(w, h, false);
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+    // Studio 3-point + Vice Neon rim lighting
+    const hemi = new THREE.HemisphereLight(0xcfe4ff, 0x1a1526, 0.95);
+    this.scene.add(hemi);
+
+    const keyLight = new THREE.DirectionalLight(0xfff4ea, 1.9);
+    keyLight.position.set(2.4, 3.8, 3.2);
+    keyLight.castShadow = true;
+    keyLight.shadow.mapSize.set(1024, 1024);
+    keyLight.shadow.camera.near = 0.5;
+    keyLight.shadow.camera.far = 12;
+    keyLight.shadow.camera.left = -1.6;
+    keyLight.shadow.camera.right = 1.6;
+    keyLight.shadow.camera.top = 2.4;
+    keyLight.shadow.camera.bottom = -0.4;
+    keyLight.shadow.bias = -0.0005;
+    this.scene.add(keyLight);
+
+    const cyanRim = new THREE.DirectionalLight(0x3ef0ff, 1.1);
+    cyanRim.position.set(-2.6, 2.1, -2.0);
+    this.scene.add(cyanRim);
+
+    const pinkRim = new THREE.DirectionalLight(0xff2ea6, 0.85);
+    pinkRim.position.set(2.4, 1.5, -2.4);
+    this.scene.add(pinkRim);
+
+    // Turntable stage
+    const stageGroup = new THREE.Group();
+    const pedGeo = new THREE.CylinderGeometry(1.15, 1.24, 0.06, 48);
+    const pedMat = new THREE.MeshStandardMaterial({
+      color: 0x0e1220,
+      roughness: 0.45,
+      metalness: 0.35
+    });
+    const ped = new THREE.Mesh(pedGeo, pedMat);
+    ped.position.y = -0.03;
+    ped.receiveShadow = true;
+    stageGroup.add(ped);
+
+    const ringGeo = new THREE.RingGeometry(1.12, 1.15, 64);
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: 0x3ef0ff,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.45
+    });
+    const ring = new THREE.Mesh(ringGeo, ringMat);
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = 0.002;
+    stageGroup.add(ring);
+
+    const grid = new THREE.GridHelper(6, 18, 0x2a3350, 0x141827);
+    grid.position.y = -0.06;
+    stageGroup.add(grid);
+    this.scene.add(stageGroup);
+
+    this.scene.add(this.rigRoot);
+
+    this.orbit = new OrbitControls(this.camera, this.canvas);
+    this.orbit.target.set(0, 1.0, 0);
+    this.orbit.enableDamping = true;
+    this.orbit.dampingFactor = 0.08;
+    this.orbit.minDistance = 0.45;
+    this.orbit.maxDistance = 6.5;
+    this.orbit.update();
+
+    this.transformControls = new TransformControls(this.camera, this.canvas);
+    this.transformControls.setSize(0.75);
+    this.transformControls.addEventListener('dragging-changed', (evt) => {
+      this.orbit.enabled = !evt.value;
+    });
+    this.transformControls.addEventListener('objectChange', () => {
+      this.syncSlidersFromSelectedItem();
+    });
+    if (typeof this.transformControls.getHelper === 'function') {
+      this.gizmoHelper = this.transformControls.getHelper();
+      this.scene.add(this.gizmoHelper);
+    } else if (this.transformControls.isObject3D) {
+      this.scene.add(this.transformControls);
+    }
+
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(() => this.handleResize());
+      ro.observe(this.dropzone);
+    }
+    window.addEventListener('resize', () => this.handleResize());
+  }
+
+  handleResize() {
+    if (!this.renderer || !this.camera || !this.dropzone) return;
+    const w = this.dropzone.clientWidth || 640;
+    const h = this.dropzone.clientHeight || 480;
+    this.camera.aspect = w / Math.max(1, h);
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(w, h, false);
+  }
+
+  showLoading(text) {
+    if (this.loadingText) this.loadingText.textContent = text || 'Loading...';
+    this.loadingPill?.classList.remove('is-hidden');
+  }
+
+  hideLoading() {
+    this.loadingPill?.classList.add('is-hidden');
+  }
+
+  showToast(msg) {
+    if (!this.toastEl || !msg) return;
+    this.toastEl.textContent = msg;
+    this.toastEl.classList.add('is-visible');
+    clearTimeout(this.toastTimer);
+    this.toastTimer = setTimeout(() => {
+      this.toastEl.classList.remove('is-visible');
+    }, 2800);
+  }
+
+  populateStaticControls() {
+    const boneSelect = document.getElementById('select-item-bone');
+    if (boneSelect) {
+      boneSelect.innerHTML = BONE_OPTIONS.map(
+        (b) => `<option value="${b.id}">${b.label}</option>`
+      ).join('');
+    }
+  }
+
+  async loadGltfFromUrl(url) {
+    const encoded = encodeURI(url);
+    try {
+      return await this.gltfLoader.loadAsync(encoded);
+    } catch (err) {
+      if (/^assets\//i.test(url)) {
+        const fbUrl = `${GITHUB_RAW_BASE}${url.split('/').map((s) => encodeURIComponent(s)).join('/')}`;
+        return await this.gltfLoader.loadAsync(fbUrl);
+      }
+      throw err;
+    }
+  }
+
+  async loadGltfFromBuffer(buffer) {
+    return await new Promise((resolve, reject) => {
+      this.gltfLoader.parse(buffer, '', resolve, reject);
+    });
+  }
+
+  async loadFbxFromUrl(url) {
+    if (this.fbxCache.has(url)) {
+      return this.fbxCache.get(url);
+    }
+    const loadPromise = (async () => {
+      const encoded = encodeURI(url);
+      try {
+        return await this.fbxLoader.loadAsync(encoded);
+      } catch (err) {
+        if (/^assets\//i.test(url)) {
+          const fbUrl = `${GITHUB_RAW_BASE}${url.split('/').map((s) => encodeURIComponent(s)).join('/')}`;
+          return await this.fbxLoader.loadAsync(fbUrl);
+        }
+        throw err;
+      }
+    })();
+    this.fbxCache.set(url, loadPromise);
+    try {
+      return await loadPromise;
+    } catch (err) {
+      this.fbxCache.delete(url);
+      throw err;
+    }
+  }
+
+  clearCharacterScene() {
+    this.transformControls.detach();
+    if (this.mixer) {
+      try { this.mixer.stopAllAction(); } catch (_err) {}
+      this.mixer = null;
+    }
+    this.currentAction = null;
+    this.items.forEach((it) => {
+      it.holder?.parent?.remove(it.holder);
+      it.autoSkinnedGroup?.parent?.remove(it.autoSkinnedGroup);
+    });
+    if (this.modelRoot) {
+      this.rigRoot.remove(this.modelRoot);
+      this.modelRoot = null;
+    }
+    this.bones = {};
+    this.restLocalQuats.clear();
+    this.restLocalPositions.clear();
+    this.restWorldQuats.clear();
+    this.primarySkeleton = null;
+    this.skinSampler = null;
+  }
+
+  async loadCharacterFromUrl(url) {
+    this.showLoading('Loading Avatar...');
+    try {
+      const gltf = await this.loadGltfFromUrl(url);
+      this.currentCharacterUrl = url;
+      this.currentCharacterBlobKey = null;
+      this.setupCharacterGltf(gltf);
+    } catch (err) {
+      console.error('Avatar load failed:', err);
+      this.showToast('Could not load avatar GLB.');
+      this.hideLoading();
+    }
+  }
+
+  async loadCharacterFromBuffer(buffer, name = 'Custom Avatar') {
+    this.showLoading(`Loading ${name}...`);
+    try {
+      const gltf = await this.loadGltfFromBuffer(buffer);
+      const blobKey = `char_${Date.now().toString(36)}`;
+      await saveBlobRecord(blobKey, buffer);
+      this.currentCharacterUrl = name;
+      this.currentCharacterBlobKey = blobKey;
+      this.setupCharacterGltf(gltf);
+      this.showToast(`Loaded custom avatar: ${name}`);
+    } catch (err) {
+      console.error('Custom avatar load failed:', err);
+      this.showToast('Invalid avatar .GLB file.');
+      this.hideLoading();
+    }
+  }
+
+  setupCharacterGltf(gltf) {
+    const previousItems = [...this.items];
+    this.clearCharacterScene();
+
+    const rawScene = gltf.scene;
+    if (!rawScene) {
+      this.hideLoading();
+      return;
+    }
+
+    const toRemove = [];
+    rawScene.traverse((obj) => {
+      if (obj.isLight || obj.isCamera || /^(Lamp|Camera)$/i.test(obj.name || '')) {
+        toRemove.push(obj);
+      }
+    });
+    toRemove.forEach((obj) => obj.parent?.remove(obj));
+
+    rawScene.traverse((obj) => {
+      if (obj.isBone) {
+        const cleanName = normalizeBoneName(obj.name);
+        if (cleanName && obj.name !== cleanName) obj.name = cleanName;
+        this.bones[cleanName] = obj;
+        this.restLocalQuats.set(cleanName, obj.quaternion.clone());
+        this.restLocalPositions.set(cleanName, obj.position.clone());
+      }
+      if (obj.isMesh) {
+        obj.frustumCulled = false;
+        obj.castShadow = true;
+        obj.receiveShadow = true;
+        if (Array.isArray(obj.material)) {
+          obj.material = obj.material.map((m) => (m?.clone ? m.clone() : m));
+        } else if (obj.material?.clone) {
+          obj.material = obj.material.clone();
+        }
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        mats.forEach((mat) => {
+          if (!mat) return;
+          if (/cornea/i.test(mat.name || obj.name || '') || mat.transparent) {
+            mat.depthWrite = false;
+          }
+          if (mat.map) mat.map.colorSpace = THREE.SRGBColorSpace;
+        });
+      }
+      if (obj.isSkinnedMesh && !this.primarySkeleton && obj.skeleton) {
+        this.primarySkeleton = obj.skeleton;
+      }
+    });
+
+    // Normalize orientation & grounding so character stands on y=0 facing camera (+Z or -Z)
+    this.rigRoot.position.set(0, 0, 0);
+    this.rigRoot.quaternion.identity();
+    this.rigRoot.scale.setScalar(1);
+
+    // Match DriveFirstPersonArms: raw GLB faces +Z; we rotate modelRoot Y=0 in Studio so character faces camera (+Z)
+    // Wait: DriveFirstPersonArms rotates rawScene Y=PI to face -Z. Here camera sits at +Z looking toward 0,
+    // so keeping modelRoot at Y=PI and placing camera at -Z OR setting rigRoot Y=PI makes modelRoot stay exact Y=PI!
+    // Keeping modelRoot.rotation.y = Math.PI AND rigRoot.rotation.y = Math.PI keeps bone rest frames 100% identical to DriveFirstPersonArms while facing the camera at +Z!
+    rawScene.rotation.set(0, Math.PI, 0);
+    rawScene.position.set(0, 0, 0);
+    rawScene.scale.setScalar(1);
+
+    this.rigRoot.rotation.set(0, Math.PI, 0);
+    this.rigRoot.add(rawScene);
+    this.modelRoot = rawScene;
+    this.rigRoot.updateMatrixWorld(true);
+
+    // Ground feet cleanly at y=0 and normalize height if oversized/tiny
+    const rawBox = new THREE.Box3().setFromObject(rawScene);
+    const rawSize = new THREE.Vector3();
+    rawBox.getSize(rawSize);
+    if (rawSize.y > 0.01 && (rawSize.y > 3.2 || rawSize.y < 0.7)) {
+      const targetScale = 1.75 / rawSize.y;
+      rawScene.scale.setScalar(targetScale);
+      this.rigRoot.updateMatrixWorld(true);
+    }
+    const groundedBox = new THREE.Box3().setFromObject(rawScene);
+    if (Number.isFinite(groundedBox.min.y)) {
+      rawScene.position.y -= groundedBox.min.y;
+    }
+    this.rigRoot.updateMatrixWorld(true);
+
+    Object.entries(this.bones).forEach(([bName, bone]) => {
+      const q = new THREE.Quaternion();
+      bone.getWorldQuaternion(q);
+      this.restWorldQuats.set(bName, q);
+    });
+    if (this.bones.mixamorigHips) {
+      this.hipsRestLocalY = this.bones.mixamorigHips.position.y;
+    }
+
+    this.characterMetrics = measureCharacterMetrics(THREE, this.rigRoot, this.bones);
+    if (this.primarySkeleton) {
+      this.skinSampler = buildCharacterSkinSampler(THREE, this.rigRoot, this.primarySkeleton, this.bones);
+    }
+
+    // Discover editable materials for Texture Studio
+    this.materials = discoverCharacterMaterials(this.modelRoot);
+    this.materialStates.clear();
+    this.materials.forEach((m) => {
+      this.materialStates.set(m.id, createDefaultMaterialState());
+    });
+    this.selectedMatId = this.materials[0]?.id || null;
+    this.selectedDecalId = null;
+    this.refreshMaterialDropdown();
+    this.refreshTextureInspector();
+
+    // Re-attach previously equipped items onto the new avatar!
+    this.items = [];
+    previousItems.forEach((old) => {
+      this.reattachItemToCurrentAvatar(old);
+    });
+    this.refreshEquippedList();
+
+    // Apply current animation
+    void this.setAnimation(this.currentAnimUrl);
+  }
+
+  reattachItemToCurrentAvatar(oldItem) {
+    const targetBone = this.bones[oldItem.boneName] || this.bones.mixamorigHead || this.modelRoot;
+    if (!targetBone) return;
+    targetBone.add(oldItem.holder);
+    oldItem.autoSkinnedGroup = null;
+    this.items.push(oldItem);
+    if (oldItem.wasAutoSkinned && this.primarySkeleton && this.skinSampler) {
+      this.bindItemAutoSkin(oldItem);
+    }
+  }
+
+  resetBonesToRest() {
+    this.restLocalQuats.forEach((q, name) => {
+      if (this.bones[name]) this.bones[name].quaternion.copy(q);
+    });
+    this.restLocalPositions.forEach((p, name) => {
+      if (this.bones[name]) this.bones[name].position.copy(p);
+    });
+    this.rigRoot.updateMatrixWorld(true);
+  }
+
+  /**
+   * Retargets Mixamo FBX animations cleanly using world-space delta quaternions
+   * (same algorithm as DriveFirstPersonArms.js).
+   */
+  bakeFbxClip(fbxRoot, fbxClip, clipName = 'studio_anim') {
+    if (!this.modelRoot || !fbxRoot || !fbxClip) return null;
+
+    const prevRigRotY = this.rigRoot.rotation.y;
+    const prevModelPosY = this.modelRoot.position.y;
+    const prevModelScale = this.modelRoot.scale.x;
+
+    this.rigRoot.rotation.set(0, 0, 0);
+    this.modelRoot.position.set(0, 0, 0);
+    this.modelRoot.rotation.set(0, Math.PI, 0);
+    this.modelRoot.scale.setScalar(1.0);
+    this.resetBonesToRest();
+
+    // Compute restWorldQuats in unscaled calibration frame
+    const calibRestWorld = new Map();
+    Object.entries(this.bones).forEach(([bName, bone]) => {
+      const q = new THREE.Quaternion();
+      bone.getWorldQuaternion(q);
+      calibRestWorld.set(bName, q);
+    });
+
+    fbxRoot.position.set(0, 0, 0);
+    fbxRoot.rotation.set(0, Math.PI, 0);
+    fbxRoot.scale.setScalar(1.0);
+    fbxRoot.updateMatrixWorld(true);
+
+    const fbxBones = new Map();
+    const fbxRestWorld = new Map();
+    fbxRoot.traverse((obj) => {
+      if (!obj.isBone) return;
+      const key = normalizeBoneName(obj.name);
+      if (this.bones[key]) {
+        fbxBones.set(key, obj);
+        const q = new THREE.Quaternion();
+        obj.getWorldQuaternion(q);
+        fbxRestWorld.set(key, q);
+      }
+    });
+
+    const matchedKeys = [];
+    this.modelRoot.traverse((obj) => {
+      if (obj.isBone && fbxBones.has(obj.name)) {
+        matchedKeys.push(obj.name);
+      }
+    });
+    if (!matchedKeys.length) {
+      this.rigRoot.rotation.y = prevRigRotY;
+      this.modelRoot.position.y = prevModelPosY;
+      this.modelRoot.scale.setScalar(prevModelScale);
+      this.rigRoot.updateMatrixWorld(true);
+      return null;
+    }
+
+    const sampleFps = 30;
+    const duration = Math.max(0.25, fbxClip.duration || 1.2);
+    const frameCount = Math.max(8, Math.ceil(duration * sampleFps) + 1);
+    const times = new Float32Array(frameCount);
+    const quatBuffers = new Map();
+    matchedKeys.forEach((k) => quatBuffers.set(k, new Float32Array(frameCount * 4)));
+
+    const fbxHipBone = fbxBones.get('mixamorigHips') || null;
+    const glbHipBone = this.bones.mixamorigHips || null;
+    const restHipPos = this.restLocalPositions.get('mixamorigHips') || null;
+    const fbxHipRestPos = new THREE.Vector3();
+    if (fbxHipBone) fbxHipBone.getWorldPosition(fbxHipRestPos);
+    const useHipPos = Boolean(fbxHipBone && glbHipBone && restHipPos && fbxHipRestPos.y > 1e-3);
+    const hipPosBuffer = useHipPos ? new Float32Array(frameCount * 3) : null;
+    const hipScaleY = useHipPos ? (this.hipsRestLocalY / fbxHipRestPos.y) : 1.0;
+
+    const fbxMixer = new THREE.AnimationMixer(fbxRoot);
+    fbxMixer.clipAction(fbxClip).play();
+
+    const qFbx = new THREE.Quaternion();
+    const pFbxHip = new THREE.Vector3();
+    const deltaW = new THREE.Quaternion();
+    const targetW = new THREE.Quaternion();
+    const parentInv = new THREE.Quaternion();
+    const outLocal = new THREE.Quaternion();
+
+    try {
+      for (let f = 0; f < frameCount; f += 1) {
+        const t = (f / (frameCount - 1)) * duration;
+        times[f] = t;
+        fbxMixer.setTime(t);
+        fbxRoot.updateMatrixWorld(true);
+
+        if (hipPosBuffer && fbxHipBone) {
+          fbxHipBone.getWorldPosition(pFbxHip);
+          const hOff = f * 3;
+          hipPosBuffer[hOff] = restHipPos.x;
+          hipPosBuffer[hOff + 1] = pFbxHip.y * hipScaleY;
+          hipPosBuffer[hOff + 2] = restHipPos.z;
+        }
+
+        for (let i = 0; i < matchedKeys.length; i += 1) {
+          const k = matchedKeys[i];
+          const fb = fbxBones.get(k);
+          const gb = this.bones[k];
+          const buf = quatBuffers.get(k);
+
+          fb.getWorldQuaternion(qFbx);
+          deltaW.copy(fbxRestWorld.get(k)).invert().premultiply(qFbx);
+          targetW.multiplyQuaternions(deltaW, calibRestWorld.get(k));
+
+          gb.parent.updateMatrixWorld(true);
+          gb.parent.getWorldQuaternion(parentInv).invert();
+          outLocal.multiplyQuaternions(parentInv, targetW);
+          gb.quaternion.copy(outLocal);
+          gb.updateMatrixWorld(true);
+
+          const off = f * 4;
+          buf[off] = outLocal.x;
+          buf[off + 1] = outLocal.y;
+          buf[off + 2] = outLocal.z;
+          buf[off + 3] = outLocal.w;
+        }
+      }
+    } finally {
+      try { fbxMixer.stopAllAction(); } catch (_err) {}
+    }
+
+    this.resetBonesToRest();
+    this.rigRoot.rotation.y = prevRigRotY;
+    this.modelRoot.position.y = prevModelPosY;
+    this.modelRoot.scale.setScalar(prevModelScale);
+    this.rigRoot.updateMatrixWorld(true);
+
+    const tracks = matchedKeys.map(
+      (k) => new THREE.QuaternionKeyframeTrack(`${k}.quaternion`, times, quatBuffers.get(k))
+    );
+    if (hipPosBuffer) {
+      tracks.push(new THREE.VectorKeyframeTrack('mixamorigHips.position', times, hipPosBuffer));
+    }
+    return new THREE.AnimationClip(clipName, duration, tracks);
+  }
+
+  async setAnimation(animUrl) {
+    this.currentAnimUrl = animUrl;
+    if (!this.modelRoot) {
+      this.hideLoading();
+      return;
+    }
+
+    if (this.mixer) {
+      this.mixer.stopAllAction();
+      this.mixer = null;
+      this.currentAction = null;
+    }
+
+    if (!animUrl || animUrl === 'tpose') {
+      this.resetBonesToRest();
+      this.hideLoading();
+      return;
+    }
+
+    this.showLoading('Loading Animation...');
+    try {
+      const fbx = await this.loadFbxFromUrl(animUrl);
+      const srcClip = fbx?.animations?.[0];
+      if (srcClip) {
+        const baked = this.bakeFbxClip(fbx, srcClip, animUrl);
+        if (baked) {
+          this.mixer = new THREE.AnimationMixer(this.modelRoot);
+          this.currentAction = this.mixer.clipAction(baked);
+          this.currentAction.play();
+          this.currentAction.paused = this.animPaused;
+        }
+      }
+    } catch (err) {
+      console.warn('Animation load skipped:', err);
+      this.resetBonesToRest();
+    } finally {
+      this.hideLoading();
+    }
+  }
+
+  /* ========================================================================
+     3D ACCESSORY & CLOTHING .GLB LOADING + AUTO-FIT + AUTO-SKIN
+     ======================================================================== */
+  async addGlbItemFromBuffer(buffer, fileName, slotIdOverride = null, savedTransform = null) {
+    if (!this.modelRoot) {
+      this.showToast('Wait for avatar to finish loading first.');
+      return null;
+    }
+    const slotId = slotIdOverride || document.getElementById('select-slot-preset')?.value || 'head_hat';
+    const preset = SLOT_PRESETS[slotId] || SLOT_PRESETS.head_hat;
+
+    this.showLoading(`Fitting ${fileName}...`);
+    try {
+      const gltf = await this.loadGltfFromBuffer(buffer);
+      const rawScene = gltf.scene;
+      if (!rawScene) throw new Error('Empty GLB scene');
+
+      const blobKey = `item_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+      await saveBlobRecord(blobKey, buffer);
+
+      // Check if downloaded GLB already has matching humanoid SkinnedMeshes
+      const hasPreRig = tryBindPreRiggedClothing(THREE, rawScene, this.bones);
+
+      const { contentGroup, rawSize } = normalizeImportedGlb(THREE, rawScene, preset.pivotMode);
+      const holder = new THREE.Group();
+      const cleanLabel = String(fileName || 'Custom Item').replace(/\.(glb|gltf)$/i, '').slice(0, 32);
+      holder.name = `StudioItem_${cleanLabel}`;
+      holder.add(contentGroup);
+
+      const item = {
+        id: `item_${this.nextItemSeq++}`,
+        name: cleanLabel,
+        slotId,
+        boneName: preset.bone,
+        holder,
+        contentGroup,
+        rawSize,
+        blobKey,
+        scaleU: 1,
+        scaleVec: { x: 1, y: 1, z: 1 },
+        tintHex: '#ffffff',
+        roughness: 0.55,
+        metalness: 0.1,
+        autoSkinnedGroup: null,
+        wasAutoSkinned: false,
+        inflateMm: 0,
+        preRigged: hasPreRig
+      };
+
+      holder.traverse((obj) => {
+        if (obj.isMesh) {
+          obj.userData._studioItemId = item.id;
+        }
+      });
+
+      if (hasPreRig) {
+        // Pre-rigged GLB attaches directly inside modelRoot so skeleton bones drive it
+        this.modelRoot.add(holder);
+        item.boneName = 'mixamorigHips';
+      } else {
+        this.applyAutoFitToItem(item, slotId);
+      }
+
+      if (savedTransform) {
+        const targetBone = this.bones[savedTransform.boneName] || this.bones[item.boneName] || this.modelRoot;
+        if (targetBone && !item.preRigged) {
+          targetBone.add(item.holder);
+          item.boneName = savedTransform.boneName || item.boneName;
+        }
+        if (savedTransform.position) {
+          item.holder.position.set(savedTransform.position.x, savedTransform.position.y, savedTransform.position.z);
+        }
+        if (savedTransform.rotationDeg) {
+          item.holder.rotation.set(
+            THREE.MathUtils.degToRad(savedTransform.rotationDeg.x),
+            THREE.MathUtils.degToRad(savedTransform.rotationDeg.y),
+            THREE.MathUtils.degToRad(savedTransform.rotationDeg.z)
+          );
+        }
+        item.scaleU = savedTransform.scaleU ?? item.scaleU;
+        item.scaleVec = savedTransform.scaleVec || { x: 1, y: 1, z: 1 };
+        this.applyItemScale(item);
+        item.tintHex = savedTransform.tintHex || '#ffffff';
+        item.roughness = savedTransform.roughness ?? 0.55;
+        item.metalness = savedTransform.metalness ?? 0.1;
+        this.applyItemMaterialProps(item);
+        if (savedTransform.wasAutoSkinned) {
+          this.bindItemAutoSkin(item);
+          if (savedTransform.inflateMm) {
+            item.inflateMm = savedTransform.inflateMm;
+            applyAntiClipInflate(item.autoSkinnedGroup, item.inflateMm);
+          }
+        }
+      }
+
+      this.items.push(item);
+      this.selectItem(item.id);
+      this.refreshEquippedList();
+
+      if (preset.clothingMode && !hasPreRig && !savedTransform) {
+        this.showToast(`Placed ${cleanLabel} — adjust in T-Pose, then click "Auto-Skin to Body"!`);
+      } else if (hasPreRig) {
+        this.showToast(`Auto-bound rigged ${cleanLabel} to avatar skeleton!`);
+      } else {
+        this.showToast(`Auto-fitted ${cleanLabel} to ${preset.label}`);
+      }
+      return item;
+    } catch (err) {
+      console.error('Failed loading GLB item:', err);
+      this.showToast('Could not read .GLB file. Check that it is a valid glTF/GLB.');
+      return null;
+    } finally {
+      this.hideLoading();
+    }
+  }
+
+  applyAutoFitToItem(item, slotId = null) {
+    if (!item || item.preRigged) return;
+    if (slotId) item.slotId = slotId;
+    const preset = SLOT_PRESETS[item.slotId] || SLOT_PRESETS.head_hat;
+    item.boneName = preset.bone;
+
+    // Temporarily evaluate in clean T-pose so bone world matrices are exact
+    const prevAnim = this.currentAnimUrl;
+    const wasMixed = Boolean(this.mixer);
+    if (wasMixed) {
+      this.mixer.stopAllAction();
+      this.resetBonesToRest();
+    }
+
+    const targetBone = this.bones[item.boneName] || this.bones.mixamorigHead || this.modelRoot;
+    if (targetBone) {
+      targetBone.add(item.holder);
+    }
+
+    const fit = computeAutoFitForSlot(
+      THREE,
+      item.slotId,
+      item.rawSize,
+      this.characterMetrics,
+      targetBone,
+      this.modelRoot
+    );
+
+    item.holder.position.set(fit.position.x, fit.position.y, fit.position.z);
+    item.holder.rotation.set(
+      THREE.MathUtils.degToRad(fit.rotationDeg.x),
+      THREE.MathUtils.degToRad(fit.rotationDeg.y),
+      THREE.MathUtils.degToRad(fit.rotationDeg.z)
+    );
+    item.scaleU = fit.uniformScale;
+    item.scaleVec = { x: 1, y: 1, z: 1 };
+    this.applyItemScale(item);
+
+    if (wasMixed && prevAnim && prevAnim !== 'tpose') {
+      void this.setAnimation(prevAnim);
+    }
+  }
+
+  applyItemScale(item) {
+    if (!item?.holder) return;
+    const u = Math.max(0.002, item.scaleU || 1);
+    const v = item.scaleVec || { x: 1, y: 1, z: 1 };
+    item.holder.scale.set(u * v.x, u * v.y, u * v.z);
+  }
+
+  applyItemMaterialProps(item) {
+    const targets = [item.holder, item.autoSkinnedGroup].filter(Boolean);
+    const tint = new THREE.Color(item.tintHex || '#ffffff');
+    targets.forEach((root) => {
+      root.traverse((obj) => {
+        if (!obj.isMesh || !obj.material) return;
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        mats.forEach((m) => {
+          if (!m) return;
+          if (m.color) m.color.copy(tint);
+          if (typeof m.roughness === 'number') m.roughness = item.roughness;
+          if (typeof m.metalness === 'number') m.metalness = item.metalness;
+          m.needsUpdate = true;
+        });
+      });
+    });
+  }
+
+  bindItemAutoSkin(item) {
+    if (!item || !this.primarySkeleton || !this.skinSampler || !this.modelRoot) return;
+    if (item.preRigged) {
+      this.showToast('This GLB is already rigged to the skeleton!');
+      return;
+    }
+
+    // Must sample in clean T-Pose so clothing aligns to character bind pose
+    const prevAnim = this.currentAnimUrl;
+    if (this.mixer) {
+      this.mixer.stopAllAction();
+    }
+    this.resetBonesToRest();
+
+    if (item.autoSkinnedGroup) {
+      item.autoSkinnedGroup.parent?.remove(item.autoSkinnedGroup);
+      item.autoSkinnedGroup = null;
+    }
+
+    item.holder.visible = true;
+    const skinnedGroup = autoSkinItemToCharacter(
+      THREE,
+      item.holder,
+      this.modelRoot,
+      this.primarySkeleton,
+      this.skinSampler
+    );
+    if (skinnedGroup) {
+      item.autoSkinnedGroup = skinnedGroup;
+      item.wasAutoSkinned = true;
+      item.holder.visible = false;
+      this.transformControls.detach();
+      if (item.inflateMm) {
+        applyAntiClipInflate(item.autoSkinnedGroup, item.inflateMm);
+      }
+      this.applyItemMaterialProps(item);
+      this.showToast(`Auto-skinned ${item.name}! Play an animation to test bending.`);
+    }
+
+    if (prevAnim && prevAnim !== 'tpose') {
+      void this.setAnimation(prevAnim);
+    }
+    this.syncSelectedItemInspector();
+    this.refreshEquippedList();
+  }
+
+  unbindItemAutoSkin(item) {
+    if (!item) return;
+    if (item.autoSkinnedGroup) {
+      item.autoSkinnedGroup.parent?.remove(item.autoSkinnedGroup);
+      item.autoSkinnedGroup = null;
+    }
+    item.wasAutoSkinned = false;
+    item.holder.visible = true;
+    this.syncSelectedItemInspector();
+    this.refreshEquippedList();
+    this.showToast(`Reverted ${item.name} to rigid bone attachment.`);
+  }
+
+  selectItem(itemId) {
+    this.selectedItemId = itemId;
+    const item = this.getSelectedItem();
+    const exportItemBtn = document.getElementById('btn-export-selected');
+    if (exportItemBtn) exportItemBtn.disabled = !item;
+
+    if (item && item.holder.visible && !item.wasAutoSkinned) {
+      const activeMode = document.querySelector('.tool-btn[data-gizmo].is-active')?.dataset.gizmo || 'orbit';
+      if (activeMode !== 'orbit') {
+        this.transformControls.attach(item.holder);
+      } else {
+        this.transformControls.detach();
+      }
+    } else {
+      this.transformControls.detach();
+    }
+
+    this.refreshEquippedList();
+    this.syncSelectedItemInspector();
+  }
+
+  getSelectedItem() {
+    return this.items.find((it) => it.id === this.selectedItemId) || null;
+  }
+
+  syncSlidersFromSelectedItem() {
+    const item = this.getSelectedItem();
+    if (!item) return;
+    const setRange = (id, val, labelId, fmt) => {
+      const el = document.getElementById(id);
+      const lbl = document.getElementById(labelId);
+      if (el) el.value = String(val);
+      if (lbl) lbl.textContent = fmt(val);
+    };
+
+    setRange('range-pos-x', item.holder.position.x, 'val-pos-x', (v) => Number(v).toFixed(3));
+    setRange('range-pos-y', item.holder.position.y, 'val-pos-y', (v) => Number(v).toFixed(3));
+    setRange('range-pos-z', item.holder.position.z, 'val-pos-z', (v) => Number(v).toFixed(3));
+
+    const rx = Math.round(THREE.MathUtils.radToDeg(item.holder.rotation.x));
+    const ry = Math.round(THREE.MathUtils.radToDeg(item.holder.rotation.y));
+    const rz = Math.round(THREE.MathUtils.radToDeg(item.holder.rotation.z));
+    setRange('range-rot-x', rx, 'val-rot-x', (v) => `${v}°`);
+    setRange('range-rot-y', ry, 'val-rot-y', (v) => `${v}°`);
+    setRange('range-rot-z', rz, 'val-rot-z', (v) => `${v}°`);
+
+    setRange('range-scale-u', item.scaleU, 'val-scale-u', (v) => `${Number(v).toFixed(2)}×`);
+    setRange('range-scale-x', item.scaleVec.x, 'val-scale-x', (v) => `${Number(v).toFixed(2)}×`);
+    setRange('range-scale-y', item.scaleVec.y, 'val-scale-y', (v) => `${Number(v).toFixed(2)}×`);
+    setRange('range-scale-z', item.scaleVec.z, 'val-scale-z', (v) => `${Number(v).toFixed(2)}×`);
+  }
+
+  syncSelectedItemInspector() {
+    const inspector = document.getElementById('selected-item-inspector');
+    const item = this.getSelectedItem();
+    if (!inspector) return;
+
+    if (!item) {
+      inspector.classList.add('is-hidden');
+      return;
+    }
+
+    inspector.classList.remove('is-hidden');
+    const titleEl = document.getElementById('inspector-item-name');
+    if (titleEl) titleEl.textContent = item.name;
+
+    const boneSel = document.getElementById('select-item-bone');
+    if (boneSel) {
+      boneSel.value = item.boneName;
+      boneSel.disabled = Boolean(item.wasAutoSkinned || item.preRigged);
+    }
+
+    const statusEl = document.getElementById('autoskin-status');
+    if (statusEl) {
+      statusEl.textContent = item.preRigged
+        ? 'Pre-Rigged GLB'
+        : (item.wasAutoSkinned ? 'Auto-Skinned (Bending)' : 'Rigid Bone');
+    }
+
+    const inflateRange = document.getElementById('range-inflate');
+    const inflateVal = document.getElementById('val-inflate');
+    if (inflateRange) inflateRange.value = String(item.inflateMm || 0);
+    if (inflateVal) inflateVal.textContent = `${item.inflateMm || 0} mm`;
+
+    const tintEl = document.getElementById('input-item-tint');
+    const roughEl = document.getElementById('range-item-rough');
+    const metalEl = document.getElementById('range-item-metal');
+    if (tintEl) tintEl.value = item.tintHex || '#ffffff';
+    if (roughEl) roughEl.value = String(item.roughness ?? 0.55);
+    if (metalEl) metalEl.value = String(item.metalness ?? 0.1);
+
+    // Adjust slider bounds dynamically around item's current auto-fit scale so small/large GLBs stay easy to fine-tune
+    const scaleURange = document.getElementById('range-scale-u');
+    if (scaleURange) {
+      const base = Math.max(0.05, item.scaleU || 1);
+      scaleURange.min = String(Number((base * 0.15).toFixed(4)));
+      scaleURange.max = String(Number((base * 3.0).toFixed(4)));
+      scaleURange.step = String(Number(Math.max(0.0005, base * 0.01).toFixed(4)));
+    }
+
+    this.syncSlidersFromSelectedItem();
+  }
+
+  refreshEquippedList() {
+    const list = document.getElementById('equipped-items-list');
+    const count = document.getElementById('equipped-count');
+    if (count) count.textContent = String(this.items.length);
+    if (!list) return;
+
+    if (this.items.length === 0) {
+      list.innerHTML = '<div class="empty-state">No 3D items attached yet. Load a .glb above to start fitting.</div>';
+      return;
+    }
+
+    list.innerHTML = this.items.map((it) => {
+      const selected = it.id === this.selectedItemId ? 'is-selected' : '';
+      const modeLabel = it.preRigged ? 'Rigged' : (it.wasAutoSkinned ? 'Auto-Skinned' : it.boneName.replace('mixamorig', ''));
+      return `
+        <div class="item-card ${selected}" data-item-id="${it.id}">
+          <div class="item-card-meta">
+            <span class="item-card-name">${this.escapeHtml(it.name)}</span>
+            <span class="item-card-sub">${this.escapeHtml(SLOT_PRESETS[it.slotId]?.label || 'Item')} &bull; ${this.escapeHtml(modeLabel)}</span>
+          </div>
+          <div class="item-card-actions">
+            <button type="button" class="mini-btn" data-toggle-vis="${it.id}">${it.holder.visible || it.autoSkinnedGroup?.visible ? 'Hide' : 'Show'}</button>
+          </div>
+        </div>
+      `;
+    }).join('');
+  }
+
+  /* ========================================================================
+     TEXTURE & DECAL STUDIO
+     ======================================================================== */
+  refreshMaterialDropdown() {
+    const sel = document.getElementById('select-target-material');
+    if (!sel) return;
+    if (this.materials.length === 0) {
+      sel.innerHTML = '<option value="">No editable materials found</option>';
+      return;
+    }
+    sel.innerHTML = this.materials
+      .map((m) => `<option value="${m.id}">${this.escapeHtml(m.label)}</option>`)
+      .join('');
+    if (this.selectedMatId) sel.value = this.selectedMatId;
+  }
+
+  getActiveMaterialEntry() {
+    return this.materials.find((m) => m.id === this.selectedMatId) || null;
+  }
+
+  getActiveMaterialState() {
+    if (!this.selectedMatId) return null;
+    if (!this.materialStates.has(this.selectedMatId)) {
+      this.materialStates.set(this.selectedMatId, createDefaultMaterialState());
+    }
+    return this.materialStates.get(this.selectedMatId);
+  }
+
+  updateActiveMaterialTexture() {
+    const entry = this.getActiveMaterialEntry();
+    const state = this.getActiveMaterialState();
+    const preview = document.getElementById('uv-editor-canvas');
+    if (!entry || !state) return;
+    renderMaterialTexture(THREE, entry, state, preview, this.selectedDecalId);
+  }
+
+  refreshTextureInspector() {
+    const state = this.getActiveMaterialState();
+    if (!state) return;
+
+    const tintInput = document.getElementById('input-fabric-tint');
+    const tintRange = document.getElementById('range-fabric-tint');
+    const tintVal = document.getElementById('val-fabric-tint');
+    const foldChk = document.getElementById('chk-preserve-folds');
+    const finishSel = document.getElementById('select-fabric-finish');
+
+    if (tintInput) tintInput.value = state.tintHex || '#ffffff';
+    if (tintRange) tintRange.value = String(state.tintStrength || 0);
+    if (tintVal) tintVal.textContent = `${Math.round((state.tintStrength || 0) * 100)}%`;
+    if (foldChk) foldChk.checked = state.preserveFolds !== false;
+    if (finishSel) finishSel.value = state.finish || 'default';
+
+    this.refreshDecalList();
+    this.syncDecalInspector();
+    this.updateActiveMaterialTexture();
+  }
+
+  refreshDecalList() {
+    const state = this.getActiveMaterialState();
+    const list = document.getElementById('decal-layers-list');
+    const count = document.getElementById('decal-count');
+    const decals = state?.decals || [];
+    if (count) count.textContent = String(decals.length);
+    if (!list) return;
+
+    if (decals.length === 0) {
+      list.innerHTML = '<div class="empty-state">No texture layers yet. Upload an image or pick a pattern.</div>';
+      return;
+    }
+
+    list.innerHTML = decals.map((d) => {
+      const sel = d.id === this.selectedDecalId ? 'is-selected' : '';
+      return `
+        <div class="item-card ${sel}" data-decal-id="${d.id}">
+          <div class="item-card-meta">
+            <span class="item-card-name">${this.escapeHtml(d.name)}</span>
+            <span class="item-card-sub">${d.tile ? 'Tiled Pattern' : 'Placed Decal'} &bull; ${Math.round((d.alpha ?? 1) * 100)}%</span>
+          </div>
+        </div>
+      `;
+    }).join('');
+  }
+
+  syncDecalInspector() {
+    const box = document.getElementById('decal-inspector');
+    const state = this.getActiveMaterialState();
+    const dec = state?.decals?.find((d) => d.id === this.selectedDecalId) || null;
+    if (!box) return;
+
+    if (!dec) {
+      box.classList.add('is-hidden');
+      return;
+    }
+    box.classList.remove('is-hidden');
+    document.getElementById('decal-inspector-name').textContent = dec.name;
+    document.getElementById('range-decal-x').value = String(dec.x ?? 0.5);
+    document.getElementById('val-decal-x').textContent = `${Math.round((dec.x ?? 0.5) * 100)}%`;
+    document.getElementById('range-decal-y').value = String(dec.y ?? 0.5);
+    document.getElementById('val-decal-y').textContent = `${Math.round((dec.y ?? 0.5) * 100)}%`;
+    document.getElementById('range-decal-size').value = String(dec.size ?? 0.35);
+    document.getElementById('val-decal-size').textContent = `${Math.round((dec.size ?? 0.35) * 100)}%`;
+    document.getElementById('range-decal-rot').value = String(dec.rotDeg ?? 0);
+    document.getElementById('val-decal-rot').textContent = `${Math.round(dec.rotDeg ?? 0)}°`;
+    document.getElementById('range-decal-alpha').value = String(dec.alpha ?? 1);
+    document.getElementById('val-decal-alpha').textContent = `${Math.round((dec.alpha ?? 1) * 100)}%`;
+    document.getElementById('select-decal-blend').value = dec.blend || 'source-over';
+    document.getElementById('chk-decal-tile').checked = Boolean(dec.tile);
+  }
+
+  addDecalLayer({ name, imageEl = null, dataUrl = null, patternId = null, tile = false }) {
+    const state = this.getActiveMaterialState();
+    if (!state) return;
+    const dec = {
+      id: `dec_${this.nextDecalSeq++}`,
+      name: String(name || 'Layer').slice(0, 40),
+      imageEl,
+      dataUrl,
+      patternId,
+      x: 0.5,
+      y: 0.5,
+      size: tile ? 0.32 : 0.38,
+      rotDeg: 0,
+      alpha: 1.0,
+      blend: patternId ? 'multiply' : 'source-over',
+      tile: Boolean(tile)
+    };
+    state.decals.push(dec);
+    this.selectedDecalId = dec.id;
+    this.refreshDecalList();
+    this.syncDecalInspector();
+    this.updateActiveMaterialTexture();
+  }
+
+  async addDecalFromImageFile(file) {
+    if (!file) return;
+    const dataUrl = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = () => reject(reader.error);
+      reader.readAsDataURL(file);
+    });
+    const img = await new Promise((resolve, reject) => {
+      const im = new Image();
+      im.onload = () => resolve(im);
+      im.onerror = () => reject(new Error('Image decode failed'));
+      im.src = dataUrl;
+    });
+    this.addDecalLayer({
+      name: file.name.replace(/\.[^.]+$/, ''),
+      imageEl: img,
+      dataUrl,
+      tile: false
+    });
+    // Switch to Textures tab automatically when user drops an image
+    this.activateTab('textures');
+    this.showToast(`Placed texture "${file.name}" — drag on UV preview or use Stamp on 3D!`);
+  }
+
+  /* ========================================================================
+     PRESETS & EXPORTS
+     ======================================================================== */
+  buildCurrentRecipe(name = 'Studio Outfit') {
+    const materialsOut = {};
+    this.materials.forEach((m) => {
+      const st = this.materialStates.get(m.id);
+      if (!st) return;
+      materialsOut[m.label] = {
+        tintHex: st.tintHex,
+        tintStrength: st.tintStrength,
+        preserveFolds: st.preserveFolds,
+        finish: st.finish,
+        decals: st.decals.map((d) => ({
+          name: d.name,
+          patternId: d.patternId || null,
+          dataUrl: d.dataUrl || null,
+          x: d.x,
+          y: d.y,
+          size: d.size,
+          rotDeg: d.rotDeg,
+          alpha: d.alpha,
+          blend: d.blend,
+          tile: d.tile
+        }))
+      };
+    });
+
+    return {
+      v: 1,
+      id: `preset_${Date.now().toString(36)}`,
+      name,
+      savedAt: new Date().toISOString(),
+      characterUrl: this.currentCharacterUrl,
+      characterBlobKey: this.currentCharacterBlobKey,
+      materials: materialsOut,
+      items: this.items.map((it) => ({
+        name: it.name,
+        slotId: it.slotId,
+        boneName: it.boneName,
+        blobKey: it.blobKey,
+        position: { x: it.holder.position.x, y: it.holder.position.y, z: it.holder.position.z },
+        rotationDeg: {
+          x: THREE.MathUtils.radToDeg(it.holder.rotation.x),
+          y: THREE.MathUtils.radToDeg(it.holder.rotation.y),
+          z: THREE.MathUtils.radToDeg(it.holder.rotation.z)
+        },
+        scaleU: it.scaleU,
+        scaleVec: { ...it.scaleVec },
+        tintHex: it.tintHex,
+        roughness: it.roughness,
+        metalness: it.metalness,
+        wasAutoSkinned: it.wasAutoSkinned,
+        inflateMm: it.inflateMm
+      }))
+    };
+  }
+
+  async applyRecipe(recipe) {
+    if (!recipe || typeof recipe !== 'object') return;
+    this.showLoading(`Loading ${recipe.name || 'Outfit'}...`);
+    try {
+      this.items.forEach((it) => {
+        it.holder?.parent?.remove(it.holder);
+        it.autoSkinnedGroup?.parent?.remove(it.autoSkinnedGroup);
+      });
+      this.items = [];
+
+      if (recipe.characterBlobKey) {
+        const buf = await loadBlobRecord(recipe.characterBlobKey);
+        if (buf) await this.loadCharacterFromBuffer(buf, recipe.characterUrl || 'Custom Avatar');
+      } else if (recipe.characterUrl) {
+        const charSel = document.getElementById('select-character');
+        if (charSel) charSel.value = recipe.characterUrl;
+        await this.loadCharacterFromUrl(recipe.characterUrl);
+      }
+
+      // Restore material textures
+      if (recipe.materials && typeof recipe.materials === 'object') {
+        for (const entry of this.materials) {
+          const savedMat = recipe.materials[entry.label];
+          if (!savedMat) continue;
+          const st = createDefaultMaterialState();
+          st.tintHex = savedMat.tintHex || '#ffffff';
+          st.tintStrength = Number(savedMat.tintStrength) || 0;
+          st.preserveFolds = savedMat.preserveFolds !== false;
+          st.finish = savedMat.finish || 'default';
+          st.decals = [];
+
+          for (const d of (savedMat.decals || [])) {
+            let imageEl = null;
+            if (d.dataUrl) {
+              imageEl = await new Promise((resolve) => {
+                const im = new Image();
+                im.onload = () => resolve(im);
+                im.onerror = () => resolve(null);
+                im.src = d.dataUrl;
+              });
+            }
+            st.decals.push({
+              id: `dec_${this.nextDecalSeq++}`,
+              name: d.name || 'Layer',
+              patternId: d.patternId || null,
+              dataUrl: d.dataUrl || null,
+              imageEl,
+              x: d.x ?? 0.5,
+              y: d.y ?? 0.5,
+              size: d.size ?? 0.35,
+              rotDeg: d.rotDeg ?? 0,
+              alpha: d.alpha ?? 1,
+              blend: d.blend || 'source-over',
+              tile: Boolean(d.tile)
+            });
+          }
+          this.materialStates.set(entry.id, st);
+          renderMaterialTexture(THREE, entry, st);
+        }
+        this.refreshTextureInspector();
+      }
+
+      // Restore 3D GLB items from IndexedDB
+      for (const it of (recipe.items || [])) {
+        if (!it.blobKey) continue;
+        const buf = await loadBlobRecord(it.blobKey);
+        if (buf) {
+          await this.addGlbItemFromBuffer(buf, it.name, it.slotId, it);
+        }
+      }
+      this.showToast(`Loaded "${recipe.name || 'Preset'}"`);
+    } finally {
+      this.hideLoading();
+    }
+  }
+
+  renderSavedPresetsList() {
+    const list = document.getElementById('saved-presets-list');
+    if (!list) return;
+    const presets = loadSavedStudioPresets();
+    if (presets.length === 0) {
+      list.innerHTML = '<div class="empty-state">No saved studio outfits yet.</div>';
+      return;
+    }
+    list.innerHTML = presets.map((p) => `
+      <div class="item-card" data-load-preset="${p.id}">
+        <div class="item-card-meta">
+          <span class="item-card-name">${this.escapeHtml(p.name)}</span>
+          <span class="item-card-sub">${(p.items || []).length} 3D items &bull; ${new Date(p.savedAt).toLocaleDateString()}</span>
+        </div>
+        <div class="item-card-actions">
+          <button type="button" class="mini-btn is-accent" data-load-preset="${p.id}">Load</button>
+          <button type="button" class="mini-btn is-danger" data-del-preset="${p.id}">Del</button>
+        </div>
+      </div>
+    `).join('');
+  }
+
+  async handleExportFullGlb() {
+    if (!this.modelRoot) return;
+    this.showLoading('Exporting Full .GLB...');
+    this.transformControls.detach();
+
+    const resetTPose = document.getElementById('chk-export-tpose')?.checked !== false;
+    const prevAnim = this.currentAnimUrl;
+    const prevRigRot = this.rigRoot.rotation.y;
+
+    try {
+      if (resetTPose && this.mixer) {
+        this.mixer.stopAllAction();
+        this.resetBonesToRest();
+      }
+      this.rigRoot.rotation.set(0, 0, 0);
+      this.rigRoot.updateMatrixWorld(true);
+      await exportObjectAsGlb(THREE, this.modelRoot, 'corelite-custom-avatar.glb');
+      this.showToast('Exported complete rigged .GLB!');
+    } catch (err) {
+      console.error('Export full GLB failed:', err);
+      this.showToast('GLB export failed — see console for details.');
+    } finally {
+      this.rigRoot.rotation.y = prevRigRot;
+      this.rigRoot.updateMatrixWorld(true);
+      if (resetTPose && prevAnim && prevAnim !== 'tpose') {
+        void this.setAnimation(prevAnim);
+      }
+      this.hideLoading();
+    }
+  }
+
+  async handleExportSelectedGlb() {
+    const item = this.getSelectedItem();
+    if (!item || !item.holder) return;
+    this.showLoading(`Exporting ${item.name}...`);
+    this.transformControls.detach();
+    const prevHolderVis = item.holder.visible;
+    try {
+      if (item.wasAutoSkinned) {
+        item.holder.visible = true;
+        if (item.inflateMm) {
+          applyAntiClipInflate(item.holder, item.inflateMm);
+        }
+      }
+      await exportObjectAsGlb(THREE, item.holder, `${item.name}.glb`);
+      this.showToast(`Exported ${item.name}.glb`);
+    } catch (err) {
+      console.error('Export item GLB failed:', err);
+      this.showToast('Could not export item .GLB.');
+    } finally {
+      item.holder.visible = prevHolderVis;
+      this.hideLoading();
+    }
+  }
+
+  /* ========================================================================
+     UI & VIEWPORT INTERACTION WIRING
+     ======================================================================== */
+  activateTab(tabName) {
+    document.querySelectorAll('.studio-tab').forEach((btn) => {
+      const active = btn.dataset.tab === tabName;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-selected', active ? 'true' : 'false');
+    });
+    document.querySelectorAll('.studio-tab-panel').forEach((panel) => {
+      panel.classList.toggle('is-active', panel.dataset.panel === tabName);
+    });
+  }
+
+  setGizmoMode(mode) {
+    document.querySelectorAll('.tool-btn[data-gizmo]').forEach((btn) => {
+      btn.classList.toggle('is-active', btn.dataset.gizmo === mode);
+    });
+    if (mode === 'orbit') {
+      this.transformControls.detach();
+    } else {
+      this.transformControls.setMode(mode);
+      const item = this.getSelectedItem();
+      if (item && item.holder.visible && !item.wasAutoSkinned) {
+        this.transformControls.attach(item.holder);
+      }
+    }
+  }
+
+  bindUI() {
+    // Tabs
+    document.querySelectorAll('.studio-tab').forEach((btn) => {
+      btn.addEventListener('click', () => this.activateTab(btn.dataset.tab));
+    });
+
+    // Character & Animation selectors
+    document.getElementById('select-character')?.addEventListener('change', (e) => {
+      void this.loadCharacterFromUrl(e.target.value);
+    });
+    document.getElementById('select-animation')?.addEventListener('change', (e) => {
+      void this.setAnimation(e.target.value);
+    });
+    document.getElementById('btn-toggle-anim')?.addEventListener('click', (e) => {
+      this.animPaused = !this.animPaused;
+      if (this.currentAction) this.currentAction.paused = this.animPaused;
+      e.target.textContent = this.animPaused ? 'Play' : 'Pause';
+    });
+
+    document.getElementById('input-custom-character')?.addEventListener('change', async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      const buf = await file.arrayBuffer();
+      await this.loadCharacterFromBuffer(buf, file.name);
+      e.target.value = '';
+    });
+
+    // Gizmo Toolbar
+    document.querySelectorAll('.tool-btn[data-gizmo]').forEach((btn) => {
+      btn.addEventListener('click', () => this.setGizmoMode(btn.dataset.gizmo));
+    });
+
+    document.getElementById('btn-stamp-3d')?.addEventListener('click', (e) => {
+      this.stampMode = !this.stampMode;
+      e.target.classList.toggle('is-stamp-active', this.stampMode);
+      if (this.stampMode) {
+        this.activateTab('textures');
+        this.showToast('Stamp Mode ON — click directly on the character to place the active texture!');
+      }
+    });
+
+    document.getElementById('btn-reset-cam')?.addEventListener('click', () => {
+      this.camera.position.set(0.35, 1.38, 2.75);
+      this.orbit.target.set(0, 1.0, 0);
+      this.orbit.update();
+    });
+
+    // Keyboard shortcuts for gizmo
+    window.addEventListener('keydown', (e) => {
+      if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
+      const k = e.key.toLowerCase();
+      if (k === 'q') this.setGizmoMode('orbit');
+      else if (k === 'g') this.setGizmoMode('translate');
+      else if (k === 'r') this.setGizmoMode('rotate');
+      else if (k === 's') this.setGizmoMode('scale');
+    });
+
+    // Drag & Drop files onto viewport
+    let dragDepth = 0;
+    this.dropzone.addEventListener('dragenter', (e) => {
+      e.preventDefault();
+      dragDepth += 1;
+      this.dropOverlay?.classList.remove('is-hidden');
+    });
+    this.dropzone.addEventListener('dragover', (e) => {
+      e.preventDefault();
+    });
+    this.dropzone.addEventListener('dragleave', () => {
+      dragDepth = Math.max(0, dragDepth - 1);
+      if (dragDepth === 0) this.dropOverlay?.classList.add('is-hidden');
+    });
+    this.dropzone.addEventListener('drop', async (e) => {
+      e.preventDefault();
+      dragDepth = 0;
+      this.dropOverlay?.classList.add('is-hidden');
+      const files = Array.from(e.dataTransfer?.files || []);
+      for (const f of files) {
+        if (/\.(glb|gltf)$/i.test(f.name)) {
+          const buf = await f.arrayBuffer();
+          await this.addGlbItemFromBuffer(buf, f.name);
+        } else if (/^image\//i.test(f.type) || /\.(png|jpe?g|webp|svg)$/i.test(f.name)) {
+          await this.addDecalFromImageFile(f);
+        }
+      }
+    });
+
+    // File picker for GLB items
+    document.getElementById('input-glb-item')?.addEventListener('change', async (e) => {
+      const files = Array.from(e.target.files || []);
+      for (const f of files) {
+        const buf = await f.arrayBuffer();
+        await this.addGlbItemFromBuffer(buf, f.name);
+      }
+      e.target.value = '';
+    });
+
+    // Equipped list click / hide toggle
+    document.getElementById('equipped-items-list')?.addEventListener('click', (e) => {
+      const visBtn = e.target.closest('[data-toggle-vis]');
+      if (visBtn) {
+        e.stopPropagation();
+        const item = this.items.find((it) => it.id === visBtn.dataset.toggleVis);
+        if (item) {
+          if (item.wasAutoSkinned && item.autoSkinnedGroup) {
+            item.autoSkinnedGroup.visible = !item.autoSkinnedGroup.visible;
+          } else {
+            item.holder.visible = !item.holder.visible;
+          }
+          this.refreshEquippedList();
+        }
+        return;
+      }
+      const card = e.target.closest('[data-item-id]');
+      if (card) {
+        this.selectItem(card.dataset.itemId);
+      }
+    });
+
+    // Selected Item Inspector actions
+    document.getElementById('btn-item-autofit')?.addEventListener('click', () => {
+      const item = this.getSelectedItem();
+      if (!item) return;
+      if (item.wasAutoSkinned) this.unbindItemAutoSkin(item);
+      this.applyAutoFitToItem(item, item.slotId);
+      this.syncSelectedItemInspector();
+      this.showToast(`Re-fitted ${item.name}`);
+    });
+
+    document.getElementById('btn-item-remove')?.addEventListener('click', () => {
+      const item = this.getSelectedItem();
+      if (!item) return;
+      this.transformControls.detach();
+      item.holder?.parent?.remove(item.holder);
+      item.autoSkinnedGroup?.parent?.remove(item.autoSkinnedGroup);
+      this.items = this.items.filter((it) => it.id !== item.id);
+      this.selectItem(this.items[0]?.id || null);
+      this.refreshEquippedList();
+    });
+
+    document.getElementById('btn-item-mirror')?.addEventListener('click', async () => {
+      const item = this.getSelectedItem();
+      if (!item || !item.blobKey) return;
+      const buf = await loadBlobRecord(item.blobKey);
+      if (!buf) return;
+      const mirrorBone = item.boneName.includes('Left')
+        ? item.boneName.replace('Left', 'Right')
+        : item.boneName.includes('Right')
+          ? item.boneName.replace('Right', 'Left')
+          : item.boneName;
+      const mirrorSlot = item.slotId.includes('left_')
+        ? item.slotId.replace('left_', 'right_')
+        : item.slotId.includes('right_')
+          ? item.slotId.replace('right_', 'left_')
+          : item.slotId;
+      await this.addGlbItemFromBuffer(buf, `${item.name}_mirror`, mirrorSlot, {
+        boneName: mirrorBone,
+        scaleU: item.scaleU,
+        scaleVec: { ...item.scaleVec },
+        tintHex: item.tintHex,
+        roughness: item.roughness,
+        metalness: item.metalness
+      });
+    });
+
+    document.getElementById('select-item-bone')?.addEventListener('change', (e) => {
+      const item = this.getSelectedItem();
+      if (!item || item.wasAutoSkinned || item.preRigged) return;
+      const bone = this.bones[e.target.value];
+      if (!bone) return;
+      bone.attach(item.holder);
+      item.boneName = e.target.value;
+      this.syncSlidersFromSelectedItem();
+      this.refreshEquippedList();
+    });
+
+    document.getElementById('btn-autoskin-bind')?.addEventListener('click', () => {
+      const item = this.getSelectedItem();
+      if (item) this.bindItemAutoSkin(item);
+    });
+    document.getElementById('btn-autoskin-unbind')?.addEventListener('click', () => {
+      const item = this.getSelectedItem();
+      if (item) this.unbindItemAutoSkin(item);
+    });
+    document.getElementById('range-inflate')?.addEventListener('input', (e) => {
+      const item = this.getSelectedItem();
+      if (!item) return;
+      const mm = Number(e.target.value) || 0;
+      item.inflateMm = mm;
+      document.getElementById('val-inflate').textContent = `${mm} mm`;
+      if (item.autoSkinnedGroup) {
+        applyAntiClipInflate(item.autoSkinnedGroup, mm);
+      } else {
+        applyAntiClipInflate(item.holder, mm);
+      }
+    });
+
+    // Position / Rotation / Scale Sliders
+    const bindRange = (id, fn) => {
+      document.getElementById(id)?.addEventListener('input', (e) => {
+        const item = this.getSelectedItem();
+        if (!item) return;
+        if (item.wasAutoSkinned) {
+          this.unbindItemAutoSkin(item);
+        }
+        fn(item, Number(e.target.value));
+        this.syncSlidersFromSelectedItem();
+      });
+    };
+
+    bindRange('range-pos-x', (it, v) => { it.holder.position.x = v; });
+    bindRange('range-pos-y', (it, v) => { it.holder.position.y = v; });
+    bindRange('range-pos-z', (it, v) => { it.holder.position.z = v; });
+    bindRange('range-rot-x', (it, v) => { it.holder.rotation.x = THREE.MathUtils.degToRad(v); });
+    bindRange('range-rot-y', (it, v) => { it.holder.rotation.y = THREE.MathUtils.degToRad(v); });
+    bindRange('range-rot-z', (it, v) => { it.holder.rotation.z = THREE.MathUtils.degToRad(v); });
+    bindRange('range-scale-u', (it, v) => { it.scaleU = v; this.applyItemScale(it); });
+    bindRange('range-scale-x', (it, v) => { it.scaleVec.x = v; this.applyItemScale(it); });
+    bindRange('range-scale-y', (it, v) => { it.scaleVec.y = v; this.applyItemScale(it); });
+    bindRange('range-scale-z', (it, v) => { it.scaleVec.z = v; this.applyItemScale(it); });
+
+    document.getElementById('input-item-tint')?.addEventListener('input', (e) => {
+      const item = this.getSelectedItem();
+      if (item) { item.tintHex = e.target.value; this.applyItemMaterialProps(item); }
+    });
+    document.getElementById('range-item-rough')?.addEventListener('input', (e) => {
+      const item = this.getSelectedItem();
+      if (item) { item.roughness = Number(e.target.value); this.applyItemMaterialProps(item); }
+    });
+    document.getElementById('range-item-metal')?.addEventListener('input', (e) => {
+      const item = this.getSelectedItem();
+      if (item) { item.metalness = Number(e.target.value); this.applyItemMaterialProps(item); }
+    });
+
+    // Texture Studio Controls
+    document.getElementById('select-target-material')?.addEventListener('change', (e) => {
+      this.selectedMatId = e.target.value;
+      this.selectedDecalId = null;
+      this.refreshTextureInspector();
+    });
+
+    document.getElementById('btn-reset-material')?.addEventListener('click', () => {
+      if (!this.selectedMatId) return;
+      this.materialStates.set(this.selectedMatId, createDefaultMaterialState());
+      this.selectedDecalId = null;
+      this.refreshTextureInspector();
+    });
+
+    document.getElementById('input-fabric-tint')?.addEventListener('input', (e) => {
+      const st = this.getActiveMaterialState();
+      if (!st) return;
+      st.tintHex = e.target.value;
+      if (st.tintStrength < 0.05) {
+        st.tintStrength = 0.65;
+        document.getElementById('range-fabric-tint').value = '0.65';
+        document.getElementById('val-fabric-tint').textContent = '65%';
+      }
+      this.updateActiveMaterialTexture();
+    });
+
+    document.getElementById('range-fabric-tint')?.addEventListener('input', (e) => {
+      const st = this.getActiveMaterialState();
+      if (!st) return;
+      st.tintStrength = Number(e.target.value);
+      document.getElementById('val-fabric-tint').textContent = `${Math.round(st.tintStrength * 100)}%`;
+      this.updateActiveMaterialTexture();
+    });
+
+    document.getElementById('chk-preserve-folds')?.addEventListener('change', (e) => {
+      const st = this.getActiveMaterialState();
+      if (!st) return;
+      st.preserveFolds = e.target.checked;
+      this.updateActiveMaterialTexture();
+    });
+
+    document.getElementById('select-fabric-finish')?.addEventListener('change', (e) => {
+      const st = this.getActiveMaterialState();
+      if (!st) return;
+      st.finish = e.target.value;
+      this.updateActiveMaterialTexture();
+    });
+
+    document.getElementById('input-decal-image')?.addEventListener('change', async (e) => {
+      const file = e.target.files?.[0];
+      if (file) await this.addDecalFromImageFile(file);
+      e.target.value = '';
+    });
+
+    document.getElementById('select-pattern-preset')?.addEventListener('change', (e) => {
+      const pat = e.target.value;
+      if (!pat) return;
+      this.addDecalLayer({
+        name: e.target.options[e.target.selectedIndex]?.text || pat,
+        patternId: pat,
+        tile: true
+      });
+      e.target.value = '';
+    });
+
+    document.getElementById('decal-layers-list')?.addEventListener('click', (e) => {
+      const card = e.target.closest('[data-decal-id]');
+      if (!card) return;
+      this.selectedDecalId = card.dataset.decalId;
+      this.refreshDecalList();
+      this.syncDecalInspector();
+      this.updateActiveMaterialTexture();
+    });
+
+    document.getElementById('btn-decal-remove')?.addEventListener('click', () => {
+      const st = this.getActiveMaterialState();
+      if (!st || !this.selectedDecalId) return;
+      st.decals = st.decals.filter((d) => d.id !== this.selectedDecalId);
+      this.selectedDecalId = st.decals[0]?.id || null;
+      this.refreshDecalList();
+      this.syncDecalInspector();
+      this.updateActiveMaterialTexture();
+    });
+
+    const bindDecalRange = (id, key, labelId, fmt) => {
+      document.getElementById(id)?.addEventListener('input', (e) => {
+        const st = this.getActiveMaterialState();
+        const dec = st?.decals?.find((d) => d.id === this.selectedDecalId);
+        if (!dec) return;
+        const val = Number(e.target.value);
+        dec[key] = val;
+        document.getElementById(labelId).textContent = fmt(val);
+        this.updateActiveMaterialTexture();
+      });
+    };
+    bindDecalRange('range-decal-x', 'x', 'val-decal-x', (v) => `${Math.round(v * 100)}%`);
+    bindDecalRange('range-decal-y', 'y', 'val-decal-y', (v) => `${Math.round(v * 100)}%`);
+    bindDecalRange('range-decal-size', 'size', 'val-decal-size', (v) => `${Math.round(v * 100)}%`);
+    bindDecalRange('range-decal-rot', 'rotDeg', 'val-decal-rot', (v) => `${Math.round(v)}°`);
+    bindDecalRange('range-decal-alpha', 'alpha', 'val-decal-alpha', (v) => `${Math.round(v * 100)}%`);
+
+    document.getElementById('select-decal-blend')?.addEventListener('change', (e) => {
+      const st = this.getActiveMaterialState();
+      const dec = st?.decals?.find((d) => d.id === this.selectedDecalId);
+      if (dec) { dec.blend = e.target.value; this.updateActiveMaterialTexture(); }
+    });
+    document.getElementById('chk-decal-tile')?.addEventListener('change', (e) => {
+      const st = this.getActiveMaterialState();
+      const dec = st?.decals?.find((d) => d.id === this.selectedDecalId);
+      if (dec) {
+        dec.tile = e.target.checked;
+        this.refreshDecalList();
+        this.updateActiveMaterialTexture();
+      }
+    });
+
+    // 2D UV Canvas Dragging
+    const uvCanvas = document.getElementById('uv-editor-canvas');
+    if (uvCanvas) {
+      const moveDecalToPointer = (evt) => {
+        const st = this.getActiveMaterialState();
+        const dec = st?.decals?.find((d) => d.id === this.selectedDecalId);
+        if (!dec) return;
+        const rect = uvCanvas.getBoundingClientRect();
+        dec.x = Math.max(0, Math.min(1, (evt.clientX - rect.left) / Math.max(1, rect.width)));
+        dec.y = Math.max(0, Math.min(1, (evt.clientY - rect.top) / Math.max(1, rect.height)));
+        this.syncDecalInspector();
+        this.updateActiveMaterialTexture();
+      };
+      uvCanvas.addEventListener('pointerdown', (e) => {
+        this.uvDragging = true;
+        uvCanvas.setPointerCapture?.(e.pointerId);
+        moveDecalToPointer(e);
+      });
+      uvCanvas.addEventListener('pointermove', (e) => {
+        if (this.uvDragging) moveDecalToPointer(e);
+      });
+      uvCanvas.addEventListener('pointerup', () => { this.uvDragging = false; });
+      uvCanvas.addEventListener('pointercancel', () => { this.uvDragging = false; });
+    }
+
+    // 3D Viewport Click: Stamp Texture OR Select Accessory
+    let ptrDown = null;
+    this.canvas.addEventListener('pointerdown', (e) => {
+      ptrDown = { x: e.clientX, y: e.clientY };
+    });
+    this.canvas.addEventListener('pointerup', (e) => {
+      if (!ptrDown) return;
+      const dist = Math.hypot(e.clientX - ptrDown.x, e.clientY - ptrDown.y);
+      ptrDown = null;
+      if (dist > 5 || !this.modelRoot) return;
+
+      const rect = this.canvas.getBoundingClientRect();
+      const ndc = new THREE.Vector2(
+        ((e.clientX - rect.left) / rect.width) * 2 - 1,
+        -((e.clientY - rect.top) / rect.height) * 2 + 1
+      );
+      this.raycaster.setFromCamera(ndc, this.camera);
+
+      if (this.stampMode) {
+        const meshes = [];
+        this.modelRoot.traverse((obj) => {
+          if (obj.isMesh && obj.visible) meshes.push(obj);
+        });
+        const hits = this.raycaster.intersectObjects(meshes, false);
+        const hit = hits.find((h) => h.uv);
+        if (hit && hit.uv) {
+          const hitObj = hit.object;
+          const hitMat = Array.isArray(hitObj.material)
+            ? hitObj.material[hit.face?.materialIndex ?? 0]
+            : hitObj.material;
+          const matEntry = this.materials.find((m) => m.mat === hitMat);
+          if (matEntry) {
+            this.selectedMatId = matEntry.id;
+            const matSel = document.getElementById('select-target-material');
+            if (matSel) matSel.value = matEntry.id;
+            const st = this.getActiveMaterialState();
+            let dec = st?.decals?.find((d) => d.id === this.selectedDecalId) || st?.decals?.[0];
+            if (!dec && st) {
+              this.showToast(`Selected ${matEntry.label} — upload a texture or pattern to stamp here!`);
+              this.refreshTextureInspector();
+              return;
+            }
+            if (dec) {
+              this.selectedDecalId = dec.id;
+              const flipY = Boolean(hitMat?.map ? hitMat.map.flipY : false);
+              dec.x = Math.max(0, Math.min(1, hit.uv.x));
+              dec.y = Math.max(0, Math.min(1, flipY ? (1 - hit.uv.y) : hit.uv.y));
+              this.refreshTextureInspector();
+            }
+          }
+        }
+        return;
+      }
+
+      // Otherwise click to select equipped 3D accessory
+      const itemMeshes = [];
+      this.items.forEach((it) => {
+        if (it.holder.visible) {
+          it.holder.traverse((obj) => { if (obj.isMesh) itemMeshes.push(obj); });
+        }
+      });
+      if (itemMeshes.length > 0) {
+        const hits = this.raycaster.intersectObjects(itemMeshes, false);
+        const itemId = hits[0]?.object?.userData?._studioItemId;
+        if (itemId) {
+          this.selectItem(itemId);
+          this.activateTab('accessories');
+        }
+      }
+    });
+
+    // Presets & Exports
+    document.getElementById('btn-save-preset')?.addEventListener('click', () => {
+      const input = document.getElementById('input-preset-name');
+      const name = (input?.value || '').trim() || `Studio Fit ${loadSavedStudioPresets().length + 1}`;
+      const recipe = this.buildCurrentRecipe(name);
+      saveStudioPreset(recipe);
+      if (input) input.value = '';
+      this.renderSavedPresetsList();
+      this.showToast(`Saved "${name}"`);
+    });
+
+    document.getElementById('saved-presets-list')?.addEventListener('click', async (e) => {
+      const delBtn = e.target.closest('[data-del-preset]');
+      if (delBtn) {
+        e.stopPropagation();
+        deleteStudioPreset(delBtn.dataset.delPreset);
+        this.renderSavedPresetsList();
+        return;
+      }
+      const loadEl = e.target.closest('[data-load-preset]');
+      if (loadEl) {
+        const preset = loadSavedStudioPresets().find((p) => p.id === loadEl.dataset.loadPreset);
+        if (preset) await this.applyRecipe(preset);
+      }
+    });
+
+    document.getElementById('btn-export-full-glb')?.addEventListener('click', () => void this.handleExportFullGlb());
+    document.getElementById('btn-export-full-glb-2')?.addEventListener('click', () => void this.handleExportFullGlb());
+    document.getElementById('btn-export-selected')?.addEventListener('click', () => void this.handleExportSelectedGlb());
+    document.getElementById('btn-export-item-glb-2')?.addEventListener('click', () => void this.handleExportSelectedGlb());
+
+    document.getElementById('btn-export-json')?.addEventListener('click', () => {
+      const name = (document.getElementById('input-preset-name')?.value || 'corelite-outfit').trim();
+      exportRecipeAsJson(this.buildCurrentRecipe(name), name.toLowerCase().replace(/[^a-z0-9_-]+/g, '-'));
+      this.showToast('Exported outfit recipe .JSON');
+    });
+
+    document.getElementById('input-import-json')?.addEventListener('change', async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      try {
+        const parsed = JSON.parse(await file.text());
+        await this.applyRecipe(parsed);
+      } catch (_err) {
+        this.showToast('Invalid recipe .JSON file.');
+      }
+      e.target.value = '';
+    });
+  }
+
+  escapeHtml(text) {
+    const div = document.createElement('div');
+    div.textContent = text ?? '';
+    return div.innerHTML;
+  }
+
+  animate() {
+    requestAnimationFrame(() => this.animate());
+    const dt = Math.min(0.05, this.clock.getDelta());
+    if (this.mixer && !this.animPaused) {
+      this.mixer.update(dt);
+    }
+    this.orbit?.update();
+    this.renderer?.render(this.scene, this.camera);
+  }
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  window.__coreliteStudio = new OutfitStudioApp();
+});

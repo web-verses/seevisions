@@ -40,6 +40,11 @@ app.get('/player.html', (_req, res) => {
   res.sendFile(path.join(__dirname, 'player.html'));
 });
 
+app.get(['/outfit-studio', '/outfit-studio.html'], (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.sendFile(path.join(__dirname, 'outfit-studio.html'));
+});
+
 app.get('/firebase-applet-config.json', (_req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   res.sendFile(path.join(__dirname, 'firebase-applet-config.json'));

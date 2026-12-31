@@ -1,0 +1,458 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <title>Outfit &amp; Accessory Studio — CORELITE</title>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+
+  <link rel="stylesheet" href="styles/variables.css?v=27">
+  <link rel="stylesheet" href="styles/outfit-studio.css?v=1">
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./vendor/three/build/three.module.js",
+        "three/addons/": "./vendor/three/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body class="studio-body">
+  <!-- Top Studio Header -->
+  <header class="studio-topbar">
+    <div class="studio-topbar-left">
+      <a href="index.html" class="studio-back-link" title="Return to CoreLite Home">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <line x1="19" y1="12" x2="5" y2="12"></line>
+          <polyline points="12 19 5 12 12 5"></polyline>
+        </svg>
+        <span>Home</span>
+      </a>
+      <div class="studio-brand">
+        <span class="studio-brand-title">Outfit &amp; Accessory Studio</span>
+        <span class="studio-brand-sub">Standalone Avatar Fitting &amp; GLB Exporter</span>
+      </div>
+    </div>
+
+    <div class="studio-topbar-center">
+      <label class="studio-compact-field" for="select-character">
+        <span>Avatar</span>
+        <select id="select-character" class="studio-select">
+          <option value="assets/ntaleel.glb">Taleel · Default</option>
+          <option value="assets/niris.glb">Iris · Default</option>
+          <option value="assets/taleeldress.glb">Taleel · Formal</option>
+          <option value="assets/irisdress.glb">Iris · Formal</option>
+          <option value="assets/character___rigged.glb">Classic Taleel Rig</option>
+          <option value="assets/fashioncharacter___rigged.glb">Classic Iris Rig</option>
+          <option value="assets/zack.glb">Zack</option>
+        </select>
+      </label>
+
+      <label class="studio-compact-field" for="select-animation">
+        <span>Animation</span>
+        <select id="select-animation" class="studio-select">
+          <option value="tpose">T-Pose (Fitting)</option>
+          <option value="assets/Breathing Idle.fbx" selected>Breathing Idle</option>
+          <option value="assets/Walking.fbx">Walking</option>
+          <option value="assets/Fast Run.fbx">Running</option>
+          <option value="assets/Driving.fbx">Driving</option>
+          <option value="assets/Crouch Idle.fbx">Crouch Idle</option>
+          <option value="assets/Smoking.fbx">Smoking</option>
+          <option value="assets/Drinking.fbx">Drinking</option>
+          <option value="assets/pistol idle.fbx">Pistol Idle</option>
+        </select>
+      </label>
+
+      <button type="button" id="btn-toggle-anim" class="studio-icon-btn" title="Play / Pause Animation">
+        Pause
+      </button>
+
+      <label class="studio-upload-pill" title="Load your own character .glb">
+        <input type="file" id="input-custom-character" accept=".glb,.gltf" hidden>
+        <span>+ Avatar .GLB</span>
+      </label>
+    </div>
+
+    <div class="studio-topbar-right">
+      <button type="button" id="btn-export-selected" class="studio-btn studio-btn-secondary" disabled title="Export only the currently selected fitted accessory/garment as .glb">
+        Export Item .GLB
+      </button>
+      <button type="button" id="btn-export-full-glb" class="studio-btn studio-btn-primary" title="Export complete character + fitted accessories/clothing as a single .glb">
+        Export Full .GLB
+      </button>
+    </div>
+  </header>
+
+  <!-- Main Workspace -->
+  <div class="studio-workspace">
+    <!-- Center 3D Viewport -->
+    <main class="studio-viewport-wrap" id="studio-dropzone">
+      <canvas id="studio-canvas" class="studio-canvas"></canvas>
+
+      <!-- Drag & Drop Overlay -->
+      <div id="drop-overlay" class="studio-drop-overlay is-hidden" aria-hidden="true">
+        <div class="studio-drop-card">
+          <strong>Drop to Load into Studio</strong>
+          <span>.GLB / .GLTF for accessories &amp; 3D clothing &bull; .PNG / .JPG / .WEBP for textures</span>
+        </div>
+      </div>
+
+      <!-- Loading Badge -->
+      <div id="studio-loading" class="studio-loading-pill">
+        <span class="studio-spinner" aria-hidden="true"></span>
+        <span id="studio-loading-text">Loading Avatar...</span>
+      </div>
+
+      <!-- Top-Left Viewport Tool Strip -->
+      <div class="viewport-tool-strip" role="toolbar" aria-label="3D Gizmo Tools">
+        <button type="button" class="tool-btn is-active" data-gizmo="orbit" title="Orbit Camera (Q)">Orbit</button>
+        <button type="button" class="tool-btn" data-gizmo="translate" title="Move Selected Item (G)">Move</button>
+        <button type="button" class="tool-btn" data-gizmo="rotate" title="Rotate Selected Item (R)">Rotate</button>
+        <button type="button" class="tool-btn" data-gizmo="scale" title="Scale Selected Item (S)">Scale</button>
+        <span class="tool-divider" aria-hidden="true"></span>
+        <button type="button" class="tool-btn" id="btn-stamp-3d" title="Click directly on the character's clothes to place the active texture decal">Stamp on 3D</button>
+        <button type="button" class="tool-btn" id="btn-reset-cam" title="Reset Camera">Reset View</button>
+      </div>
+
+      <!-- Bottom Status Hint -->
+      <div class="viewport-bottom-bar">
+        <span id="viewport-hint-text">Drag to orbit &bull; Scroll to zoom &bull; Drop any .glb or image onto the viewport</span>
+      </div>
+    </main>
+
+    <!-- Right Inspector Sidebar -->
+    <aside class="studio-sidebar" aria-label="Outfit and Accessory Inspector">
+      <nav class="studio-tabs" role="tablist">
+        <button type="button" class="studio-tab is-active" data-tab="accessories" role="tab" aria-selected="true">
+          3D Items &amp; Rig
+        </button>
+        <button type="button" class="studio-tab" data-tab="textures" role="tab" aria-selected="false">
+          Texture Studio
+        </button>
+        <button type="button" class="studio-tab" data-tab="presets" role="tab" aria-selected="false">
+          Save &amp; Export
+        </button>
+      </nav>
+
+      <!-- TAB 1: 3D ACCESSORIES & CLOTHING AUTO-RIGGER -->
+      <section class="studio-tab-panel is-active" data-panel="accessories">
+        <div class="panel-section">
+          <div class="panel-header-row">
+            <h2 class="panel-title">Add .GLB Item</h2>
+            <span class="panel-badge">Auto-Fit</span>
+          </div>
+          <p class="panel-help">
+            Pick a slot first, then drop or choose any <code>.glb</code> model. It auto-centers, scales to the character, and attaches to the bone.
+          </p>
+
+          <label class="field-label" for="select-slot-preset">Target Slot / Attachment</label>
+          <select id="select-slot-preset" class="studio-select studio-select-full">
+            <optgroup label="Rigid Bone Accessories (100% Auto-Snap)">
+              <option value="head_hat">Head — Hat / Cap / Hair (mixamorigHead)</option>
+              <option value="head_glasses">Eyes — Glasses / Shades (mixamorigHead)</option>
+              <option value="head_mask">Face — Mask / Helmet (mixamorigHead)</option>
+              <option value="neck_chain">Neck — Chain / Necklace (mixamorigSpine2)</option>
+              <option value="torso_rigid">Torso — Vest / Jacket Rigid (mixamorigSpine2)</option>
+              <option value="back_pack">Back — Backpack / Wings (mixamorigSpine2)</option>
+              <option value="waist_bag">Waist — Belt / Holster / Bag (mixamorigHips)</option>
+              <option value="left_wrist">Left Wrist — Watch / Cuff (LeftForeArm)</option>
+              <option value="right_wrist">Right Wrist — Watch / Cuff (RightForeArm)</option>
+              <option value="left_hand">Left Hand — Held Prop (LeftHand)</option>
+              <option value="right_hand">Right Hand — Held Prop (RightHand)</option>
+              <option value="left_foot">Left Foot — Shoe / Boot (LeftFoot)</option>
+              <option value="right_foot">Right Foot — Shoe / Boot (RightFoot)</option>
+            </optgroup>
+            <optgroup label="Bending 3D Clothing (Auto-Skin Weight Transfer)">
+              <option value="cloth_top">3D Top / Hoodie / Jacket (Auto-Rig to Body)</option>
+              <option value="cloth_bottom">3D Pants / Skirt / Shorts (Auto-Rig to Legs)</option>
+              <option value="cloth_full">3D Full Outfit (Auto-Rig to Whole Body)</option>
+            </optgroup>
+          </select>
+
+          <label class="studio-upload-box" id="glb-upload-box">
+            <input type="file" id="input-glb-item" accept=".glb,.gltf" multiple hidden>
+            <strong>+ Choose or Drop .GLB File(s)</strong>
+            <span>Auto-scales &amp; snaps to selected slot</span>
+          </label>
+        </div>
+
+        <div class="panel-section">
+          <div class="panel-header-row">
+            <h2 class="panel-title">Equipped Items</h2>
+            <span id="equipped-count" class="panel-count">0</span>
+          </div>
+          <div id="equipped-items-list" class="item-list">
+            <div class="empty-state">No 3D items attached yet. Load a .glb above to start fitting.</div>
+          </div>
+        </div>
+
+        <!-- Selected Item Inspector -->
+        <div id="selected-item-inspector" class="panel-section is-hidden">
+          <div class="panel-header-row">
+            <h2 class="panel-title" id="inspector-item-name">Item Settings</h2>
+            <div class="inline-actions">
+              <button type="button" id="btn-item-autofit" class="mini-btn is-accent" title="Re-run automatic scaling &amp; slot snap">Auto-Fit</button>
+              <button type="button" id="btn-item-mirror" class="mini-btn" title="Duplicate &amp; mirror across left/right">Mirror</button>
+              <button type="button" id="btn-item-remove" class="mini-btn is-danger" title="Remove item">Remove</button>
+            </div>
+          </div>
+
+          <label class="field-label" for="select-item-bone">Attached Bone / Rig Mode</label>
+          <select id="select-item-bone" class="studio-select studio-select-full"></select>
+
+          <!-- Auto-Skin Controls (for 3D Bending Clothing) -->
+          <div id="autoskin-controls" class="autoskin-box">
+            <div class="panel-header-row">
+              <span class="autoskin-title">Bending Clothing Rig</span>
+              <span id="autoskin-status" class="autoskin-status">Rigid</span>
+            </div>
+            <p class="panel-help-xs">
+              Line up the clothing over the character in <strong>T-Pose</strong>, then click Auto-Skin so sleeves &amp; torso bend with animations.
+            </p>
+            <div class="autoskin-btn-row">
+              <button type="button" id="btn-autoskin-bind" class="studio-btn studio-btn-primary studio-btn-sm">
+                Auto-Skin to Body
+              </button>
+              <button type="button" id="btn-autoskin-unbind" class="studio-btn studio-btn-secondary studio-btn-sm">
+                Revert Rigid
+              </button>
+            </div>
+            <div class="slider-row">
+              <label>Push Out (Anti-Clip) <span id="val-inflate">0 mm</span></label>
+              <input type="range" id="range-inflate" min="-15" max="30" step="1" value="0">
+            </div>
+          </div>
+
+          <!-- Transform Sliders -->
+          <div class="transform-group">
+            <div class="group-subhead">Position</div>
+            <div class="slider-row">
+              <label>Left / Right (X) <span id="val-pos-x">0.00</span></label>
+              <input type="range" id="range-pos-x" min="-0.8" max="0.8" step="0.005" value="0">
+            </div>
+            <div class="slider-row">
+              <label>Up / Down (Y) <span id="val-pos-y">0.00</span></label>
+              <input type="range" id="range-pos-y" min="-0.8" max="0.8" step="0.005" value="0">
+            </div>
+            <div class="slider-row">
+              <label>Forward / Back (Z) <span id="val-pos-z">0.00</span></label>
+              <input type="range" id="range-pos-z" min="-0.8" max="0.8" step="0.005" value="0">
+            </div>
+          </div>
+
+          <div class="transform-group">
+            <div class="group-subhead">Rotation (Degrees)</div>
+            <div class="slider-row">
+              <label>Tilt (X) <span id="val-rot-x">0°</span></label>
+              <input type="range" id="range-rot-x" min="-180" max="180" step="1" value="0">
+            </div>
+            <div class="slider-row">
+              <label>Turn (Y) <span id="val-rot-y">0°</span></label>
+              <input type="range" id="range-rot-y" min="-180" max="180" step="1" value="0">
+            </div>
+            <div class="slider-row">
+              <label>Roll (Z) <span id="val-rot-z">0°</span></label>
+              <input type="range" id="range-rot-z" min="-180" max="180" step="1" value="0">
+            </div>
+          </div>
+
+          <div class="transform-group">
+            <div class="group-subhead">Size &amp; Stretch</div>
+            <div class="slider-row">
+              <label>Overall Size <span id="val-scale-u">1.00×</span></label>
+              <input type="range" id="range-scale-u" min="0.15" max="3.0" step="0.01" value="1">
+            </div>
+            <div class="slider-row">
+              <label>Width (X) <span id="val-scale-x">1.00×</span></label>
+              <input type="range" id="range-scale-x" min="0.4" max="2.0" step="0.01" value="1">
+            </div>
+            <div class="slider-row">
+              <label>Height (Y) <span id="val-scale-y">1.00×</span></label>
+              <input type="range" id="range-scale-y" min="0.4" max="2.0" step="0.01" value="1">
+            </div>
+            <div class="slider-row">
+              <label>Depth (Z) <span id="val-scale-z">1.00×</span></label>
+              <input type="range" id="range-scale-z" min="0.4" max="2.0" step="0.01" value="1">
+            </div>
+          </div>
+
+          <div class="transform-group">
+            <div class="group-subhead">Material Finish</div>
+            <div class="inline-field-row">
+              <label>Tint <input type="color" id="input-item-tint" value="#ffffff"></label>
+              <label class="grow">Roughness <input type="range" id="range-item-rough" min="0.05" max="1" step="0.02" value="0.55"></label>
+              <label class="grow">Metal <input type="range" id="range-item-metal" min="0" max="1" step="0.02" value="0.1"></label>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 2: CLOTHING TEXTURE & DECAL STUDIO -->
+      <section class="studio-tab-panel" data-panel="textures">
+        <div class="panel-section">
+          <div class="panel-header-row">
+            <h2 class="panel-title">Clothing Material</h2>
+            <button type="button" id="btn-reset-material" class="mini-btn">Reset</button>
+          </div>
+          <select id="select-target-material" class="studio-select studio-select-full"></select>
+
+          <div class="uv-preview-wrap">
+            <canvas id="uv-editor-canvas" width="320" height="320" class="uv-editor-canvas"></canvas>
+            <div class="uv-preview-caption">Drag decal here &bull; Or turn on <strong>Stamp on 3D</strong> to click the character</div>
+          </div>
+        </div>
+
+        <div class="panel-section">
+          <div class="panel-header-row">
+            <h2 class="panel-title">Base Fabric &amp; Shading</h2>
+          </div>
+          <div class="inline-field-row">
+            <label>Base Color <input type="color" id="input-fabric-tint" value="#ffffff"></label>
+            <label class="grow">Tint <span id="val-fabric-tint">0%</span>
+              <input type="range" id="range-fabric-tint" min="0" max="1" step="0.02" value="0">
+            </label>
+          </div>
+          <label class="checkbox-row">
+            <input type="checkbox" id="chk-preserve-folds" checked>
+            <span>Preserve fabric folds &amp; seam shading</span>
+          </label>
+          <div class="inline-field-row">
+            <label class="grow">Finish
+              <select id="select-fabric-finish" class="studio-select">
+                <option value="default">Original</option>
+                <option value="cotton">Cotton (Matte)</option>
+                <option value="denim">Denim</option>
+                <option value="leather">Leather (Sleek)</option>
+                <option value="satin">Satin / Silk</option>
+                <option value="metallic">Metallic Foil</option>
+              </select>
+            </label>
+          </div>
+        </div>
+
+        <div class="panel-section">
+          <div class="panel-header-row">
+            <h2 class="panel-title">Textures &amp; Decals</h2>
+            <span id="decal-count" class="panel-count">0</span>
+          </div>
+
+          <div class="decal-add-row">
+            <label class="studio-btn studio-btn-primary studio-btn-sm">
+              <input type="file" id="input-decal-image" accept="image/png,image/jpeg,image/webp,image/svg+xml" hidden>
+              + Upload Texture / Logo
+            </label>
+            <select id="select-pattern-preset" class="studio-select">
+              <option value="">+ Pattern...</option>
+              <option value="camo">Urban Camo</option>
+              <option value="plaid">Tartan Plaid</option>
+              <option value="stripes">Racing Stripes</option>
+              <option value="carbon">Carbon Weave</option>
+              <option value="neon_grid">Vice Neon Grid</option>
+              <option value="denim">Denim Grain</option>
+            </select>
+          </div>
+
+          <div id="decal-layers-list" class="item-list">
+            <div class="empty-state">No texture layers yet. Upload an image or pick a pattern.</div>
+          </div>
+
+          <div id="decal-inspector" class="transform-group is-hidden">
+            <div class="panel-header-row">
+              <div class="group-subhead" id="decal-inspector-name">Selected Layer</div>
+              <button type="button" id="btn-decal-remove" class="mini-btn is-danger">Delete</button>
+            </div>
+            <div class="slider-row">
+              <label>Horizontal (U) <span id="val-decal-x">50%</span></label>
+              <input type="range" id="range-decal-x" min="0" max="1" step="0.005" value="0.5">
+            </div>
+            <div class="slider-row">
+              <label>Vertical (V) <span id="val-decal-y">50%</span></label>
+              <input type="range" id="range-decal-y" min="0" max="1" step="0.005" value="0.5">
+            </div>
+            <div class="slider-row">
+              <label>Size <span id="val-decal-size">35%</span></label>
+              <input type="range" id="range-decal-size" min="0.04" max="2.0" step="0.01" value="0.35">
+            </div>
+            <div class="slider-row">
+              <label>Rotation <span id="val-decal-rot">0°</span></label>
+              <input type="range" id="range-decal-rot" min="-180" max="180" step="1" value="0">
+            </div>
+            <div class="slider-row">
+              <label>Opacity <span id="val-decal-alpha">100%</span></label>
+              <input type="range" id="range-decal-alpha" min="0.05" max="1" step="0.02" value="1">
+            </div>
+            <div class="inline-field-row">
+              <label class="grow">Blend
+                <select id="select-decal-blend" class="studio-select">
+                  <option value="source-over">Normal</option>
+                  <option value="multiply">Multiply (Keep Folds)</option>
+                  <option value="overlay">Overlay</option>
+                  <option value="screen">Screen (Glow)</option>
+                </select>
+              </label>
+              <label class="checkbox-row compact">
+                <input type="checkbox" id="chk-decal-tile">
+                <span>Tile Repeat</span>
+              </label>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 3: SAVED PRESETS & EXPORTS -->
+      <section class="studio-tab-panel" data-panel="presets">
+        <div class="panel-section">
+          <h2 class="panel-title">Save Outfit Locally</h2>
+          <p class="panel-help">
+            Saves your avatar selection, custom textures, and fitted <code>.glb</code> items right inside your Chromebook browser.
+          </p>
+          <div class="inline-field-row">
+            <input type="text" id="input-preset-name" class="studio-input" maxlength="48" placeholder="e.g. Vice Night Hoodie Fit">
+            <button type="button" id="btn-save-preset" class="studio-btn studio-btn-primary studio-btn-sm">Save</button>
+          </div>
+          <div id="saved-presets-list" class="item-list">
+            <div class="empty-state">No saved studio outfits yet.</div>
+          </div>
+        </div>
+
+        <div class="panel-section">
+          <h2 class="panel-title">Separate Exports</h2>
+          <p class="panel-help">
+            Export completely outside 3D Drive. Use <strong>Export Full .GLB</strong> for a standalone rigged avatar with all items &amp; textures baked in, or export a portable JSON recipe.
+          </p>
+          <div class="export-stack">
+            <label class="checkbox-row">
+              <input type="checkbox" id="chk-export-tpose" checked>
+              <span>Reset to clean T-Pose before exporting .GLB</span>
+            </label>
+            <button type="button" id="btn-export-full-glb-2" class="studio-btn studio-btn-primary studio-btn-full">
+              Download Complete Rigged .GLB
+            </button>
+            <button type="button" id="btn-export-item-glb-2" class="studio-btn studio-btn-secondary studio-btn-full">
+              Download Selected Item Only (.GLB)
+            </button>
+            <button type="button" id="btn-export-json" class="studio-btn studio-btn-secondary studio-btn-full">
+              Export Recipe (.JSON)
+            </button>
+            <label class="studio-btn studio-btn-secondary studio-btn-full">
+              <input type="file" id="input-import-json" accept=".json,application/json" hidden>
+              Import Recipe (.JSON)
+            </label>
+          </div>
+        </div>
+      </section>
+    </aside>
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="studio-toast" class="studio-toast" role="status" aria-live="polite"></div>
+
+  <script type="module" src="js/studio/OutfitStudio.js?v=1"></script>
+</body>
+</html>
