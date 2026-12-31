@@ -52,7 +52,7 @@ import {
   deleteStudioDriveItem,
   equipStudioItemInSavedState,
   broadcastStudioItemsUpdated
-} from '../modules/DriveOutfits.js?v=3';
+} from '../modules/DriveOutfits.js?v=4';
 
 const GITHUB_RAW_BASE = 'https://raw.githubusercontent.com/web-verses/seevisions/main/';
 
@@ -2195,8 +2195,8 @@ class OutfitStudioApp {
         this.closePublishToDriveModal();
         this.showToast(
           opts.autoEquip === true
-            ? `Added "${data.item.name}" to Neon Threads Shop & equipped in 3D Drive!`
-            : `Added "${data.item.name}" ($${data.item.price || 0}) to Neon Threads Shop in 3D Drive!`
+            ? `Added "${data.item.name}" to Neon Threads Shop & equipped! Click "Open 3D Drive" to see it.`
+            : `Added "${data.item.name}" ($${data.item.price || 0}) to Shop! Click "Open 3D Drive" or Refresh Shop.`
         );
       }
       return data.item;
@@ -2874,8 +2874,8 @@ class OutfitStudioApp {
           this.closePublishToDriveModal();
           this.showToast(
             autoEquip
-              ? `Added & equipped ${count} individual items in 3D Drive Shop!`
-              : `Added ${count} individual items to Neon Threads Shop in 3D Drive!`
+              ? `Added & equipped ${count} items in Shop! Click "Open 3D Drive" to test.`
+              : `Added ${count} items to Shop! Click "Open 3D Drive" or Refresh Shop.`
           );
           return;
         }

@@ -583,7 +583,7 @@ export async function applyStudioItemsToCharacterRig(rig, studioItemsCatalog = [
 
   const catalog = Array.isArray(studioItemsCatalog) && studioItemsCatalog.length
     ? studioItemsCatalog
-    : _studioItemsCache;
+    : (_studioItemsFetched ? _studioItemsCache : await fetchStudioDriveItems({ force: true }).catch(() => []));
   const targetKey = rig.isIris ? 'iris' : 'taleel';
   const equippedIds = new Set(
     Array.isArray(targetOutfitState?.equippedStudioItems) ? targetOutfitState.equippedStudioItems : []
@@ -698,7 +698,10 @@ export async function applyStudioItemsToCharacterRig(rig, studioItemsCatalog = [
     for (let i = 0; i < equippedSpecs.length; i += 1) {
       const spec = equippedSpecs[i];
       const res = loadResults[i];
-      if (res.status !== 'fulfilled' || !res.value?.scene) continue;
+      if (res.status !== 'fulfilled' || !res.value?.scene) {
+        console.warn(`Failed to load Studio item "${spec.name || spec.id}" (${spec.glbUrl}):`, res.reason || 'Empty scene');
+        continue;
+      }
 
       const rawScene = res.value.scene;
       applyStudioMeshStyling(THREE, rawScene);
@@ -707,31 +710,40 @@ export async function applyStudioItemsToCharacterRig(rig, studioItemsCatalog = [
       let attachedGroup = null;
 
       if (spec.bindMode === 'prerigged' && primarySkeleton) {
-        const bound = tryBindPreRiggedClothing(THREE, rawScene, rig.bones, rig.modelRoot);
-        if (bound) {
-          rig.modelRoot.add(rawScene);
-          attachedGroup = rawScene;
+        try {
+          const bound = tryBindPreRiggedClothing(THREE, rawScene, rig.bones, rig.modelRoot);
+          if (bound) {
+            rig.modelRoot.add(rawScene);
+            attachedGroup = rawScene;
+          }
+        } catch (preErr) {
+          console.warn(`Pre-rigged bind failed for ${spec.name || spec.id}:`, preErr);
         }
       }
 
       if (!attachedGroup && spec.bindMode === 'skinned' && primarySkeleton && rig._studioSkinSampler) {
         const tempHolder = new THREE.Group();
         tempHolder.name = `StudioTemp_${spec.id}`;
-        tempHolder.add(rawScene);
-        applyTransformTuple(tempHolder, spec.modelLocalTransform);
-        rig.modelRoot.add(tempHolder);
-        rig.rigRoot.updateMatrixWorld(true);
+        try {
+          tempHolder.add(rawScene);
+          applyTransformTuple(tempHolder, spec.modelLocalTransform);
+          rig.modelRoot.add(tempHolder);
+          rig.rigRoot.updateMatrixWorld(true);
 
-        const skinnedGroup = autoSkinItemToCharacter(
-          THREE,
-          tempHolder,
-          rig.modelRoot,
-          primarySkeleton,
-          rig._studioSkinSampler
-        );
-        tempHolder.parent?.remove(tempHolder);
-        if (skinnedGroup) {
-          attachedGroup = skinnedGroup;
+          const skinnedGroup = autoSkinItemToCharacter(
+            THREE,
+            tempHolder,
+            rig.modelRoot,
+            primarySkeleton,
+            rig._studioSkinSampler
+          );
+          tempHolder.parent?.remove(tempHolder);
+          if (skinnedGroup) {
+            attachedGroup = skinnedGroup;
+          }
+        } catch (skinErr) {
+          tempHolder.parent?.remove(tempHolder);
+          console.warn(`Auto-skinning failed for ${spec.name || spec.id}, falling back to bone attachment:`, skinErr);
         }
       }
 

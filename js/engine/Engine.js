@@ -16,7 +16,7 @@ import { RelationshipModule } from '../modules/RelationshipModule.js';
 import { ExplorationModule } from '../modules/ExplorationModule.js';
 import { EconomyModule } from '../modules/EconomyModule.js';
 import { AudioModule } from '../modules/AudioModule.js';
-import { Driving3DModule } from '../modules/Driving3DModule.js?v=61';
+import { Driving3DModule } from '../modules/Driving3DModule.js?v=62';
 import { AccountService } from '../services/AccountService.js?v=35';
 import {
   initMobileViewportLock,
@@ -318,6 +318,18 @@ export class StoryEngine {
     }
 
     if (scene.modeSelect && this.story?.modeSelect) {
+      if (!this._consumedUrlMode && typeof window !== 'undefined') {
+        this._consumedUrlMode = true;
+        const urlMode = String(new URLSearchParams(window.location.search).get('mode') || '').toLowerCase();
+        if (urlMode === 'free' || urlMode === 'online') {
+          this.enterScene(this.story.modeSelect.onlineScene || 'free_night_drive', 0);
+          return;
+        }
+        if (urlMode === 'story') {
+          this.enterScene(this.story.modeSelect.storyScene || 'restaurant_drive_mission', 0);
+          return;
+        }
+      }
       this.openModeSelectScreen(this.story.modeSelect);
     } else {
       this.closeModeSelectScreen();

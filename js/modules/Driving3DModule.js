@@ -126,7 +126,7 @@ import {
   roundCurrency,
   normalizeWalletData
 } from '../services/AccountService.js?v=35';
-import { DriveFirstPersonArms, DriveIrisPassenger } from './DriveFirstPersonArms.js?v=7';
+import { DriveFirstPersonArms, DriveIrisPassenger } from './DriveFirstPersonArms.js?v=8';
 import { DriveWheelFFB } from './DriveWheelFFB.js?v=1';
 import {
   RACE_TRACK_CATALOG,
@@ -150,7 +150,7 @@ import {
   fetchStudioDriveItems,
   getCachedStudioDriveItems,
   applyStudioItemsToCharacterRig
-} from './DriveOutfits.js?v=3';
+} from './DriveOutfits.js?v=4';
 import {
   DrivePoliceSystem,
   HEAT_MAX_STARS,
@@ -2526,9 +2526,14 @@ export class Driving3DModule {
       this.scheduleNextFrame();
       this.playInteractionAudio('choice');
       this.revealDriveCurtain();
-      const urlDiag = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('diag') === '1';
+      const urlParams = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+      const urlDiag = urlParams?.get('diag') === '1';
+      const urlShop = String(urlParams?.get('openShop') || '').toLowerCase();
       if (urlDiag) {
         this.openDiagnosticsModal();
+      } else if ((urlShop === 'wardrobe' || urlShop === 'boutique') && !this._consumedUrlShop) {
+        this._consumedUrlShop = true;
+        void this.openWardrobeBoutique();
       } else if (driveDiagnostics.previousInterrupted) {
         this.showPickupToast('Last session closed early — check Perf & Crash in 3D Studio (or F8) for details.', 'warning');
       }
@@ -3447,7 +3452,10 @@ export class Driving3DModule {
         <div class="driving-swap-drawer is-hidden" id="driving-swap-drawer">
           <div class="driving-swap-drawer-head">
             <span class="driving-swap-drawer-title">3D World &amp; Vehicle Studio</span>
-            <button type="button" class="driving-btn driving-btn-sm" id="btn-swap-close">Close</button>
+            <div style="display:flex;gap:6px;align-items:center;">
+              <button type="button" class="driving-btn driving-btn-sm driving-btn-enter" id="btn-swap-wardrobe" title="Open Neon Threads Clothing & Accessories Shop">Wardrobe &amp; Shop</button>
+              <button type="button" class="driving-btn driving-btn-sm" id="btn-swap-close">Close</button>
+            </div>
           </div>
           <div class="driving-slot-tabs" role="tablist" aria-label="3D Studio Customization Tabs">
             <button type="button" class="driving-slot-tab is-selected" data-tab="car" data-slot="car">
@@ -3651,9 +3659,13 @@ export class Driving3DModule {
               <span class="pause-btn-title">Settings</span>
               <span class="pause-btn-sub">Sky, Day/Night Cycle, World &amp; Controls</span>
             </button>
+            <button type="button" class="pause-menu-btn" id="btn-pause-wardrobe" data-pause-item>
+              <span class="pause-btn-title">Wardrobe &amp; Shop</span>
+              <span class="pause-btn-sub">Neon Threads Custom Clothing, Accessories &amp; Bald Look</span>
+            </button>
             <button type="button" class="pause-menu-btn" id="btn-pause-studio" data-pause-item>
               <span class="pause-btn-title">3D Studio</span>
-              <span class="pause-btn-sub">Swap .GLB Cars, Roads &amp; Surface Textures</span>
+              <span class="pause-btn-sub">Swap .GLB Cars, Roads &amp; World Textures</span>
             </button>
             <button type="button" class="pause-menu-btn" id="btn-pause-builder" data-pause-item>
               <span class="pause-btn-title">Build World (F2)</span>
@@ -4852,6 +4864,12 @@ export class Driving3DModule {
     document.getElementById('btn-pause-resume')?.addEventListener('click', () => this.togglePauseMenu(false));
     document.getElementById('btn-pause-settings')?.addEventListener('click', () => {
       this.toggleSettingsPanel(true, this.settingsActiveTab || 'sky', 'settings');
+    });
+    document.getElementById('btn-pause-wardrobe')?.addEventListener('click', () => {
+      void this.openWardrobeBoutique();
+    });
+    document.getElementById('btn-swap-wardrobe')?.addEventListener('click', () => {
+      void this.openWardrobeBoutique();
     });
     document.getElementById('btn-pause-studio')?.addEventListener('click', () => {
       this.togglePauseMenu(false);
@@ -20680,6 +20698,18 @@ export class Driving3DModule {
     this.syncTouchControlsVisibility();
   }
 
+  async openWardrobeBoutique({ target = null } = {}) {
+    if (!this.isActive) return;
+    if (this.pauseMenuOpen) this.togglePauseMenu(false);
+    if (this.settingsPanelOpen) this.toggleSettingsPanel(false);
+    if (this.swapDrawerOpen) this.toggleSwapDrawer();
+    if (target === 'taleel' || target === 'iris') {
+      this.boutiqueTarget = target;
+    }
+    this.openStoreInterior({ kind: 'clothing_store', shopName: 'Neon Threads Boutique' });
+    await this.refreshStudioCatalogAndApply({ notify: false, forceRigs: true });
+  }
+
   async refreshStudioCatalogAndApply({ notify = false, forceRigs = false } = {}) {
     if (!this.isActive) return;
     if (this._studioSyncPromise) return this._studioSyncPromise;
@@ -20730,9 +20760,20 @@ export class Driving3DModule {
           this.irisPassenger.activeTargetOutfitState = iEntry;
           await applyStudioItemsToCharacterRig(this.irisPassenger, catalog, iEntry).catch(() => {});
         }
-        if (notify && catalogChanged) {
-          this.showPickupToast(`Neon Threads Shop updated (${catalog.length} custom item${catalog.length === 1 ? '' : 's'})`, 'info');
-        }
+      }
+
+      const count = Array.isArray(catalog) ? catalog.length : 0;
+      const syncMsg = count > 0
+        ? `Neon Threads synced (${count} custom item${count === 1 ? '' : 's'} ready).`
+        : 'Synced — no custom items yet. Add one in Outfit Studio -> Send to 3D Drive.';
+
+      if (notify === 'always' || (notify && (catalogChanged || stateChanged))) {
+        this.showPickupToast(syncMsg, count > 0 ? 'info' : 'warning');
+      }
+      if (notify === 'always' && this.isInsideBuilding && this.interiorNoteEl) {
+        this.interiorNoteEl.classList.remove('is-warn', 'is-success');
+        this.interiorNoteEl.classList.add(count > 0 ? 'is-success' : 'is-warn');
+        this.interiorNoteEl.textContent = syncMsg;
       }
     })().finally(() => {
       this._studioSyncPromise = null;
@@ -20749,7 +20790,12 @@ export class Driving3DModule {
       equippedStudioItems: [],
       isBald: false
     };
-    this._renderStudioBoutiqueSections(this.interiorMenuEl, this.boutiqueTarget, targetState, isPartner);
+    this._renderStudioBoutiqueSections(this.interiorMenuEl, this.boutiqueTarget, targetState, isPartner, () => {
+      this.boutiqueTarget = this.boutiqueTarget === 'iris' ? 'taleel' : 'iris';
+      this._gpMenuIndex = 0;
+      this.renderInteriorMenu(DISTRICT_INTERIOR_CONFIGS.mall.sections);
+      this._appendMallStudioBoutique();
+    });
     this._syncShopGamepadFocus(this.interiorMenuEl);
   }
 
@@ -20836,20 +20882,35 @@ export class Driving3DModule {
     refreshBtn.textContent = 'Refresh Shop';
     refreshBtn.title = 'Pull newly published Outfit Studio items';
     refreshBtn.addEventListener('click', () => {
-      void this.refreshStudioCatalogAndApply({ notify: true, forceRigs: true });
+      void this.refreshStudioCatalogAndApply({ notify: 'always', forceRigs: true });
     });
     pills.appendChild(refreshBtn);
 
+    const openStudioLink = document.createElement('a');
+    openStudioLink.href = 'outfit-studio.html';
+    openStudioLink.className = 'boutique-target-btn';
+    openStudioLink.style.textDecoration = 'none';
+    openStudioLink.textContent = '+ Outfit Studio';
+    openStudioLink.title = 'Create or fit new .GLB clothes & accessories in Outfit Studio';
+    pills.appendChild(openStudioLink);
+
     recipientRow.appendChild(pills);
     this.interiorMenuEl.appendChild(recipientRow);
+
+    // Custom Outfit Studio Clothing & Individual Accessories FIRST (above scroll fold!)
+    this._renderStudioBoutiqueSections(this.interiorMenuEl, this.boutiqueTarget, targetState, isPartner, () => {
+      this.boutiqueTarget = this.boutiqueTarget === 'iris' ? 'taleel' : 'iris';
+      this._gpMenuIndex = 0;
+      this.renderBoutiqueInterior();
+    });
 
     const modelSec = document.createElement('div');
     modelSec.className = 'driving-interior-section';
     const modelTitle = document.createElement('span');
     modelTitle.className = 'driving-interior-section-title';
     modelTitle.innerHTML = isPartner
-      ? 'Neon Threads Clothing · Iris <span class="boutique-heart-icon">&#9829;</span> (Default &amp; Bad for Business)'
-      : 'Neon Threads Clothing · Taleel (Default &amp; Bad for Business)';
+      ? 'Base Outfits &amp; Hair · Iris <span class="boutique-heart-icon">&#9829;</span>'
+      : 'Base Outfits &amp; Hair · Taleel';
     modelSec.appendChild(modelTitle);
 
     const modelGrid = document.createElement('div');
@@ -20910,20 +20971,39 @@ export class Driving3DModule {
     modelSec.appendChild(modelGrid);
     this.interiorMenuEl.appendChild(modelSec);
 
-    // Outfit Studio Custom Clothing & Individual Accessories Sections
-    this._renderStudioBoutiqueSections(this.interiorMenuEl, this.boutiqueTarget, targetState, isPartner);
-
     this._syncShopGamepadFocus(this.interiorMenuEl);
   }
 
-  _renderStudioBoutiqueSections(containerEl, targetKey, targetState, isPartner) {
+  _renderStudioBoutiqueSections(containerEl, targetKey, targetState, isPartner, onSwitchOtherTarget = null) {
     const studioItems = this._getStudioItemsForTarget(targetKey);
+    const allStudioItems = getCachedStudioDriveItems() || [];
+    const otherKey = targetKey === 'iris' ? 'taleel' : 'iris';
+    const otherItems = this._getStudioItemsForTarget(otherKey);
     const ownedStudioSet = new Set(targetState.ownedStudioItems || []);
     const equippedStudioSet = new Set(targetState.equippedStudioItems || []);
     const isClothItem = (it) =>
       it.category === 'clothing' || ['cloth_top', 'cloth_bottom', 'cloth_full', 'torso_rigid'].includes(it.slotId);
     const studioClothing = studioItems.filter(isClothItem);
     const studioAccessories = studioItems.filter((it) => !isClothItem(it));
+
+    if (studioItems.length === 0 && otherItems.length > 0 && typeof onSwitchOtherTarget === 'function') {
+      const otherLabel = otherKey === 'iris' ? 'Iris ♥' : 'Taleel';
+      const hintWrap = document.createElement('div');
+      hintWrap.className = 'driving-interior-section';
+      const hintBtn = document.createElement('button');
+      hintBtn.type = 'button';
+      hintBtn.className = 'driving-shop-item driving-outfit-card';
+      hintBtn.innerHTML = `
+        <div class="driving-shop-item-head">
+          <span class="driving-shop-item-name">${otherItems.length} Custom Studio Item${otherItems.length === 1 ? '' : 's'} Published for ${otherLabel}</span>
+          <span class="driving-shop-item-price">Switch to ${otherLabel}</span>
+        </div>
+        <span class="driving-shop-item-meta">Items currently published in Outfit Studio target ${otherLabel} — click to view &amp; equip.</span>
+      `;
+      hintBtn.addEventListener('click', onSwitchOtherTarget);
+      hintWrap.appendChild(hintBtn);
+      containerEl.appendChild(hintWrap);
+    }
 
     const renderStudioSection = (sectionTitle, emptyText, list) => {
       const sec = document.createElement('div');
@@ -20936,8 +21016,10 @@ export class Driving3DModule {
       if (list.length === 0) {
         const emptyEl = document.createElement('div');
         emptyEl.className = 'driving-shop-item-meta';
-        emptyEl.style.padding = '8px 4px';
-        emptyEl.textContent = emptyText;
+        emptyEl.style.padding = '6px 4px';
+        emptyEl.textContent = allStudioItems.length === 0
+          ? emptyText
+          : `No ${sectionTitle.toLowerCase()} matched for ${isPartner ? 'Iris' : 'Taleel'}.`;
         sec.appendChild(emptyEl);
       } else {
         const grid = document.createElement('div');
@@ -20982,16 +21064,51 @@ export class Driving3DModule {
       containerEl.appendChild(sec);
     };
 
-    renderStudioSection(
-      'Custom Clothing Shop · Tops, Pants & Outfits',
-      'No custom outfits added yet. Use Outfit Studio -> + Shop to publish custom clothing here.',
-      studioClothing
-    );
-    renderStudioSection(
-      'Accessories Shop · Hats, Shades, Chains & Gear',
-      'No individual accessories added yet. Load hats, glasses, chains or bags in Outfit Studio and click + Shop.',
-      studioAccessories
-    );
+    if (studioAccessories.length > 0 && studioClothing.length === 0) {
+      renderStudioSection(
+        'Accessories Shop · Hats, Shades, Chains & Gear',
+        'No individual accessories added yet. Load hats, glasses, chains or bags in Outfit Studio and click + Shop.',
+        studioAccessories
+      );
+      renderStudioSection(
+        'Custom Clothing Shop · Tops, Pants & Outfits',
+        'No custom outfits added yet. Use Outfit Studio -> + Shop to publish custom clothing here.',
+        studioClothing
+      );
+    } else {
+      renderStudioSection(
+        'Custom Clothing Shop · Tops, Pants & Outfits',
+        'No custom outfits added yet. Use Outfit Studio -> + Shop to publish custom clothing here.',
+        studioClothing
+      );
+      renderStudioSection(
+        'Accessories Shop · Hats, Shades, Chains & Gear',
+        'No individual accessories added yet. Load hats, glasses, chains or bags in Outfit Studio and click + Shop.',
+        studioAccessories
+      );
+    }
+  }
+
+  _ensureVisibleOutfitViewForTarget(target) {
+    if (target !== 'taleel') return '';
+    if (this.isOnFoot && !this.footThirdPerson) {
+      this.footThirdPerson = true;
+      this.footCamYaw = this.playerYaw;
+      this.footCamPitch = Math.max(-0.55, Math.min(0.85, this.playerPitch));
+      this.syncFootModeUI();
+      return ' (Switched to 3rd Person camera so you can see it)';
+    }
+    if (!this.isOnFoot) {
+      const mode = CAMERA_MODES[this.cameraModeIndex];
+      if (mode === 'interior') {
+        this.cameraModeIndex = 0;
+        if (this.camBtnEl) this.camBtnEl.textContent = CAMERA_LABELS[CAMERA_MODES[0]];
+        this.syncInteriorCameraVisuals(false);
+        this.syncMobileQuickButtons();
+      }
+      return ' (Exit car [G] & view in 3rd Person [C] to inspect close-up)';
+    }
+    return '';
   }
 
   async toggleCharacterBaldMode(targetKey = 'taleel', opts = {}) {
@@ -21008,10 +21125,11 @@ export class Driving3DModule {
       await applyStudioItemsToCharacterRig(rig, studioCatalog, entry);
     }
 
+    const camNote = this._ensureVisibleOutfitViewForTarget(target);
     this.playInteractionAudio('choice');
-    const msg = entry.isBald
+    const msg = (entry.isBald
       ? `${target === 'iris' ? 'Iris' : 'Taleel'} is now bald!`
-      : `Restored ${target === 'iris' ? 'Iris' : 'Taleel'}'s hair.`;
+      : `Restored ${target === 'iris' ? 'Iris' : 'Taleel'}'s hair.`) + camNote;
     if (opts.interior && this.interiorNoteEl) {
       this.interiorNoteEl.classList.remove('is-warn');
       this.interiorNoteEl.classList.add('is-success');
@@ -21086,12 +21204,13 @@ export class Driving3DModule {
       }
     }
 
+    const camNote = !wasEquipped ? this._ensureVisibleOutfitViewForTarget(target) : '';
     this.playInteractionAudio(price > 0 ? 'purchase' : 'choice');
-    const msg = wasEquipped
+    const msg = (wasEquipped
       ? `Unequipped ${studioItem.name}`
       : alreadyOwned
         ? `Equipped ${studioItem.name}!`
-        : `Bought & equipped ${studioItem.name}!`;
+        : `Bought & equipped ${studioItem.name}!`) + camNote;
 
     if (opts.interior && this.interiorNoteEl) {
       this.interiorNoteEl.classList.remove('is-warn');
@@ -21930,7 +22049,25 @@ export class Driving3DModule {
         </div>
         <span class="shop-overlay-cash">${this.formatCurrency(this.cash)}</span>
       </div>
-      <div class="boutique-section-kicker">
+      ${studioClothing.length > 0 ? `
+        <div class="boutique-section-kicker" style="margin-top:0.2rem;">
+          <span>Custom Clothing Shop</span>
+          <span class="boutique-type-badge is-model">${studioClothing.length}</span>
+        </div>
+        <div class="gta-boutique-list">
+          ${studioClothing.map(renderStandStudioBtn).join('')}
+        </div>
+      ` : ''}
+      ${studioAccessories.length > 0 ? `
+        <div class="boutique-section-kicker" style="margin-top:0.25rem;">
+          <span>Accessories Shop</span>
+          <span class="boutique-type-badge is-model">${studioAccessories.length}</span>
+        </div>
+        <div class="gta-boutique-list">
+          ${studioAccessories.map(renderStandStudioBtn).join('')}
+        </div>
+      ` : ''}
+      <div class="boutique-section-kicker" style="margin-top:0.35rem;">
         <span>Outfits &amp; Hair</span>
         <span class="boutique-type-badge is-model">HOVER TO SWAP</span>
       </div>
@@ -21972,24 +22109,6 @@ export class Driving3DModule {
           </span>
         </button>
       </div>
-      ${studioClothing.length > 0 ? `
-        <div class="boutique-section-kicker" style="margin-top:0.45rem;">
-          <span>Custom Clothing Shop</span>
-          <span class="boutique-type-badge is-model">${studioClothing.length}</span>
-        </div>
-        <div class="gta-boutique-list">
-          ${studioClothing.map(renderStandStudioBtn).join('')}
-        </div>
-      ` : ''}
-      ${studioAccessories.length > 0 ? `
-        <div class="boutique-section-kicker" style="margin-top:0.45rem;">
-          <span>Accessories Shop</span>
-          <span class="boutique-type-badge is-model">${studioAccessories.length}</span>
-        </div>
-        <div class="gta-boutique-list">
-          ${studioAccessories.map(renderStandStudioBtn).join('')}
-        </div>
-      ` : ''}
       <div class="shop-overlay-foot">
         <span class="gta-boutique-foot-hint">Hover / ↑↓ Swap · <span class="gta-boutique-keycap">X</span> / Click Equip</span>
         <div style="display:flex;gap:6px;align-items:center;">
@@ -22058,7 +22177,7 @@ export class Driving3DModule {
     });
 
     panel.querySelector('#btn-stand-refresh')?.addEventListener('click', () => {
-      void this.refreshStudioCatalogAndApply({ notify: true, forceRigs: true });
+      void this.refreshStudioCatalogAndApply({ notify: 'always', forceRigs: true });
     });
     panel.querySelector('#btn-stand-close')?.addEventListener('click', () => this.closeBoutiqueStandShop());
     this._syncBoutiqueOptionFocus(panel);
@@ -25394,15 +25513,15 @@ export class Driving3DModule {
     window.addEventListener('blur', this.boundWindowBlur);
     if (!this._boundStudioFocusSync) {
       this._boundStudioFocusSync = () => {
-        if (this.isActive) void this.refreshStudioCatalogAndApply({ notify: true });
+        if (this.isActive) void this.refreshStudioCatalogAndApply({ notify: true, forceRigs: true });
       };
       this._boundStudioVisSync = () => {
-        if (this.isActive && !document.hidden) void this.refreshStudioCatalogAndApply({ notify: true });
+        if (this.isActive && !document.hidden) void this.refreshStudioCatalogAndApply({ notify: true, forceRigs: true });
       };
       this._boundStudioStorageSync = (e) => {
         if (!this.isActive) return;
         if (e?.key === STUDIO_ITEMS_PING_KEY || e?.key === OUTFIT_STORAGE_KEY) {
-          void this.refreshStudioCatalogAndApply({ notify: true });
+          void this.refreshStudioCatalogAndApply({ notify: true, forceRigs: true });
         }
       };
     }
@@ -25413,7 +25532,7 @@ export class Driving3DModule {
       try {
         this._studioChannel = new BroadcastChannel(STUDIO_ITEMS_CHANNEL);
         this._studioChannel.onmessage = () => {
-          if (this.isActive) void this.refreshStudioCatalogAndApply({ notify: true });
+          if (this.isActive) void this.refreshStudioCatalogAndApply({ notify: true, forceRigs: true });
         };
       } catch (_bcErr) {
         this._studioChannel = null;

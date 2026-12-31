@@ -19,7 +19,7 @@ import {
   isHairMeshNode,
   loadSavedOutfitState,
   resolveAvatarModelUrl
-} from './DriveOutfits.js?v=3';
+} from './DriveOutfits.js?v=4';
 import { getQualityProfile, loadGltfCached, loadFbxCached } from './DrivePerfOptimizer.js?v=2';
 
 const DEFAULT_CHARACTER_URL = 'assets/ntaleel.glb';
@@ -506,7 +506,7 @@ export class DriveFirstPersonArms {
           applyOutfitToCharacterRig(this, this.activeOutfitSpec);
         }
         const savedAll = this.activeTargetOutfitState || loadSavedOutfitState()?.[this.isIris ? 'iris' : 'taleel'];
-        const studioCatalog = await fetchStudioDriveItems().catch(() => []);
+        const studioCatalog = await fetchStudioDriveItems({ force: true }).catch(() => []);
         if (!this.disposed && this.ready) {
           await applyStudioItemsToCharacterRig(this, studioCatalog, savedAll);
         }
@@ -1120,7 +1120,7 @@ export class DriveFirstPersonArms {
           if (this.ready && specToApply) {
             applyOutfitToCharacterRig(this, specToApply);
             const savedAll = this.activeTargetOutfitState || loadSavedOutfitState()?.[this.isIris ? 'iris' : 'taleel'];
-            const studioCatalog = await fetchStudioDriveItems().catch(() => []);
+            const studioCatalog = await fetchStudioDriveItems({ force: true }).catch(() => []);
             if (!this.disposed && this.ready) {
               await applyStudioItemsToCharacterRig(this, studioCatalog, savedAll);
             }
