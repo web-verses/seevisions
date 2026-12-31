@@ -20824,62 +20824,82 @@ export class Driving3DModule {
     modelSec.appendChild(modelGrid);
     this.interiorMenuEl.appendChild(modelSec);
 
-    // Outfit Studio Custom Items & Accessories
+    // Outfit Studio Custom Clothing & Individual Accessories Sections
     const studioItems = this._getStudioItemsForTarget(this.boutiqueTarget);
     const ownedStudioSet = new Set(targetState.ownedStudioItems || []);
     const equippedStudioSet = new Set(targetState.equippedStudioItems || []);
+    const isClothItem = (it) =>
+      it.category === 'clothing' || ['cloth_top', 'cloth_bottom', 'cloth_full', 'torso_rigid'].includes(it.slotId);
+    const studioClothing = studioItems.filter(isClothItem);
+    const studioAccessories = studioItems.filter((it) => !isClothItem(it));
 
-    const studioSec = document.createElement('div');
-    studioSec.className = 'driving-interior-section';
-    const studioTitle = document.createElement('span');
-    studioTitle.className = 'driving-interior-section-title';
-    studioTitle.textContent = `Studio Custom Items & Accessories (${studioItems.length})`;
-    studioSec.appendChild(studioTitle);
+    const renderStudioSection = (sectionTitle, emptyText, list) => {
+      const sec = document.createElement('div');
+      sec.className = 'driving-interior-section';
+      const secTitle = document.createElement('span');
+      secTitle.className = 'driving-interior-section-title';
+      secTitle.textContent = `${sectionTitle} (${list.length})`;
+      sec.appendChild(secTitle);
 
-    if (studioItems.length === 0) {
-      const emptyEl = document.createElement('div');
-      emptyEl.className = 'driving-shop-item-meta';
-      emptyEl.style.padding = '8px 4px';
-      emptyEl.textContent = 'No custom items published yet. Open Outfit & Accessory Studio to fit, rig & send .GLB items directly here!';
-      studioSec.appendChild(emptyEl);
-    } else {
-      const studioGrid = document.createElement('div');
-      studioGrid.className = 'driving-interior-grid driving-boutique-grid';
-      studioItems.forEach((sItem) => {
-        const isOwned = ownedStudioSet.has(sItem.id) || (Number(sItem.price) || 0) === 0;
-        const isEquipped = equippedStudioSet.has(sItem.id);
-        const canAfford = isOwned || this.cash + 0.0001 >= (Number(sItem.price) || 0);
-        const statusLabel = isEquipped
-          ? 'EQUIPPED (Click Unequip)'
-          : isOwned
-            ? 'Equip Item'
-            : this.formatCurrency(sItem.price);
-        const slotLbl = this._formatStudioSlotLabel(sItem.slotId);
-        const rigLbl = sItem.bindMode === 'skinned' ? 'Auto-Rigged' : sItem.bindMode === 'prerigged' ? 'Rigged' : 'Bone-Snapped';
+      if (list.length === 0) {
+        const emptyEl = document.createElement('div');
+        emptyEl.className = 'driving-shop-item-meta';
+        emptyEl.style.padding = '8px 4px';
+        emptyEl.textContent = emptyText;
+        sec.appendChild(emptyEl);
+      } else {
+        const grid = document.createElement('div');
+        grid.className = 'driving-interior-grid driving-boutique-grid';
+        list.forEach((sItem) => {
+          const itemPrice = Number(sItem.price) || 0;
+          const isOwned = ownedStudioSet.has(sItem.id);
+          const isEquipped = equippedStudioSet.has(sItem.id);
+          const canAfford = isOwned || itemPrice === 0 || this.cash + 0.0001 >= itemPrice;
+          const statusLabel = isEquipped
+            ? 'EQUIPPED (Click Unequip)'
+            : isOwned
+              ? 'Equip Item'
+              : itemPrice === 0
+                ? 'FREE · Equip'
+                : this.formatCurrency(itemPrice);
+          const slotLbl = this._formatStudioSlotLabel(sItem.slotId);
+          const rigLbl = sItem.bindMode === 'skinned' ? 'Auto-Rigged' : sItem.bindMode === 'prerigged' ? 'Rigged' : 'Bone-Snapped';
 
-        const card = document.createElement('button');
-        card.type = 'button';
-        card.dataset.gpItem = `studio:${sItem.id}`;
-        card.className = `driving-shop-item driving-outfit-card${isEquipped ? ' is-equipped' : ''}${isPartner ? ' is-partner-mode' : ''}`;
-        card.disabled = !canAfford && !isEquipped;
-        card.innerHTML = `
-          <div class="driving-shop-item-head">
-            <span class="driving-shop-item-name">
-              <span class="boutique-type-badge is-model">${slotLbl.toUpperCase()}</span>
-              ${sItem.name}
-            </span>
-            <span class="driving-shop-item-price${isEquipped ? ' is-equipped-badge' : ''}">${statusLabel}</span>
-          </div>
-          <span class="driving-shop-item-meta">${rigLbl}${sItem.hideHair ? ' · Hides Hair' : ''}</span>
-        `;
-        card.addEventListener('click', () => {
-          void this.buyOrToggleStudioItem(sItem, this.boutiqueTarget, { interior: true });
+          const card = document.createElement('button');
+          card.type = 'button';
+          card.dataset.gpItem = `studio:${sItem.id}`;
+          card.className = `driving-shop-item driving-outfit-card${isEquipped ? ' is-equipped' : ''}${isPartner ? ' is-partner-mode' : ''}`;
+          card.disabled = !canAfford && !isEquipped;
+          card.innerHTML = `
+            <div class="driving-shop-item-head">
+              <span class="driving-shop-item-name">
+                <span class="boutique-type-badge is-model">${slotLbl.toUpperCase()}</span>
+                ${sItem.name}
+              </span>
+              <span class="driving-shop-item-price${isEquipped ? ' is-equipped-badge' : ''}">${statusLabel}</span>
+            </div>
+            <span class="driving-shop-item-meta">${rigLbl}${sItem.hideHair ? ' · Hides Hair' : ''}</span>
+          `;
+          card.addEventListener('click', () => {
+            void this.buyOrToggleStudioItem(sItem, this.boutiqueTarget, { interior: true });
+          });
+          grid.appendChild(card);
         });
-        studioGrid.appendChild(card);
-      });
-      studioSec.appendChild(studioGrid);
-    }
-    this.interiorMenuEl.appendChild(studioSec);
+        sec.appendChild(grid);
+      }
+      this.interiorMenuEl.appendChild(sec);
+    };
+
+    renderStudioSection(
+      'Custom Clothing Shop · Tops, Pants & Outfits',
+      'No custom outfits added yet. Use Outfit Studio -> + Shop to publish custom clothing here.',
+      studioClothing
+    );
+    renderStudioSection(
+      'Accessories Shop · Hats, Shades, Chains & Gear',
+      'No individual accessories added yet. Load hats, glasses, chains or bags in Outfit Studio and click + Shop.',
+      studioAccessories
+    );
 
     this._syncShopGamepadFocus(this.interiorMenuEl);
   }
@@ -21778,10 +21798,41 @@ export class Driving3DModule {
     const ownedModelsSet = new Set(entry.ownedModels || ['default_avatar']);
     const equippedModelId = entry.equippedModel || 'default_avatar';
     const studioItems = this._getStudioItemsForTarget(target);
+    const isClothItem = (it) =>
+      it.category === 'clothing' || ['cloth_top', 'cloth_bottom', 'cloth_full', 'torso_rigid'].includes(it.slotId);
+    const studioClothing = studioItems.filter(isClothItem);
+    const studioAccessories = studioItems.filter((it) => !isClothItem(it));
     const ownedStudioSet = new Set(entry.ownedStudioItems || []);
     const equippedStudioSet = new Set(entry.equippedStudioItems || []);
     const baldOn = Boolean(entry.isBald);
     let idxCounter = 0;
+
+    const renderStandStudioBtn = (s) => {
+      const idx = idxCounter++;
+      const itemPrice = Number(s.price) || 0;
+      const isOwned = ownedStudioSet.has(s.id);
+      const isEquipped = equippedStudioSet.has(s.id);
+      const isPreview = this.boutiquePreviewStudioItem === s.id;
+      const statusClass = isEquipped ? '' : (isOwned || itemPrice === 0) ? ' is-owned' : ' is-price';
+      const statusText = isEquipped ? 'EQUIPPED' : isOwned ? 'OWNED' : itemPrice === 0 ? 'FREE' : this.formatCurrency(itemPrice);
+      const slotLbl = this._formatStudioSlotLabel(s.slotId);
+      const rigLbl = s.bindMode === 'skinned' ? 'Auto-Rigged' : s.bindMode === 'prerigged' ? 'Rigged' : 'Bone-Snapped';
+      return `
+        <button type="button"
+          class="gta-boutique-option${target === 'iris' ? ' is-iris' : ''}${isEquipped ? ' is-equipped' : ''}${isPreview ? ' is-previewing' : ''}"
+          data-gp-item="studio:${s.id}"
+          data-stand-studio="${s.id}"
+          data-idx="${idx}">
+          <span class="gta-boutique-opt-main">
+            <span class="gta-boutique-opt-title">${s.name}</span>
+            <span class="gta-boutique-opt-sub">${slotLbl} · ${rigLbl}${s.hideHair ? ' · Hides Hair' : ''}</span>
+          </span>
+          <span class="gta-boutique-opt-right">
+            <span class="gta-boutique-opt-status${statusClass}">${statusText}</span>
+          </span>
+        </button>
+      `;
+    };
 
     panel.classList.remove('is-armory');
     panel.innerHTML = `
@@ -21834,37 +21885,22 @@ export class Driving3DModule {
           </span>
         </button>
       </div>
-      ${studioItems.length > 0 ? `
+      ${studioClothing.length > 0 ? `
         <div class="boutique-section-kicker" style="margin-top:0.45rem;">
-          <span>Studio Items &amp; Accessories</span>
-          <span class="boutique-type-badge is-model">${studioItems.length} ITEMS</span>
+          <span>Custom Clothing Shop</span>
+          <span class="boutique-type-badge is-model">${studioClothing.length}</span>
         </div>
         <div class="gta-boutique-list">
-          ${studioItems.map((s) => {
-            const idx = idxCounter++;
-            const isOwned = ownedStudioSet.has(s.id) || (Number(s.price) || 0) === 0;
-            const isEquipped = equippedStudioSet.has(s.id);
-            const isPreview = this.boutiquePreviewStudioItem === s.id;
-            const statusClass = isEquipped ? '' : isOwned ? ' is-owned' : ' is-price';
-            const statusText = isEquipped ? 'EQUIPPED' : isOwned ? 'OWNED' : this.formatCurrency(s.price);
-            const slotLbl = this._formatStudioSlotLabel(s.slotId);
-            const rigLbl = s.bindMode === 'skinned' ? 'Auto-Rigged' : s.bindMode === 'prerigged' ? 'Rigged' : 'Bone-Snapped';
-            return `
-              <button type="button"
-                class="gta-boutique-option${target === 'iris' ? ' is-iris' : ''}${isEquipped ? ' is-equipped' : ''}${isPreview ? ' is-previewing' : ''}"
-                data-gp-item="studio:${s.id}"
-                data-stand-studio="${s.id}"
-                data-idx="${idx}">
-                <span class="gta-boutique-opt-main">
-                  <span class="gta-boutique-opt-title">${s.name}</span>
-                  <span class="gta-boutique-opt-sub">${slotLbl} · ${rigLbl}${s.hideHair ? ' · Hides Hair' : ''}</span>
-                </span>
-                <span class="gta-boutique-opt-right">
-                  <span class="gta-boutique-opt-status${statusClass}">${statusText}</span>
-                </span>
-              </button>
-            `;
-          }).join('')}
+          ${studioClothing.map(renderStandStudioBtn).join('')}
+        </div>
+      ` : ''}
+      ${studioAccessories.length > 0 ? `
+        <div class="boutique-section-kicker" style="margin-top:0.45rem;">
+          <span>Accessories Shop</span>
+          <span class="boutique-type-badge is-model">${studioAccessories.length}</span>
+        </div>
+        <div class="gta-boutique-list">
+          ${studioAccessories.map(renderStandStudioBtn).join('')}
         </div>
       ` : ''}
       <div class="shop-overlay-foot">

@@ -1317,6 +1317,16 @@ class OutfitStudioApp {
       scaleURange.step = String(Number(Math.max(0.0005, base * 0.01).toFixed(4)));
     }
 
+    const splitBtn = document.getElementById('btn-item-split');
+    if (splitBtn) {
+      let meshCount = 0;
+      if (!item.preRigged && item.contentGroup) {
+        item.contentGroup.traverse((o) => { if (o.isMesh) meshCount += 1; });
+      }
+      splitBtn.classList.toggle('is-hidden', meshCount <= 1);
+      splitBtn.textContent = meshCount > 1 ? `Split (${meshCount})` : 'Split';
+    }
+
     this.syncShapeSlidersFromSelectedItem();
     this.syncSlidersFromSelectedItem();
   }
@@ -1324,7 +1334,9 @@ class OutfitStudioApp {
   refreshEquippedList() {
     const list = document.getElementById('equipped-items-list');
     const count = document.getElementById('equipped-count');
+    const allShopBtn = document.getElementById('btn-send-all-to-drive');
     if (count) count.textContent = String(this.items.length);
+    if (allShopBtn) allShopBtn.classList.toggle('is-hidden', this.items.length === 0);
     if (!list) return;
 
     if (this.items.length === 0) {
@@ -1342,6 +1354,7 @@ class OutfitStudioApp {
             <span class="item-card-sub">${this.escapeHtml(SLOT_PRESETS[it.slotId]?.label || 'Item')} &bull; ${this.escapeHtml(modeLabel)}</span>
           </div>
           <div class="item-card-actions">
+            <button type="button" class="mini-btn is-drive" data-send-drive-item="${it.id}" title="Send this individual item to 3D Drive Shop">+ Shop</button>
             <button type="button" class="mini-btn" data-toggle-vis="${it.id}">${it.holder.visible || it.autoSkinnedGroup?.visible ? 'Hide' : 'Show'}</button>
           </div>
         </div>
@@ -1794,41 +1807,240 @@ class OutfitStudioApp {
   }
 
   /* ========================================================================
-     AUTOMATED FIT, RIG & SEND TO 3D DRIVE BOUTIQUE
+     SPLIT MULTI-MESH GLB INTO INDIVIDUAL ACCESSORIES & SEND TO 3D DRIVE
      ======================================================================== */
-  openPublishToDriveModal() {
+  _inferSlotForMeshName(name, worldX = 0, fallbackSlotId = 'head_hat') {
+    const s = String(name || '').toLowerCase();
+    if (!s) return fallbackSlotId;
+    if (/(hat|cap|beanie|helmet|crown|visor_cap|hair|wig|fedora|beret)/i.test(s)) return 'head_hat';
+    if (/(glass|shade|sunglass|goggle|eyewear|spec)/i.test(s)) return 'head_glasses';
+    if (/(mask|bandana|balaclava|gaiter)/i.test(s)) return 'head_mask';
+    if (/(chain|neck|collar|pendant|choker)/i.test(s)) return 'neck_chain';
+    if (/(backpack|bagpack|rucksack|wing|cape)/i.test(s)) return 'back_pack';
+    if (/(belt|waist|holster|fanny|pouch)/i.test(s)) return 'waist_bag';
+    if (/(watch|wrist|bracelet|cuff|bangle)/i.test(s)) return worldX >= 0 ? 'left_wrist' : 'right_wrist';
+    if (/(glove|ring|handprop|weapon|phone)/i.test(s)) return worldX >= 0 ? 'left_hand' : 'right_hand';
+    if (/(shoe|boot|sneaker|kick|heel|footwear)/i.test(s)) return worldX >= 0 ? 'left_foot' : 'right_foot';
+    if (/(hoodie|jacket|shirt|tee|top|coat|sweater|vest)/i.test(s)) return 'cloth_top';
+    if (/(pant|jean|short|skirt|trouser|jogger|legging)/i.test(s)) return 'cloth_bottom';
+    return fallbackSlotId;
+  }
+
+  async splitSelectedItemIntoIndividualParts(item) {
+    if (!item || !item.contentGroup || item.preRigged) {
+      this.showToast('Only non-skeleton multi-mesh items can be split.');
+      return [];
+    }
+    if (item.wasAutoSkinned) {
+      this.unbindItemAutoSkin(item, { silent: true });
+    }
+
+    const prevAnim = this.currentAnimUrl;
+    const wasMixed = Boolean(this.mixer);
+    if (wasMixed) {
+      this.mixer.stopAllAction();
+      this.mixer = null;
+      this.currentAction = null;
+    }
+    this.resetBonesToRest();
+    this.rigRoot.updateMatrixWorld(true);
+    item.holder.updateMatrixWorld(true);
+
+    const meshes = [];
+    item.contentGroup.traverse((obj) => {
+      if (obj.isMesh && obj.geometry) meshes.push(obj);
+    });
+    if (meshes.length <= 1) {
+      if (wasMixed && prevAnim && prevAnim !== 'tpose') void this.setAnimation(prevAnim);
+      this.showToast('This item only has 1 mesh part.');
+      return [];
+    }
+
+    this.showLoading(`Splitting ${meshes.length} individual accessories...`);
+    const created = [];
+    try {
+      const capped = meshes.slice(0, 24);
+      for (let i = 0; i < capped.length; i += 1) {
+        const srcMesh = capped[i];
+        srcMesh.updateWorldMatrix(true, false);
+        const mWorld = srcMesh.matrixWorld.clone();
+
+        const geo = srcMesh.geometry.clone();
+        geo.computeBoundingBox();
+        const centerLocal = new THREE.Vector3();
+        if (geo.boundingBox) geo.boundingBox.getCenter(centerLocal);
+        geo.translate(-centerLocal.x, -centerLocal.y, -centerLocal.z);
+
+        const mCentered = mWorld.clone().multiply(
+          new THREE.Matrix4().makeTranslation(centerLocal.x, centerLocal.y, centerLocal.z)
+        );
+        const worldPos = new THREE.Vector3().setFromMatrixPosition(mCentered);
+
+        const cleanPartName = String(srcMesh.name || `${item.name}_Part${i + 1}`)
+          .replace(/[^a-zA-Z0-9 _.-]/g, ' ')
+          .trim()
+          .slice(0, 32) || `${item.name}_${i + 1}`;
+        const partSlotId = this._inferSlotForMeshName(cleanPartName, worldPos.x, item.slotId || 'head_hat');
+        const preset = SLOT_PRESETS[partSlotId] || SLOT_PRESETS.head_hat;
+        const targetBoneName = preset.bone || item.boneName || 'mixamorigHead';
+        const targetBone = this.bones[targetBoneName] || this.bones.mixamorigHead || this.modelRoot;
+
+        targetBone.updateMatrixWorld(true);
+        const boneRel = targetBone.matrixWorld.clone().invert().multiply(mCentered);
+        const pos = new THREE.Vector3();
+        const quat = new THREE.Quaternion();
+        const scl = new THREE.Vector3();
+        boneRel.decompose(pos, quat, scl);
+
+        const matClone = Array.isArray(srcMesh.material)
+          ? srcMesh.material.map((m) => (m?.clone ? m.clone() : m))
+          : (srcMesh.material?.clone ? srcMesh.material.clone() : srcMesh.material);
+        const meshClone = new THREE.Mesh(geo, matClone);
+        meshClone.name = cleanPartName;
+        meshClone.castShadow = true;
+        meshClone.receiveShadow = true;
+        meshClone.frustumCulled = false;
+
+        const contentGroup = new THREE.Group();
+        contentGroup.name = 'NormalizedItemContent';
+        contentGroup.add(meshClone);
+
+        const holder = new THREE.Group();
+        holder.name = `StudioItem_${cleanPartName}`;
+        holder.add(contentGroup);
+        holder.position.copy(pos);
+        holder.quaternion.copy(quat);
+        holder.scale.copy(scl);
+        ensurePristineShapeSnapshot(holder);
+
+        const scaleU = Math.max(0.0005, (Math.abs(scl.x) + Math.abs(scl.y) + Math.abs(scl.z)) / 3);
+        const scaleVec = {
+          x: scl.x / scaleU,
+          y: scl.y / scaleU,
+          z: scl.z / scaleU
+        };
+
+        geo.computeBoundingBox();
+        const sz = new THREE.Vector3();
+        geo.boundingBox?.getSize(sz);
+        const maxD = Math.max(0.001, sz.x, sz.y, sz.z);
+
+        const exportScene = new THREE.Scene();
+        exportScene.name = 'Scene';
+        exportScene.add(contentGroup);
+        let blobKey = null;
+        try {
+          const partGlb = await serializeObjectToGlbBuffer(THREE, exportScene);
+          blobKey = `item_${Date.now().toString(36)}_${i}_${Math.random().toString(36).slice(2, 6)}`;
+          await saveBlobRecord(blobKey, partGlb);
+        } finally {
+          holder.add(contentGroup);
+        }
+
+        const newItem = {
+          id: `item_${this.nextItemSeq++}`,
+          name: cleanPartName,
+          slotId: partSlotId,
+          boneName: targetBoneName,
+          holder,
+          contentGroup,
+          rawSize: { x: sz.x || maxD, y: sz.y || maxD, z: sz.z || maxD, max: maxD },
+          blobKey,
+          scaleU,
+          scaleVec,
+          tintHex: item.tintHex || '#ffffff',
+          roughness: item.roughness ?? 0.55,
+          metalness: item.metalness ?? 0.1,
+          autoSkinnedGroup: null,
+          wasAutoSkinned: false,
+          inflateMm: 0,
+          preRigged: false,
+          shapeParams: createDefaultShapeParams()
+        };
+
+        meshClone.userData._studioItemId = newItem.id;
+        targetBone.add(holder);
+        this.items.push(newItem);
+        created.push(newItem);
+      }
+
+      this.transformControls.detach();
+      item.holder?.parent?.remove(item.holder);
+      item.autoSkinnedGroup?.parent?.remove(item.autoSkinnedGroup);
+      this.items = this.items.filter((it) => it.id !== item.id);
+
+      this.selectItem(created[0]?.id || this.items[0]?.id || null);
+      this.refreshEquippedList();
+      this.showToast(`Split into ${created.length} individual accessories/parts!`);
+      return created;
+    } finally {
+      if (wasMixed && prevAnim && prevAnim !== 'tpose') {
+        void this.setAnimation(prevAnim);
+      }
+      this.hideLoading();
+    }
+  }
+
+  openPublishToDriveModal(batchAll = false) {
+    this._publishBatchAll = Boolean(batchAll && this.items.length > 0);
     const item = this.getSelectedItem();
-    if (!item) {
+    if (!this._publishBatchAll && !item) {
       this.showToast('Load and select a .GLB item first.');
       return;
     }
     const modal = document.getElementById('publish-drive-modal');
     if (!modal) return;
 
-    const slotId = item.slotId || 'head_hat';
-    const isCloth = Boolean(SLOT_PRESETS[slotId]?.clothingMode);
     const isIrisAvatar = /iris/i.test(this.currentCharacterUrl || '');
+    const titleEl = document.getElementById('pub-modal-title');
+    const subEl = document.getElementById('pub-modal-sub');
+    const batchBox = document.getElementById('pub-batch-summary');
+    const singleFields = document.getElementById('pub-single-fields');
+    const hideChecks = document.getElementById('pub-hide-checks');
 
-    document.getElementById('pub-item-name').value = item.name || 'Studio Item';
-    document.getElementById('pub-item-slot').value = slotId;
-    document.getElementById('pub-item-target').value = isIrisAvatar ? 'iris' : 'both';
-    document.getElementById('pub-item-rig-mode').value = item.preRigged
-      ? 'auto'
-      : (item.wasAutoSkinned || isCloth ? 'auto' : 'rigid');
-    document.getElementById('pub-item-price').value = '0';
+    if (this._publishBatchAll) {
+      if (titleEl) titleEl.textContent = `Send All ${this.items.length} Individual Items to 3D Drive Shop`;
+      if (subEl) subEl.textContent = 'Each item/accessory is fitted, rigged, and added as its own separate product in Neon Threads Boutique.';
+      if (singleFields) singleFields.classList.add('is-hidden');
+      if (hideChecks) hideChecks.classList.add('is-hidden');
+      if (batchBox) {
+        batchBox.classList.remove('is-hidden');
+        batchBox.innerHTML = `<strong>${this.items.length} Individual Items Ready:</strong><br>` +
+          this.items.map((it) => `&bull; ${this.escapeHtml(it.name)} <em>(${this.escapeHtml(SLOT_PRESETS[it.slotId]?.label || it.slotId)})</em>`).join('<br>');
+      }
+      document.getElementById('pub-item-target').value = isIrisAvatar ? 'iris' : 'both';
+      document.getElementById('pub-item-price').value = '50';
+    } else {
+      if (titleEl) titleEl.textContent = 'Add to 3D Drive Clothing & Accessories Shop';
+      if (subEl) subEl.textContent = 'Automatically fits, rigs & stocks this item in Neon Threads Boutique inside 3D Drive.';
+      if (singleFields) singleFields.classList.remove('is-hidden');
+      if (hideChecks) hideChecks.classList.remove('is-hidden');
+      if (batchBox) batchBox.classList.add('is-hidden');
 
-    document.getElementById('pub-hide-hair').checked = Boolean(
-      this.isBald || slotId === 'head_hat' || slotId === 'head_mask'
-    );
-    document.getElementById('pub-hide-top').checked = slotId === 'cloth_top' || slotId === 'cloth_full';
-    document.getElementById('pub-hide-bottom').checked = slotId === 'cloth_bottom' || slotId === 'cloth_full';
-    document.getElementById('pub-hide-shoes').checked = slotId === 'cloth_full';
-    document.getElementById('pub-auto-equip').checked = true;
+      const slotId = item.slotId || 'head_hat';
+      const isCloth = Boolean(SLOT_PRESETS[slotId]?.clothingMode);
+
+      document.getElementById('pub-item-name').value = item.name || 'Studio Item';
+      document.getElementById('pub-item-slot').value = slotId;
+      document.getElementById('pub-item-target').value = isIrisAvatar ? 'iris' : 'both';
+      document.getElementById('pub-item-rig-mode').value = item.preRigged
+        ? 'auto'
+        : (item.wasAutoSkinned || isCloth ? 'auto' : 'rigid');
+      document.getElementById('pub-item-price').value = '0';
+
+      document.getElementById('pub-hide-hair').checked = Boolean(
+        this.isBald || slotId === 'head_hat' || slotId === 'head_mask'
+      );
+      document.getElementById('pub-hide-top').checked = slotId === 'cloth_top' || slotId === 'cloth_full';
+      document.getElementById('pub-hide-bottom').checked = slotId === 'cloth_bottom' || slotId === 'cloth_full';
+      document.getElementById('pub-hide-shoes').checked = slotId === 'cloth_full';
+    }
 
     modal.classList.remove('is-hidden');
   }
 
   closePublishToDriveModal() {
+    this._publishBatchAll = false;
     document.getElementById('publish-drive-modal')?.classList.add('is-hidden');
   }
 
@@ -1850,7 +2062,7 @@ class OutfitStudioApp {
       bindMode = 'skinned';
     }
 
-    this.showLoading(`Fitting, rigging & publishing "${opts.name || item.name}"...`);
+    this.showLoading(`Fitting, rigging & adding "${opts.name || item.name}" to Shop...`);
     this.transformControls.detach();
 
     const prevAnim = this.currentAnimUrl;
@@ -1971,17 +2183,19 @@ class OutfitStudioApp {
       }
 
       const latestCatalog = await fetchStudioDriveItems({ force: true });
-      if (opts.autoEquip !== false) {
+      if (opts.autoEquip === true) {
         equipStudioItemInSavedState(data.item, metaPayload.targetCharacter, true, latestCatalog);
       }
 
-      await this.refreshPublishedDriveItemsList(latestCatalog);
-      this.closePublishToDriveModal();
-      this.showToast(
-        opts.autoEquip !== false
-          ? `Published & equipped "${data.item.name}" in 3D Drive!`
-          : `Added "${data.item.name}" to Neon Threads Boutique in 3D Drive!`
-      );
+      if (!opts.skipModalClose) {
+        await this.refreshPublishedDriveItemsList(latestCatalog);
+        this.closePublishToDriveModal();
+        this.showToast(
+          opts.autoEquip === true
+            ? `Added "${data.item.name}" to Neon Threads Shop & equipped in 3D Drive!`
+            : `Added "${data.item.name}" ($${data.item.price || 0}) to Neon Threads Shop in 3D Drive!`
+        );
+      }
       return data.item;
     } finally {
       hiddenDescendants.forEach((obj) => {
@@ -2008,11 +2222,13 @@ class OutfitStudioApp {
     listEl.innerHTML = items.map((it) => {
       const targetTxt = it.targetCharacter === 'iris' ? 'Iris' : it.targetCharacter === 'taleel' ? 'Taleel' : 'Taleel & Iris';
       const rigTxt = it.bindMode === 'skinned' ? 'Auto-Skinned' : it.bindMode === 'prerigged' ? 'Pre-Rigged' : 'Rigid Bone';
+      const kindTxt = it.category === 'clothing' ? 'Clothing' : 'Accessory';
+      const priceTxt = Number(it.price) > 0 ? `$${Number(it.price)}` : 'Free';
       return `
         <div class="item-card" data-drive-item-id="${this.escapeHtml(it.id)}">
           <div class="item-card-meta">
             <span class="item-card-name">${this.escapeHtml(it.name)}</span>
-            <span class="item-card-sub">${this.escapeHtml(targetTxt)} &bull; ${this.escapeHtml(rigTxt)}${it.hideHair ? ' &bull; Bald' : ''}</span>
+            <span class="item-card-sub">${kindTxt} &bull; ${priceTxt} &bull; ${this.escapeHtml(targetTxt)} &bull; ${this.escapeHtml(rigTxt)}${it.hideHair ? ' &bull; Bald' : ''}</span>
           </div>
           <div class="item-card-actions">
             <button type="button" class="mini-btn is-danger" data-del-drive-item="${this.escapeHtml(it.id)}">Del</button>
@@ -2153,8 +2369,15 @@ class OutfitStudioApp {
       e.target.value = '';
     });
 
-    // Equipped list click / hide toggle
+    // Equipped list click / +Shop / hide toggle
     document.getElementById('equipped-items-list')?.addEventListener('click', (e) => {
+      const sendBtn = e.target.closest('[data-send-drive-item]');
+      if (sendBtn) {
+        e.stopPropagation();
+        this.selectItem(sendBtn.dataset.sendDriveItem);
+        this.openPublishToDriveModal(false);
+        return;
+      }
       const visBtn = e.target.closest('[data-toggle-vis]');
       if (visBtn) {
         e.stopPropagation();
@@ -2176,6 +2399,11 @@ class OutfitStudioApp {
     });
 
     // Selected Item Inspector actions
+    document.getElementById('btn-item-split')?.addEventListener('click', () => {
+      const item = this.getSelectedItem();
+      if (item) void this.splitSelectedItemIntoIndividualParts(item);
+    });
+
     document.getElementById('btn-item-autofit')?.addEventListener('click', () => {
       const item = this.getSelectedItem();
       if (!item) return;
@@ -2578,13 +2806,21 @@ class OutfitStudioApp {
       this.setBaldMode(!this.isBald);
     });
 
-    document.getElementById('btn-send-to-drive')?.addEventListener('click', () => this.openPublishToDriveModal());
-    document.getElementById('btn-item-send-drive')?.addEventListener('click', () => this.openPublishToDriveModal());
-    document.getElementById('btn-open-publish-drive')?.addEventListener('click', () => this.openPublishToDriveModal());
+    document.getElementById('btn-send-to-drive')?.addEventListener('click', () => this.openPublishToDriveModal(false));
+    document.getElementById('btn-item-send-drive')?.addEventListener('click', () => this.openPublishToDriveModal(false));
+    document.getElementById('btn-open-publish-drive')?.addEventListener('click', () => this.openPublishToDriveModal(false));
+    document.getElementById('btn-send-all-to-drive')?.addEventListener('click', () => this.openPublishToDriveModal(true));
     document.getElementById('btn-close-publish-modal')?.addEventListener('click', () => this.closePublishToDriveModal());
     document.getElementById('btn-cancel-publish-modal')?.addEventListener('click', () => this.closePublishToDriveModal());
     document.getElementById('publish-drive-modal')?.addEventListener('click', (e) => {
       if (e.target.id === 'publish-drive-modal') this.closePublishToDriveModal();
+    });
+
+    document.querySelectorAll('[data-pub-price]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const inp = document.getElementById('pub-item-price');
+        if (inp) inp.value = String(btn.dataset.pubPrice || 0);
+      });
     });
 
     document.getElementById('pub-item-slot')?.addEventListener('change', (e) => {
@@ -2597,32 +2833,80 @@ class OutfitStudioApp {
       document.getElementById('pub-hide-shoes').checked = slot === 'cloth_full';
     });
 
-    document.getElementById('btn-confirm-publish-drive')?.addEventListener('click', async () => {
-      const item = this.getSelectedItem();
-      if (!item) return;
-      const btn = document.getElementById('btn-confirm-publish-drive');
-      if (btn) btn.disabled = true;
+    const executeModalPublish = async (autoEquip) => {
+      const shopBtn = document.getElementById('btn-confirm-publish-shop');
+      const equipBtn = document.getElementById('btn-confirm-publish-equip');
+      if (shopBtn) shopBtn.disabled = true;
+      if (equipBtn) equipBtn.disabled = true;
       try {
+        const targetCharacter = document.getElementById('pub-item-target')?.value || 'both';
+        const price = Number(document.getElementById('pub-item-price')?.value || 0);
+
+        if (this._publishBatchAll) {
+          const itemsCopy = this.items.slice();
+          let count = 0;
+          for (const it of itemsCopy) {
+            const slotId = it.slotId || 'head_hat';
+            const isCloth = Boolean(SLOT_PRESETS[slotId]?.clothingMode);
+            const rigMode = it.preRigged ? 'auto' : (it.wasAutoSkinned || isCloth ? 'auto' : 'rigid');
+            await this.prepareAndPublishItemToDrive(it, {
+              name: it.name,
+              slotId,
+              targetCharacter,
+              rigMode,
+              price,
+              hideHair: Boolean(this.isBald && (slotId === 'head_hat' || slotId === 'head_mask')),
+              hideParts: {
+                top: slotId === 'cloth_top' || slotId === 'cloth_full',
+                bottom: slotId === 'cloth_bottom' || slotId === 'cloth_full',
+                shoes: slotId === 'cloth_full'
+              },
+              autoEquip,
+              skipModalClose: true
+            });
+            count += 1;
+          }
+          const latestCatalog = await fetchStudioDriveItems({ force: true });
+          await this.refreshPublishedDriveItemsList(latestCatalog);
+          this.closePublishToDriveModal();
+          this.showToast(
+            autoEquip
+              ? `Added & equipped ${count} individual items in 3D Drive Shop!`
+              : `Added ${count} individual items to Neon Threads Shop in 3D Drive!`
+          );
+          return;
+        }
+
+        const item = this.getSelectedItem();
+        if (!item) return;
         await this.prepareAndPublishItemToDrive(item, {
           name: document.getElementById('pub-item-name')?.value || item.name,
           slotId: document.getElementById('pub-item-slot')?.value || item.slotId,
-          targetCharacter: document.getElementById('pub-item-target')?.value || 'both',
+          targetCharacter,
           rigMode: document.getElementById('pub-item-rig-mode')?.value || 'auto',
-          price: Number(document.getElementById('pub-item-price')?.value || 0),
+          price,
           hideHair: Boolean(document.getElementById('pub-hide-hair')?.checked),
           hideParts: {
             top: Boolean(document.getElementById('pub-hide-top')?.checked),
             bottom: Boolean(document.getElementById('pub-hide-bottom')?.checked),
             shoes: Boolean(document.getElementById('pub-hide-shoes')?.checked)
           },
-          autoEquip: Boolean(document.getElementById('pub-auto-equip')?.checked)
+          autoEquip
         });
       } catch (err) {
         console.error('Publish to 3D Drive failed:', err);
         this.showToast(`Failed publishing: ${err?.message || 'Error'}`);
       } finally {
-        if (btn) btn.disabled = false;
+        if (shopBtn) shopBtn.disabled = false;
+        if (equipBtn) equipBtn.disabled = false;
       }
+    };
+
+    document.getElementById('btn-confirm-publish-shop')?.addEventListener('click', () => {
+      void executeModalPublish(false);
+    });
+    document.getElementById('btn-confirm-publish-equip')?.addEventListener('click', () => {
+      void executeModalPublish(true);
     });
 
     document.getElementById('btn-refresh-drive-items')?.addEventListener('click', () => {

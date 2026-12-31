@@ -12,7 +12,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 
   <link rel="stylesheet" href="styles/variables.css?v=27">
-  <link rel="stylesheet" href="styles/outfit-studio.css?v=3">
+  <link rel="stylesheet" href="styles/outfit-studio.css?v=4">
 
   <script type="importmap">
     {
@@ -192,7 +192,10 @@
         <div class="panel-section">
           <div class="panel-header-row">
             <h2 class="panel-title">Equipped Items</h2>
-            <span id="equipped-count" class="panel-count">0</span>
+            <div class="inline-actions">
+              <button type="button" id="btn-send-all-to-drive" class="mini-btn is-drive is-hidden" title="Send every equipped item individually to the 3D Drive Clothing &amp; Accessories Shop">All &rarr; Shop</button>
+              <span id="equipped-count" class="panel-count">0</span>
+            </div>
           </div>
           <div id="equipped-items-list" class="item-list">
             <div class="empty-state">No 3D items attached yet. Load a .glb above to start fitting.</div>
@@ -204,7 +207,8 @@
           <div class="panel-header-row">
             <h2 class="panel-title" id="inspector-item-name">Item Settings</h2>
             <div class="inline-actions">
-              <button type="button" id="btn-item-send-drive" class="mini-btn is-drive" title="Auto-fit, rig & send to 3D Drive Boutique">3D Drive</button>
+              <button type="button" id="btn-item-send-drive" class="mini-btn is-drive" title="Auto-fit, rig &amp; add this item to the 3D Drive Shop">+ Shop</button>
+              <button type="button" id="btn-item-split" class="mini-btn is-hidden" title="Split multi-mesh .GLB into separate individual accessories">Split</button>
               <button type="button" id="btn-item-autofit" class="mini-btn is-accent" title="Re-run automatic scaling &amp; slot snap">Auto-Fit</button>
               <button type="button" id="btn-item-mirror" class="mini-btn" title="Duplicate &amp; mirror across left/right">Mirror</button>
               <button type="button" id="btn-item-remove" class="mini-btn is-danger" title="Remove item">Remove</button>
@@ -537,38 +541,57 @@
     <div class="studio-modal">
       <div class="studio-modal-head">
         <div>
-          <h3 id="pub-modal-title" class="studio-modal-title">Auto-Fit, Rig &amp; Send to 3D Drive</h3>
-          <p class="studio-modal-sub">Automatically prepares transforms/skinning and adds this item to Neon Threads Boutique.</p>
+          <h3 id="pub-modal-title" class="studio-modal-title">Add to 3D Drive Clothing &amp; Accessories Shop</h3>
+          <p id="pub-modal-sub" class="studio-modal-sub">Automatically fits, rigs &amp; stocks this item in Neon Threads Boutique inside 3D Drive.</p>
         </div>
         <button type="button" id="btn-close-publish-modal" class="mini-btn" aria-label="Close">Close</button>
       </div>
 
       <div class="studio-modal-body">
-        <label class="field-label" for="pub-item-name">Item Name in 3D Drive</label>
-        <input type="text" id="pub-item-name" class="studio-input studio-input-full" maxlength="48" placeholder="e.g. Vice Neon Hoodie">
+        <div id="pub-batch-summary" class="modal-batch-banner is-hidden"></div>
+
+        <div id="pub-single-fields">
+          <label class="field-label" for="pub-item-name">Item Name in 3D Drive Shop</label>
+          <input type="text" id="pub-item-name" class="studio-input studio-input-full" maxlength="48" placeholder="e.g. Vice Neon Shades">
+
+          <div class="modal-grid-2">
+            <div>
+              <label class="field-label" for="pub-item-slot">Shop Category / Slot</label>
+              <select id="pub-item-slot" class="studio-select studio-select-full">
+                <optgroup label="Accessories Shop">
+                  <option value="head_hat">Head — Hat / Cap / Hair</option>
+                  <option value="head_glasses">Eyes — Glasses / Shades</option>
+                  <option value="head_mask">Face — Mask / Helmet</option>
+                  <option value="neck_chain">Neck — Chain / Necklace</option>
+                  <option value="back_pack">Back — Backpack / Wings</option>
+                  <option value="waist_bag">Waist — Belt / Holster / Bag</option>
+                  <option value="left_wrist">Left Wrist — Watch / Cuff</option>
+                  <option value="right_wrist">Right Wrist — Watch / Cuff</option>
+                  <option value="left_hand">Left Hand — Held Prop</option>
+                  <option value="right_hand">Right Hand — Held Prop</option>
+                  <option value="left_foot">Left Foot — Shoe / Boot</option>
+                  <option value="right_foot">Right Foot — Shoe / Boot</option>
+                </optgroup>
+                <optgroup label="Clothing Shop">
+                  <option value="torso_rigid">Torso — Vest / Rigid Armor</option>
+                  <option value="cloth_top">3D Top / Hoodie / Jacket</option>
+                  <option value="cloth_bottom">3D Pants / Skirt / Shorts</option>
+                  <option value="cloth_full">3D Full Outfit</option>
+                </optgroup>
+              </select>
+            </div>
+            <div>
+              <label class="field-label" for="pub-item-rig-mode">Rigging Pipeline</label>
+              <select id="pub-item-rig-mode" class="studio-select studio-select-full">
+                <option value="auto">Auto (Smart Rig by Slot)</option>
+                <option value="rigid">Rigid Bone Attachment</option>
+                <option value="skinned">Auto-Skin (Bending Cloth)</option>
+              </select>
+            </div>
+          </div>
+        </div>
 
         <div class="modal-grid-2">
-          <div>
-            <label class="field-label" for="pub-item-slot">Boutique Slot</label>
-            <select id="pub-item-slot" class="studio-select studio-select-full">
-              <option value="head_hat">Head — Hat / Cap / Hair</option>
-              <option value="head_glasses">Eyes — Glasses / Shades</option>
-              <option value="head_mask">Face — Mask / Helmet</option>
-              <option value="neck_chain">Neck — Chain / Necklace</option>
-              <option value="torso_rigid">Torso — Vest / Rigid Armor</option>
-              <option value="back_pack">Back — Backpack / Wings</option>
-              <option value="waist_bag">Waist — Belt / Holster / Bag</option>
-              <option value="left_wrist">Left Wrist — Watch / Cuff</option>
-              <option value="right_wrist">Right Wrist — Watch / Cuff</option>
-              <option value="left_hand">Left Hand — Held Prop</option>
-              <option value="right_hand">Right Hand — Held Prop</option>
-              <option value="left_foot">Left Foot — Shoe / Boot</option>
-              <option value="right_foot">Right Foot — Shoe / Boot</option>
-              <option value="cloth_top">3D Top / Hoodie / Jacket</option>
-              <option value="cloth_bottom">3D Pants / Skirt / Shorts</option>
-              <option value="cloth_full">3D Full Outfit</option>
-            </select>
-          </div>
           <div>
             <label class="field-label" for="pub-item-target">Available For</label>
             <select id="pub-item-target" class="studio-select studio-select-full">
@@ -577,24 +600,19 @@
               <option value="iris">Iris Only</option>
             </select>
           </div>
-        </div>
-
-        <div class="modal-grid-2">
           <div>
-            <label class="field-label" for="pub-item-rig-mode">Rigging Pipeline</label>
-            <select id="pub-item-rig-mode" class="studio-select studio-select-full">
-              <option value="auto">Auto (Smart Rig by Slot)</option>
-              <option value="rigid">Rigid Bone Attachment</option>
-              <option value="skinned">Auto-Skin (Bending Cloth)</option>
-            </select>
-          </div>
-          <div>
-            <label class="field-label" for="pub-item-price">Boutique Price ($)</label>
+            <label class="field-label" for="pub-item-price">Shop Price ($)</label>
             <input type="number" id="pub-item-price" class="studio-input studio-input-full" min="0" max="50000" step="5" value="0">
+            <div class="price-chips">
+              <button type="button" class="mini-btn" data-pub-price="0">Free</button>
+              <button type="button" class="mini-btn" data-pub-price="50">$50</button>
+              <button type="button" class="mini-btn" data-pub-price="150">$150</button>
+              <button type="button" class="mini-btn" data-pub-price="350">$350</button>
+            </div>
           </div>
         </div>
 
-        <div class="modal-check-grid">
+        <div id="pub-hide-checks" class="modal-check-grid">
           <label class="checkbox-row">
             <input type="checkbox" id="pub-hide-hair">
             <span>Hide character hair (Bald) when equipped</span>
@@ -611,16 +629,13 @@
             <input type="checkbox" id="pub-hide-shoes">
             <span>Hide default shoes underneath</span>
           </label>
-          <label class="checkbox-row">
-            <input type="checkbox" id="pub-auto-equip" checked>
-            <span>Own &amp; equip immediately in 3D Drive</span>
-          </label>
         </div>
       </div>
 
       <div class="studio-modal-foot">
         <button type="button" id="btn-cancel-publish-modal" class="studio-btn studio-btn-secondary">Cancel</button>
-        <button type="button" id="btn-confirm-publish-drive" class="studio-btn studio-btn-primary">Fit, Rig &amp; Publish to 3D Drive</button>
+        <button type="button" id="btn-confirm-publish-shop" class="studio-btn studio-btn-primary">Add to Shop Only</button>
+        <button type="button" id="btn-confirm-publish-equip" class="studio-btn studio-btn-accent">Add to Shop &amp; Equip</button>
       </div>
     </div>
   </div>
@@ -628,6 +643,6 @@
   <!-- Toast Notification -->
   <div id="studio-toast" class="studio-toast" role="status" aria-live="polite"></div>
 
-  <script type="module" src="js/studio/OutfitStudio.js?v=4"></script>
+  <script type="module" src="js/studio/OutfitStudio.js?v=5"></script>
 </body>
 </html>
