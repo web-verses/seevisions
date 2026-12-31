@@ -50,7 +50,8 @@ import {
   isHairMeshNode,
   fetchStudioDriveItems,
   deleteStudioDriveItem,
-  equipStudioItemInSavedState
+  equipStudioItemInSavedState,
+  broadcastStudioItemsUpdated
 } from '../modules/DriveOutfits.js?v=3';
 
 const GITHUB_RAW_BASE = 'https://raw.githubusercontent.com/web-verses/seevisions/main/';
@@ -2185,6 +2186,8 @@ class OutfitStudioApp {
       const latestCatalog = await fetchStudioDriveItems({ force: true });
       if (opts.autoEquip === true) {
         equipStudioItemInSavedState(data.item, metaPayload.targetCharacter, true, latestCatalog);
+      } else {
+        broadcastStudioItemsUpdated({ action: 'publish', itemId: data.item.id });
       }
 
       if (!opts.skipModalClose) {

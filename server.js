@@ -647,12 +647,51 @@ const STUDIO_ITEMS_CATALOG_PATH = path.join(STUDIO_ITEMS_DIR, 'catalog.json');
 async function readStudioItemsCatalog() {
   try {
     await fs.mkdir(STUDIO_ITEMS_DIR, { recursive: true });
-    const raw = await fs.readFile(STUDIO_ITEMS_CATALOG_PATH, 'utf8');
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed
-      .filter((it) => it && typeof it === 'object' && it.id && it.glbUrl)
-      .slice(0, 200);
+    const byId = new Map();
+
+    // 1. Read catalog.json if present
+    try {
+      const raw = await fs.readFile(STUDIO_ITEMS_CATALOG_PATH, 'utf8');
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        for (const it of parsed) {
+          if (it && typeof it === 'object' && it.id && it.glbUrl) {
+            byId.set(String(it.id), it);
+          }
+        }
+      }
+    } catch (_catErr) {}
+
+    // 2. Read durable per-item *.meta.json sidecar files (immune to catalog.json resets)
+    try {
+      const files = await fs.readdir(STUDIO_ITEMS_DIR);
+      for (const f of files) {
+        if (!f.endsWith('.meta.json')) continue;
+        try {
+          const rawMeta = await fs.readFile(path.join(STUDIO_ITEMS_DIR, f), 'utf8');
+          const entry = JSON.parse(rawMeta);
+          if (entry && typeof entry === 'object' && entry.id && entry.glbUrl) {
+            byId.set(String(entry.id), entry);
+          }
+        } catch (_oneErr) {}
+      }
+    } catch (_dirErr) {}
+
+    // 3. Keep only entries whose .glb file exists on disk
+    const valid = [];
+    for (const it of byId.values()) {
+      const glbName = path.basename(String(it.glbUrl || ''));
+      if (!glbName || !glbName.endsWith('.glb')) continue;
+      const glbPath = path.resolve(STUDIO_ITEMS_DIR, glbName);
+      if (!glbPath.startsWith(path.resolve(STUDIO_ITEMS_DIR) + path.sep)) continue;
+      try {
+        await fs.access(glbPath);
+        valid.push(it);
+      } catch (_missErr) {}
+    }
+
+    valid.sort((a, b) => (Number(b.createdAtMs) || 0) - (Number(a.createdAtMs) || 0));
+    return valid.slice(0, 200);
   } catch (_err) {
     return [];
   }
@@ -671,7 +710,6 @@ app.get('/api/studio-items/list', async (_req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   try {
     const items = await readStudioItemsCatalog();
-    items.sort((a, b) => (Number(b.createdAtMs) || 0) - (Number(a.createdAtMs) || 0));
     res.json({ ok: true, items });
   } catch (err) {
     console.error('Failed reading studio items catalog:', err);
@@ -716,8 +754,10 @@ app.post(
 
       const id = `st_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
       const safeFileName = `${id}.glb`;
+      const metaFileName = `${id}.meta.json`;
       await fs.mkdir(STUDIO_ITEMS_DIR, { recursive: true });
       const destPath = path.resolve(STUDIO_ITEMS_DIR, safeFileName);
+      const metaPath = path.resolve(STUDIO_ITEMS_DIR, metaFileName);
       if (!destPath.startsWith(path.resolve(STUDIO_ITEMS_DIR) + path.sep)) {
         return res.status(400).json({ ok: false, error: 'Invalid destination path.' });
       }
@@ -775,6 +815,7 @@ app.post(
         createdAtMs: Date.now()
       };
 
+      await fs.writeFile(metaPath, JSON.stringify(entry, null, 2), 'utf8');
       const catalog = await readStudioItemsCatalog();
       const next = [entry, ...catalog.filter((it) => it.id !== id)];
       await writeStudioItemsCatalog(next);
@@ -797,12 +838,14 @@ app.delete('/api/studio-items/:itemId', async (req, res) => {
     const target = catalog.find((it) => it.id === itemId);
     const next = catalog.filter((it) => it.id !== itemId);
     await writeStudioItemsCatalog(next);
-    if (target?.glbUrl?.startsWith('public/uploads/studio-items/')) {
-      const fileName = path.basename(target.glbUrl);
-      const filePath = path.resolve(STUDIO_ITEMS_DIR, fileName);
-      if (filePath.startsWith(path.resolve(STUDIO_ITEMS_DIR) + path.sep)) {
-        await fs.unlink(filePath).catch(() => {});
-      }
+    const metaPath = path.resolve(STUDIO_ITEMS_DIR, `${itemId}.meta.json`);
+    if (metaPath.startsWith(path.resolve(STUDIO_ITEMS_DIR) + path.sep)) {
+      await fs.unlink(metaPath).catch(() => {});
+    }
+    const glbName = target?.glbUrl ? path.basename(target.glbUrl) : `${itemId}.glb`;
+    const filePath = path.resolve(STUDIO_ITEMS_DIR, glbName);
+    if (filePath.startsWith(path.resolve(STUDIO_ITEMS_DIR) + path.sep)) {
+      await fs.unlink(filePath).catch(() => {});
     }
     return res.json({ ok: true });
   } catch (err) {

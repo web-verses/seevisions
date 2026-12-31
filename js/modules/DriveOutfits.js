@@ -15,10 +15,28 @@ import { loadGltfCached } from './DrivePerfOptimizer.js?v=2';
 
 export const OUTFIT_STORAGE_KEY = 'corelite_outfits_v2';
 export const LEGACY_OUTFIT_STORAGE_KEY = 'corelite_outfits_v1';
+export const STUDIO_ITEMS_PING_KEY = 'corelite_studio_items_ping_v1';
+export const STUDIO_ITEMS_CHANNEL = 'corelite_studio_items';
 
 let _studioItemsCache = [];
 let _studioItemsFetched = false;
 let _studioItemsInFlight = null;
+
+export function broadcastStudioItemsUpdated(detail = {}) {
+  const payload = { ts: Date.now(), ...detail };
+  try {
+    if (typeof BroadcastChannel !== 'undefined') {
+      const ch = new BroadcastChannel(STUDIO_ITEMS_CHANNEL);
+      ch.postMessage(payload);
+      ch.close();
+    }
+  } catch (_bcErr) {}
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(STUDIO_ITEMS_PING_KEY, JSON.stringify(payload));
+    }
+  } catch (_lsErr) {}
+}
 
 export const CHARACTER_MODELS = [
   {
@@ -103,9 +121,9 @@ export async function fetchStudioDriveItems({ force = false } = {}) {
   if (_studioItemsInFlight && !force) {
     return _studioItemsInFlight;
   }
-  _studioItemsInFlight = (async () => {
+  const promise = (async () => {
     try {
-      const res = await fetch('/api/studio-items/list', { cache: 'no-store' });
+      const res = await fetch(`/api/studio-items/list?_ts=${Date.now()}`, { cache: 'no-store' });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
       _studioItemsCache = Array.isArray(data?.items) ? data.items : [];
@@ -113,11 +131,14 @@ export async function fetchStudioDriveItems({ force = false } = {}) {
     } catch (err) {
       console.warn('Could not load studio items catalog:', err);
     } finally {
-      _studioItemsInFlight = null;
+      if (_studioItemsInFlight === promise) {
+        _studioItemsInFlight = null;
+      }
     }
     return _studioItemsCache;
   })();
-  return _studioItemsInFlight;
+  _studioItemsInFlight = promise;
+  return promise;
 }
 
 export async function deleteStudioDriveItem(itemId) {
@@ -137,6 +158,7 @@ export async function deleteStudioDriveItem(itemId) {
       st[k].equippedStudioItems = (st[k].equippedStudioItems || []).filter((x) => x !== id);
     });
     saveOutfitState(st);
+    broadcastStudioItemsUpdated({ action: 'delete', itemId: id });
     return true;
   } catch (_err) {
     return false;
@@ -252,6 +274,7 @@ export function equipStudioItemInSavedState(studioItem, target = 'both', equippe
   });
 
   saveOutfitState(state);
+  broadcastStudioItemsUpdated({ action: 'equip', itemId: studioItem.id, target });
   return state;
 }
 
