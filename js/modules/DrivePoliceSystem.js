@@ -877,6 +877,7 @@ export class DrivePoliceSystem {
     let yawDiff = desiredYaw - tc.yaw;
     yawDiff = Math.atan2(Math.sin(yawDiff), Math.cos(yawDiff));
     const maxTurnRate = (2.1 + Math.min(1.0, this.heatStars * 0.15)) * dt;
+    let goalSpeed = 0;
     // Free-body knock-away physics when rammed/PIT-maneuvered by player
     if ((tc.crashTimer || 0) > 0) {
       tc.crashTimer = Math.max(0, tc.crashTimer - dt);
@@ -884,7 +885,7 @@ export class DrivePoliceSystem {
       tc.crashVx = (tc.crashVx || 0) * drag;
       tc.crashVz = (tc.crashVz || 0) * drag;
       tc.crashYawVel = (tc.crashYawVel || 0) * Math.exp(-2.75 * dt);
-      tc.yaw += tc.crashYawVel * dt;
+      tc.yaw = (tc.yaw || 0) + tc.crashYawVel * dt;
       tc.fwdX = -Math.sin(tc.yaw);
       tc.fwdZ = -Math.cos(tc.yaw);
       tc.currentSpeed = Math.hypot(tc.crashVx, tc.crashVz);
@@ -917,14 +918,16 @@ export class DrivePoliceSystem {
         }
       }
 
-      tc.crashRollVel = ((tc.crashRollVel || 0) + (-tc.crashRoll * 72 - (tc.crashRollVel || 0) * 8.5) * dt);
-      tc.crashRoll = Math.max(-0.16, Math.min(0.16, (tc.crashRoll || 0) + tc.crashRollVel * dt));
-      tc.crashPitchVel = ((tc.crashPitchVel || 0) + (-tc.crashPitch * 72 - (tc.crashPitchVel || 0) * 8.5) * dt);
-      tc.crashPitch = Math.max(-0.14, Math.min(0.14, (tc.crashPitch || 0) + tc.crashPitchVel * dt));
+      const prevRoll = tc.crashRoll || 0;
+      const prevPitch = tc.crashPitch || 0;
+      tc.crashRollVel = (tc.crashRollVel || 0) + (-prevRoll * 72 - (tc.crashRollVel || 0) * 8.5) * dt;
+      tc.crashRoll = Math.max(-0.16, Math.min(0.16, prevRoll + tc.crashRollVel * dt));
+      tc.crashPitchVel = (tc.crashPitchVel || 0) + (-prevPitch * 72 - (tc.crashPitchVel || 0) * 8.5) * dt;
+      tc.crashPitch = Math.max(-0.14, Math.min(0.14, prevPitch + tc.crashPitchVel * dt));
 
       tc.x = nx;
       tc.z = nz;
-      tc.y = host.sampleElevationAt?.(nx, nz, py || 0) ?? 0;
+      tc.y = host.sampleElevationAt?.(nx, nz, tc.y ?? (py || 0)) ?? 0;
       tc.mesh?.position.set(tc.x, tc.y, tc.z);
       if (tc.mesh) {
         tc.mesh.rotation.order = 'YXZ';
@@ -934,6 +937,12 @@ export class DrivePoliceSystem {
       }
       if (tc.currentSpeed > 3.5 && Math.random() < Math.min(0.65, dt * 18)) {
         host.emitTireSmokePuff?.(tc.x, (tc.y || 0) + 0.16, tc.z, tc.crashVx * 0.15, tc.crashVz * 0.15, 0.55, 0.35);
+      }
+      if (tc.crashTimer <= 0.001) {
+        tc.crashRoll = 0;
+        tc.crashRollVel = 0;
+        tc.crashPitch = 0;
+        tc.crashPitchVel = 0;
       }
     } else {
       tc.crashRoll = (tc.crashRoll || 0) * Math.exp(-8 * dt);
@@ -949,7 +958,7 @@ export class DrivePoliceSystem {
         ? (inDeepWoods ? 17.5 : (24.0 + this.heatStars * 2.9))
         : (searchingIdle ? 8.5 : (inDeepWoods ? 14.0 : 19.5));
 
-      let goalSpeed = hasLOS && distToGoal < 6.2
+      goalSpeed = hasLOS && distToGoal < 6.2
         ? Math.max(3.5, tgtSpeed * 0.85)
         : maxChaseSpeed;
       if (Math.abs(yawDiff) > 0.72) goalSpeed *= 0.62;
@@ -1002,7 +1011,7 @@ export class DrivePoliceSystem {
     if (tc.policeRedPool) tc.policeRedPool.visible = redOn;
     if (tc.policeBluePool) tc.policeBluePool.visible = blueOn;
 
-    const braking = goalSpeed < tc.currentSpeed - 1.5 || (tc.hitTimer || 0) > 0.1;
+    const braking = (tc.crashTimer || 0) > 0 || goalSpeed < tc.currentSpeed - 1.5 || (tc.hitTimer || 0) > 0.1;
     tc.isBraking = braking;
     if (typeof host.updateTrafficVehicleLights === 'function') {
       host.updateTrafficVehicleLights(tc, {
