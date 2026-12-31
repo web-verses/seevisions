@@ -90,12 +90,13 @@ export function deleteStudioPreset(presetId) {
  */
 function ensureExportSafeTextures(THREE, root) {
   const converted = [];
+  const slots = ['map', 'emissiveMap', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap', 'alphaMap', 'bumpMap'];
   root.traverse((obj) => {
     if (!obj.isMesh || !obj.material) return;
     const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
     mats.forEach((mat) => {
       if (!mat) return;
-      ['map', 'emissiveMap', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap'].forEach((slot) => {
+      slots.forEach((slot) => {
         const tex = mat[slot];
         if (!tex || !tex.isTexture || !tex.image) return;
         const img = tex.image;
@@ -120,6 +121,41 @@ function ensureExportSafeTextures(THREE, root) {
   };
 }
 
+/**
+ * Temporarily strips large internal Float32Array buffers stored on geometry.userData
+ * (_studioOrigShapePos, _studioBasePos, etc.) so GLTFExporter doesn't serialize
+ * megabytes of numeric JSON objects into GLTF primitive.extras.
+ */
+function stripStudioUserDataForExport(root) {
+  const saved = [];
+  const stripMap = (ud) => {
+    if (!ud || typeof ud !== 'object') return;
+    const entries = {};
+    let hadAny = false;
+    Object.keys(ud).forEach((k) => {
+      if (/^_studio/i.test(k) || ud[k] instanceof Float32Array) {
+        entries[k] = ud[k];
+        delete ud[k];
+        hadAny = true;
+      }
+    });
+    if (hadAny) saved.push({ ud, entries });
+  };
+
+  root.traverse((obj) => {
+    stripMap(obj.userData);
+    if (obj.geometry?.userData) {
+      stripMap(obj.geometry.userData);
+    }
+  });
+
+  return () => {
+    saved.forEach(({ ud, entries }) => {
+      Object.assign(ud, entries);
+    });
+  };
+}
+
 export function triggerFileDownload(blob, fileName) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
@@ -133,13 +169,14 @@ export function triggerFileDownload(blob, fileName) {
   }, 1500);
 }
 
-export async function exportObjectAsGlb(THREE, objectToExport, fileName = 'corelite-outfit.glb') {
+export async function serializeObjectToGlbBuffer(THREE, objectToExport) {
   if (!objectToExport) throw new Error('Nothing selected to export.');
   const exporter = new GLTFExporter();
   const restoreTextures = ensureExportSafeTextures(THREE, objectToExport);
+  const restoreUserData = stripStudioUserDataForExport(objectToExport);
 
   try {
-    const glbBuffer = await new Promise((resolve, reject) => {
+    return await new Promise((resolve, reject) => {
       exporter.parse(
         objectToExport,
         (result) => resolve(result),
@@ -147,12 +184,17 @@ export async function exportObjectAsGlb(THREE, objectToExport, fileName = 'corel
         { binary: true, onlyVisible: true }
       );
     });
-    const blob = new Blob([glbBuffer], { type: 'model/gltf-binary' });
-    triggerFileDownload(blob, fileName.endsWith('.glb') ? fileName : `${fileName}.glb`);
-    return true;
   } finally {
+    restoreUserData();
     restoreTextures();
   }
+}
+
+export async function exportObjectAsGlb(THREE, objectToExport, fileName = 'corelite-outfit.glb') {
+  const glbBuffer = await serializeObjectToGlbBuffer(THREE, objectToExport);
+  const blob = new Blob([glbBuffer], { type: 'model/gltf-binary' });
+  triggerFileDownload(blob, fileName.endsWith('.glb') ? fileName : `${fileName}.glb`);
+  return glbBuffer;
 }
 
 export function exportRecipeAsJson(recipeObj, fileName = 'corelite-outfit-recipe.json') {

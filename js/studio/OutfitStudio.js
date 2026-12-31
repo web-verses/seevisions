@@ -412,6 +412,7 @@ class OutfitStudioApp {
     });
     toRemove.forEach((obj) => obj.parent?.remove(obj));
 
+    let bestSkeletonCount = -1;
     rawScene.traverse((obj) => {
       if (obj.isBone) {
         const cleanName = normalizeBoneName(obj.name);
@@ -438,8 +439,13 @@ class OutfitStudioApp {
           if (mat.map) mat.map.colorSpace = THREE.SRGBColorSpace;
         });
       }
-      if (obj.isSkinnedMesh && !this.primarySkeleton && obj.skeleton) {
-        this.primarySkeleton = obj.skeleton;
+      if (obj.isSkinnedMesh && obj.skeleton) {
+        const bCount = obj.skeleton.bones?.length || 0;
+        const isBodyBonus = /body/i.test(obj.name || '') ? 0.5 : 0;
+        if (bCount + isBodyBonus > bestSkeletonCount) {
+          bestSkeletonCount = bCount + isBodyBonus;
+          this.primarySkeleton = obj.skeleton;
+        }
       }
     });
 
@@ -448,9 +454,6 @@ class OutfitStudioApp {
     this.rigRoot.quaternion.identity();
     this.rigRoot.scale.setScalar(1);
 
-    // Match DriveFirstPersonArms: raw GLB faces +Z; we rotate modelRoot Y=0 in Studio so character faces camera (+Z)
-    // Wait: DriveFirstPersonArms rotates rawScene Y=PI to face -Z. Here camera sits at +Z looking toward 0,
-    // so keeping modelRoot at Y=PI and placing camera at -Z OR setting rigRoot Y=PI makes modelRoot stay exact Y=PI!
     // Keeping modelRoot.rotation.y = Math.PI AND rigRoot.rotation.y = Math.PI keeps bone rest frames 100% identical to DriveFirstPersonArms while facing the camera at +Z!
     rawScene.rotation.set(0, Math.PI, 0);
     rawScene.position.set(0, 0, 0);
@@ -471,7 +474,7 @@ class OutfitStudioApp {
       this.rigRoot.updateMatrixWorld(true);
     }
     const groundedBox = new THREE.Box3().setFromObject(rawScene);
-    if (Number.isFinite(groundedBox.min.y)) {
+    if (Number.isFinite(groundedBox.min.y) && Math.abs(groundedBox.min.y) > 0.002) {
       rawScene.position.y -= groundedBox.min.y;
     }
     this.rigRoot.updateMatrixWorld(true);
@@ -744,15 +747,53 @@ class OutfitStudioApp {
       const blobKey = `item_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
       await saveBlobRecord(blobKey, buffer);
 
-      // Check if downloaded GLB already has matching humanoid SkinnedMeshes
-      const hasPreRig = tryBindPreRiggedClothing(THREE, rawScene, this.bones);
+      // Check if downloaded GLB already has matching humanoid SkinnedMeshes in compatible rest pose
+      const hasPreRig = tryBindPreRiggedClothing(THREE, rawScene, this.bones, this.modelRoot);
 
-      const { contentGroup, rawSize } = normalizeImportedGlb(THREE, rawScene, preset.pivotMode);
+      let contentGroup;
+      let rawSize;
+      if (hasPreRig) {
+        const toStrip = [];
+        rawScene.traverse((obj) => {
+          if (obj.isLight || obj.isCamera) toStrip.push(obj);
+          if (obj.isMesh) {
+            obj.castShadow = true;
+            obj.receiveShadow = true;
+            obj.frustumCulled = false;
+            if (obj.material) {
+              const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+              mats.forEach((m) => {
+                if (m && m.map) m.map.colorSpace = THREE.SRGBColorSpace;
+              });
+            }
+          }
+        });
+        toStrip.forEach((obj) => obj.parent?.remove(obj));
+        rawScene.position.set(0, 0, 0);
+        rawScene.rotation.set(0, 0, 0);
+        rawScene.scale.setScalar(1);
+        rawScene.updateMatrixWorld(true);
+        const b = new THREE.Box3().setFromObject(rawScene);
+        const s = new THREE.Vector3();
+        b.getSize(s);
+        const maxD = Math.max(0.001, s.x, s.y, s.z);
+        rawSize = { x: s.x || maxD, y: s.y || maxD, z: s.z || maxD, max: maxD };
+        contentGroup = new THREE.Group();
+        contentGroup.name = 'PreRiggedItemContent';
+        contentGroup.add(rawScene);
+      } else {
+        const norm = normalizeImportedGlb(THREE, rawScene, preset.pivotMode);
+        contentGroup = norm.contentGroup;
+        rawSize = norm.rawSize;
+      }
+
       const holder = new THREE.Group();
       const cleanLabel = String(fileName || 'Custom Item').replace(/\.(glb|gltf)$/i, '').slice(0, 32);
       holder.name = `StudioItem_${cleanLabel}`;
       holder.add(contentGroup);
-      ensurePristineShapeSnapshot(holder);
+      if (!hasPreRig) {
+        ensurePristineShapeSnapshot(holder);
+      }
 
       const item = {
         id: `item_${this.nextItemSeq++}`,
@@ -1587,20 +1628,41 @@ class OutfitStudioApp {
     const resetTPose = document.getElementById('chk-export-tpose')?.checked !== false;
     const prevAnim = this.currentAnimUrl;
     const prevRigRot = this.rigRoot.rotation.y;
+    const prevModelRotY = this.modelRoot.rotation.y;
 
     try {
-      if (resetTPose && this.mixer) {
-        this.mixer.stopAllAction();
+      if (resetTPose) {
+        if (this.mixer) {
+          this.mixer.stopAllAction();
+        }
         this.resetBonesToRest();
       }
+      // Reset both rigRoot and modelRoot Y rotations so exported GLB faces canonical +Z forward
       this.rigRoot.rotation.set(0, 0, 0);
+      this.modelRoot.rotation.set(0, 0, 0);
       this.rigRoot.updateMatrixWorld(true);
-      await exportObjectAsGlb(THREE, this.modelRoot, 'corelite-custom-avatar.glb');
+
+      const nearIdentityRoot =
+        this.modelRoot.position.lengthSq() < 1e-6 &&
+        Math.abs(this.modelRoot.scale.x - 1) < 1e-4 &&
+        Math.abs(this.modelRoot.scale.y - 1) < 1e-4 &&
+        Math.abs(this.modelRoot.scale.z - 1) < 1e-4;
+
+      let exportTarget = this.modelRoot;
+      if (nearIdentityRoot && this.modelRoot.children.length > 0) {
+        const exportScene = new THREE.Scene();
+        exportScene.name = 'Scene';
+        exportScene.children.push(...this.modelRoot.children);
+        exportTarget = exportScene;
+      }
+
+      await exportObjectAsGlb(THREE, exportTarget, 'corelite-custom-avatar.glb');
       this.showToast('Exported complete rigged .GLB!');
     } catch (err) {
       console.error('Export full GLB failed:', err);
       this.showToast('GLB export failed — see console for details.');
     } finally {
+      this.modelRoot.rotation.set(0, prevModelRotY, 0);
       this.rigRoot.rotation.y = prevRigRot;
       this.rigRoot.updateMatrixWorld(true);
       if (resetTPose && prevAnim && prevAnim !== 'tpose') {
@@ -1616,20 +1678,70 @@ class OutfitStudioApp {
     this.showLoading(`Exporting ${item.name}...`);
     this.transformControls.detach();
     const prevHolderVis = item.holder.visible;
+    const prevRigRot = this.rigRoot.rotation.y;
+    const prevModelRotY = this.modelRoot ? this.modelRoot.rotation.y : Math.PI;
+    const prevAnim = this.currentAnimUrl;
+    const wasMixed = Boolean(this.mixer);
+
     try {
+      if (this.mixer) {
+        this.mixer.stopAllAction();
+      }
+      if (this.modelRoot) {
+        this.resetBonesToRest();
+        this.rigRoot.rotation.set(0, 0, 0);
+        this.modelRoot.rotation.set(0, 0, 0);
+        this.rigRoot.updateMatrixWorld(true);
+      }
+
       if (item.wasAutoSkinned) {
         item.holder.visible = true;
         if (item.inflateMm) {
           applyAntiClipInflate(item.holder, item.inflateMm);
         }
       }
-      await exportObjectAsGlb(THREE, item.holder, `${item.name}.glb`);
+
+      // Export in upright +Z-forward coordinates grounded & centered horizontally around origin
+      item.holder.updateMatrixWorld(true);
+      const itemBox = new THREE.Box3().setFromObject(item.holder);
+      const itemCenter = new THREE.Vector3();
+      itemBox.getCenter(itemCenter);
+
+      const exportWrapper = new THREE.Group();
+      exportWrapper.name = item.holder.name || item.name;
+      const worldPos = new THREE.Vector3();
+      const worldQuat = new THREE.Quaternion();
+      const worldScale = new THREE.Vector3();
+      item.holder.matrixWorld.decompose(worldPos, worldQuat, worldScale);
+
+      exportWrapper.position.set(
+        worldPos.x - itemCenter.x,
+        worldPos.y - (Number.isFinite(itemBox.min.y) ? itemBox.min.y : 0),
+        worldPos.z - itemCenter.z
+      );
+      exportWrapper.quaternion.copy(worldQuat);
+      exportWrapper.scale.copy(worldScale);
+      exportWrapper.children.push(...item.holder.children);
+
+      const exportScene = new THREE.Scene();
+      exportScene.name = 'Scene';
+      exportScene.children.push(exportWrapper);
+
+      await exportObjectAsGlb(THREE, exportScene, `${item.name}.glb`);
       this.showToast(`Exported ${item.name}.glb`);
     } catch (err) {
       console.error('Export item GLB failed:', err);
       this.showToast('Could not export item .GLB.');
     } finally {
       item.holder.visible = prevHolderVis;
+      if (this.modelRoot) {
+        this.modelRoot.rotation.set(0, prevModelRotY, 0);
+      }
+      this.rigRoot.rotation.y = prevRigRot;
+      this.rigRoot.updateMatrixWorld(true);
+      if (wasMixed && prevAnim && prevAnim !== 'tpose') {
+        void this.setAnimation(prevAnim);
+      }
       this.hideLoading();
     }
   }

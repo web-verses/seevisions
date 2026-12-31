@@ -363,17 +363,87 @@ export function normalizeBoneName(name) {
   return raw;
 }
 
+function convertSkinnedMeshesToStatic(THREE, root) {
+  const toConvert = [];
+  root.traverse((obj) => {
+    if (obj.isSkinnedMesh && obj.geometry) {
+      toConvert.push(obj);
+    }
+  });
+  if (toConvert.length === 0) return;
+
+  root.updateMatrixWorld(true);
+  toConvert.forEach((skMesh) => {
+    const parent = skMesh.parent;
+    if (!parent) return;
+    const geo = skMesh.geometry.clone();
+    // Apply current rest skinning if bindMatrix/skeleton exist cleanly so A-pose/posed geometry bakes into static space
+    const posAttr = geo.attributes?.position;
+    if (posAttr && skMesh.skeleton && geo.attributes.skinIndex && geo.attributes.skinWeight) {
+      const v = new THREE.Vector3();
+      const invMeshWorld = new THREE.Matrix4().copy(skMesh.matrixWorld).invert();
+      const count = posAttr.count;
+      const outPos = new Float32Array(count * 3);
+      for (let i = 0; i < count; i += 1) {
+        v.fromBufferAttribute(posAttr, i);
+        skMesh.applyBoneTransform(i, v);
+        v.applyMatrix4(skMesh.matrixWorld).applyMatrix4(invMeshWorld);
+        outPos[i * 3] = v.x;
+        outPos[i * 3 + 1] = v.y;
+        outPos[i * 3 + 2] = v.z;
+      }
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(outPos, 3));
+      geo.computeVertexNormals();
+      geo.deleteAttribute('skinIndex');
+      geo.deleteAttribute('skinWeight');
+    }
+    const staticMesh = new THREE.Mesh(geo, skMesh.material);
+    staticMesh.name = skMesh.name;
+    staticMesh.position.copy(skMesh.position);
+    staticMesh.quaternion.copy(skMesh.quaternion);
+    staticMesh.scale.copy(skMesh.scale);
+    staticMesh.castShadow = skMesh.castShadow;
+    staticMesh.receiveShadow = skMesh.receiveShadow;
+    staticMesh.frustumCulled = false;
+    while (skMesh.children.length > 0) {
+      staticMesh.add(skMesh.children[0]);
+    }
+    parent.add(staticMesh);
+    parent.remove(skMesh);
+  });
+}
+
 /**
  * Checks if a loaded GLB already contains SkinnedMeshes with humanoid bones matching
- * the target character, and if so rebinds them directly to targetBones.
+ * the target character in compatible rest pose & scale, and if so rebinds them to targetBones.
+ * Otherwise converts SkinnedMeshes to static Meshes so Auto-Fit & Auto-Skin handle them cleanly.
  */
-export function tryBindPreRiggedClothing(THREE, itemRoot, targetBones) {
-  let boundCount = 0;
+export function tryBindPreRiggedClothing(THREE, itemRoot, targetBones, modelRoot = null) {
+  const skinnedList = [];
   itemRoot.traverse((obj) => {
-    if (!obj.isSkinnedMesh || !obj.skeleton) return;
+    if (obj.isSkinnedMesh && obj.skeleton) skinnedList.push(obj);
+  });
+  if (skinnedList.length === 0) return false;
+
+  itemRoot.updateMatrixWorld(true);
+  if (modelRoot) modelRoot.updateMatrixWorld(true);
+
+  const invModelWorld = modelRoot ? new THREE.Matrix4().copy(modelRoot.matrixWorld).invert() : new THREE.Matrix4();
+  const invItemWorld = new THREE.Matrix4().copy(itemRoot.matrixWorld).invert();
+  const tmpTarget = new THREE.Vector3();
+  const tmpSrc = new THREE.Vector3();
+
+  let compatibleAll = true;
+  const bindings = [];
+
+  for (let m = 0; m < skinnedList.length; m += 1) {
+    const obj = skinnedList[m];
     const srcBones = obj.skeleton.bones || [];
     const mappedBones = [];
     let matchCount = 0;
+    let maxJointDelta = 0;
+    let srcHipY = null;
+    let tgtHipY = null;
 
     for (let i = 0; i < srcBones.length; i += 1) {
       const src = srcBones[i];
@@ -382,18 +452,52 @@ export function tryBindPreRiggedClothing(THREE, itemRoot, targetBones) {
       if (match) {
         mappedBones.push(match);
         matchCount += 1;
+        if (src && modelRoot) {
+          src.getWorldPosition(tmpSrc).applyMatrix4(invItemWorld);
+          match.getWorldPosition(tmpTarget).applyMatrix4(invModelWorld);
+          const d = tmpSrc.distanceTo(tmpTarget);
+          if (d > maxJointDelta) maxJointDelta = d;
+          if (norm === 'mixamorigHips') {
+            srcHipY = tmpSrc.y;
+            tgtHipY = tmpTarget.y;
+          }
+        }
       } else {
-        mappedBones.push(src);
+        // Walk up source skeleton parent chain to avoid detached orphan bones
+        let fallbackBone = src;
+        let cur = src?.parent;
+        while (cur && cur.isBone) {
+          const curNorm = normalizeBoneName(cur.name);
+          const curMatch = targetBones[curNorm] || targetBones[cur.name] || null;
+          if (curMatch) {
+            fallbackBone = curMatch;
+            break;
+          }
+          cur = cur.parent;
+        }
+        mappedBones.push(fallbackBone);
       }
     }
 
-    if (matchCount >= 3) {
-      const newSkeleton = new THREE.Skeleton(mappedBones, obj.skeleton.boneInverses);
-      obj.bind(newSkeleton, obj.bindMatrix);
-      boundCount += 1;
+    const ratio = srcBones.length > 0 ? matchCount / srcBones.length : 0;
+    const scaleOk = !srcHipY || !tgtHipY || (srcHipY / Math.max(0.1, tgtHipY) > 0.85 && srcHipY / Math.max(0.1, tgtHipY) < 1.18);
+    if (matchCount < 5 || ratio < 0.45 || !scaleOk || (modelRoot && maxJointDelta > 0.14)) {
+      compatibleAll = false;
+      break;
     }
+    bindings.push({ obj, mappedBones });
+  }
+
+  if (!compatibleAll) {
+    convertSkinnedMeshesToStatic(THREE, itemRoot);
+    return false;
+  }
+
+  bindings.forEach(({ obj, mappedBones }) => {
+    const newSkeleton = new THREE.Skeleton(mappedBones, obj.skeleton.boneInverses);
+    obj.bind(newSkeleton, obj.bindMatrix);
   });
-  return boundCount > 0;
+  return true;
 }
 
 /**
@@ -411,11 +515,34 @@ export function buildCharacterSkinSampler(THREE, characterRigRoot, targetSkeleto
   const samples = []; // { x, y, z, si: [4], sw: [4] }
   const vPos = new THREE.Vector3();
 
+  const candidateMeshes = [];
+  const bareBodyMeshes = [];
   characterRigRoot.traverse((obj) => {
     if (!obj.isSkinnedMesh || !obj.geometry || !obj.skeleton) return;
-    const nm = String(obj.name || obj.material?.name || '').toLowerCase();
-    if (/cornea|eyeball|lash|teeth|tongue/i.test(nm)) return;
+    let p = obj;
+    let isEquippedItem = Boolean(obj.userData?._studioItemId);
+    while (p && !isEquippedItem) {
+      if (/^(StudioItem_|.*_AutoSkinned$)/.test(p.name || '')) {
+        isEquippedItem = true;
+        break;
+      }
+      p = p.parent;
+    }
+    if (isEquippedItem) return;
 
+    const nm = `${obj.name || ''} ${obj.material?.name || ''}`.toLowerCase();
+    if (/cornea|eyeball|lash|teeth|tongue|hair|shoe|boot|sneaker|sock|earring|hat|helmet|glasses|mask|bag|pack|prop/i.test(nm)) {
+      return;
+    }
+    candidateMeshes.push(obj);
+    if (/(avatarbody|avatarhead|\bbody\b|\bskin\b)/i.test(nm) && !/outfit|cloth|shirt|pant|hoodie|jacket|dress|skirt|coat/i.test(nm)) {
+      bareBodyMeshes.push(obj);
+    }
+  });
+
+  const sampleMeshes = bareBodyMeshes.length > 0 ? bareBodyMeshes : candidateMeshes;
+
+  sampleMeshes.forEach((obj) => {
     const geo = obj.geometry;
     const posAttr = geo.attributes?.position;
     const siAttr = geo.attributes?.skinIndex;
@@ -428,8 +555,17 @@ export function buildCharacterSkinSampler(THREE, characterRigRoot, targetSkeleto
       const sb = srcBones[i];
       const norm = normalizeBoneName(sb?.name);
       const targetB = targetBones[norm] || targetBones[sb?.name] || sb;
-      const mappedIdx = boneIndexMap.get(targetB) ?? boneIndexMap.get(norm) ?? 0;
-      remap[i] = mappedIdx;
+      let mappedIdx = boneIndexMap.get(targetB) ?? boneIndexMap.get(norm);
+      if (mappedIdx === undefined && sb) {
+        let cur = sb.parent;
+        while (cur && cur.isBone && mappedIdx === undefined) {
+          const curNorm = normalizeBoneName(cur.name);
+          const curTgt = targetBones[curNorm] || targetBones[cur.name] || cur;
+          mappedIdx = boneIndexMap.get(curTgt) ?? boneIndexMap.get(curNorm);
+          cur = cur.parent;
+        }
+      }
+      remap[i] = mappedIdx !== undefined ? mappedIdx : 0;
     }
 
     const step = posAttr.count > 12000 ? 2 : 1;
@@ -522,6 +658,23 @@ export function buildCharacterSkinSampler(THREE, characterRigRoot, targetSkeleto
   };
 }
 
+function ensureStandaloneVec3Attribute(THREE, geo, attrName) {
+  const attr = geo.attributes?.[attrName];
+  if (!attr) return null;
+  if (!attr.isInterleavedBufferAttribute && attr.array instanceof Float32Array) {
+    return attr;
+  }
+  const arr = new Float32Array(attr.count * 3);
+  for (let i = 0; i < attr.count; i += 1) {
+    arr[i * 3] = attr.getX(i);
+    arr[i * 3 + 1] = attr.getY(i);
+    arr[i * 3 + 2] = attr.getZ(i);
+  }
+  const fresh = new THREE.Float32BufferAttribute(arr, 3);
+  geo.setAttribute(attrName, fresh);
+  return fresh;
+}
+
 /**
  * Converts every static Mesh inside `itemHolder` (positioned in T-pose over `modelRoot`)
  * into a THREE.SkinnedMesh bound to `targetSkeleton`, baking vertex positions cleanly
@@ -537,10 +690,33 @@ export function autoSkinItemToCharacter(THREE, itemHolder, modelRoot, targetSkel
   const skinnedGroup = new THREE.Group();
   skinnedGroup.name = `${itemHolder.name || 'Clothing'}_AutoSkinned`;
 
+  // Compute bindMatrix matching targetSkeleton.boneInverses relative to modelRoot local space
+  const targetBindMatrix = new THREE.Matrix4();
+  for (let b = 0; b < (targetSkeleton.bones?.length || 0); b += 1) {
+    const bone = targetSkeleton.bones[b];
+    const bInv = targetSkeleton.boneInverses?.[b];
+    if (bone && bInv) {
+      const residual = new THREE.Matrix4()
+        .multiplyMatrices(invModelWorld, bone.matrixWorld)
+        .multiply(bInv);
+      let maxDiff = 0;
+      const ident = new THREE.Matrix4().elements;
+      for (let k = 0; k < 16; k += 1) {
+        const diff = Math.abs(residual.elements[k] - ident[k]);
+        if (diff > maxDiff) maxDiff = diff;
+      }
+      if (maxDiff > 1e-3 && Math.abs(residual.determinant()) > 1e-6) {
+        targetBindMatrix.copy(residual).invert();
+      }
+      break;
+    }
+  }
+
   const wPos = new THREE.Vector3();
   const mPos = new THREE.Vector3();
   const nVec = new THREE.Vector3();
   const normalMat = new THREE.Matrix3();
+  const maxBoneIdx = Math.max(0, (targetSkeleton.bones?.length || 1) - 1);
 
   let meshCount = 0;
   itemHolder.traverse((obj) => {
@@ -549,13 +725,13 @@ export function autoSkinItemToCharacter(THREE, itemHolder, modelRoot, targetSkel
 
     // Clone geometry so original rigid mesh remains intact for re-fitting
     const geo = obj.geometry.clone();
-    const posAttr = geo.attributes?.position;
+    const posAttr = ensureStandaloneVec3Attribute(THREE, geo, 'position');
     if (!posAttr) return;
 
     if (!geo.attributes.normal) {
       geo.computeVertexNormals();
     }
-    const normAttr = geo.attributes.normal;
+    const normAttr = ensureStandaloneVec3Attribute(THREE, geo, 'normal');
 
     const toModelMat = new THREE.Matrix4().multiplyMatrices(invModelWorld, obj.matrixWorld);
     normalMat.getNormalMatrix(toModelMat);
@@ -579,16 +755,27 @@ export function autoSkinItemToCharacter(THREE, itemHolder, modelRoot, targetSkel
       }
 
       const off = i * 4;
-      skinIndices[off] = nearest.si[0];
-      skinIndices[off + 1] = nearest.si[1];
-      skinIndices[off + 2] = nearest.si[2];
-      skinIndices[off + 3] = nearest.si[3];
+      skinIndices[off] = Math.min(maxBoneIdx, Math.max(0, Math.round(nearest.si[0] || 0)));
+      skinIndices[off + 1] = Math.min(maxBoneIdx, Math.max(0, Math.round(nearest.si[1] || 0)));
+      skinIndices[off + 2] = Math.min(maxBoneIdx, Math.max(0, Math.round(nearest.si[2] || 0)));
+      skinIndices[off + 3] = Math.min(maxBoneIdx, Math.max(0, Math.round(nearest.si[3] || 0)));
 
-      const sum = nearest.sw[0] + nearest.sw[1] + nearest.sw[2] + nearest.sw[3] || 1;
-      skinWeights[off] = nearest.sw[0] / sum;
-      skinWeights[off + 1] = nearest.sw[1] / sum;
-      skinWeights[off + 2] = nearest.sw[2] / sum;
-      skinWeights[off + 3] = nearest.sw[3] / sum;
+      const w0 = Number.isFinite(nearest.sw[0]) ? Math.max(0, nearest.sw[0]) : 0;
+      const w1 = Number.isFinite(nearest.sw[1]) ? Math.max(0, nearest.sw[1]) : 0;
+      const w2 = Number.isFinite(nearest.sw[2]) ? Math.max(0, nearest.sw[2]) : 0;
+      const w3 = Number.isFinite(nearest.sw[3]) ? Math.max(0, nearest.sw[3]) : 0;
+      const sum = w0 + w1 + w2 + w3;
+      if (sum > 1e-6) {
+        skinWeights[off] = w0 / sum;
+        skinWeights[off + 1] = w1 / sum;
+        skinWeights[off + 2] = w2 / sum;
+        skinWeights[off + 3] = w3 / sum;
+      } else {
+        skinWeights[off] = 1;
+        skinWeights[off + 1] = 0;
+        skinWeights[off + 2] = 0;
+        skinWeights[off + 3] = 0;
+      }
     }
 
     posAttr.needsUpdate = true;
@@ -609,8 +796,8 @@ export function autoSkinItemToCharacter(THREE, itemHolder, modelRoot, targetSkel
     skinnedMesh.receiveShadow = true;
     skinnedMesh.frustumCulled = false;
 
-    // Bind directly to character's live skeleton using modelRoot bindMatrix
-    skinnedMesh.bind(targetSkeleton, new THREE.Matrix4());
+    // Bind directly to character's live skeleton using calibrated modelRoot bindMatrix
+    skinnedMesh.bind(targetSkeleton, targetBindMatrix.clone());
     skinnedGroup.add(skinnedMesh);
   });
 
@@ -629,12 +816,12 @@ export function applyAntiClipInflate(groupOrMesh, inflateMm = 0) {
     if (!obj.isMesh || !obj.geometry) return;
     const geo = obj.geometry;
     const posAttr = geo.attributes?.position;
-    if (!posAttr) return;
+    if (!posAttr || posAttr.isInterleavedBufferAttribute || !(posAttr.array instanceof Float32Array)) return;
 
     if (!geo.userData._studioBasePos) {
       if (!geo.attributes.normal) geo.computeVertexNormals();
       geo.userData._studioBasePos = new Float32Array(posAttr.array);
-      geo.userData._studioBaseNorm = geo.attributes.normal
+      geo.userData._studioBaseNorm = geo.attributes.normal && !geo.attributes.normal.isInterleavedBufferAttribute
         ? new Float32Array(geo.attributes.normal.array)
         : null;
     }

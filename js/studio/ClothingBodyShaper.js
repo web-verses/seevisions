@@ -241,12 +241,38 @@ export function buildAvatarBodyProfile(THREE, rigRoot, bones, modelRoot) {
     recordRadiusSample(grids[segName], t, theta, radius);
   };
 
+  const candidateMeshes = [];
+  const bareBodyMeshes = [];
   rigRoot.traverse((obj) => {
     if (!obj.isMesh || !obj.geometry) return;
-    const nm = String(obj.name || obj.material?.name || '').toLowerCase();
-    if (/cornea|eyeball|lash|teeth|tongue|hair/i.test(nm)) return;
+    let p = obj;
+    let isEquippedItem = Boolean(obj.userData?._studioItemId);
+    while (p && !isEquippedItem) {
+      if (/^(StudioItem_|.*_AutoSkinned$)/.test(p.name || '')) {
+        isEquippedItem = true;
+        break;
+      }
+      p = p.parent;
+    }
+    if (isEquippedItem) return;
+
+    const nm = `${obj.name || ''} ${obj.material?.name || ''}`.toLowerCase();
+    if (/cornea|eyeball|lash|teeth|tongue|hair|shoe|boot|sneaker|sock|earring|hat|helmet|glasses|mask|bag|pack|prop/i.test(nm)) {
+      return;
+    }
+    candidateMeshes.push(obj);
+    if (/(avatarbody|avatarhead|\bbody\b|\bskin\b)/i.test(nm) && !/outfit|cloth|shirt|pant|hoodie|jacket|dress|skirt|coat/i.test(nm)) {
+      bareBodyMeshes.push(obj);
+    }
+  });
+
+  const sampleMeshes = bareBodyMeshes.length > 0 ? bareBodyMeshes : candidateMeshes;
+  const minFootY = Math.min(lFootPos.y, rFootPos.y);
+
+  for (let m = 0; m < sampleMeshes.length; m += 1) {
+    const obj = sampleMeshes[m];
     const posAttr = obj.geometry.attributes?.position;
-    if (!posAttr) return;
+    if (!posAttr) continue;
 
     const step = posAttr.count > 14000 ? 2 : 1;
     for (let i = 0; i < posAttr.count; i += step) {
@@ -262,14 +288,33 @@ export function buildAvatarBodyProfile(THREE, rigRoot, bones, modelRoot) {
       if (lat <= -shoulderHalfWidth * 0.65 && wPos.y >= rUpperArmPos.y - 0.22 && wPos.y <= rUpperArmPos.y + 0.22) {
         pushSample('rightArm', rArmStart, rArmEnd);
       }
-      if (wPos.y <= lUpLegPos.y + 0.04 && wPos.y >= lFootPos.y - 0.05) {
-        if (lat >= -0.025) pushSample('leftLeg', lLegStart, lLegEnd);
-        if (lat <= 0.025) pushSample('rightLeg', rLegStart, rLegEnd);
+      if (wPos.y <= Math.max(lUpLegPos.y, rUpLegPos.y) + 0.04 && wPos.y >= minFootY + 0.015) {
+        if (lat > 0.005) pushSample('leftLeg', lLegStart, lLegEnd);
+        if (lat < -0.005) pushSample('rightLeg', rLegStart, rLegEnd);
+      }
+    }
+  }
+
+  Object.values(grids).forEach(finalizeRadialGrid);
+
+  // Prevent footwear vertices near the ankle from flaring bottom leg bins outward
+  [grids.leftLeg, grids.rightLeg].forEach((legGrid) => {
+    const refRow = Math.max(0, legGrid.binsLong - 4);
+    const refOff = refRow * legGrid.binsAngle;
+    let refMax = 0;
+    for (let a = 0; a < legGrid.binsAngle; a += 1) {
+      if (legGrid.data[refOff + a] > refMax) refMax = legGrid.data[refOff + a];
+    }
+    const maxAnkleR = Math.max(0.055, refMax * 1.15);
+    for (let b = Math.max(0, legGrid.binsLong - 3); b < legGrid.binsLong; b += 1) {
+      const off = b * legGrid.binsAngle;
+      for (let a = 0; a < legGrid.binsAngle; a += 1) {
+        if (legGrid.data[off + a] > maxAnkleR) {
+          legGrid.data[off + a] = maxAnkleR;
+        }
       }
     }
   });
-
-  Object.values(grids).forEach(finalizeRadialGrid);
 
   // Compute target avatar arm angles (degrees above horizontal, e.g., ~0 deg for T-pose)
   const lArmDir = new THREE.Vector3().subVectors(lHandPos, lUpperArmPos);
@@ -328,6 +373,16 @@ export function buildAvatarBodyProfile(THREE, rigRoot, bones, modelRoot) {
   };
 }
 
+function extractVec3AttributeArray(attr) {
+  const out = new Float32Array(attr.count * 3);
+  for (let i = 0; i < attr.count; i += 1) {
+    out[i * 3] = attr.getX(i);
+    out[i * 3 + 1] = attr.getY(i);
+    out[i * 3 + 2] = attr.getZ(i);
+  }
+  return out;
+}
+
 /**
  * Snapshots pristine original local positions & normals on every mesh inside `itemHolder`
  * before any body-shaping deformation runs.
@@ -343,9 +398,9 @@ export function ensurePristineShapeSnapshot(itemHolder) {
       geo.computeVertexNormals();
     }
     if (!geo.userData._studioOrigShapePos) {
-      geo.userData._studioOrigShapePos = new Float32Array(posAttr.array);
+      geo.userData._studioOrigShapePos = extractVec3AttributeArray(posAttr);
       geo.userData._studioOrigShapeNorm = geo.attributes.normal
-        ? new Float32Array(geo.attributes.normal.array)
+        ? extractVec3AttributeArray(geo.attributes.normal)
         : null;
     }
   });
@@ -568,12 +623,26 @@ export function applyClothingBodyShape(THREE, itemHolder, profile, rawParams, sl
   itemHolder.traverse((obj) => {
     if (!obj.isMesh || !obj.geometry) return;
     const geo = obj.geometry;
-    const posAttr = geo.attributes?.position;
+    let posAttr = geo.attributes?.position;
     const baseOrig = geo.userData._studioOrigShapePos;
     if (!posAttr || !baseOrig) return;
 
+    if (posAttr.isInterleavedBufferAttribute || !(posAttr.array instanceof Float32Array)) {
+      posAttr = new THREE.Float32BufferAttribute(new Float32Array(baseOrig), 3);
+      geo.setAttribute('position', posAttr);
+    }
+    if (geo.attributes.normal && (geo.attributes.normal.isInterleavedBufferAttribute || !(geo.attributes.normal.array instanceof Float32Array))) {
+      const normArr = geo.userData._studioOrigShapeNorm
+        ? new Float32Array(geo.userData._studioOrigShapeNorm)
+        : extractVec3AttributeArray(geo.attributes.normal);
+      geo.setAttribute('normal', new THREE.Float32BufferAttribute(normArr, 3));
+    }
+
     invMat.copy(obj.matrixWorld).invert();
     const count = posAttr.count;
+    const footFloorY = Math.min(profile.lFootPos.y, profile.rFootPos.y);
+    const lProjTmp = new THREE.Vector3();
+    const rProjTmp = new THREE.Vector3();
 
     for (let i = 0; i < count; i += 1) {
       const off = i * 3;
@@ -652,14 +721,15 @@ export function applyClothingBodyShape(THREE, itemHolder, profile, rawParams, sl
             finalWorld.lerpVectors(torsoRes.pt, armRes.pt, wArm);
             wPos.copy(finalWorld);
           } else if (isLegRegion) {
-            const wSplit = smoothstep(-0.03, 0.03, newLat);
             const wBelowCrotch = smoothstep(crotchY + 0.02, crotchY - 0.07, wPos.y);
-            const lRes = computeWrappedRadiusPoint('leftLeg', wPos);
-            const rRes = computeWrappedRadiusPoint('rightLeg', wPos);
-            const legPt = rRes.pt.clone().lerp(lRes.pt, wSplit);
+            const wAnkle = smoothstep(footFloorY - 0.03, footFloorY + 0.025, wPos.y);
+            closestPointOnSegment(wPos, segs.leftLeg.start, segs.leftLeg.end, lProjTmp);
+            closestPointOnSegment(wPos, segs.rightLeg.start, segs.rightLeg.end, rProjTmp);
+            const useLeft = wPos.distanceToSquared(lProjTmp) <= wPos.distanceToSquared(rProjTmp);
+            const nearestLegRes = computeWrappedRadiusPoint(useLeft ? 'leftLeg' : 'rightLeg', wPos);
             const torsoRes = computeWrappedRadiusPoint('torso', wPos);
-            finalWorld.lerpVectors(torsoRes.pt, legPt, wBelowCrotch);
-            wPos.copy(finalWorld);
+            finalWorld.lerpVectors(torsoRes.pt, nearestLegRes.pt, wBelowCrotch);
+            wPos.lerp(finalWorld, wAnkle);
           } else if (wPos.y >= profile.pelvisY - 0.16 && wPos.y <= profile.neckY + 0.055) {
             const torsoRes = computeWrappedRadiusPoint('torso', wPos);
             wPos.copy(torsoRes.pt);
