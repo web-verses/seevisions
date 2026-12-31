@@ -23,12 +23,12 @@ import {
   buildCharacterSkinSampler,
   autoSkinItemToCharacter,
   applyAntiClipInflate
-} from './AutoFitAndSkinning.js?v=1';
+} from './AutoFitAndSkinning.js?v=2';
 import {
   discoverCharacterMaterials,
   createDefaultMaterialState,
   renderMaterialTexture
-} from './TextureDecalStudio.js?v=1';
+} from './TextureDecalStudio.js?v=2';
 import {
   saveBlobRecord,
   loadBlobRecord,
@@ -37,7 +37,7 @@ import {
   deleteStudioPreset,
   exportObjectAsGlb,
   exportRecipeAsJson
-} from './StudioExporter.js?v=1';
+} from './StudioExporter.js?v=2';
 
 const GITHUB_RAW_BASE = 'https://raw.githubusercontent.com/web-verses/seevisions/main/';
 
@@ -262,12 +262,15 @@ class OutfitStudioApp {
   }
 
   async loadGltfFromUrl(url) {
-    const encoded = encodeURI(url);
+    const cleanRel = String(url || '').replace(/^\.?\//, '');
+    const encoded = /^assets\//i.test(cleanRel)
+      ? `/${cleanRel.split('/').map((s) => encodeURIComponent(s)).join('/')}`
+      : encodeURI(url);
     try {
       return await this.gltfLoader.loadAsync(encoded);
     } catch (err) {
-      if (/^assets\//i.test(url)) {
-        const fbUrl = `${GITHUB_RAW_BASE}${url.split('/').map((s) => encodeURIComponent(s)).join('/')}`;
+      if (/^assets\//i.test(cleanRel)) {
+        const fbUrl = `${GITHUB_RAW_BASE}${cleanRel.split('/').map((s) => encodeURIComponent(s)).join('/')}`;
         return await this.gltfLoader.loadAsync(fbUrl);
       }
       throw err;
@@ -285,12 +288,15 @@ class OutfitStudioApp {
       return this.fbxCache.get(url);
     }
     const loadPromise = (async () => {
-      const encoded = encodeURI(url);
+      const cleanRel = String(url || '').replace(/^\.?\//, '');
+      const encoded = /^assets\//i.test(cleanRel)
+        ? `/${cleanRel.split('/').map((s) => encodeURIComponent(s)).join('/')}`
+        : encodeURI(url);
       try {
         return await this.fbxLoader.loadAsync(encoded);
       } catch (err) {
-        if (/^assets\//i.test(url)) {
-          const fbUrl = `${GITHUB_RAW_BASE}${url.split('/').map((s) => encodeURIComponent(s)).join('/')}`;
+        if (/^assets\//i.test(cleanRel)) {
+          const fbUrl = `${GITHUB_RAW_BASE}${cleanRel.split('/').map((s) => encodeURIComponent(s)).join('/')}`;
           return await this.fbxLoader.loadAsync(fbUrl);
         }
         throw err;
