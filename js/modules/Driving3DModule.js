@@ -143,8 +143,11 @@ import {
   resolveAvatarModelUrl,
   getOutfitSpec,
   loadSavedOutfitState,
-  saveOutfitState
-} from './DriveOutfits.js?v=2';
+  saveOutfitState,
+  fetchStudioDriveItems,
+  getCachedStudioDriveItems,
+  applyStudioItemsToCharacterRig
+} from './DriveOutfits.js?v=3';
 import {
   DrivePoliceSystem,
   HEAT_MAX_STARS,
@@ -2667,14 +2670,15 @@ export class Driving3DModule {
         arms.setWeaponsSystem(this.weaponsSystem);
         this.weaponsSystem.ensureLoaded?.({ onlyOwned: true });
       }
-      // Apply saved clothing outfits to player (Taleel) and partner (Iris) while keeping active avatar model
+      // Fetch published Outfit Studio items and apply saved clothing/accessories + hair state
+      await fetchStudioDriveItems({ force: true }).catch(() => []);
       if (qp.mobile) {
-        await arms.applyOutfit(getOutfitSpec(taleelEntry.equipped), taleelModelSpec).catch(() => false);
-        await (iris ? iris.applyOutfit(getOutfitSpec(irisEntry.equipped), irisModelSpec).catch(() => false) : Promise.resolve());
+        await arms.applyOutfit(getOutfitSpec(taleelEntry.equipped), taleelModelSpec, taleelEntry).catch(() => false);
+        await (iris ? iris.applyOutfit(getOutfitSpec(irisEntry.equipped), irisModelSpec, irisEntry).catch(() => false) : Promise.resolve());
       } else {
         await Promise.all([
-          arms.applyOutfit(getOutfitSpec(taleelEntry.equipped), taleelModelSpec).catch(() => false),
-          iris ? iris.applyOutfit(getOutfitSpec(irisEntry.equipped), irisModelSpec).catch(() => false) : Promise.resolve()
+          arms.applyOutfit(getOutfitSpec(taleelEntry.equipped), taleelModelSpec, taleelEntry).catch(() => false),
+          iris ? iris.applyOutfit(getOutfitSpec(irisEntry.equipped), irisModelSpec, irisEntry).catch(() => false) : Promise.resolve()
         ]);
       }
       if (this.streetMission?.stage === 'meet_zack') {
@@ -20657,6 +20661,11 @@ export class Driving3DModule {
 
     if (districtCfg?.isBoutique || kind === 'clothing_store') {
       this.renderBoutiqueInterior();
+      void fetchStudioDriveItems({ force: true }).then(() => {
+        if (this.isInsideBuilding && (districtCfg?.isBoutique || kind === 'clothing_store')) {
+          this.renderBoutiqueInterior();
+        }
+      });
     } else {
       const sections = districtCfg
         ? districtCfg.sections
@@ -20668,9 +20677,38 @@ export class Driving3DModule {
     this.syncTouchControlsVisibility();
   }
 
+  _getStudioItemsForTarget(targetKey = 'taleel') {
+    const t = targetKey === 'iris' ? 'iris' : 'taleel';
+    return (getCachedStudioDriveItems() || []).filter(
+      (it) => it && (it.targetCharacter === 'both' || it.targetCharacter === t || !it.targetCharacter)
+    );
+  }
+
+  _formatStudioSlotLabel(slotId) {
+    const labels = {
+      head_hat: 'Headwear',
+      head_glasses: 'Eyewear',
+      head_mask: 'Face / Mask',
+      neck_chain: 'Neck',
+      torso_rigid: 'Torso',
+      back_pack: 'Back',
+      waist_bag: 'Waist',
+      left_wrist: 'L Wrist',
+      right_wrist: 'R Wrist',
+      left_hand: 'L Hand',
+      right_hand: 'R Hand',
+      left_foot: 'L Foot',
+      right_foot: 'R Foot',
+      cloth_top: 'Top / Jacket',
+      cloth_bottom: 'Pants / Bottom',
+      cloth_full: 'Full Outfit'
+    };
+    return labels[slotId] || 'Custom';
+  }
+
   renderBoutiqueInterior() {
     if (!this.interiorMenuEl) return;
-    if (!this.outfitState) this.outfitState = loadSavedOutfitState();
+    this.outfitState = loadSavedOutfitState();
     this.interiorMenuEl.innerHTML = '';
 
     const isPartner = this.boutiqueTarget === 'iris';
@@ -20679,12 +20717,13 @@ export class Driving3DModule {
       owned: ['original_fit'],
       equipped: 'original_fit',
       ownedModels: ['default_avatar'],
-      equippedModel: 'default_avatar'
+      equippedModel: 'default_avatar',
+      ownedStudioItems: [],
+      equippedStudioItems: [],
+      isBald: false
     };
     const ownedModelsSet = new Set(targetState.ownedModels || ['default_avatar']);
     const activeModelId = targetState.equippedModel || 'default_avatar';
-    const ownedFitsSet = new Set(targetState.owned || ['original_fit']);
-    const activeFitId = targetState.equipped || 'original_fit';
 
     const recipientRow = document.createElement('div');
     recipientRow.className = 'boutique-recipient-bar';
@@ -20760,9 +20799,201 @@ export class Driving3DModule {
       });
       modelGrid.appendChild(card);
     });
+
+    // Bald / Hair visibility toggle card
+    const baldOn = Boolean(targetState.isBald);
+    const baldCard = document.createElement('button');
+    baldCard.type = 'button';
+    baldCard.dataset.gpItem = 'style:bald';
+    baldCard.className = `driving-shop-item driving-outfit-card${baldOn ? ' is-equipped' : ''}${isPartner ? ' is-partner-mode' : ''}`;
+    baldCard.innerHTML = `
+      <div class="driving-shop-item-head">
+        <span class="driving-shop-item-name">
+          <span class="boutique-type-badge">HAIR STYLE</span>
+          ${baldOn ? 'Bald Head (Hair Hidden)' : 'Default Hair'}
+        </span>
+        <span class="driving-shop-item-price${baldOn ? ' is-equipped-badge' : ''}">${baldOn ? 'BALD ON' : 'Toggle Bald'}</span>
+      </div>
+      <span class="driving-shop-item-meta">Switch ${targetName} between clean bald head and natural hair</span>
+    `;
+    baldCard.addEventListener('click', () => {
+      void this.toggleCharacterBaldMode(this.boutiqueTarget, { interior: true });
+    });
+    modelGrid.appendChild(baldCard);
+
     modelSec.appendChild(modelGrid);
     this.interiorMenuEl.appendChild(modelSec);
+
+    // Outfit Studio Custom Items & Accessories
+    const studioItems = this._getStudioItemsForTarget(this.boutiqueTarget);
+    const ownedStudioSet = new Set(targetState.ownedStudioItems || []);
+    const equippedStudioSet = new Set(targetState.equippedStudioItems || []);
+
+    const studioSec = document.createElement('div');
+    studioSec.className = 'driving-interior-section';
+    const studioTitle = document.createElement('span');
+    studioTitle.className = 'driving-interior-section-title';
+    studioTitle.textContent = `Studio Custom Items & Accessories (${studioItems.length})`;
+    studioSec.appendChild(studioTitle);
+
+    if (studioItems.length === 0) {
+      const emptyEl = document.createElement('div');
+      emptyEl.className = 'driving-shop-item-meta';
+      emptyEl.style.padding = '8px 4px';
+      emptyEl.textContent = 'No custom items published yet. Open Outfit & Accessory Studio to fit, rig & send .GLB items directly here!';
+      studioSec.appendChild(emptyEl);
+    } else {
+      const studioGrid = document.createElement('div');
+      studioGrid.className = 'driving-interior-grid driving-boutique-grid';
+      studioItems.forEach((sItem) => {
+        const isOwned = ownedStudioSet.has(sItem.id) || (Number(sItem.price) || 0) === 0;
+        const isEquipped = equippedStudioSet.has(sItem.id);
+        const canAfford = isOwned || this.cash + 0.0001 >= (Number(sItem.price) || 0);
+        const statusLabel = isEquipped
+          ? 'EQUIPPED (Click Unequip)'
+          : isOwned
+            ? 'Equip Item'
+            : this.formatCurrency(sItem.price);
+        const slotLbl = this._formatStudioSlotLabel(sItem.slotId);
+        const rigLbl = sItem.bindMode === 'skinned' ? 'Auto-Rigged' : sItem.bindMode === 'prerigged' ? 'Rigged' : 'Bone-Snapped';
+
+        const card = document.createElement('button');
+        card.type = 'button';
+        card.dataset.gpItem = `studio:${sItem.id}`;
+        card.className = `driving-shop-item driving-outfit-card${isEquipped ? ' is-equipped' : ''}${isPartner ? ' is-partner-mode' : ''}`;
+        card.disabled = !canAfford && !isEquipped;
+        card.innerHTML = `
+          <div class="driving-shop-item-head">
+            <span class="driving-shop-item-name">
+              <span class="boutique-type-badge is-model">${slotLbl.toUpperCase()}</span>
+              ${sItem.name}
+            </span>
+            <span class="driving-shop-item-price${isEquipped ? ' is-equipped-badge' : ''}">${statusLabel}</span>
+          </div>
+          <span class="driving-shop-item-meta">${rigLbl}${sItem.hideHair ? ' · Hides Hair' : ''}</span>
+        `;
+        card.addEventListener('click', () => {
+          void this.buyOrToggleStudioItem(sItem, this.boutiqueTarget, { interior: true });
+        });
+        studioGrid.appendChild(card);
+      });
+      studioSec.appendChild(studioGrid);
+    }
+    this.interiorMenuEl.appendChild(studioSec);
+
     this._syncShopGamepadFocus(this.interiorMenuEl);
+  }
+
+  async toggleCharacterBaldMode(targetKey = 'taleel', opts = {}) {
+    this.outfitState = loadSavedOutfitState();
+    const target = targetKey === 'iris' ? 'iris' : 'taleel';
+    const entry = this.outfitState[target];
+    entry.isBald = !Boolean(entry.isBald);
+    saveOutfitState(this.outfitState);
+
+    const rig = target === 'iris' ? this.irisPassenger : this.firstPersonArms;
+    if (rig) {
+      rig.activeTargetOutfitState = entry;
+      const studioCatalog = getCachedStudioDriveItems();
+      await applyStudioItemsToCharacterRig(rig, studioCatalog, entry);
+    }
+
+    this.playInteractionAudio('choice');
+    const msg = entry.isBald
+      ? `${target === 'iris' ? 'Iris' : 'Taleel'} is now bald!`
+      : `Restored ${target === 'iris' ? 'Iris' : 'Taleel'}'s hair.`;
+    if (opts.interior && this.interiorNoteEl) {
+      this.interiorNoteEl.classList.remove('is-warn');
+      this.interiorNoteEl.classList.add('is-success');
+      this.interiorNoteEl.textContent = msg;
+      this.renderBoutiqueInterior();
+    } else {
+      this.showPickupToast(msg, 'info');
+      this._updateBoutiqueOptionStates();
+    }
+  }
+
+  async buyOrToggleStudioItem(studioItem, targetKey = 'taleel', opts = {}) {
+    if (!studioItem?.id) return;
+    this.outfitState = loadSavedOutfitState();
+    const target = targetKey === 'iris' ? 'iris' : 'taleel';
+    const entry = this.outfitState[target];
+    const ownedSet = new Set(entry.ownedStudioItems || []);
+    const equippedList = Array.isArray(entry.equippedStudioItems) ? entry.equippedStudioItems.slice() : [];
+    const wasEquipped = equippedList.includes(studioItem.id);
+    const alreadyOwned = ownedSet.has(studioItem.id) || (Number(studioItem.price) || 0) === 0;
+    const price = alreadyOwned || wasEquipped ? 0 : (Number(studioItem.price) || 0);
+
+    if (price > 0 && this.cash + 0.0001 < price) {
+      if (opts.interior && this.interiorNoteEl) {
+        this.interiorNoteEl.classList.remove('is-success');
+        this.interiorNoteEl.classList.add('is-warn');
+        this.interiorNoteEl.textContent = `Not enough cash for ${studioItem.name} (${this.formatCurrency(price)}).`;
+      } else {
+        this.showPickupToast(`Need ${this.formatCurrency(price)} for ${studioItem.name}`, 'warning');
+      }
+      return;
+    }
+
+    if (price > 0) {
+      if (opts.interior) {
+        this.saveWalletCash(this.cash - price, true);
+        this.recordWalletTransaction(
+          target === 'iris' ? `Boutique Studio (Iris ♥) · ${studioItem.name}` : `Boutique Studio · ${studioItem.name}`,
+          -price
+        );
+      } else {
+        this.adjustCash(
+          -price,
+          target === 'iris' ? `Boutique Studio (Iris ♥) · ${studioItem.name}` : `Boutique Studio · ${studioItem.name}`
+        );
+      }
+    }
+
+    ownedSet.add(studioItem.id);
+    entry.ownedStudioItems = Array.from(ownedSet);
+
+    const catalog = getCachedStudioDriveItems();
+    const slotById = new Map(catalog.map((c) => [c.id, c.slotId]));
+    let nextEquipped = equippedList.filter((id) => id !== studioItem.id);
+    if (!wasEquipped) {
+      if (studioItem.slotId) {
+        nextEquipped = nextEquipped.filter((id) => slotById.get(id) !== studioItem.slotId);
+      }
+      nextEquipped.push(studioItem.id);
+    }
+    entry.equippedStudioItems = nextEquipped;
+    saveOutfitState(this.outfitState);
+
+    this.boutiquePreviewStudioItem = null;
+    const rig = target === 'iris' ? this.irisPassenger : this.firstPersonArms;
+    if (rig) {
+      rig.activeTargetOutfitState = entry;
+      await applyStudioItemsToCharacterRig(rig, catalog, entry);
+      if (target === 'iris' && !wasEquipped) {
+        this.showHeartPopup('Iris ♥');
+        if (price > 0) this.playIrisGiftExchange();
+      }
+    }
+
+    this.playInteractionAudio(price > 0 ? 'purchase' : 'choice');
+    const msg = wasEquipped
+      ? `Unequipped ${studioItem.name}`
+      : alreadyOwned
+        ? `Equipped ${studioItem.name}!`
+        : `Bought & equipped ${studioItem.name}!`;
+
+    if (opts.interior && this.interiorNoteEl) {
+      this.interiorNoteEl.classList.remove('is-warn');
+      this.interiorNoteEl.classList.add('is-success');
+      this.interiorNoteEl.textContent = msg;
+      this.renderBoutiqueInterior();
+      this.syncInteriorStats();
+      this.updateFuelAndStatusUI();
+    } else {
+      this.showPickupToast(msg, wasEquipped ? 'info' : 'cash');
+      this._updateBoutiqueOptionStates();
+    }
   }
 
   async buyOrEquipAvatarModel(modelSpec, targetKey = 'taleel') {
@@ -20803,9 +21034,9 @@ export class Driving3DModule {
 
     const activeFit = getOutfitSpec(entry.equipped || 'original_fit');
     if (target === 'taleel') {
-      await this.firstPersonArms?.applyOutfit?.(activeFit, modelSpec);
+      await this.firstPersonArms?.applyOutfit?.(activeFit, modelSpec, entry);
     } else {
-      await this.irisPassenger?.applyOutfit?.(activeFit, modelSpec);
+      await this.irisPassenger?.applyOutfit?.(activeFit, modelSpec, entry);
       this.showHeartPopup('Iris ♥');
       if (price > 0) {
         this.playIrisGiftExchange();
@@ -20865,9 +21096,9 @@ export class Driving3DModule {
 
     const activeModelSpec = getAvatarModelSpec(entry.equippedModel || 'default_avatar');
     if (target === 'taleel') {
-      await this.firstPersonArms?.applyOutfit?.(outfit, activeModelSpec);
+      await this.firstPersonArms?.applyOutfit?.(outfit, activeModelSpec, entry);
     } else {
-      await this.irisPassenger?.applyOutfit?.(outfit, activeModelSpec);
+      await this.irisPassenger?.applyOutfit?.(outfit, activeModelSpec, entry);
       this.showHeartPopup('Iris ♥');
       if (price > 0) {
         this.playIrisGiftExchange();
@@ -21152,6 +21383,7 @@ export class Driving3DModule {
     }
     this.boutiquePreviewOutfitId = null;
     this.boutiquePreviewModelId = null;
+    this.boutiquePreviewStudioItem = null;
     this._gpMenuIndex = 0;
 
     if (chosenTarget === 'taleel' || chosenTarget === 'iris') {
@@ -21164,11 +21396,16 @@ export class Driving3DModule {
     this.boutiqueStandPanelEl?.classList.remove('is-hidden');
     this.syncFootModeUI();
     this.updateFuelAndStatusUI();
+    void fetchStudioDriveItems({ force: true }).then(() => {
+      if (this.activeShopMode === 'boutique') {
+        this.renderBoutiqueStandShop();
+      }
+    });
   }
 
   enterLockedBoutiquePreview(targetKey = 'taleel') {
     const target = targetKey === 'iris' ? 'iris' : 'taleel';
-    if (!this.outfitState) this.outfitState = loadSavedOutfitState();
+    this.outfitState = loadSavedOutfitState();
     const entry = this.outfitState?.[target] || {};
     const equippedModelId = entry.equippedModel || 'default_avatar';
     const equippedIdx = Math.max(0, CHARACTER_MODELS.findIndex((m) => m.id === equippedModelId));
@@ -21178,6 +21415,7 @@ export class Driving3DModule {
     this.activeShopMode = 'boutique';
     this.boutiquePreviewOutfitId = null;
     this.boutiquePreviewModelId = null;
+    this.boutiquePreviewStudioItem = null;
     this._boutiqueLastPreviewModelId = equippedModelId;
     this._gpMenuIndex = equippedIdx;
     this.renderBoutiqueStandShop();
@@ -21217,16 +21455,21 @@ export class Driving3DModule {
   _updateBoutiqueOptionStates() {
     const panel = this.boutiqueStandPanelEl;
     if (!panel || this.activeShopMode !== 'boutique') return;
-    if (!this.outfitState) this.outfitState = loadSavedOutfitState();
+    this.outfitState = loadSavedOutfitState();
     const target = this.boutiqueStandTarget === 'iris' ? 'iris' : 'taleel';
     const entry = this.outfitState[target] || {
       owned: ['original_fit'],
       equipped: 'original_fit',
       ownedModels: ['default_avatar'],
-      equippedModel: 'default_avatar'
+      equippedModel: 'default_avatar',
+      ownedStudioItems: [],
+      equippedStudioItems: [],
+      isBald: false
     };
     const ownedModelsSet = new Set(entry.ownedModels || ['default_avatar']);
     const equippedModelId = entry.equippedModel || 'default_avatar';
+    const ownedStudioSet = new Set(entry.ownedStudioItems || []);
+    const equippedStudioSet = new Set(entry.equippedStudioItems || []);
 
     const cashEl = panel.querySelector('.shop-overlay-cash');
     if (cashEl) cashEl.textContent = this.formatCurrency(this.cash);
@@ -21245,6 +21488,37 @@ export class Driving3DModule {
         statusEl.textContent = isEquipped ? 'ACTIVE' : isOwned ? 'OWNED' : this.formatCurrency(spec.price);
       }
     });
+
+    const baldBtn = panel.querySelector('[data-stand-bald]');
+    if (baldBtn) {
+      const baldOn = Boolean(entry.isBald);
+      baldBtn.classList.toggle('is-equipped', baldOn);
+      const titleEl = baldBtn.querySelector('.gta-boutique-opt-title');
+      if (titleEl) titleEl.textContent = baldOn ? 'Bald Head (Hair Hidden)' : 'Bald Mode (Hide Hair)';
+      const statusEl = baldBtn.querySelector('.gta-boutique-opt-status');
+      if (statusEl) {
+        statusEl.className = `gta-boutique-opt-status${baldOn ? '' : ' is-owned'}`;
+        statusEl.textContent = baldOn ? 'ON' : 'OFF';
+      }
+    }
+
+    const studioById = new Map((getCachedStudioDriveItems() || []).map((it) => [it.id, it]));
+    panel.querySelectorAll('[data-stand-studio]').forEach((btn) => {
+      const sId = btn.dataset.standStudio;
+      const sItem = studioById.get(sId);
+      if (!sItem) return;
+      const isOwned = ownedStudioSet.has(sId) || (Number(sItem.price) || 0) === 0;
+      const isEquipped = equippedStudioSet.has(sId);
+      const isPreview = this.boutiquePreviewStudioItem === sId;
+      btn.classList.toggle('is-equipped', isEquipped);
+      btn.classList.toggle('is-previewing', isPreview);
+      const statusEl = btn.querySelector('.gta-boutique-opt-status');
+      if (statusEl) {
+        statusEl.className = `gta-boutique-opt-status${isEquipped ? '' : isOwned ? ' is-owned' : ' is-price'}`;
+        statusEl.textContent = isEquipped ? 'EQUIPPED' : isOwned ? 'OWNED' : this.formatCurrency(sItem.price);
+      }
+    });
+
     this._syncBoutiqueOptionFocus(panel);
   }
 
@@ -21318,7 +21592,7 @@ export class Driving3DModule {
     this._boutiqueLastPreviewModelId = modelSpec.id;
     this._updateBoutiqueOptionStates();
 
-    await rig?.applyOutfit?.(fitSpec, modelSpec);
+    await rig?.applyOutfit?.(fitSpec, modelSpec, entry);
     if (this.activeShopMode !== 'boutique') return;
     rig?.triggerExpression?.('smile', 2.2);
     rig?.triggerTalk?.(1.1, 0.72);
@@ -21362,11 +21636,11 @@ export class Driving3DModule {
 
     const fitSpec = getOutfitSpec(entry.equipped || 'original_fit');
     if (target === 'taleel') {
-      await this.firstPersonArms?.applyOutfit?.(fitSpec, modelSpec);
+      await this.firstPersonArms?.applyOutfit?.(fitSpec, modelSpec, entry);
       this.firstPersonArms?.triggerExpression?.('smile', 2.6);
       this.firstPersonArms?.triggerTalk?.(1.7, 0.85);
     } else {
-      await this.irisPassenger?.applyOutfit?.(fitSpec, modelSpec);
+      await this.irisPassenger?.applyOutfit?.(fitSpec, modelSpec, entry);
       this.irisPassenger?.triggerExpression?.('smile', 2.8);
       if (!(price > 0)) {
         this.irisPassenger?.triggerTalk?.(1.7, 0.85);
@@ -21399,24 +21673,54 @@ export class Driving3DModule {
     const activeModelSpec = getAvatarModelSpec(this.boutiquePreviewModelId || entry.equippedModel || 'default_avatar');
     this.boutiquePreviewOutfitId = outfitId;
     if (target === 'iris') {
-      await this.irisPassenger?.applyOutfit?.(spec, activeModelSpec);
+      await this.irisPassenger?.applyOutfit?.(spec, activeModelSpec, entry);
     } else {
-      await this.firstPersonArms?.applyOutfit?.(spec, activeModelSpec);
+      await this.firstPersonArms?.applyOutfit?.(spec, activeModelSpec, entry);
     }
     this.showPickupToast(`Trying on ${spec.name}`, 'info');
     this._updateBoutiqueOptionStates();
   }
 
+  async previewBoutiqueStudioItem(studioItemId, opts = {}) {
+    if (this.activeShopMode !== 'boutique') return;
+    const target = this.boutiqueStandTarget === 'iris' ? 'iris' : 'taleel';
+    const rig = target === 'iris' ? this.irisPassenger : this.firstPersonArms;
+    if (!rig || !rig.ready) return;
+    const catalog = getCachedStudioDriveItems();
+    const sItem = catalog.find((it) => it.id === studioItemId);
+    if (!sItem) return;
+
+    this.boutiquePreviewStudioItem = studioItemId;
+    this._updateBoutiqueOptionStates();
+
+    const baseEntry = this.outfitState?.[target] || {};
+    const slotById = new Map(catalog.map((c) => [c.id, c.slotId]));
+    let previewEq = (baseEntry.equippedStudioItems || []).filter((id) => id !== studioItemId);
+    if (sItem.slotId) {
+      previewEq = previewEq.filter((id) => slotById.get(id) !== sItem.slotId);
+    }
+    previewEq.push(studioItemId);
+    const previewState = { ...baseEntry, equippedStudioItems: previewEq };
+
+    await applyStudioItemsToCharacterRig(rig, catalog, previewState);
+    if (!opts.quiet) {
+      this.showPickupToast(`Trying on ${sItem.name}`, 'info');
+    }
+  }
+
   async buyOrEquipStandOutfit(outfitId) {
     const outfit = getOutfitSpec(outfitId);
     if (!outfit) return;
-    if (!this.outfitState) this.outfitState = loadSavedOutfitState();
+    this.outfitState = loadSavedOutfitState();
     const target = this.boutiqueStandTarget === 'iris' ? 'iris' : 'taleel';
     const entry = this.outfitState[target] || (this.outfitState[target] = {
       owned: ['original_fit'],
       equipped: 'original_fit',
       ownedModels: ['default_avatar'],
-      equippedModel: 'default_avatar'
+      equippedModel: 'default_avatar',
+      ownedStudioItems: [],
+      equippedStudioItems: [],
+      isBald: false
     });
     const ownedSet = new Set(entry.owned || ['original_fit']);
     const alreadyOwned = ownedSet.has(outfit.id) || outfit.price === 0;
@@ -21439,9 +21743,9 @@ export class Driving3DModule {
 
     const activeModelSpec = getAvatarModelSpec(entry.equippedModel || 'default_avatar');
     if (target === 'taleel') {
-      await this.firstPersonArms?.applyOutfit?.(outfit, activeModelSpec);
+      await this.firstPersonArms?.applyOutfit?.(outfit, activeModelSpec, entry);
     } else {
-      await this.irisPassenger?.applyOutfit?.(outfit, activeModelSpec);
+      await this.irisPassenger?.applyOutfit?.(outfit, activeModelSpec, entry);
       this.showHeartPopup('Iris ♥');
       if (price > 0) {
         this.playIrisGiftExchange();
@@ -21460,16 +21764,24 @@ export class Driving3DModule {
   renderBoutiqueStandShop() {
     const panel = this.boutiqueStandPanelEl;
     if (!panel) return;
-    if (!this.outfitState) this.outfitState = loadSavedOutfitState();
+    this.outfitState = loadSavedOutfitState();
     const target = this.boutiqueStandTarget === 'iris' ? 'iris' : 'taleel';
     const entry = this.outfitState[target] || {
       owned: ['original_fit'],
       equipped: 'original_fit',
       ownedModels: ['default_avatar'],
-      equippedModel: 'default_avatar'
+      equippedModel: 'default_avatar',
+      ownedStudioItems: [],
+      equippedStudioItems: [],
+      isBald: false
     };
     const ownedModelsSet = new Set(entry.ownedModels || ['default_avatar']);
     const equippedModelId = entry.equippedModel || 'default_avatar';
+    const studioItems = this._getStudioItemsForTarget(target);
+    const ownedStudioSet = new Set(entry.ownedStudioItems || []);
+    const equippedStudioSet = new Set(entry.equippedStudioItems || []);
+    const baldOn = Boolean(entry.isBald);
+    let idxCounter = 0;
 
     panel.classList.remove('is-armory');
     panel.innerHTML = `
@@ -21481,11 +21793,12 @@ export class Driving3DModule {
         <span class="shop-overlay-cash">${this.formatCurrency(this.cash)}</span>
       </div>
       <div class="boutique-section-kicker">
-        <span>Outfits</span>
+        <span>Outfits &amp; Hair</span>
         <span class="boutique-type-badge is-model">HOVER TO SWAP</span>
       </div>
       <div class="gta-boutique-list">
-        ${CHARACTER_MODELS.map((m, idx) => {
+        ${CHARACTER_MODELS.map((m) => {
+          const idx = idxCounter++;
           const isOwned = ownedModelsSet.has(m.id) || m.price === 0;
           const isEquipped = equippedModelId === m.id;
           const isPreview = this.boutiquePreviewModelId === m.id;
@@ -21507,15 +21820,62 @@ export class Driving3DModule {
             </button>
           `;
         }).join('')}
+        <button type="button"
+          class="gta-boutique-option${target === 'iris' ? ' is-iris' : ''}${baldOn ? ' is-equipped' : ''}"
+          data-gp-item="style:bald"
+          data-stand-bald="1"
+          data-idx="${idxCounter++}">
+          <span class="gta-boutique-opt-main">
+            <span class="gta-boutique-opt-title">${baldOn ? 'Bald Head (Hair Hidden)' : 'Bald Mode (Hide Hair)'}</span>
+            <span class="gta-boutique-opt-sub">Click to toggle clean bald head vs natural hair</span>
+          </span>
+          <span class="gta-boutique-opt-right">
+            <span class="gta-boutique-opt-status${baldOn ? '' : ' is-owned'}">${baldOn ? 'ON' : 'OFF'}</span>
+          </span>
+        </button>
       </div>
+      ${studioItems.length > 0 ? `
+        <div class="boutique-section-kicker" style="margin-top:0.45rem;">
+          <span>Studio Items &amp; Accessories</span>
+          <span class="boutique-type-badge is-model">${studioItems.length} ITEMS</span>
+        </div>
+        <div class="gta-boutique-list">
+          ${studioItems.map((s) => {
+            const idx = idxCounter++;
+            const isOwned = ownedStudioSet.has(s.id) || (Number(s.price) || 0) === 0;
+            const isEquipped = equippedStudioSet.has(s.id);
+            const isPreview = this.boutiquePreviewStudioItem === s.id;
+            const statusClass = isEquipped ? '' : isOwned ? ' is-owned' : ' is-price';
+            const statusText = isEquipped ? 'EQUIPPED' : isOwned ? 'OWNED' : this.formatCurrency(s.price);
+            const slotLbl = this._formatStudioSlotLabel(s.slotId);
+            const rigLbl = s.bindMode === 'skinned' ? 'Auto-Rigged' : s.bindMode === 'prerigged' ? 'Rigged' : 'Bone-Snapped';
+            return `
+              <button type="button"
+                class="gta-boutique-option${target === 'iris' ? ' is-iris' : ''}${isEquipped ? ' is-equipped' : ''}${isPreview ? ' is-previewing' : ''}"
+                data-gp-item="studio:${s.id}"
+                data-stand-studio="${s.id}"
+                data-idx="${idx}">
+                <span class="gta-boutique-opt-main">
+                  <span class="gta-boutique-opt-title">${s.name}</span>
+                  <span class="gta-boutique-opt-sub">${slotLbl} · ${rigLbl}${s.hideHair ? ' · Hides Hair' : ''}</span>
+                </span>
+                <span class="gta-boutique-opt-right">
+                  <span class="gta-boutique-opt-status${statusClass}">${statusText}</span>
+                </span>
+              </button>
+            `;
+          }).join('')}
+        </div>
+      ` : ''}
       <div class="shop-overlay-foot">
         <span class="gta-boutique-foot-hint">Hover / ↑↓ Swap · <span class="gta-boutique-keycap">X</span> / Click Equip</span>
         <button type="button" class="driving-btn driving-btn-sm" id="btn-stand-close">Step Back (Esc / ○)</button>
       </div>
     `;
 
-    panel.querySelectorAll('[data-stand-model]').forEach((btn, idx) => {
+    panel.querySelectorAll('[data-stand-model]').forEach((btn) => {
       const mId = btn.dataset.standModel;
+      const idx = Number(btn.dataset.idx) || 0;
       btn.addEventListener('pointerenter', (e) => {
         if (e.pointerType === 'touch') return;
         this._gpMenuIndex = idx;
@@ -21531,23 +21891,64 @@ export class Driving3DModule {
         this.buyOrEquipStandModel(mId);
       });
     });
+
+    const baldBtn = panel.querySelector('[data-stand-bald]');
+    if (baldBtn) {
+      const idx = Number(baldBtn.dataset.idx) || 0;
+      baldBtn.addEventListener('pointerenter', (e) => {
+        if (e.pointerType === 'touch') return;
+        this._gpMenuIndex = idx;
+        this._syncBoutiqueOptionFocus(panel);
+      });
+      baldBtn.addEventListener('focus', () => {
+        this._gpMenuIndex = idx;
+        this._syncBoutiqueOptionFocus(panel);
+      });
+      baldBtn.addEventListener('click', () => {
+        this._gpMenuIndex = idx;
+        void this.toggleCharacterBaldMode(target, { interior: false });
+      });
+    }
+
+    const studioById = new Map(studioItems.map((s) => [s.id, s]));
+    panel.querySelectorAll('[data-stand-studio]').forEach((btn) => {
+      const sId = btn.dataset.standStudio;
+      const sItem = studioById.get(sId);
+      const idx = Number(btn.dataset.idx) || 0;
+      btn.addEventListener('pointerenter', (e) => {
+        if (e.pointerType === 'touch') return;
+        this._gpMenuIndex = idx;
+        this._syncBoutiqueOptionFocus(panel);
+        void this.previewBoutiqueStudioItem(sId, { quiet: true });
+      });
+      btn.addEventListener('focus', () => {
+        this._gpMenuIndex = idx;
+        this._syncBoutiqueOptionFocus(panel);
+      });
+      btn.addEventListener('click', () => {
+        this._gpMenuIndex = idx;
+        if (sItem) void this.buyOrToggleStudioItem(sItem, target, { interior: false });
+      });
+    });
+
     panel.querySelector('#btn-stand-close')?.addEventListener('click', () => this.closeBoutiqueStandShop());
     this._syncBoutiqueOptionFocus(panel);
   }
 
   async _restoreBoutiqueStandPreview() {
-    if (!this.boutiquePreviewOutfitId && !this.boutiquePreviewModelId) return;
+    if (!this.boutiquePreviewOutfitId && !this.boutiquePreviewModelId && !this.boutiquePreviewStudioItem) return;
     const target = this.boutiqueStandTarget === 'iris' ? 'iris' : 'taleel';
     const entry = this.outfitState?.[target] || {};
     const eqSpec = getOutfitSpec(entry.equipped || 'original_fit');
     const eqModelSpec = getAvatarModelSpec(entry.equippedModel || 'default_avatar');
     this.boutiquePreviewOutfitId = null;
     this.boutiquePreviewModelId = null;
+    this.boutiquePreviewStudioItem = null;
     this._boutiqueLastPreviewModelId = eqModelSpec.id;
     if (target === 'iris') {
-      await this.irisPassenger?.applyOutfit?.(eqSpec, eqModelSpec);
+      await this.irisPassenger?.applyOutfit?.(eqSpec, eqModelSpec, entry);
     } else {
-      await this.firstPersonArms?.applyOutfit?.(eqSpec, eqModelSpec);
+      await this.firstPersonArms?.applyOutfit?.(eqSpec, eqModelSpec, entry);
     }
   }
 
@@ -23634,7 +24035,9 @@ export class Driving3DModule {
         this._syncBoutiqueOptionFocus(panel);
         if (this.activeShopMode === 'boutique') {
           const mId = items[this._gpMenuIndex]?.dataset?.standModel;
+          const sId = items[this._gpMenuIndex]?.dataset?.standStudio;
           if (mId) this.previewBoutiqueModel(mId, { quiet: true });
+          else if (sId) void this.previewBoutiqueStudioItem(sId, { quiet: true });
         }
       } else if (items.length && (e.code === 'ArrowDown' || e.code === 'KeyS' || (this.activeShopMode === 'boutique_select' && (e.code === 'ArrowRight' || e.code === 'KeyD')))) {
         e.preventDefault();
@@ -23642,7 +24045,9 @@ export class Driving3DModule {
         this._syncBoutiqueOptionFocus(panel);
         if (this.activeShopMode === 'boutique') {
           const mId = items[this._gpMenuIndex]?.dataset?.standModel;
+          const sId = items[this._gpMenuIndex]?.dataset?.standStudio;
           if (mId) this.previewBoutiqueModel(mId, { quiet: true });
+          else if (sId) void this.previewBoutiqueStudioItem(sId, { quiet: true });
         }
       } else if (items.length && !e.repeat && (e.code === 'KeyX' || e.code === 'Enter' || e.code === 'Space')) {
         e.preventDefault();
@@ -24361,8 +24766,11 @@ export class Driving3DModule {
         const items = Array.from(this.boutiqueStandPanelEl?.querySelectorAll('[data-gp-item]') || []).filter((el) => !el.disabled);
         const focused = items[Math.max(0, Math.min(items.length - 1, this._gpMenuIndex || 0))];
         const mId = focused?.dataset?.standModel;
+        const sId = focused?.dataset?.standStudio;
         if (mId) {
           this.previewBoutiqueModel(mId, { quiet: true });
+        } else if (sId) {
+          void this.previewBoutiqueStudioItem(sId, { quiet: true });
         }
       }
       if (justPressed(1) || justPressed(9)) {

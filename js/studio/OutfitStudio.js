@@ -42,9 +42,16 @@ import {
   loadSavedStudioPresets,
   saveStudioPreset,
   deleteStudioPreset,
+  serializeObjectToGlbBuffer,
   exportObjectAsGlb,
   exportRecipeAsJson
 } from './StudioExporter.js?v=3';
+import {
+  isHairMeshNode,
+  fetchStudioDriveItems,
+  deleteStudioDriveItem,
+  equipStudioItemInSavedState
+} from '../modules/DriveOutfits.js?v=3';
 
 const GITHUB_RAW_BASE = 'https://raw.githubusercontent.com/web-verses/seevisions/main/';
 
@@ -113,11 +120,14 @@ class OutfitStudioApp {
 
     this.toastTimer = null;
     this.uvDragging = false;
+    this.isBald = false;
+    this.publishedDriveItems = [];
 
     this.initThree();
     this.populateStaticControls();
     this.bindUI();
     this.renderSavedPresetsList();
+    void this.refreshPublishedDriveItemsList();
     this.animate();
 
     void this.loadCharacterFromUrl(this.currentCharacterUrl);
@@ -511,9 +521,39 @@ class OutfitStudioApp {
       this.reattachItemToCurrentAvatar(old);
     });
     this.refreshEquippedList();
+    this.applyBaldState();
 
     // Apply current animation
     void this.setAnimation(this.currentAnimUrl);
+  }
+
+  applyBaldState() {
+    let hairCount = 0;
+    if (this.modelRoot) {
+      this.modelRoot.traverse((obj) => {
+        if (isHairMeshNode(obj)) {
+          hairCount += 1;
+          obj.visible = !this.isBald;
+        }
+      });
+    }
+    const btn = document.getElementById('btn-toggle-bald');
+    if (btn) {
+      btn.textContent = this.isBald ? 'Bald: On' : 'Hair: On';
+      btn.classList.toggle('is-active', this.isBald);
+      btn.setAttribute('aria-pressed', this.isBald ? 'true' : 'false');
+    }
+    return hairCount;
+  }
+
+  setBaldMode(enabled) {
+    this.isBald = Boolean(enabled);
+    const hairCount = this.applyBaldState();
+    if (this.isBald && hairCount === 0) {
+      this.showToast('Bald Mode ON (classic rig has baked hair — switch to Taleel/Iris Default or Formal for a clean bald head).');
+    } else {
+      this.showToast(this.isBald ? 'Bald Mode ON — hair hidden.' : 'Hair visible.');
+    }
   }
 
   reattachItemToCurrentAvatar(oldItem) {
@@ -1148,7 +1188,11 @@ class OutfitStudioApp {
     this.selectedItemId = itemId;
     const item = this.getSelectedItem();
     const exportItemBtn = document.getElementById('btn-export-selected');
+    const sendDriveBtn = document.getElementById('btn-send-to-drive');
+    const publishPanelBtn = document.getElementById('btn-open-publish-drive');
     if (exportItemBtn) exportItemBtn.disabled = !item;
+    if (sendDriveBtn) sendDriveBtn.disabled = !item;
+    if (publishPanelBtn) publishPanelBtn.disabled = !item;
 
     if (item && item.holder.visible && !item.wasAutoSkinned) {
       const activeMode = document.querySelector('.tool-btn[data-gizmo].is-active')?.dataset.gizmo || 'orbit';
@@ -1498,6 +1542,7 @@ class OutfitStudioApp {
       savedAt: new Date().toISOString(),
       characterUrl: this.currentCharacterUrl,
       characterBlobKey: this.currentCharacterBlobKey,
+      isBald: Boolean(this.isBald),
       materials: materialsOut,
       items: this.items.map((it) => ({
         name: it.name,
@@ -1592,6 +1637,8 @@ class OutfitStudioApp {
           await this.addGlbItemFromBuffer(buf, it.name, it.slotId, it);
         }
       }
+      this.isBald = Boolean(recipe.isBald);
+      this.applyBaldState();
       this.showToast(`Loaded "${recipe.name || 'Preset'}"`);
     } finally {
       this.hideLoading();
@@ -1744,6 +1791,235 @@ class OutfitStudioApp {
       }
       this.hideLoading();
     }
+  }
+
+  /* ========================================================================
+     AUTOMATED FIT, RIG & SEND TO 3D DRIVE BOUTIQUE
+     ======================================================================== */
+  openPublishToDriveModal() {
+    const item = this.getSelectedItem();
+    if (!item) {
+      this.showToast('Load and select a .GLB item first.');
+      return;
+    }
+    const modal = document.getElementById('publish-drive-modal');
+    if (!modal) return;
+
+    const slotId = item.slotId || 'head_hat';
+    const isCloth = Boolean(SLOT_PRESETS[slotId]?.clothingMode);
+    const isIrisAvatar = /iris/i.test(this.currentCharacterUrl || '');
+
+    document.getElementById('pub-item-name').value = item.name || 'Studio Item';
+    document.getElementById('pub-item-slot').value = slotId;
+    document.getElementById('pub-item-target').value = isIrisAvatar ? 'iris' : 'both';
+    document.getElementById('pub-item-rig-mode').value = item.preRigged
+      ? 'auto'
+      : (item.wasAutoSkinned || isCloth ? 'auto' : 'rigid');
+    document.getElementById('pub-item-price').value = '0';
+
+    document.getElementById('pub-hide-hair').checked = Boolean(
+      this.isBald || slotId === 'head_hat' || slotId === 'head_mask'
+    );
+    document.getElementById('pub-hide-top').checked = slotId === 'cloth_top' || slotId === 'cloth_full';
+    document.getElementById('pub-hide-bottom').checked = slotId === 'cloth_bottom' || slotId === 'cloth_full';
+    document.getElementById('pub-hide-shoes').checked = slotId === 'cloth_full';
+    document.getElementById('pub-auto-equip').checked = true;
+
+    modal.classList.remove('is-hidden');
+  }
+
+  closePublishToDriveModal() {
+    document.getElementById('publish-drive-modal')?.classList.add('is-hidden');
+  }
+
+  async prepareAndPublishItemToDrive(item, opts = {}) {
+    if (!item || !item.holder || !item.contentGroup || !this.modelRoot) {
+      throw new Error('Select a fitted item and avatar first.');
+    }
+
+    const slotId = opts.slotId || item.slotId || 'head_hat';
+    const preset = SLOT_PRESETS[slotId] || SLOT_PRESETS.head_hat;
+    const requestedRig = opts.rigMode || 'auto';
+    let bindMode = 'rigid';
+    if (item.preRigged) {
+      bindMode = 'prerigged';
+    } else if (
+      requestedRig === 'skinned' ||
+      (requestedRig === 'auto' && (item.wasAutoSkinned || preset.clothingMode))
+    ) {
+      bindMode = 'skinned';
+    }
+
+    this.showLoading(`Fitting, rigging & publishing "${opts.name || item.name}"...`);
+    this.transformControls.detach();
+
+    const prevAnim = this.currentAnimUrl;
+    const wasMixed = Boolean(this.mixer);
+    const prevHolderVis = item.holder.visible;
+    const prevContentVis = item.contentGroup.visible;
+    const hiddenDescendants = [];
+
+    try {
+      // Auto-shape clothing if user jumped straight to Send to 3D Drive without clicking Shape + Rig
+      if (
+        bindMode === 'skinned' &&
+        !item.preRigged &&
+        !item.wasAutoSkinned &&
+        this.avatarBodyProfile &&
+        !this.hasNonDefaultShape(item.shapeParams)
+      ) {
+        this.runAutoShapeOnItem(item, { analyze: true, autoBind: false, silent: true });
+      }
+
+      if (this.mixer) {
+        this.mixer.stopAllAction();
+        this.mixer = null;
+        this.currentAction = null;
+      }
+      this.resetBonesToRest();
+      this.rigRoot.updateMatrixWorld(true);
+
+      // Compute exact T-Pose transforms in calibration coordinate frame (100% parity with DriveFirstPersonArms)
+      const boneName = item.boneName || preset.bone || 'mixamorigHead';
+      const targetBone = this.bones[boneName] || this.bones.mixamorigHead || this.modelRoot;
+
+      item.holder.updateMatrixWorld(true);
+      targetBone.updateMatrixWorld(true);
+      this.modelRoot.updateMatrixWorld(true);
+
+      const boneInv = targetBone.matrixWorld.clone().invert();
+      const boneRelMat = boneInv.multiply(item.holder.matrixWorld);
+      const bPos = new THREE.Vector3();
+      const bQuat = new THREE.Quaternion();
+      const bScale = new THREE.Vector3();
+      boneRelMat.decompose(bPos, bQuat, bScale);
+
+      const modelInv = this.modelRoot.matrixWorld.clone().invert();
+      const modelRelMat = modelInv.multiply(item.holder.matrixWorld);
+      const mPos = new THREE.Vector3();
+      const mQuat = new THREE.Quaternion();
+      const mScale = new THREE.Vector3();
+      modelRelMat.decompose(mPos, mQuat, mScale);
+
+      // Temporarily make contentGroup visible so GLTFExporter includes it even when autoSkinned hid item.holder
+      item.holder.visible = true;
+      item.contentGroup.visible = true;
+      item.contentGroup.traverse((obj) => {
+        if (obj.visible === false) {
+          hiddenDescendants.push(obj);
+          obj.visible = true;
+        }
+      });
+
+      // Ensure any anti-clip inflate adjusted after auto-skinning is baked onto item.holder
+      if (!item.preRigged && item.inflateMm) {
+        applyAntiClipInflate(item.holder, item.inflateMm);
+      }
+
+      // Export clean contentGroup geometry + materials (transform is applied via boneLocalTransform / modelLocalTransform in 3D Drive)
+      const exportScene = new THREE.Scene();
+      exportScene.name = 'Scene';
+      const prevParent = item.contentGroup.parent;
+      exportScene.add(item.contentGroup);
+
+      let glbBuffer;
+      try {
+        glbBuffer = await serializeObjectToGlbBuffer(THREE, exportScene);
+      } finally {
+        if (prevParent) prevParent.add(item.contentGroup);
+      }
+
+      const metaPayload = {
+        name: String(opts.name || item.name || 'Studio Item').trim().slice(0, 60),
+        slotId,
+        category: preset.clothingMode ? 'clothing' : 'accessory',
+        targetCharacter: opts.targetCharacter || 'both',
+        bindMode,
+        boneName,
+        boneLocalTransform: {
+          pos: [bPos.x, bPos.y, bPos.z],
+          quat: [bQuat.x, bQuat.y, bQuat.z, bQuat.w],
+          scale: [bScale.x, bScale.y, bScale.z]
+        },
+        modelLocalTransform: {
+          pos: [mPos.x, mPos.y, mPos.z],
+          quat: [mQuat.x, mQuat.y, mQuat.z, mQuat.w],
+          scale: [mScale.x, mScale.y, mScale.z]
+        },
+        sourceCharHeight: this.characterMetrics?.height || 1.75,
+        sourceAvatarUrl: this.currentCharacterUrl || '',
+        price: Number(opts.price) || 0,
+        hideHair: Boolean(opts.hideHair),
+        hideParts: {
+          top: Boolean(opts.hideParts?.top),
+          bottom: Boolean(opts.hideParts?.bottom),
+          shoes: Boolean(opts.hideParts?.shoes)
+        }
+      };
+
+      const res = await fetch('/api/studio-items/publish', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'model/gltf-binary',
+          'x-studio-meta': encodeURIComponent(JSON.stringify(metaPayload))
+        },
+        body: glbBuffer
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.ok || !data.item) {
+        throw new Error(data?.error || `Server returned ${res.status}`);
+      }
+
+      const latestCatalog = await fetchStudioDriveItems({ force: true });
+      if (opts.autoEquip !== false) {
+        equipStudioItemInSavedState(data.item, metaPayload.targetCharacter, true, latestCatalog);
+      }
+
+      await this.refreshPublishedDriveItemsList(latestCatalog);
+      this.closePublishToDriveModal();
+      this.showToast(
+        opts.autoEquip !== false
+          ? `Published & equipped "${data.item.name}" in 3D Drive!`
+          : `Added "${data.item.name}" to Neon Threads Boutique in 3D Drive!`
+      );
+      return data.item;
+    } finally {
+      hiddenDescendants.forEach((obj) => {
+        obj.visible = false;
+      });
+      item.holder.visible = prevHolderVis;
+      item.contentGroup.visible = prevContentVis;
+      if (wasMixed && prevAnim && prevAnim !== 'tpose') {
+        void this.setAnimation(prevAnim);
+      }
+      this.hideLoading();
+    }
+  }
+
+  async refreshPublishedDriveItemsList(prefetched = null) {
+    const listEl = document.getElementById('published-drive-items-list');
+    if (!listEl) return;
+    const items = Array.isArray(prefetched) ? prefetched : await fetchStudioDriveItems({ force: true });
+    this.publishedDriveItems = items;
+    if (items.length === 0) {
+      listEl.innerHTML = '<div class="empty-state">No custom studio items published to 3D Drive yet.</div>';
+      return;
+    }
+    listEl.innerHTML = items.map((it) => {
+      const targetTxt = it.targetCharacter === 'iris' ? 'Iris' : it.targetCharacter === 'taleel' ? 'Taleel' : 'Taleel & Iris';
+      const rigTxt = it.bindMode === 'skinned' ? 'Auto-Skinned' : it.bindMode === 'prerigged' ? 'Pre-Rigged' : 'Rigid Bone';
+      return `
+        <div class="item-card" data-drive-item-id="${this.escapeHtml(it.id)}">
+          <div class="item-card-meta">
+            <span class="item-card-name">${this.escapeHtml(it.name)}</span>
+            <span class="item-card-sub">${this.escapeHtml(targetTxt)} &bull; ${this.escapeHtml(rigTxt)}${it.hideHair ? ' &bull; Bald' : ''}</span>
+          </div>
+          <div class="item-card-actions">
+            <button type="button" class="mini-btn is-danger" data-del-drive-item="${this.escapeHtml(it.id)}">Del</button>
+          </div>
+        </div>
+      `;
+    }).join('');
   }
 
   /* ========================================================================
@@ -2017,10 +2293,9 @@ class OutfitStudioApp {
       const mm = Number(e.target.value) || 0;
       item.inflateMm = mm;
       document.getElementById('val-inflate').textContent = `${mm} mm`;
+      applyAntiClipInflate(item.holder, mm);
       if (item.autoSkinnedGroup) {
         applyAntiClipInflate(item.autoSkinnedGroup, mm);
-      } else {
-        applyAntiClipInflate(item.holder, mm);
       }
     });
 
@@ -2296,6 +2571,71 @@ class OutfitStudioApp {
       if (loadEl) {
         const preset = loadSavedStudioPresets().find((p) => p.id === loadEl.dataset.loadPreset);
         if (preset) await this.applyRecipe(preset);
+      }
+    });
+
+    document.getElementById('btn-toggle-bald')?.addEventListener('click', () => {
+      this.setBaldMode(!this.isBald);
+    });
+
+    document.getElementById('btn-send-to-drive')?.addEventListener('click', () => this.openPublishToDriveModal());
+    document.getElementById('btn-item-send-drive')?.addEventListener('click', () => this.openPublishToDriveModal());
+    document.getElementById('btn-open-publish-drive')?.addEventListener('click', () => this.openPublishToDriveModal());
+    document.getElementById('btn-close-publish-modal')?.addEventListener('click', () => this.closePublishToDriveModal());
+    document.getElementById('btn-cancel-publish-modal')?.addEventListener('click', () => this.closePublishToDriveModal());
+    document.getElementById('publish-drive-modal')?.addEventListener('click', (e) => {
+      if (e.target.id === 'publish-drive-modal') this.closePublishToDriveModal();
+    });
+
+    document.getElementById('pub-item-slot')?.addEventListener('change', (e) => {
+      const slot = e.target.value;
+      document.getElementById('pub-hide-hair').checked = Boolean(
+        this.isBald || slot === 'head_hat' || slot === 'head_mask'
+      );
+      document.getElementById('pub-hide-top').checked = slot === 'cloth_top' || slot === 'cloth_full';
+      document.getElementById('pub-hide-bottom').checked = slot === 'cloth_bottom' || slot === 'cloth_full';
+      document.getElementById('pub-hide-shoes').checked = slot === 'cloth_full';
+    });
+
+    document.getElementById('btn-confirm-publish-drive')?.addEventListener('click', async () => {
+      const item = this.getSelectedItem();
+      if (!item) return;
+      const btn = document.getElementById('btn-confirm-publish-drive');
+      if (btn) btn.disabled = true;
+      try {
+        await this.prepareAndPublishItemToDrive(item, {
+          name: document.getElementById('pub-item-name')?.value || item.name,
+          slotId: document.getElementById('pub-item-slot')?.value || item.slotId,
+          targetCharacter: document.getElementById('pub-item-target')?.value || 'both',
+          rigMode: document.getElementById('pub-item-rig-mode')?.value || 'auto',
+          price: Number(document.getElementById('pub-item-price')?.value || 0),
+          hideHair: Boolean(document.getElementById('pub-hide-hair')?.checked),
+          hideParts: {
+            top: Boolean(document.getElementById('pub-hide-top')?.checked),
+            bottom: Boolean(document.getElementById('pub-hide-bottom')?.checked),
+            shoes: Boolean(document.getElementById('pub-hide-shoes')?.checked)
+          },
+          autoEquip: Boolean(document.getElementById('pub-auto-equip')?.checked)
+        });
+      } catch (err) {
+        console.error('Publish to 3D Drive failed:', err);
+        this.showToast(`Failed publishing: ${err?.message || 'Error'}`);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    });
+
+    document.getElementById('btn-refresh-drive-items')?.addEventListener('click', () => {
+      void this.refreshPublishedDriveItemsList();
+    });
+
+    document.getElementById('published-drive-items-list')?.addEventListener('click', async (e) => {
+      const delBtn = e.target.closest('[data-del-drive-item]');
+      if (!delBtn) return;
+      const ok = await deleteStudioDriveItem(delBtn.dataset.delDriveItem);
+      if (ok) {
+        await this.refreshPublishedDriveItemsList();
+        this.showToast('Removed item from 3D Drive Boutique.');
       }
     });
 

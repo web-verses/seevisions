@@ -6,8 +6,19 @@
    + optional full model swap) and persisting choices in localStorage.
    ========================================================================== */
 
+import {
+  tryBindPreRiggedClothing,
+  buildCharacterSkinSampler,
+  autoSkinItemToCharacter
+} from '../studio/AutoFitAndSkinning.js?v=3';
+import { loadGltfCached } from './DrivePerfOptimizer.js?v=2';
+
 export const OUTFIT_STORAGE_KEY = 'corelite_outfits_v2';
 export const LEGACY_OUTFIT_STORAGE_KEY = 'corelite_outfits_v1';
+
+let _studioItemsCache = [];
+let _studioItemsFetched = false;
+let _studioItemsInFlight = null;
 
 export const CHARACTER_MODELS = [
   {
@@ -62,19 +73,95 @@ export function getOutfitSpec(outfitId) {
   return CHARACTER_OUTFITS.find((o) => o.id === outfitId) || CHARACTER_OUTFITS[0];
 }
 
+export function isHairMeshNode(obj) {
+  if (!obj || !obj.isMesh) return false;
+  const nm = String(obj.name || '').toLowerCase();
+  if (!nm || /lash|eyelash|brow|eyebrow/.test(nm)) return false;
+  return (
+    nm.includes('haircut') ||
+    /(?:^|[^a-z])(hair|wig|ponytail|braid|dreads?|afro)(?:[^a-z]|$)/i.test(nm)
+  );
+}
+
+export function getDefaultOutfitPartKey(obj) {
+  if (!obj || !obj.isMesh) return null;
+  const nm = String(obj.name || '').toLowerCase();
+  if (nm.includes('outfit_top') || nm === 'outfit') return 'top';
+  if (nm.includes('outfit_bottom')) return 'bottom';
+  if (nm.includes('outfit_shoes') || nm.includes('footwear')) return 'shoes';
+  return null;
+}
+
+export function getCachedStudioDriveItems() {
+  return _studioItemsCache;
+}
+
+export async function fetchStudioDriveItems({ force = false } = {}) {
+  if (_studioItemsFetched && !force) {
+    return _studioItemsCache;
+  }
+  if (_studioItemsInFlight && !force) {
+    return _studioItemsInFlight;
+  }
+  _studioItemsInFlight = (async () => {
+    try {
+      const res = await fetch('/api/studio-items/list', { cache: 'no-store' });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      _studioItemsCache = Array.isArray(data?.items) ? data.items : [];
+      _studioItemsFetched = true;
+    } catch (err) {
+      console.warn('Could not load studio items catalog:', err);
+    } finally {
+      _studioItemsInFlight = null;
+    }
+    return _studioItemsCache;
+  })();
+  return _studioItemsInFlight;
+}
+
+export async function deleteStudioDriveItem(itemId) {
+  const id = String(itemId || '').trim();
+  if (!id) return false;
+  try {
+    const res = await fetch(`/api/studio-items/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      cache: 'no-store'
+    });
+    if (!res.ok) return false;
+    _studioItemsCache = _studioItemsCache.filter((it) => it.id !== id);
+    // Clean up local saved state references
+    const st = loadSavedOutfitState();
+    ['taleel', 'iris'].forEach((k) => {
+      st[k].ownedStudioItems = (st[k].ownedStudioItems || []).filter((x) => x !== id);
+      st[k].equippedStudioItems = (st[k].equippedStudioItems || []).filter((x) => x !== id);
+    });
+    saveOutfitState(st);
+    return true;
+  } catch (_err) {
+    return false;
+  }
+}
+
 export function loadSavedOutfitState() {
   const fallback = {
     taleel: {
       owned: ['original_fit'],
       equipped: 'original_fit',
       ownedModels: ['default_avatar'],
-      equippedModel: 'default_avatar'
+      equippedModel: 'default_avatar',
+      ownedStudioItems: [],
+      equippedStudioItems: [],
+      isBald: false
     },
     iris: {
       owned: ['original_fit'],
       equipped: 'original_fit',
       ownedModels: ['default_avatar'],
-      equippedModel: 'default_avatar'
+      equippedModel: 'default_avatar',
+      ownedStudioItems: [],
+      equippedStudioItems: [],
+      isBald: false
     }
   };
   try {
@@ -83,6 +170,19 @@ export function loadSavedOutfitState() {
     const parsed = JSON.parse(raw);
     const validFitIds = new Set(CHARACTER_OUTFITS.map((o) => o.id));
     const validModelIds = new Set(CHARACTER_MODELS.map((m) => m.id));
+    const normalizeIdList = (arr) => {
+      if (!Array.isArray(arr)) return [];
+      const out = [];
+      const seen = new Set();
+      arr.forEach((v) => {
+        const s = typeof v === 'string' ? v.trim() : '';
+        if (s && !seen.has(s)) {
+          seen.add(s);
+          out.push(s);
+        }
+      });
+      return out;
+    };
     const normalizeTarget = (entry) => {
       const ownedSet = new Set(
         (Array.isArray(entry?.owned) ? entry.owned : []).filter((id) => validFitIds.has(id))
@@ -97,11 +197,19 @@ export function loadSavedOutfitState() {
       ownedModelSet.add('default_avatar');
       const eqModel = ownedModelSet.has(entry?.equippedModel) ? entry.equippedModel : 'default_avatar';
 
+      const ownedStudioItems = normalizeIdList(entry?.ownedStudioItems);
+      const ownedStudioSet = new Set(ownedStudioItems);
+      const equippedStudioItems = normalizeIdList(entry?.equippedStudioItems)
+        .filter((id) => ownedStudioSet.has(id));
+
       return {
         owned: Array.from(ownedSet),
         equipped: eq,
         ownedModels: Array.from(ownedModelSet),
-        equippedModel: eqModel
+        equippedModel: eqModel,
+        ownedStudioItems,
+        equippedStudioItems,
+        isBald: Boolean(entry?.isBald)
       };
     };
     return {
@@ -118,6 +226,33 @@ export function saveOutfitState(state) {
   try {
     localStorage.setItem(OUTFIT_STORAGE_KEY, JSON.stringify(state));
   } catch (_err) {}
+}
+
+export function equipStudioItemInSavedState(studioItem, target = 'both', equipped = true, catalog = null) {
+  if (!studioItem?.id) return loadSavedOutfitState();
+  const state = loadSavedOutfitState();
+  const targets = target === 'both' ? ['taleel', 'iris'] : [target === 'iris' ? 'iris' : 'taleel'];
+  const list = Array.isArray(catalog) && catalog.length ? catalog : _studioItemsCache;
+  const slotById = new Map(list.map((it) => [it.id, it.slotId]));
+
+  targets.forEach((tKey) => {
+    const entry = state[tKey];
+    const ownedSet = new Set(entry.ownedStudioItems || []);
+    ownedSet.add(studioItem.id);
+    entry.ownedStudioItems = Array.from(ownedSet);
+
+    let eqList = (entry.equippedStudioItems || []).filter((id) => id !== studioItem.id);
+    if (equipped) {
+      if (studioItem.slotId) {
+        eqList = eqList.filter((id) => slotById.get(id) !== studioItem.slotId);
+      }
+      eqList.push(studioItem.id);
+    }
+    entry.equippedStudioItems = eqList;
+  });
+
+  saveOutfitState(state);
+  return state;
 }
 
 function buildStyledOutfitTexture(THREE, srcTex, outfitSpec) {
@@ -351,5 +486,270 @@ export function applyOutfitToCharacterRig(rig, outfitSpec) {
 
     headBone.add(headGrp);
     rig._outfitHeadGroup = headGrp;
+  }
+}
+
+function disposeStudioGroupsOnRig(rig) {
+  if (Array.isArray(rig._studioItemGroups)) {
+    rig._studioItemGroups.forEach((grp) => {
+      grp?.parent?.remove(grp);
+    });
+  }
+  if (Array.isArray(rig._studioDisposables)) {
+    rig._studioDisposables.forEach((d) => {
+      try { d?.dispose?.(); } catch (_err) {}
+    });
+  }
+  rig._studioItemGroups = [];
+  rig._studioHeadGroups = [];
+  rig._studioDisposables = [];
+}
+
+function applyTransformTuple(obj, tf) {
+  if (!obj || !tf) return;
+  if (Array.isArray(tf.pos) && tf.pos.length === 3) {
+    obj.position.set(tf.pos[0], tf.pos[1], tf.pos[2]);
+  }
+  if (Array.isArray(tf.quat) && tf.quat.length === 4) {
+    obj.quaternion.set(tf.quat[0], tf.quat[1], tf.quat[2], tf.quat[3]).normalize();
+  }
+  if (Array.isArray(tf.scale) && tf.scale.length === 3) {
+    obj.scale.set(tf.scale[0], tf.scale[1], tf.scale[2]);
+  }
+}
+
+function collectDisposables(root, outList, includeGeo = false) {
+  if (!root || !Array.isArray(outList)) return;
+  root.traverse((obj) => {
+    if (includeGeo && obj.geometry) outList.push(obj.geometry);
+    if (obj.material) {
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      mats.forEach((m) => {
+        if (!m) return;
+        outList.push(m);
+      });
+    }
+  });
+}
+
+function applyStudioMeshStyling(THREE, root) {
+  if (!root) return;
+  root.traverse((obj) => {
+    if (!obj.isMesh) return;
+    obj.frustumCulled = false;
+    obj.castShadow = true;
+    obj.receiveShadow = true;
+    if (Array.isArray(obj.material)) {
+      obj.material = obj.material.map((m) => (m?.clone ? m.clone() : m));
+    } else if (obj.material?.clone) {
+      obj.material = obj.material.clone();
+    }
+    const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+    mats.forEach((mat) => {
+      if (!mat) return;
+      if (mat.map) mat.map.colorSpace = THREE.SRGBColorSpace;
+      mat.needsUpdate = true;
+    });
+  });
+}
+
+export async function applyStudioItemsToCharacterRig(rig, studioItemsCatalog = [], targetOutfitState = null) {
+  if (!rig || !rig.ready || !rig.THREE || !rig.modelRoot) return;
+  const THREE = rig.THREE;
+  const seq = (rig._studioApplySeq = (rig._studioApplySeq || 0) + 1);
+
+  const catalog = Array.isArray(studioItemsCatalog) && studioItemsCatalog.length
+    ? studioItemsCatalog
+    : _studioItemsCache;
+  const targetKey = rig.isIris ? 'iris' : 'taleel';
+  const equippedIds = new Set(
+    Array.isArray(targetOutfitState?.equippedStudioItems) ? targetOutfitState.equippedStudioItems : []
+  );
+  const equippedSpecs = catalog.filter(
+    (it) =>
+      it &&
+      equippedIds.has(it.id) &&
+      (it.targetCharacter === 'both' || it.targetCharacter === targetKey || !it.targetCharacter)
+  );
+
+  const hideHair = Boolean(targetOutfitState?.isBald) || equippedSpecs.some((it) => Boolean(it.hideHair));
+  const hideParts = {
+    top: equippedSpecs.some((it) => Boolean(it.hideParts?.top)),
+    bottom: equippedSpecs.some((it) => Boolean(it.hideParts?.bottom)),
+    shoes: equippedSpecs.some((it) => Boolean(it.hideParts?.shoes))
+  };
+
+  rig._studioHideHair = hideHair;
+  rig._studioHideParts = hideParts;
+
+  // Apply hair & default garment visibility immediately
+  rig.modelRoot.traverse((obj) => {
+    if (!obj.isMesh) return;
+    if (obj.userData._origStudioVis === undefined) {
+      obj.userData._origStudioVis = obj.visible !== false;
+    }
+    if (isHairMeshNode(obj)) {
+      obj.visible = !rig._isHeadHidden && !hideHair && obj.userData._origStudioVis;
+      return;
+    }
+    const partKey = getDefaultOutfitPartKey(obj);
+    if (partKey) {
+      obj.visible = !hideParts[partKey] && obj.userData._origStudioVis;
+    }
+  });
+
+  disposeStudioGroupsOnRig(rig);
+  if (equippedSpecs.length === 0) return;
+
+  const gltfLoader = rig._gltfLoaderRef;
+  if (!gltfLoader) return;
+
+  const loadResults = await Promise.allSettled(
+    equippedSpecs.map((spec) =>
+      loadGltfCached(THREE, gltfLoader, spec.glbUrl, {
+        skeletonUtils: rig._skeletonUtilsRef || null,
+        clone: true,
+        maxTexSize: 1024,
+        maxAnisotropy: 2,
+        stripSecondaryMaps: false,
+        stripDataMaps: false,
+        label: `Studio: ${spec.name || spec.id}`
+      })
+    )
+  );
+
+  if (seq !== rig._studioApplySeq || rig.disposed || !rig.ready || !rig.modelRoot) {
+    return;
+  }
+
+  // Find primary skeleton if any item requires skinned or prerigged binding
+  let primarySkeleton = null;
+  let bestCount = -1;
+  (rig.skinnedMeshes || []).forEach((sm) => {
+    if (!sm?.skeleton) return;
+    const cnt = (sm.skeleton.bones?.length || 0) + (/body/i.test(sm.name || '') ? 0.5 : 0);
+    if (cnt > bestCount) {
+      bestCount = cnt;
+      primarySkeleton = sm.skeleton;
+    }
+  });
+
+  const needsTPoseCalibration = equippedSpecs.some(
+    (s) => s.bindMode === 'skinned' || s.bindMode === 'prerigged'
+  );
+
+  let savedRigState = null;
+  if (needsTPoseCalibration && primarySkeleton) {
+    const savedBonePose = new Map();
+    Object.entries(rig.bones || {}).forEach(([k, b]) => {
+      savedBonePose.set(k, { q: b.quaternion.clone(), p: b.position.clone() });
+    });
+    savedRigState = {
+      rigPos: rig.rigRoot.position.clone(),
+      rigQuat: rig.rigRoot.quaternion.clone(),
+      rigScale: rig.rigRoot.scale.clone(),
+      modelPos: rig.modelRoot.position.clone(),
+      modelQuat: rig.modelRoot.quaternion.clone(),
+      modelScale: rig.modelRoot.scale.clone(),
+      bones: savedBonePose
+    };
+
+    rig.rigRoot.position.set(0, 0, 0);
+    rig.rigRoot.quaternion.identity();
+    rig.rigRoot.scale.setScalar(1);
+    rig.modelRoot.position.set(0, 0, 0);
+    rig.modelRoot.rotation.set(0, Math.PI, 0);
+    rig.modelRoot.scale.setScalar(1);
+    if (typeof rig._resetAllBonesToRest === 'function') {
+      rig._resetAllBonesToRest();
+    }
+    rig.rigRoot.updateMatrixWorld(true);
+
+    if (!rig._studioSkinSampler || rig._studioSamplerModelRoot !== rig.modelRoot) {
+      rig._studioSkinSampler = buildCharacterSkinSampler(THREE, rig.rigRoot, primarySkeleton, rig.bones);
+      rig._studioSamplerModelRoot = rig.modelRoot;
+    }
+  }
+
+  try {
+    for (let i = 0; i < equippedSpecs.length; i += 1) {
+      const spec = equippedSpecs[i];
+      const res = loadResults[i];
+      if (res.status !== 'fulfilled' || !res.value?.scene) continue;
+
+      const rawScene = res.value.scene;
+      applyStudioMeshStyling(THREE, rawScene);
+
+      const isHeadSlot = String(spec.slotId || '').startsWith('head_') || spec.boneName === 'mixamorigHead';
+      let attachedGroup = null;
+
+      if (spec.bindMode === 'prerigged' && primarySkeleton) {
+        const bound = tryBindPreRiggedClothing(THREE, rawScene, rig.bones, rig.modelRoot);
+        if (bound) {
+          rig.modelRoot.add(rawScene);
+          attachedGroup = rawScene;
+        }
+      }
+
+      if (!attachedGroup && spec.bindMode === 'skinned' && primarySkeleton && rig._studioSkinSampler) {
+        const tempHolder = new THREE.Group();
+        tempHolder.name = `StudioTemp_${spec.id}`;
+        tempHolder.add(rawScene);
+        applyTransformTuple(tempHolder, spec.modelLocalTransform);
+        rig.modelRoot.add(tempHolder);
+        rig.rigRoot.updateMatrixWorld(true);
+
+        const skinnedGroup = autoSkinItemToCharacter(
+          THREE,
+          tempHolder,
+          rig.modelRoot,
+          primarySkeleton,
+          rig._studioSkinSampler
+        );
+        tempHolder.parent?.remove(tempHolder);
+        if (skinnedGroup) {
+          attachedGroup = skinnedGroup;
+        }
+      }
+
+      if (!attachedGroup) {
+        const holder = new THREE.Group();
+        holder.name = `StudioDriveItem_${spec.id}`;
+        holder.add(rawScene);
+        applyTransformTuple(holder, spec.boneLocalTransform);
+        const targetBone = rig.bones?.[spec.boneName] || rig.bones?.mixamorigHead || rig.modelRoot;
+        targetBone.add(holder);
+        attachedGroup = holder;
+      }
+
+      if (attachedGroup) {
+        if (isHeadSlot && rig._isHeadHidden) {
+          attachedGroup.visible = false;
+        }
+        rig._studioItemGroups.push(attachedGroup);
+        if (isHeadSlot) {
+          rig._studioHeadGroups.push(attachedGroup);
+        }
+        const isAutoSkinnedGrp = String(attachedGroup.name || '').includes('_AutoSkinned');
+        collectDisposables(attachedGroup, rig._studioDisposables, isAutoSkinnedGrp);
+      }
+    }
+  } finally {
+    if (savedRigState) {
+      rig.rigRoot.position.copy(savedRigState.rigPos);
+      rig.rigRoot.quaternion.copy(savedRigState.rigQuat);
+      rig.rigRoot.scale.copy(savedRigState.rigScale);
+      rig.modelRoot.position.copy(savedRigState.modelPos);
+      rig.modelRoot.quaternion.copy(savedRigState.modelQuat);
+      rig.modelRoot.scale.copy(savedRigState.modelScale);
+      savedRigState.bones.forEach((bp, k) => {
+        const b = rig.bones?.[k];
+        if (b) {
+          b.quaternion.copy(bp.q);
+          b.position.copy(bp.p);
+        }
+      });
+      rig.rigRoot.updateMatrixWorld(true);
+    }
   }
 }

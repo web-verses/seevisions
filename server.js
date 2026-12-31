@@ -639,6 +639,179 @@ app.delete('/api/videos/:videoId', async (req, res) => {
 });
 
 // ============================================================================
+// OUTFIT STUDIO -> 3D DRIVE AUTOMATED ITEMS & ACCESSORIES CATALOG
+// ============================================================================
+const STUDIO_ITEMS_DIR = path.join(__dirname, 'public', 'uploads', 'studio-items');
+const STUDIO_ITEMS_CATALOG_PATH = path.join(STUDIO_ITEMS_DIR, 'catalog.json');
+
+async function readStudioItemsCatalog() {
+  try {
+    await fs.mkdir(STUDIO_ITEMS_DIR, { recursive: true });
+    const raw = await fs.readFile(STUDIO_ITEMS_CATALOG_PATH, 'utf8');
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((it) => it && typeof it === 'object' && it.id && it.glbUrl)
+      .slice(0, 200);
+  } catch (_err) {
+    return [];
+  }
+}
+
+async function writeStudioItemsCatalog(list) {
+  await fs.mkdir(STUDIO_ITEMS_DIR, { recursive: true });
+  const bounded = Array.isArray(list) ? list.slice(0, 200) : [];
+  const tmp = `${STUDIO_ITEMS_CATALOG_PATH}.tmp_${Date.now()}`;
+  await fs.writeFile(tmp, JSON.stringify(bounded, null, 2), 'utf8');
+  await fs.rename(tmp, STUDIO_ITEMS_CATALOG_PATH);
+  return bounded;
+}
+
+app.get('/api/studio-items/list', async (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    const items = await readStudioItemsCatalog();
+    items.sort((a, b) => (Number(b.createdAtMs) || 0) - (Number(a.createdAtMs) || 0));
+    res.json({ ok: true, items });
+  } catch (err) {
+    console.error('Failed reading studio items catalog:', err);
+    res.status(500).json({ ok: false, items: [] });
+  }
+});
+
+app.post(
+  '/api/studio-items/publish',
+  express.raw({ type: ['model/gltf-binary', 'application/octet-stream', '*/*'], limit: '35mb' }),
+  async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      const buf = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+      if (!buf.length) {
+        return res.status(400).json({ ok: false, error: 'Empty GLB payload.' });
+      }
+      if (buf.length > 35 * 1024 * 1024) {
+        return res.status(413).json({ ok: false, error: 'Item exceeds 35 MB limit.' });
+      }
+      const isGlbMagic = buf.length >= 12 && buf.toString('ascii', 0, 4) === 'glTF';
+      if (!isGlbMagic) {
+        return res.status(400).json({ ok: false, error: 'Invalid binary .GLB header.' });
+      }
+
+      let meta = {};
+      try {
+        const rawMeta = decodeURIComponent(String(req.headers['x-studio-meta'] || '{}'));
+        const parsed = JSON.parse(rawMeta);
+        if (parsed && typeof parsed === 'object') meta = parsed;
+      } catch (_metaErr) {
+        return res.status(400).json({ ok: false, error: 'Invalid studio metadata header.' });
+      }
+
+      const sanitizeVec = (arr, def) => {
+        if (!Array.isArray(arr) || arr.length !== def.length) return def;
+        return arr.map((v, i) => {
+          const n = Number(v);
+          return Number.isFinite(n) ? Number(n.toFixed(6)) : def[i];
+        });
+      };
+
+      const id = `st_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+      const safeFileName = `${id}.glb`;
+      await fs.mkdir(STUDIO_ITEMS_DIR, { recursive: true });
+      const destPath = path.resolve(STUDIO_ITEMS_DIR, safeFileName);
+      if (!destPath.startsWith(path.resolve(STUDIO_ITEMS_DIR) + path.sep)) {
+        return res.status(400).json({ ok: false, error: 'Invalid destination path.' });
+      }
+      await fs.writeFile(destPath, buf);
+
+      const targetCharacter = ['taleel', 'iris', 'both'].includes(meta.targetCharacter)
+        ? meta.targetCharacter
+        : 'both';
+      const bindMode = ['rigid', 'skinned', 'prerigged'].includes(meta.bindMode)
+        ? meta.bindMode
+        : 'rigid';
+      const slotId = String(meta.slotId || 'head_hat').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 40) || 'head_hat';
+      const boneName = String(meta.boneName || 'mixamorigHead').replace(/[^a-zA-Z0-9_]/g, '').slice(0, 64) || 'mixamorigHead';
+      const name = String(meta.name || 'Studio Item').trim().slice(0, 60) || 'Studio Item';
+      const priceNum = Number(meta.price);
+      const price = Number.isFinite(priceNum) ? Math.max(0, Math.min(100000, Math.round(priceNum))) : 0;
+
+      const boneTf = meta.boneLocalTransform && typeof meta.boneLocalTransform === 'object'
+        ? {
+            pos: sanitizeVec(meta.boneLocalTransform.pos, [0, 0, 0]),
+            quat: sanitizeVec(meta.boneLocalTransform.quat, [0, 0, 0, 1]),
+            scale: sanitizeVec(meta.boneLocalTransform.scale, [1, 1, 1])
+          }
+        : { pos: [0, 0, 0], quat: [0, 0, 0, 1], scale: [1, 1, 1] };
+
+      const modelTf = meta.modelLocalTransform && typeof meta.modelLocalTransform === 'object'
+        ? {
+            pos: sanitizeVec(meta.modelLocalTransform.pos, [0, 0, 0]),
+            quat: sanitizeVec(meta.modelLocalTransform.quat, [0, 0, 0, 1]),
+            scale: sanitizeVec(meta.modelLocalTransform.scale, [1, 1, 1])
+          }
+        : { pos: [0, 0, 0], quat: [0, 0, 0, 1], scale: [1, 1, 1] };
+
+      const entry = {
+        id,
+        name,
+        slotId,
+        category: String(meta.category || (slotId.startsWith('cloth_') ? 'clothing' : 'accessory')).slice(0, 24),
+        targetCharacter,
+        bindMode,
+        boneName,
+        boneLocalTransform: boneTf,
+        modelLocalTransform: modelTf,
+        sourceCharHeight: Number.isFinite(Number(meta.sourceCharHeight)) ? Number(meta.sourceCharHeight) : 1.75,
+        sourceAvatarUrl: String(meta.sourceAvatarUrl || '').slice(0, 120),
+        price,
+        hideHair: Boolean(meta.hideHair),
+        hideParts: {
+          top: Boolean(meta.hideParts?.top),
+          bottom: Boolean(meta.hideParts?.bottom),
+          shoes: Boolean(meta.hideParts?.shoes)
+        },
+        glbUrl: `public/uploads/studio-items/${safeFileName}`,
+        sizeBytes: buf.length,
+        createdAtMs: Date.now()
+      };
+
+      const catalog = await readStudioItemsCatalog();
+      const next = [entry, ...catalog.filter((it) => it.id !== id)];
+      await writeStudioItemsCatalog(next);
+      return res.json({ ok: true, item: entry });
+    } catch (err) {
+      console.error('Failed publishing studio item:', err);
+      return res.status(500).json({ ok: false, error: 'Failed publishing studio item on server.' });
+    }
+  }
+);
+
+app.delete('/api/studio-items/:itemId', async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const itemId = String(req.params.itemId || '').trim();
+  if (!/^[a-zA-Z0-9_-]{3,128}$/.test(itemId)) {
+    return res.status(400).json({ ok: false, error: 'Invalid item ID.' });
+  }
+  try {
+    const catalog = await readStudioItemsCatalog();
+    const target = catalog.find((it) => it.id === itemId);
+    const next = catalog.filter((it) => it.id !== itemId);
+    await writeStudioItemsCatalog(next);
+    if (target?.glbUrl?.startsWith('public/uploads/studio-items/')) {
+      const fileName = path.basename(target.glbUrl);
+      const filePath = path.resolve(STUDIO_ITEMS_DIR, fileName);
+      if (filePath.startsWith(path.resolve(STUDIO_ITEMS_DIR) + path.sep)) {
+        await fs.unlink(filePath).catch(() => {});
+      }
+    }
+    return res.json({ ok: true });
+  } catch (err) {
+    console.error('Failed deleting studio item:', err);
+    return res.status(500).json({ ok: false, error: 'Delete failed.' });
+  }
+});
+
+// ============================================================================
 // REAL-TIME MULTIPLAYER SERVER (3D Drive Shared Server: WebSocket + HTTP Sync)
 // ============================================================================
 const server = http.createServer(app);

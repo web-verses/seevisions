@@ -10,7 +10,16 @@
      4. car_exterior — Exterior car cams (full seated Taleel body in driver seat steering)
    ========================================================================== */
 
-import { applyOutfitToCharacterRig, getAvatarModelSpec, getOutfitSpec, resolveAvatarModelUrl } from './DriveOutfits.js?v=2';
+import {
+  applyOutfitToCharacterRig,
+  applyStudioItemsToCharacterRig,
+  fetchStudioDriveItems,
+  getAvatarModelSpec,
+  getOutfitSpec,
+  isHairMeshNode,
+  loadSavedOutfitState,
+  resolveAvatarModelUrl
+} from './DriveOutfits.js?v=3';
 import { getQualityProfile, loadGltfCached, loadFbxCached } from './DrivePerfOptimizer.js?v=2';
 
 const DEFAULT_CHARACTER_URL = 'assets/ntaleel.glb';
@@ -87,6 +96,15 @@ export class DriveFirstPersonArms {
     this.altModelUrl = DEFAULT_IRIS_URL;
     this.activeAvatarModelSpec = getAvatarModelSpec('default_avatar');
     this.activeOutfitSpec = getOutfitSpec('original_fit');
+    this.activeTargetOutfitState = null;
+    this._studioHideHair = false;
+    this._studioHideParts = { top: false, bottom: false, shoes: false };
+    this._studioItemGroups = [];
+    this._studioHeadGroups = [];
+    this._studioDisposables = [];
+    this._studioSkinSampler = null;
+    this._studioSamplerModelRoot = null;
+    this._studioApplySeq = 0;
     this._sceneRef = null;
     this._gltfLoaderRef = null;
     this._fbxLoaderRef = null;
@@ -487,12 +505,17 @@ export class DriveFirstPersonArms {
         if (this.activeOutfitSpec) {
           applyOutfitToCharacterRig(this, this.activeOutfitSpec);
         }
+        const savedAll = this.activeTargetOutfitState || loadSavedOutfitState()?.[this.isIris ? 'iris' : 'taleel'];
+        const studioCatalog = await fetchStudioDriveItems().catch(() => []);
+        if (!this.disposed && this.ready) {
+          await applyStudioItemsToCharacterRig(this, studioCatalog, savedAll);
+        }
       }
       this.loading = false;
       if (!this._outfitSwapInFlight && this._queuedOutfitApply && !this.disposed) {
         const queued = this._queuedOutfitApply;
         this._queuedOutfitApply = null;
-        void this.applyOutfit(queued.outfitSpec, queued.avatarModelSpec);
+        void this.applyOutfit(queued.outfitSpec, queued.avatarModelSpec, queued.targetOutfitState);
       }
       return this.ready;
     } catch (err) {
@@ -500,7 +523,7 @@ export class DriveFirstPersonArms {
       if (!this._outfitSwapInFlight && this._queuedOutfitApply && !this.disposed) {
         const queued = this._queuedOutfitApply;
         this._queuedOutfitApply = null;
-        void this.applyOutfit(queued.outfitSpec, queued.avatarModelSpec);
+        void this.applyOutfit(queued.outfitSpec, queued.avatarModelSpec, queued.targetOutfitState);
       }
       console.warn('Could not load rigged character GLB:', err);
       return false;
@@ -958,16 +981,25 @@ export class DriveFirstPersonArms {
           nm.includes('eyelash') ||
           nm.includes('teeth')
         ) {
-          m.visible = !hidden;
+          if (!hidden && this._studioHideHair && isHairMeshNode(m)) {
+            m.visible = false;
+          } else {
+            m.visible = !hidden;
+          }
         }
       });
     }
     if (this._outfitHeadGroup) {
       this._outfitHeadGroup.visible = !hidden;
     }
+    if (Array.isArray(this._studioHeadGroups)) {
+      this._studioHeadGroups.forEach((grp) => {
+        if (grp) grp.visible = !hidden;
+      });
+    }
   }
 
-  async applyOutfit(outfitSpec, avatarModelSpec = null) {
+  async applyOutfit(outfitSpec, avatarModelSpec = null, targetOutfitState = null) {
     if (this.disposed) return false;
     if (outfitSpec) {
       this.activeOutfitSpec = outfitSpec;
@@ -975,11 +1007,15 @@ export class DriveFirstPersonArms {
     if (avatarModelSpec) {
       this.activeAvatarModelSpec = avatarModelSpec;
     }
+    if (targetOutfitState) {
+      this.activeTargetOutfitState = targetOutfitState;
+    }
 
     if (this.loading || this._outfitSwapInFlight) {
       this._queuedOutfitApply = {
         outfitSpec: this.activeOutfitSpec,
-        avatarModelSpec: this.activeAvatarModelSpec
+        avatarModelSpec: this.activeAvatarModelSpec,
+        targetOutfitState: this.activeTargetOutfitState
       };
       if (this._activeSwapPromise) {
         return this._activeSwapPromise;
@@ -1039,6 +1075,13 @@ export class DriveFirstPersonArms {
             if (this._outfitHeadGroup?.parent) this._outfitHeadGroup.parent.remove(this._outfitHeadGroup);
             this._outfitTorsoGroup = null;
             this._outfitHeadGroup = null;
+            this._studioItemGroups?.forEach((g) => g?.parent?.remove(g));
+            this._studioDisposables?.forEach((d) => { try { d?.dispose?.(); } catch (_err) {} });
+            this._studioItemGroups = [];
+            this._studioHeadGroups = [];
+            this._studioDisposables = [];
+            this._studioSkinSampler = null;
+            this._studioSamplerModelRoot = null;
             if (this.modelRoot) {
               this.modelRoot.traverse((obj) => {
                 if (!obj.isMesh || !obj.material) return;
@@ -1070,11 +1113,17 @@ export class DriveFirstPersonArms {
           if (this._queuedOutfitApply && !this.disposed) {
             if (this._queuedOutfitApply.outfitSpec) this.activeOutfitSpec = this._queuedOutfitApply.outfitSpec;
             if (this._queuedOutfitApply.avatarModelSpec) this.activeAvatarModelSpec = this._queuedOutfitApply.avatarModelSpec;
+            if (this._queuedOutfitApply.targetOutfitState) this.activeTargetOutfitState = this._queuedOutfitApply.targetOutfitState;
             continue;
           }
 
           if (this.ready && specToApply) {
             applyOutfitToCharacterRig(this, specToApply);
+            const savedAll = this.activeTargetOutfitState || loadSavedOutfitState()?.[this.isIris ? 'iris' : 'taleel'];
+            const studioCatalog = await fetchStudioDriveItems().catch(() => []);
+            if (!this.disposed && this.ready) {
+              await applyStudioItemsToCharacterRig(this, studioCatalog, savedAll);
+            }
             return true;
           }
           return false;
@@ -2914,6 +2963,13 @@ export class DriveFirstPersonArms {
     this.runAction = null;
     this.runClip = null;
     this.runClipLoaded = false;
+    this._studioItemGroups?.forEach((g) => g?.parent?.remove(g));
+    this._studioDisposables?.forEach((d) => { try { d?.dispose?.(); } catch (_err) {} });
+    this._studioItemGroups = [];
+    this._studioHeadGroups = [];
+    this._studioDisposables = [];
+    this._studioSkinSampler = null;
+    this._studioSamplerModelRoot = null;
     if (this.rigRoot?.parent) {
       this.rigRoot.parent.remove(this.rigRoot);
     }
