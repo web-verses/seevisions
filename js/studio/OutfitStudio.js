@@ -23,12 +23,19 @@ import {
   buildCharacterSkinSampler,
   autoSkinItemToCharacter,
   applyAntiClipInflate
-} from './AutoFitAndSkinning.js?v=2';
+} from './AutoFitAndSkinning.js?v=3';
+import {
+  createDefaultShapeParams,
+  buildAvatarBodyProfile,
+  ensurePristineShapeSnapshot,
+  analyzeGarmentAutoShape,
+  applyClothingBodyShape
+} from './ClothingBodyShaper.js?v=3';
 import {
   discoverCharacterMaterials,
   createDefaultMaterialState,
   renderMaterialTexture
-} from './TextureDecalStudio.js?v=2';
+} from './TextureDecalStudio.js?v=3';
 import {
   saveBlobRecord,
   loadBlobRecord,
@@ -37,7 +44,7 @@ import {
   deleteStudioPreset,
   exportObjectAsGlb,
   exportRecipeAsJson
-} from './StudioExporter.js?v=2';
+} from './StudioExporter.js?v=3';
 
 const GITHUB_RAW_BASE = 'https://raw.githubusercontent.com/web-verses/seevisions/main/';
 
@@ -82,6 +89,7 @@ class OutfitStudioApp {
     this.primarySkeleton = null;
     this.characterMetrics = null;
     this.skinSampler = null;
+    this.avatarBodyProfile = null;
 
     // Animation state
     this.mixer = null;
@@ -332,6 +340,7 @@ class OutfitStudioApp {
     this.restWorldQuats.clear();
     this.primarySkeleton = null;
     this.skinSampler = null;
+    this.avatarBodyProfile = null;
   }
 
   async loadCharacterFromUrl(url) {
@@ -480,6 +489,7 @@ class OutfitStudioApp {
     if (this.primarySkeleton) {
       this.skinSampler = buildCharacterSkinSampler(THREE, this.rigRoot, this.primarySkeleton, this.bones);
     }
+    this.avatarBodyProfile = buildAvatarBodyProfile(THREE, this.rigRoot, this.bones, this.modelRoot);
 
     // Discover editable materials for Texture Studio
     this.materials = discoverCharacterMaterials(this.modelRoot);
@@ -509,6 +519,16 @@ class OutfitStudioApp {
     targetBone.add(oldItem.holder);
     oldItem.autoSkinnedGroup = null;
     this.items.push(oldItem);
+    if (!oldItem.preRigged && this.avatarBodyProfile && this.hasNonDefaultShape(oldItem.shapeParams)) {
+      applyClothingBodyShape(
+        THREE,
+        oldItem.holder,
+        this.avatarBodyProfile,
+        oldItem.shapeParams,
+        oldItem.slotId,
+        oldItem.inflateMm || 0
+      );
+    }
     if (oldItem.wasAutoSkinned && this.primarySkeleton && this.skinSampler) {
       this.bindItemAutoSkin(oldItem);
     }
@@ -732,6 +752,7 @@ class OutfitStudioApp {
       const cleanLabel = String(fileName || 'Custom Item').replace(/\.(glb|gltf)$/i, '').slice(0, 32);
       holder.name = `StudioItem_${cleanLabel}`;
       holder.add(contentGroup);
+      ensurePristineShapeSnapshot(holder);
 
       const item = {
         id: `item_${this.nextItemSeq++}`,
@@ -750,7 +771,8 @@ class OutfitStudioApp {
         autoSkinnedGroup: null,
         wasAutoSkinned: false,
         inflateMm: 0,
-        preRigged: hasPreRig
+        preRigged: hasPreRig,
+        shapeParams: createDefaultShapeParams()
       };
 
       holder.traverse((obj) => {
@@ -789,14 +811,21 @@ class OutfitStudioApp {
         item.tintHex = savedTransform.tintHex || '#ffffff';
         item.roughness = savedTransform.roughness ?? 0.55;
         item.metalness = savedTransform.metalness ?? 0.1;
+        item.inflateMm = savedTransform.inflateMm ?? 0;
+        if (savedTransform.shapeParams) {
+          item.shapeParams = { ...createDefaultShapeParams(), ...savedTransform.shapeParams };
+        }
         this.applyItemMaterialProps(item);
+
+        if (!item.preRigged && this.avatarBodyProfile && (this.hasNonDefaultShape(item.shapeParams) || item.inflateMm)) {
+          this.applyCurrentShapeToItem(item, { keepAnim: true });
+        }
+
         if (savedTransform.wasAutoSkinned) {
           this.bindItemAutoSkin(item);
-          if (savedTransform.inflateMm) {
-            item.inflateMm = savedTransform.inflateMm;
-            applyAntiClipInflate(item.autoSkinnedGroup, item.inflateMm);
-          }
         }
+      } else if (preset.clothingMode && !hasPreRig && this.avatarBodyProfile) {
+        this.runAutoShapeOnItem(item, { analyze: true, autoBind: false, silent: true });
       }
 
       this.items.push(item);
@@ -804,7 +833,10 @@ class OutfitStudioApp {
       this.refreshEquippedList();
 
       if (preset.clothingMode && !hasPreRig && !savedTransform) {
-        this.showToast(`Placed ${cleanLabel} — adjust in T-Pose, then click "Auto-Skin to Body"!`);
+        const sleeveMsg = Math.abs(item.shapeParams.sleeveAngleDeg || 0) >= 4
+          ? ` (sleeves lifted ${item.shapeParams.sleeveAngleDeg}° to T-Pose)`
+          : '';
+        this.showToast(`Auto-shaped ${cleanLabel}${sleeveMsg} — tweak sliders or click "Shape + Rig"!`);
       } else if (hasPreRig) {
         this.showToast(`Auto-bound rigged ${cleanLabel} to avatar skeleton!`);
       } else {
@@ -908,6 +940,9 @@ class OutfitStudioApp {
     }
 
     item.holder.visible = true;
+    if (item.inflateMm) {
+      applyAntiClipInflate(item.holder, 0);
+    }
     const skinnedGroup = autoSkinItemToCharacter(
       THREE,
       item.holder,
@@ -915,6 +950,9 @@ class OutfitStudioApp {
       this.primarySkeleton,
       this.skinSampler
     );
+    if (item.inflateMm) {
+      applyAntiClipInflate(item.holder, item.inflateMm);
+    }
     if (skinnedGroup) {
       item.autoSkinnedGroup = skinnedGroup;
       item.wasAutoSkinned = true;
@@ -934,7 +972,7 @@ class OutfitStudioApp {
     this.refreshEquippedList();
   }
 
-  unbindItemAutoSkin(item) {
+  unbindItemAutoSkin(item, { silent = false } = {}) {
     if (!item) return;
     if (item.autoSkinnedGroup) {
       item.autoSkinnedGroup.parent?.remove(item.autoSkinnedGroup);
@@ -944,7 +982,125 @@ class OutfitStudioApp {
     item.holder.visible = true;
     this.syncSelectedItemInspector();
     this.refreshEquippedList();
-    this.showToast(`Reverted ${item.name} to rigid bone attachment.`);
+    if (!silent) {
+      this.showToast(`Reverted ${item.name} to rigid bone attachment.`);
+    }
+  }
+
+  hasNonDefaultShape(sp) {
+    if (!sp) return false;
+    return (
+      Math.abs(sp.fitTightness || 0) > 0.001 ||
+      Math.abs(sp.sleeveAngleDeg || 0) > 0.1 ||
+      Math.abs((sp.sleeveWidth ?? 1) - 1) > 0.005 ||
+      Math.abs((sp.chestScale ?? 1) - 1) > 0.005 ||
+      Math.abs((sp.waistScale ?? 1) - 1) > 0.005 ||
+      Math.abs((sp.hipScale ?? 1) - 1) > 0.005 ||
+      Math.abs(sp.hemStretch || 0) > 0.002 ||
+      Math.abs(sp.legSpreadDeg || 0) > 0.1
+    );
+  }
+
+  enterTPoseForShaping() {
+    if (this.mixer) {
+      try { this.mixer.stopAllAction(); } catch (_err) {}
+      this.mixer = null;
+      this.currentAction = null;
+    }
+    this.resetBonesToRest();
+  }
+
+  applyCurrentShapeToItem(item, { keepAnim = false } = {}) {
+    if (!item || !this.avatarBodyProfile || item.preRigged) return;
+    if (item.wasAutoSkinned) {
+      this.unbindItemAutoSkin(item, { silent: true });
+    }
+    if (!keepAnim) {
+      this.enterTPoseForShaping();
+    } else {
+      this.rigRoot.updateMatrixWorld(true);
+    }
+    applyClothingBodyShape(
+      THREE,
+      item.holder,
+      this.avatarBodyProfile,
+      item.shapeParams,
+      item.slotId,
+      item.inflateMm || 0
+    );
+  }
+
+  runAutoShapeOnItem(item, { analyze = true, autoBind = false, silent = false } = {}) {
+    if (!item || !this.avatarBodyProfile) return;
+    if (item.preRigged) {
+      if (!silent) this.showToast('This GLB is already rigged to the avatar skeleton.');
+      return;
+    }
+
+    if (item.wasAutoSkinned) {
+      this.unbindItemAutoSkin(item, { silent: true });
+    }
+    this.enterTPoseForShaping();
+
+    let detected = null;
+    if (analyze) {
+      // Restore pristine vertex state before measuring raw sleeve droop & bounds
+      applyClothingBodyShape(
+        THREE,
+        item.holder,
+        this.avatarBodyProfile,
+        createDefaultShapeParams(),
+        item.slotId,
+        0
+      );
+      detected = analyzeGarmentAutoShape(THREE, item.holder, item.slotId, this.avatarBodyProfile);
+      if (Math.abs(detected.offsetY) > 0.001 || Math.abs(detected.offsetZ) > 0.001) {
+        const wPos = new THREE.Vector3();
+        item.holder.getWorldPosition(wPos);
+        wPos.y += detected.offsetY;
+        wPos.z += detected.offsetZ;
+        if (item.holder.parent) {
+          item.holder.parent.worldToLocal(wPos);
+        }
+        item.holder.position.copy(wPos);
+        item.holder.updateMatrixWorld(true);
+      }
+      item.shapeParams = { ...detected.params };
+    }
+
+    applyClothingBodyShape(
+      THREE,
+      item.holder,
+      this.avatarBodyProfile,
+      item.shapeParams,
+      item.slotId,
+      item.inflateMm || 0
+    );
+
+    if (this.getSelectedItem()?.id === item.id) {
+      this.syncSelectedItemInspector();
+    }
+
+    if (autoBind) {
+      this.bindItemAutoSkin(item);
+      return;
+    }
+
+    if (!silent) {
+      const ang = Math.round(item.shapeParams.sleeveAngleDeg || 0);
+      const msg = Math.abs(ang) >= 4
+        ? `Auto-shaped ${item.name} (sleeves ${ang > 0 ? `+${ang}` : ang}° into T-Pose). Click "Shape + Rig" to animate!`
+        : `Auto-shaped ${item.name} to avatar body. Adjust sliders or click "Shape + Rig"!`;
+      this.showToast(msg);
+    }
+  }
+
+  resetItemShape(item) {
+    if (!item || item.preRigged) return;
+    item.shapeParams = createDefaultShapeParams();
+    this.applyCurrentShapeToItem(item);
+    this.syncSelectedItemInspector();
+    this.showToast(`Reset ${item.name} shape to original GLB geometry.`);
   }
 
   selectItem(itemId) {
@@ -999,6 +1155,35 @@ class OutfitStudioApp {
     setRange('range-scale-z', item.scaleVec.z, 'val-scale-z', (v) => `${Number(v).toFixed(2)}×`);
   }
 
+  syncShapeSlidersFromSelectedItem() {
+    const item = this.getSelectedItem();
+    if (!item) return;
+    const sp = item.shapeParams || createDefaultShapeParams();
+    const setShape = (id, val, labelId, fmt) => {
+      const el = document.getElementById(id);
+      const lbl = document.getElementById(labelId);
+      if (el) {
+        el.value = String(val);
+        el.disabled = Boolean(item.preRigged);
+      }
+      if (lbl) lbl.textContent = fmt(val);
+    };
+    setShape('range-shape-fit', sp.fitTightness ?? 0, 'val-shape-fit', (v) => `${Math.round(Number(v) * 100)}%`);
+    setShape('range-shape-clear', sp.clearanceMm ?? 14, 'val-shape-clear', (v) => `${Math.round(Number(v))} mm`);
+    setShape('range-shape-sleeve-ang', sp.sleeveAngleDeg ?? 0, 'val-shape-sleeve-ang', (v) => `${Math.round(Number(v))}°`);
+    setShape('range-shape-sleeve-w', sp.sleeveWidth ?? 1, 'val-shape-sleeve-w', (v) => `${Number(v).toFixed(2)}×`);
+    setShape('range-shape-chest', sp.chestScale ?? 1, 'val-shape-chest', (v) => `${Number(v).toFixed(2)}×`);
+    setShape('range-shape-waist', sp.waistScale ?? 1, 'val-shape-waist', (v) => `${Number(v).toFixed(2)}×`);
+    setShape('range-shape-hip', sp.hipScale ?? 1, 'val-shape-hip', (v) => `${Number(v).toFixed(2)}×`);
+    setShape('range-shape-hem', sp.hemStretch ?? 0, 'val-shape-hem', (v) => `${Number(v).toFixed(2)} m`);
+    setShape('range-shape-leg-ang', sp.legSpreadDeg ?? 0, 'val-shape-leg-ang', (v) => `${Math.round(Number(v))}°`);
+
+    ['btn-autoshape-run', 'btn-autoshape-bind', 'btn-autoshape-reset'].forEach((btnId) => {
+      const btn = document.getElementById(btnId);
+      if (btn) btn.disabled = Boolean(item.preRigged);
+    });
+  }
+
   syncSelectedItemInspector() {
     const inspector = document.getElementById('selected-item-inspector');
     const item = this.getSelectedItem();
@@ -1047,6 +1232,7 @@ class OutfitStudioApp {
       scaleURange.step = String(Number(Math.max(0.0005, base * 0.01).toFixed(4)));
     }
 
+    this.syncShapeSlidersFromSelectedItem();
     this.syncSlidersFromSelectedItem();
   }
 
@@ -1289,7 +1475,8 @@ class OutfitStudioApp {
         roughness: it.roughness,
         metalness: it.metalness,
         wasAutoSkinned: it.wasAutoSkinned,
-        inflateMm: it.inflateMm
+        inflateMm: it.inflateMm,
+        shapeParams: it.shapeParams ? { ...it.shapeParams } : undefined
       }))
     };
   }
@@ -1490,6 +1677,12 @@ class OutfitStudioApp {
       void this.setAnimation(e.target.value);
     });
     document.getElementById('btn-toggle-anim')?.addEventListener('click', (e) => {
+      if (!this.mixer && this.currentAnimUrl && this.currentAnimUrl !== 'tpose') {
+        this.animPaused = false;
+        e.target.textContent = 'Pause';
+        void this.setAnimation(this.currentAnimUrl);
+        return;
+      }
       this.animPaused = !this.animPaused;
       if (this.currentAction) this.currentAction.paused = this.animPaused;
       e.target.textContent = this.animPaused ? 'Play' : 'Pause';
@@ -1598,8 +1791,15 @@ class OutfitStudioApp {
     document.getElementById('btn-item-autofit')?.addEventListener('click', () => {
       const item = this.getSelectedItem();
       if (!item) return;
-      if (item.wasAutoSkinned) this.unbindItemAutoSkin(item);
+      if (item.wasAutoSkinned) this.unbindItemAutoSkin(item, { silent: true });
+      item.shapeParams = createDefaultShapeParams();
+      if (this.avatarBodyProfile) {
+        applyClothingBodyShape(THREE, item.holder, this.avatarBodyProfile, item.shapeParams, item.slotId, 0);
+      }
       this.applyAutoFitToItem(item, item.slotId);
+      if (SLOT_PRESETS[item.slotId]?.clothingMode && this.avatarBodyProfile && !item.preRigged) {
+        this.runAutoShapeOnItem(item, { analyze: true, autoBind: false, silent: true });
+      }
       this.syncSelectedItemInspector();
       this.showToast(`Re-fitted ${item.name}`);
     });
@@ -1636,7 +1836,9 @@ class OutfitStudioApp {
         scaleVec: { ...item.scaleVec },
         tintHex: item.tintHex,
         roughness: item.roughness,
-        metalness: item.metalness
+        metalness: item.metalness,
+        inflateMm: item.inflateMm,
+        shapeParams: item.shapeParams ? { ...item.shapeParams } : undefined
       });
     });
 
@@ -1650,6 +1852,44 @@ class OutfitStudioApp {
       this.syncSlidersFromSelectedItem();
       this.refreshEquippedList();
     });
+
+    // Auto-Shape & Pose Fit controls
+    document.getElementById('btn-autoshape-run')?.addEventListener('click', () => {
+      const item = this.getSelectedItem();
+      if (item) this.runAutoShapeOnItem(item, { analyze: true, autoBind: false });
+    });
+    document.getElementById('btn-autoshape-bind')?.addEventListener('click', () => {
+      const item = this.getSelectedItem();
+      if (!item) return;
+      const needsAnalyze = !this.hasNonDefaultShape(item.shapeParams);
+      this.runAutoShapeOnItem(item, { analyze: needsAnalyze, autoBind: true });
+    });
+    document.getElementById('btn-autoshape-reset')?.addEventListener('click', () => {
+      const item = this.getSelectedItem();
+      if (item) this.resetItemShape(item);
+    });
+
+    const bindShapeRange = (id, key, labelId, fmt) => {
+      document.getElementById(id)?.addEventListener('input', (e) => {
+        const item = this.getSelectedItem();
+        if (!item || item.preRigged) return;
+        if (!item.shapeParams) item.shapeParams = createDefaultShapeParams();
+        const val = Number(e.target.value);
+        item.shapeParams[key] = val;
+        const lbl = document.getElementById(labelId);
+        if (lbl) lbl.textContent = fmt(val);
+        this.applyCurrentShapeToItem(item);
+      });
+    };
+    bindShapeRange('range-shape-fit', 'fitTightness', 'val-shape-fit', (v) => `${Math.round(v * 100)}%`);
+    bindShapeRange('range-shape-clear', 'clearanceMm', 'val-shape-clear', (v) => `${Math.round(v)} mm`);
+    bindShapeRange('range-shape-sleeve-ang', 'sleeveAngleDeg', 'val-shape-sleeve-ang', (v) => `${Math.round(v)}°`);
+    bindShapeRange('range-shape-sleeve-w', 'sleeveWidth', 'val-shape-sleeve-w', (v) => `${v.toFixed(2)}×`);
+    bindShapeRange('range-shape-chest', 'chestScale', 'val-shape-chest', (v) => `${v.toFixed(2)}×`);
+    bindShapeRange('range-shape-waist', 'waistScale', 'val-shape-waist', (v) => `${v.toFixed(2)}×`);
+    bindShapeRange('range-shape-hip', 'hipScale', 'val-shape-hip', (v) => `${v.toFixed(2)}×`);
+    bindShapeRange('range-shape-hem', 'hemStretch', 'val-shape-hem', (v) => `${v.toFixed(2)} m`);
+    bindShapeRange('range-shape-leg-ang', 'legSpreadDeg', 'val-shape-leg-ang', (v) => `${Math.round(v)}°`);
 
     document.getElementById('btn-autoskin-bind')?.addEventListener('click', () => {
       const item = this.getSelectedItem();

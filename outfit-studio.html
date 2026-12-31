@@ -12,7 +12,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 
   <link rel="stylesheet" href="styles/variables.css?v=27">
-  <link rel="stylesheet" href="styles/outfit-studio.css?v=2">
+  <link rel="stylesheet" href="styles/outfit-studio.css?v=3">
 
   <script type="importmap">
     {
@@ -205,6 +205,64 @@
 
           <label class="field-label" for="select-item-bone">Attached Bone / Rig Mode</label>
           <select id="select-item-bone" class="studio-select studio-select-full"></select>
+
+          <!-- Auto-Shape & Pose Fit Controls (A-Pose -> T-Pose + Silhouette Wrap) -->
+          <div id="autoshape-controls" class="shape-box">
+            <div class="panel-header-row">
+              <span class="shape-title">Auto-Shape &amp; Pose Fit</span>
+              <span class="autoskin-status">A-Pose &rarr; T-Pose</span>
+            </div>
+            <p class="panel-help-xs">
+              Automatically lifts drooping A-pose sleeves into T-pose and wraps any <code>.glb</code> garment onto the avatar's body.
+            </p>
+            <div class="autoskin-btn-row-3">
+              <button type="button" id="btn-autoshape-run" class="studio-btn studio-btn-primary studio-btn-sm">
+                Auto-Shape
+              </button>
+              <button type="button" id="btn-autoshape-bind" class="studio-btn studio-btn-secondary studio-btn-sm" title="Auto-shape AND skin weights in one click">
+                Shape + Rig
+              </button>
+              <button type="button" id="btn-autoshape-reset" class="studio-btn studio-btn-secondary studio-btn-sm">
+                Reset
+              </button>
+            </div>
+            <div class="slider-row">
+              <label>Body Fit Tightness <span id="val-shape-fit">0%</span></label>
+              <input type="range" id="range-shape-fit" min="0" max="1" step="0.02" value="0">
+            </div>
+            <div class="slider-row">
+              <label>Clearance / Baggy <span id="val-shape-clear">14 mm</span></label>
+              <input type="range" id="range-shape-clear" min="2" max="45" step="1" value="14">
+            </div>
+            <div class="slider-row">
+              <label>Sleeve Angle (A &harr; T) <span id="val-shape-sleeve-ang">0°</span></label>
+              <input type="range" id="range-shape-sleeve-ang" min="-65" max="65" step="1" value="0">
+            </div>
+            <div class="slider-row">
+              <label>Sleeve Width <span id="val-shape-sleeve-w">1.00×</span></label>
+              <input type="range" id="range-shape-sleeve-w" min="0.55" max="1.65" step="0.02" value="1">
+            </div>
+            <div class="slider-row">
+              <label>Chest Width <span id="val-shape-chest">1.00×</span></label>
+              <input type="range" id="range-shape-chest" min="0.65" max="1.55" step="0.02" value="1">
+            </div>
+            <div class="slider-row">
+              <label>Waist Width <span id="val-shape-waist">1.00×</span></label>
+              <input type="range" id="range-shape-waist" min="0.65" max="1.55" step="0.02" value="1">
+            </div>
+            <div class="slider-row">
+              <label>Hip Width <span id="val-shape-hip">1.00×</span></label>
+              <input type="range" id="range-shape-hip" min="0.65" max="1.55" step="0.02" value="1">
+            </div>
+            <div class="slider-row">
+              <label>Hem Length <span id="val-shape-hem">0.00 m</span></label>
+              <input type="range" id="range-shape-hem" min="-0.2" max="0.2" step="0.01" value="0">
+            </div>
+            <div class="slider-row">
+              <label>Leg Spread <span id="val-shape-leg-ang">0°</span></label>
+              <input type="range" id="range-shape-leg-ang" min="-25" max="25" step="1" value="0">
+            </div>
+          </div>
 
           <!-- Auto-Skin Controls (for 3D Bending Clothing) -->
           <div id="autoskin-controls" class="autoskin-box">
@@ -453,6 +511,6 @@
   <!-- Toast Notification -->
   <div id="studio-toast" class="studio-toast" role="status" aria-live="polite"></div>
 
-  <script type="module" src="js/studio/OutfitStudio.js?v=2"></script>
+  <script type="module" src="js/studio/OutfitStudio.js?v=3"></script>
 </body>
 </html>
