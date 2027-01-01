@@ -687,6 +687,209 @@
         "videoId", "title", "videoUrl", "mimeType", "sizeBytes",
         "uploadedByUid", "uploadedByName", "createdAtMs", "createdAt", "updatedAt"
       ]
+    },
+    "StudioItem": {
+      "title": "StudioItem",
+      "description": "Published Outfit Studio 3D clothing or accessory item synced across devices and static deployments for Neon Threads Boutique.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Studio item identifier matching document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "description": "Item display name shown in Neon Threads Boutique.",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "slotId": {
+          "type": "string",
+          "description": "Equipment slot identifier (e.g. head_hat, cloth_top).",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "category": {
+          "type": "string",
+          "enum": ["clothing", "accessory"],
+          "description": "Shop category.",
+          "maxLength": 24
+        },
+        "targetCharacter": {
+          "type": "string",
+          "enum": ["taleel", "iris", "both"],
+          "description": "Compatible character target.",
+          "maxLength": 16
+        },
+        "bindMode": {
+          "type": "string",
+          "enum": ["rigid", "skinned", "prerigged"],
+          "description": "Rigging attachment mode in 3D Drive.",
+          "maxLength": 16
+        },
+        "boneName": {
+          "type": "string",
+          "description": "Target Mixamo bone name for rigid fallback binding.",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "boneLocalTransform": {
+          "type": "object",
+          "description": "Relative { pos, quat, scale } transform against targetBone."
+        },
+        "modelLocalTransform": {
+          "type": "object",
+          "description": "Relative { pos, quat, scale } transform against modelRoot."
+        },
+        "sourceCharHeight": {
+          "type": "number",
+          "description": "Height of the fitting avatar in meters."
+        },
+        "sourceAvatarUrl": {
+          "type": "string",
+          "description": "Fitting avatar asset path.",
+          "maxLength": 200
+        },
+        "price": {
+          "type": "integer",
+          "description": "In-game boutique shop price in USD."
+        },
+        "hideHair": {
+          "type": "boolean",
+          "description": "Whether equipping this item hides hair meshes."
+        },
+        "hideParts": {
+          "type": "object",
+          "description": "Default outfit mesh parts hidden underneath ({ top, bottom, shoes })."
+        },
+        "glbUrl": {
+          "type": "string",
+          "description": "Optional static/relative GLB URL.",
+          "maxLength": 260
+        },
+        "sizeBytes": {
+          "type": "integer",
+          "description": "Total binary GLB byte length."
+        },
+        "chunkCount": {
+          "type": "integer",
+          "description": "Number of binary payload chunks in /chunks subcollection."
+        },
+        "uploadedByUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the publisher.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "uploadedByName": {
+          "type": "string",
+          "description": "Publisher display name label (zero PII).",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "createdAtMs": {
+          "type": "number",
+          "description": "Client creation timestamp in milliseconds."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp."
+        }
+      },
+      "required": [
+        "id", "name", "slotId", "category", "targetCharacter", "bindMode", "boneName",
+        "boneLocalTransform", "modelLocalTransform", "sourceCharHeight", "sourceAvatarUrl",
+        "price", "hideHair", "hideParts", "glbUrl", "sizeBytes", "chunkCount",
+        "uploadedByUid", "uploadedByName", "createdAtMs", "createdAt", "updatedAt"
+      ]
+    },
+    "StudioItemChunk": {
+      "title": "StudioItemChunk",
+      "description": "Immutable base64-encoded binary GLB slice stored under a published StudioItem.",
+      "type": "object",
+      "properties": {
+        "chunkId": {
+          "type": "string",
+          "description": "Chunk document ID matching path wildcard.",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "itemId": {
+          "type": "string",
+          "description": "Parent StudioItem ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "index": {
+          "type": "integer",
+          "description": "Zero-based sequential chunk index."
+        },
+        "total": {
+          "type": "integer",
+          "description": "Total expected chunk count for the GLB."
+        },
+        "data": {
+          "type": "string",
+          "description": "Base64-encoded slice of the binary .glb buffer.",
+          "minLength": 1,
+          "maxLength": 750000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        }
+      },
+      "required": ["chunkId", "itemId", "index", "total", "data", "createdAt"]
+    },
+    "UserWardrobe": {
+      "title": "UserWardrobe",
+      "description": "Cross-device synced owned and equipped 3D Drive outfits, avatars, and Outfit Studio clothes for Taleel and Iris.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID owning this wardrobe.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "taleel": {
+          "type": "object",
+          "description": "Taleel's owned/equipped outfits, models, hair toggle, and studio item IDs."
+        },
+        "iris": {
+          "type": "object",
+          "description": "Iris's owned/equipped outfits, models, hair toggle, and studio item IDs."
+        },
+        "updatedAtMs": {
+          "type": "number",
+          "description": "Client update timestamp in milliseconds for cross-device merge."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp."
+        }
+      },
+      "required": ["userId", "taleel", "iris", "updatedAtMs", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -714,6 +917,10 @@
       "schema": { "$ref": "#/entities/UserWallet" },
       "description": "Owner-only dual checking balances (online/story) and locked deposit-only Taleel & Iris joint savings vault (docId == 'main')."
     },
+    "/users/{userId}/wardrobe/{docId}": {
+      "schema": { "$ref": "#/entities/UserWardrobe" },
+      "description": "Owner-only synced owned and equipped 3D Drive outfits, avatars, and custom Studio clothing/accessories (docId == 'main')."
+    },
     "/driveRooms/{roomId}": {
       "schema": { "$ref": "#/entities/DriveRoom" },
       "description": "Shared 3D Drive rooms supporting public lobbies and private invite codes."
@@ -733,6 +940,14 @@
     "/sharedVideos/{videoId}": {
       "schema": { "$ref": "#/entities/SharedVideo" },
       "description": "Community videos uploaded from the game and published to Saved for Everyone for all players to watch."
+    },
+    "/studioItems/{itemId}": {
+      "schema": { "$ref": "#/entities/StudioItem" },
+      "description": "Published Outfit Studio 3D clothing and accessories available in Neon Threads Boutique across all deployments."
+    },
+    "/studioItems/{itemId}/chunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/StudioItemChunk" },
+      "description": "Chunked binary GLB payload slices for each published StudioItem."
     }
   }
 }

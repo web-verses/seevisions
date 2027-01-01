@@ -49,3 +49,18 @@
 2. Creating a shared video record requires `isVerifiedUser()`, `isValidId(videoId)`, `incoming().uploadedByUid == request.auth.uid`, strict size/field bounds (`title <= 80`, `videoUrl <= 500`, `sizeBytes <= 104857600`), and server `request.time`.
 3. Updates/Deletes are strictly scoped to the creator (`existing().uploadedByUid == request.auth.uid`) or `isAdmin()`, keeping `videoId`, `uploadedByUid`, and `createdAt` immutable.
 
+## 7. Studio Clothing & Accessories Invariants (`/studioItems/{itemId}` and `/studioItems/{itemId}/chunks/{chunkId}`)
+1. Public read (`allow get, list: if true;` / `resource.data.itemId == itemId`) allows all 3D Drive players (including guests on static hosting) to load published custom clothes and accessories in Neon Threads Boutique; zero PII (`email`, etc.) is stored.
+2. Creating a `/studioItems/{itemId}` document requires `isVerifiedUser()`, `isValidId(itemId)`, `incoming().uploadedByUid == request.auth.uid`, strict key allowlists (`hasAll`/`hasOnly`), nested map checks (`boneLocalTransform`, `modelLocalTransform`, `hideParts`), bounded numbers/strings (`name <= 60`, `sizeBytes 1..36700160`, `chunkCount 0..100`), and server `request.time`.
+3. Subcollection `/studioItems/{itemId}/chunks/{chunkId}` stores base64-encoded binary GLB slices (`<= 750000` chars per doc, immutable `allow update: if false`), gated on Master Gate `hasParentStudioItem(itemId)` and creator/admin ownership (`isStudioItemOwnerOrAdmin(itemId)`) for `create` and `delete`.
+4. **StudioItems Dirty Dozen**:
+   - Unauthenticated / unverified write to `/studioItems/{id}` or `/chunks/{cid}` -> rejected (`isVerifiedUser()`).
+   - Shadow/Ghost field injection (`isFeatured: true`) -> rejected (`keys().hasOnly(...)`).
+   - Ownership spoofing (`uploadedByUid != request.auth.uid`) -> rejected.
+   - Orphaned chunk write without existing parent `/studioItems/{itemId}` -> rejected by Master Gate `exists(...)`.
+   - Oversized GLB chunk string (`data.size() > 750000`) -> rejected.
+   - Non-owner mutating or deleting another creator's item/chunks -> rejected.
+
+## 8. User Wardrobe Sync Invariants (`/users/{userId}/wardrobe/{docId}`)
+1. Only verified authenticated owner (`isVerifiedUser() && isOwner(userId)`) can read/create/update/delete `/users/{userId}/wardrobe/main`; `allow list: if false`.
+2. Requires parent `/users/{userId}` document (`hasParentUser(userId)`), strict schema validation (`isValidUserWardrobe`), and bounded arrays (`ownedStudioItems <= 120`, `equippedStudioItems <= 40`).

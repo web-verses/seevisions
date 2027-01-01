@@ -5,11 +5,32 @@
    - Persists uploaded .GLB files & outfit presets locally in browser storage.
    ========================================================================== */
 
-import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
-
 const PRESETS_STORAGE_KEY = 'corelite_outfit_studio_presets_v1';
 const DB_NAME = 'corelite_studio_blobs_v1';
 const STORE_NAME = 'blobs';
+const THREE_JSDELIVR_BASE = 'https://cdn.jsdelivr.net/npm/three@0.188.0';
+const THREE_ESMSH_BASE = 'https://esm.sh/three@0.188.0';
+
+let _cachedGLTFExporterCtor = null;
+
+async function ensureGLTFExporter() {
+  if (_cachedGLTFExporterCtor) return _cachedGLTFExporterCtor;
+  try {
+    const mod = await import('three/addons/exporters/GLTFExporter.js');
+    _cachedGLTFExporterCtor = mod.GLTFExporter;
+    return _cachedGLTFExporterCtor;
+  } catch (_localErr) {
+    try {
+      const mod = await import(`${THREE_JSDELIVR_BASE}/examples/jsm/exporters/GLTFExporter.js/+esm`);
+      _cachedGLTFExporterCtor = mod.GLTFExporter;
+      return _cachedGLTFExporterCtor;
+    } catch (_jsdErr) {
+      const mod = await import(`${THREE_ESMSH_BASE}/examples/jsm/exporters/GLTFExporter.js`);
+      _cachedGLTFExporterCtor = mod.GLTFExporter;
+      return _cachedGLTFExporterCtor;
+    }
+  }
+}
 
 function openBlobDb() {
   return new Promise((resolve, reject) => {
@@ -171,6 +192,7 @@ export function triggerFileDownload(blob, fileName) {
 
 export async function serializeObjectToGlbBuffer(THREE, objectToExport) {
   if (!objectToExport) throw new Error('Nothing selected to export.');
+  const GLTFExporter = await ensureGLTFExporter();
   const exporter = new GLTFExporter();
   const restoreTextures = ensureExportSafeTextures(THREE, objectToExport);
   const restoreUserData = stripStudioUserDataForExport(objectToExport);

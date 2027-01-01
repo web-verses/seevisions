@@ -22,6 +22,9 @@ export const WORLD_BUILDER_ADMIN_EMAILS = ['jamesboom9o1@gmail.com', 'speakerboo
 export const WORLD_LAYOUT_LOCAL_KEY = 'corelite_world_layout_draft_v1';
 export const WORLD_LAYOUT_CACHE_KEY = 'corelite_world_layout_published_v1';
 export const WORLD_ROAD_STYLE_KEY = '__global_road_asphalt';
+export const WARDROBE_STORAGE_KEY = 'corelite_outfits_v2';
+export const WARDROBE_LEGACY_KEY = 'corelite_outfits_v1';
+export const STUDIO_GLB_CHUNK_BYTES = 450000;
 
 export function createEmptyWorldLayout() {
   return {
@@ -547,12 +550,16 @@ class AccountServiceClass {
     this.wallet = null;
     this.walletRulesPending = false;
     this.walletUnsub = null;
+    this.wardrobe = null;
+    this.wardrobeRulesPending = false;
+    this.wardrobeUnsub = null;
 
     this.knownDocs = {
       profile: false,
       privateAccount: false,
       preferences: false,
       wallet: false,
+      wardrobe: false,
       saves: new Set(),
       endings: new Set()
     };
@@ -568,6 +575,9 @@ class AccountServiceClass {
     this.pendingWalletTimer = null;
     this.pendingWalletPayload = null;
     this.lastSyncedWalletHash = '';
+    this.pendingWardrobeTimer = null;
+    this.pendingWardrobePayload = null;
+    this.lastSyncedWardrobeHash = '';
     this.lastError = '';
   }
 
@@ -582,6 +592,7 @@ class AccountServiceClass {
       preferences: this.preferences,
       wallet: this.getWallet(),
       walletRulesPending: this.walletRulesPending,
+      wardrobe: this.wardrobe,
       isWorldBuilderAdmin: this.isWorldBuilderAdmin(),
       lastError: this.lastError
     };
@@ -801,6 +812,20 @@ class AccountServiceClass {
     this.lastSyncedWalletHash = '';
     this.wallet = null;
     this.walletRulesPending = false;
+    if (typeof this.wardrobeUnsub === 'function') {
+      try {
+        this.wardrobeUnsub();
+      } catch (_err) {}
+    }
+    this.wardrobeUnsub = null;
+    if (this.pendingWardrobeTimer) {
+      clearTimeout(this.pendingWardrobeTimer);
+      this.pendingWardrobeTimer = null;
+    }
+    this.pendingWardrobePayload = null;
+    this.lastSyncedWardrobeHash = '';
+    this.wardrobe = null;
+    this.wardrobeRulesPending = false;
 
     this.profile = null;
     this.savesByStory = {};
@@ -810,6 +835,7 @@ class AccountServiceClass {
     this.knownDocs.privateAccount = false;
     this.knownDocs.preferences = false;
     this.knownDocs.wallet = false;
+    this.knownDocs.wardrobe = false;
     this.knownDocs.saves.clear();
     this.knownDocs.endings.clear();
     this.lastSyncedSaveHash.clear();
@@ -885,7 +911,8 @@ class AccountServiceClass {
       this.syncPreferences(user),
       this.syncSaves(user),
       this.syncEndings(user),
-      this.syncWallet(user)
+      this.syncWallet(user),
+      this.syncWardrobe(user)
     ]);
   }
 
@@ -1306,6 +1333,16 @@ class AccountServiceClass {
       const payload = this.pendingWalletPayload;
       this.pendingWalletPayload = null;
       this.writeWalletNow(payload).catch(() => {});
+    }
+
+    if (this.pendingWardrobeTimer) {
+      clearTimeout(this.pendingWardrobeTimer);
+      this.pendingWardrobeTimer = null;
+    }
+    if (this.pendingWardrobePayload && this.user) {
+      const wardrobePayload = this.pendingWardrobePayload;
+      this.pendingWardrobePayload = null;
+      this.writeWardrobeNow(wardrobePayload).catch(() => {});
     }
   }
 
@@ -2113,6 +2150,611 @@ class AccountServiceClass {
       await deleteDoc(doc(this.db, 'sharedVideos', cleanId));
       return { ok: true };
     } catch (error) {
+      this.handleFirestoreError(error, OperationType.DELETE, path);
+    }
+  }
+
+  // --------------------------------------------------------------------------
+  // WARDROBE & OUTFIT STUDIO CLOUD SYNC (CATALOG + CHUNKED GLB + EQUIPPED)
+  // --------------------------------------------------------------------------
+  _normalizeWardrobeTarget(raw) {
+    const normalizeList = (arr, maxLen, fallback = []) => {
+      const out = [];
+      const seen = new Set();
+      if (Array.isArray(arr)) {
+        for (let i = 0; i < arr.length && out.length < maxLen; i += 1) {
+          const s = typeof arr[i] === 'string' ? arr[i].trim().slice(0, 128) : '';
+          if (s && !seen.has(s)) {
+            seen.add(s);
+            out.push(s);
+          }
+        }
+      }
+      fallback.forEach((fb) => {
+        if (!seen.has(fb) && out.length < maxLen) {
+          seen.add(fb);
+          out.unshift(fb);
+        }
+      });
+      return out;
+    };
+
+    const owned = normalizeList(raw?.owned, 32, ['original_fit']);
+    const equippedRaw = typeof raw?.equipped === 'string' ? raw.equipped.trim().slice(0, 64) : '';
+    const equipped = owned.includes(equippedRaw) ? equippedRaw : 'original_fit';
+
+    const ownedModels = normalizeList(raw?.ownedModels, 32, ['default_avatar']);
+    const eqModelRaw = typeof raw?.equippedModel === 'string' ? raw.equippedModel.trim().slice(0, 64) : '';
+    const equippedModel = ownedModels.includes(eqModelRaw) ? eqModelRaw : 'default_avatar';
+
+    const ownedStudioItems = normalizeList(raw?.ownedStudioItems, 120);
+    const ownedStudioSet = new Set(ownedStudioItems);
+    const equippedStudioItems = normalizeList(raw?.equippedStudioItems, 40)
+      .filter((id) => ownedStudioSet.has(id));
+
+    return {
+      owned,
+      equipped,
+      ownedModels,
+      equippedModel,
+      ownedStudioItems,
+      equippedStudioItems,
+      isBald: Boolean(raw?.isBald)
+    };
+  }
+
+  _normalizeWardrobeData(raw) {
+    const updatedRaw = Number(raw?.updatedAtMs);
+    return {
+      taleel: this._normalizeWardrobeTarget(raw?.taleel),
+      iris: this._normalizeWardrobeTarget(raw?.iris),
+      updatedAtMs: Number.isFinite(updatedRaw) && updatedRaw > 0
+        ? Math.min(9999999999999, Math.floor(updatedRaw))
+        : 0
+    };
+  }
+
+  _mergeWardrobeSnapshots(cloudRaw, localRaw) {
+    if (!cloudRaw && !localRaw) return this._normalizeWardrobeData({});
+    if (!cloudRaw) return this._normalizeWardrobeData(localRaw);
+    if (!localRaw) return this._normalizeWardrobeData(cloudRaw);
+    const cloud = this._normalizeWardrobeData(cloudRaw);
+    const local = this._normalizeWardrobeData(localRaw);
+
+    const mergeTarget = (cT, lT, useLocalActive) => {
+      const union = (a, b, maxLen) => {
+        const out = [];
+        const seen = new Set();
+        [...(a || []), ...(b || [])].forEach((val) => {
+          if (val && !seen.has(val) && out.length < maxLen) {
+            seen.add(val);
+            out.push(val);
+          }
+        });
+        return out;
+      };
+      const owned = union(cT.owned, lT.owned, 32);
+      const ownedModels = union(cT.ownedModels, lT.ownedModels, 32);
+      const ownedStudioItems = union(cT.ownedStudioItems, lT.ownedStudioItems, 120);
+      const ownedStudioSet = new Set(ownedStudioItems);
+      const active = useLocalActive ? lT : cT;
+      return {
+        owned,
+        equipped: owned.includes(active.equipped) ? active.equipped : 'original_fit',
+        ownedModels,
+        equippedModel: ownedModels.includes(active.equippedModel) ? active.equippedModel : 'default_avatar',
+        ownedStudioItems,
+        equippedStudioItems: (active.equippedStudioItems || []).filter((id) => ownedStudioSet.has(id)).slice(0, 40),
+        isBald: Boolean(active.isBald)
+      };
+    };
+
+    const useLocal = local.updatedAtMs > cloud.updatedAtMs;
+    return {
+      taleel: mergeTarget(cloud.taleel, local.taleel, useLocal),
+      iris: mergeTarget(cloud.iris, local.iris, useLocal),
+      updatedAtMs: Math.max(cloud.updatedAtMs, local.updatedAtMs)
+    };
+  }
+
+  readLocalWardrobe() {
+    try {
+      const raw = localStorage.getItem(WARDROBE_STORAGE_KEY) || localStorage.getItem(WARDROBE_LEGACY_KEY);
+      if (!raw) return this._normalizeWardrobeData({});
+      return this._normalizeWardrobeData(JSON.parse(raw));
+    } catch (_err) {
+      return this._normalizeWardrobeData({});
+    }
+  }
+
+  writeLocalWardrobe(data) {
+    const clean = this._normalizeWardrobeData(data);
+    try {
+      localStorage.setItem(WARDROBE_STORAGE_KEY, JSON.stringify(clean));
+    } catch (_err) {}
+    return clean;
+  }
+
+  buildWardrobeCloudPayload(uid, wardrobeData) {
+    const clean = this._normalizeWardrobeData(wardrobeData);
+    return {
+      userId: sanitizeId(uid),
+      taleel: clean.taleel,
+      iris: clean.iris,
+      updatedAtMs: clean.updatedAtMs || Date.now()
+    };
+  }
+
+  async syncWardrobe(user) {
+    if (!user || !user.uid || !this.db || !this.sdk) return;
+    const { doc, getDoc, onSnapshot } = this.sdk.fsMod;
+    const uid = sanitizeId(user.uid);
+    const wardrobePath = `users/${uid}/wardrobe/main`;
+    const wardrobeRef = doc(this.db, 'users', uid, 'wardrobe', 'main');
+    const localWardrobe = this.readLocalWardrobe();
+    let cloudWardrobe = null;
+
+    try {
+      const snap = await getDoc(wardrobeRef);
+      if (snap.exists()) {
+        this.knownDocs.wardrobe = true;
+        cloudWardrobe = this._normalizeWardrobeData(snap.data());
+      }
+      this.wardrobeRulesPending = false;
+    } catch (error) {
+      const msg = String(error?.code || error?.message || '').toLowerCase();
+      if (msg.includes('permission') || msg.includes('denied')) {
+        this.wardrobeRulesPending = true;
+        return;
+      }
+      this.handleFirestoreError(error, OperationType.GET, wardrobePath);
+      return;
+    }
+
+    const hasLocalCustom =
+      localWardrobe.updatedAtMs > 0 ||
+      localWardrobe.taleel.equippedStudioItems.length > 0 ||
+      localWardrobe.iris.equippedStudioItems.length > 0;
+
+    let merged;
+    if (!cloudWardrobe && hasLocalCustom) {
+      merged = { ...localWardrobe, updatedAtMs: localWardrobe.updatedAtMs || Date.now() };
+    } else {
+      merged = this._mergeWardrobeSnapshots(cloudWardrobe, localWardrobe);
+      if (!merged.updatedAtMs) merged.updatedAtMs = Date.now();
+    }
+
+    this.wardrobe = this.writeLocalWardrobe(merged);
+    this.lastSyncedWardrobeHash = cloudWardrobe
+      ? JSON.stringify(this.buildWardrobeCloudPayload(uid, cloudWardrobe))
+      : '';
+
+    const mergedHash = JSON.stringify(this.buildWardrobeCloudPayload(uid, merged));
+    if (!cloudWardrobe || mergedHash !== this.lastSyncedWardrobeHash) {
+      await this.writeWardrobeNow(merged).catch(() => {});
+    }
+
+    if (typeof this.wardrobeUnsub === 'function') {
+      try {
+        this.wardrobeUnsub();
+      } catch (_err) {}
+    }
+
+    this.wardrobeUnsub = onSnapshot(
+      wardrobeRef,
+      (snap) => {
+        if (!snap.exists() || snap.metadata?.hasPendingWrites) return;
+        const raw = snap.data();
+        if (!raw || typeof raw !== 'object') return;
+        this.knownDocs.wardrobe = true;
+        const remote = this._normalizeWardrobeData(raw);
+        const current = this.readLocalWardrobe();
+        const reconciled = this._mergeWardrobeSnapshots(remote, current);
+        if (JSON.stringify(current) !== JSON.stringify(reconciled)) {
+          this.wardrobe = this.writeLocalWardrobe(reconciled);
+          this.lastSyncedWardrobeHash = JSON.stringify(this.buildWardrobeCloudPayload(uid, reconciled));
+          this.notify();
+        }
+      },
+      (err) => {
+        console.warn('Wardrobe live sync paused:', err?.code || err?.message || err);
+      }
+    );
+  }
+
+  saveWardrobeState(nextState, { immediate = false } = {}) {
+    const clean = this._normalizeWardrobeData({
+      ...nextState,
+      updatedAtMs: Date.now()
+    });
+    this.wardrobe = this.writeLocalWardrobe(clean);
+    this.notify();
+
+    if (!this.user || !this.user.emailVerified || !this.db || !this.sdk || this.wardrobeRulesPending) {
+      return this.wardrobe;
+    }
+
+    this.pendingWardrobePayload = this.wardrobe;
+    if (immediate) {
+      if (this.pendingWardrobeTimer) {
+        clearTimeout(this.pendingWardrobeTimer);
+        this.pendingWardrobeTimer = null;
+      }
+      const payload = this.pendingWardrobePayload;
+      this.pendingWardrobePayload = null;
+      this.writeWardrobeNow(payload).catch(() => {});
+      return this.wardrobe;
+    }
+
+    if (this.pendingWardrobeTimer) clearTimeout(this.pendingWardrobeTimer);
+    this.pendingWardrobeTimer = setTimeout(() => {
+      this.pendingWardrobeTimer = null;
+      const latest = this.pendingWardrobePayload;
+      this.pendingWardrobePayload = null;
+      if (latest && this.user) {
+        this.writeWardrobeNow(latest).catch(() => {});
+      }
+    }, 450);
+    return this.wardrobe;
+  }
+
+  async writeWardrobeNow(wardrobeData) {
+    if (!this.user || !this.user.emailVerified || !this.db || !this.sdk || this.wardrobeRulesPending) return;
+    if (!this.knownDocs.profile) {
+      await this.ensureUserProfile(this.user);
+    }
+    const uid = sanitizeId(this.user.uid);
+    const payload = this.buildWardrobeCloudPayload(uid, wardrobeData);
+    const hash = JSON.stringify(payload);
+    if (this.lastSyncedWardrobeHash === hash) return;
+
+    const { doc, getDoc, setDoc, updateDoc, serverTimestamp } = this.sdk.fsMod;
+    const path = `users/${uid}/wardrobe/main`;
+    const ref = doc(this.db, 'users', uid, 'wardrobe', 'main');
+
+    try {
+      if (!this.knownDocs.wardrobe) {
+        const snap = await getDoc(ref);
+        if (snap.exists()) this.knownDocs.wardrobe = true;
+      }
+      if (this.knownDocs.wardrobe) {
+        const { userId: _u, ...updatable } = payload;
+        await updateDoc(ref, {
+          ...updatable,
+          updatedAt: serverTimestamp()
+        });
+      } else {
+        await setDoc(ref, {
+          ...payload,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp()
+        });
+        this.knownDocs.wardrobe = true;
+      }
+      this.lastSyncedWardrobeHash = hash;
+    } catch (error) {
+      const msg = String(error?.code || error?.message || '').toLowerCase();
+      if (msg.includes('permission') || msg.includes('denied')) {
+        this.wardrobeRulesPending = true;
+      } else {
+        this.handleFirestoreError(error, OperationType.WRITE, path);
+      }
+    }
+  }
+
+  _sanitizeStudioTransform(tf) {
+    const sanitizeVec = (arr, def) => {
+      if (!Array.isArray(arr) || arr.length !== def.length) return def;
+      return arr.map((v, i) => {
+        const n = Number(v);
+        return Number.isFinite(n) ? Number(n.toFixed(6)) : def[i];
+      });
+    };
+    return tf && typeof tf === 'object'
+      ? {
+          pos: sanitizeVec(tf.pos, [0, 0, 0]),
+          quat: sanitizeVec(tf.quat, [0, 0, 0, 1]),
+          scale: sanitizeVec(tf.scale, [1, 1, 1])
+        }
+      : { pos: [0, 0, 0], quat: [0, 0, 0, 1], scale: [1, 1, 1] };
+  }
+
+  _sanitizeStudioItemRecord(raw, fallbackUid = '', fallbackName = '') {
+    if (!raw || typeof raw !== 'object') return null;
+    const id = sanitizeId(raw.id || '', '');
+    if (!id) return null;
+    const slotId = String(raw.slotId || 'head_hat').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 40) || 'head_hat';
+    const category = raw.category === 'clothing' || slotId.startsWith('cloth_') ? 'clothing' : 'accessory';
+    const targetCharacter = ['taleel', 'iris', 'both'].includes(raw.targetCharacter) ? raw.targetCharacter : 'both';
+    const bindMode = ['rigid', 'skinned', 'prerigged'].includes(raw.bindMode) ? raw.bindMode : 'rigid';
+    const boneName = String(raw.boneName || 'mixamorigHead').replace(/[^a-zA-Z0-9_]/g, '').slice(0, 64) || 'mixamorigHead';
+    const name = String(raw.name || 'Studio Item').trim().slice(0, 60) || 'Studio Item';
+    const priceRaw = Number(raw.price);
+    const price = Number.isFinite(priceRaw) ? Math.max(0, Math.min(100000, Math.round(priceRaw))) : 0;
+    const heightRaw = Number(raw.sourceCharHeight);
+    const sourceCharHeight = Number.isFinite(heightRaw)
+      ? Math.max(0.3, Math.min(5.0, Number(heightRaw.toFixed(4))))
+      : 1.75;
+    const sizeRaw = Number(raw.sizeBytes);
+    const sizeBytes = Number.isFinite(sizeRaw) && sizeRaw >= 1
+      ? Math.min(36700160, Math.floor(sizeRaw))
+      : 1;
+    const chunkRaw = Number(raw.chunkCount);
+    const chunkCount = Number.isFinite(chunkRaw) && chunkRaw >= 0
+      ? Math.min(100, Math.floor(chunkRaw))
+      : 0;
+    const uploadedByUid = sanitizeId(raw.uploadedByUid || fallbackUid || 'creator', 'creator');
+    const uploadedByName = String(raw.uploadedByName || fallbackName || 'Creator').trim().slice(0, 60) || 'Creator';
+    const createdAtMsRaw = Number(raw.createdAtMs);
+    const createdAtMs = Number.isFinite(createdAtMsRaw) && createdAtMsRaw > 0
+      ? Math.min(9999999999999, Math.floor(createdAtMsRaw))
+      : Date.now();
+
+    return {
+      id,
+      name,
+      slotId,
+      category,
+      targetCharacter,
+      bindMode,
+      boneName,
+      boneLocalTransform: this._sanitizeStudioTransform(raw.boneLocalTransform),
+      modelLocalTransform: this._sanitizeStudioTransform(raw.modelLocalTransform),
+      sourceCharHeight,
+      sourceAvatarUrl: String(raw.sourceAvatarUrl || '').trim().slice(0, 200),
+      price,
+      hideHair: Boolean(raw.hideHair),
+      hideParts: {
+        top: Boolean(raw.hideParts?.top),
+        bottom: Boolean(raw.hideParts?.bottom),
+        shoes: Boolean(raw.hideParts?.shoes)
+      },
+      glbUrl: String(raw.glbUrl || `cloud://${id}`).trim().slice(0, 260),
+      sizeBytes,
+      chunkCount,
+      uploadedByUid,
+      uploadedByName,
+      createdAtMs
+    };
+  }
+
+  _arrayBufferToBase64(buffer) {
+    const bytes = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
+    const chunkSize = 0x8000;
+    let binary = '';
+    for (let i = 0; i < bytes.length; i += chunkSize) {
+      binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+    }
+    return btoa(binary);
+  }
+
+  _base64ToUint8Array(base64Str) {
+    const bin = atob(base64Str);
+    const len = bin.length;
+    const bytes = new Uint8Array(len);
+    for (let i = 0; i < len; i += 1) {
+      bytes[i] = bin.charCodeAt(i);
+    }
+    return bytes;
+  }
+
+  async fetchStudioItems(maxCount = 80) {
+    try {
+      await Promise.race([
+        this.init(),
+        new Promise((_, reject) => setTimeout(() => reject(new Error('auth_init_timeout')), 4000))
+      ]);
+    } catch (_err) {
+      return [];
+    }
+    if (!this.db || !this.sdk) return [];
+    const { collection, query, limit, getDocs } = this.sdk.fsMod;
+    const path = 'studioItems';
+    try {
+      const q = query(
+        collection(this.db, 'studioItems'),
+        limit(Math.max(1, Math.min(120, maxCount)))
+      );
+      const snap = await getDocs(q);
+      const out = [];
+      snap.forEach((d) => {
+        const clean = this._sanitizeStudioItemRecord(d.data());
+        if (clean) out.push(clean);
+      });
+      out.sort((a, b) => (Number(b.createdAtMs) || 0) - (Number(a.createdAtMs) || 0));
+      return out;
+    } catch (error) {
+      console.warn('Could not load cloud studio items:', error?.code || error?.message || error);
+      return [];
+    }
+  }
+
+  subscribeStudioItems(callback, maxCount = 80) {
+    if (typeof callback !== 'function') return () => {};
+    let unsub = null;
+    let cancelled = false;
+    this.init().then(() => {
+      if (cancelled || !this.db || !this.sdk) return;
+      const { collection, query, limit, onSnapshot } = this.sdk.fsMod;
+      const q = query(
+        collection(this.db, 'studioItems'),
+        limit(Math.max(1, Math.min(120, maxCount)))
+      );
+      unsub = onSnapshot(
+        q,
+        (snap) => {
+          const out = [];
+          snap.forEach((d) => {
+            const clean = this._sanitizeStudioItemRecord(d.data());
+            if (clean) out.push(clean);
+          });
+          out.sort((a, b) => (Number(b.createdAtMs) || 0) - (Number(a.createdAtMs) || 0));
+          callback(out);
+        },
+        (error) => {
+          console.warn('Studio items listener paused:', error?.code || error?.message || error);
+        }
+      );
+    }).catch(() => {});
+    return () => {
+      cancelled = true;
+      if (typeof unsub === 'function') {
+        try { unsub(); } catch (_err) {}
+      }
+    };
+  }
+
+  async fetchStudioItemGlbBuffer(itemId, expectedChunks = 0) {
+    const cleanId = sanitizeId(itemId || '', '');
+    if (!cleanId) return null;
+    try {
+      await Promise.race([
+        this.init(),
+        new Promise((_, reject) => setTimeout(() => reject(new Error('auth_init_timeout')), 4000))
+      ]);
+    } catch (_err) {
+      return null;
+    }
+    if (!this.db || !this.sdk) return null;
+    const { collection, query, limit, getDocs } = this.sdk.fsMod;
+    const path = `studioItems/${cleanId}/chunks`;
+    try {
+      const q = query(collection(this.db, 'studioItems', cleanId, 'chunks'), limit(100));
+      const snap = await getDocs(q);
+      const chunks = [];
+      snap.forEach((d) => {
+        const data = d.data();
+        if (data && typeof data.data === 'string' && Number.isInteger(data.index)) {
+          chunks.push(data);
+        }
+      });
+      if (chunks.length === 0) return null;
+      chunks.sort((a, b) => a.index - b.index);
+      const total = Number(chunks[0]?.total) || Number(expectedChunks) || chunks.length;
+      if (chunks.length < total) return null;
+
+      const decoded = [];
+      let totalBytes = 0;
+      for (let i = 0; i < total; i += 1) {
+        const c = chunks[i];
+        if (!c || c.index !== i) return null;
+        const u8 = this._base64ToUint8Array(c.data);
+        decoded.push(u8);
+        totalBytes += u8.byteLength;
+      }
+      const merged = new Uint8Array(totalBytes);
+      let offset = 0;
+      for (let i = 0; i < decoded.length; i += 1) {
+        merged.set(decoded[i], offset);
+        offset += decoded[i].byteLength;
+      }
+      return merged.buffer;
+    } catch (error) {
+      this.handleFirestoreError(error, OperationType.LIST, path);
+      return null;
+    }
+  }
+
+  async publishStudioItemRecord(meta, glbArrayBuffer) {
+    await this.init();
+    if (!this.user || !this.user.emailVerified || !this.db || !this.sdk) {
+      return { ok: false, reason: 'not_signed_in' };
+    }
+    const bytes = glbArrayBuffer instanceof Uint8Array
+      ? glbArrayBuffer
+      : new Uint8Array(glbArrayBuffer || new ArrayBuffer(0));
+    if (!bytes.byteLength) {
+      throw new Error('Empty GLB payload.');
+    }
+
+    const totalChunks = Math.ceil(bytes.byteLength / STUDIO_GLB_CHUNK_BYTES);
+    if (totalChunks > 100 || bytes.byteLength > 36700160) {
+      throw new Error('Outfit GLB exceeds the 35 MB cloud sync limit.');
+    }
+
+    const uid = sanitizeId(this.user.uid);
+    const uploadedByName = String(this.user.displayName || this.profile?.displayName || 'Creator')
+      .trim()
+      .slice(0, 60) || 'Creator';
+
+    const cleanMeta = this._sanitizeStudioItemRecord(
+      {
+        ...meta,
+        sizeBytes: bytes.byteLength,
+        chunkCount: totalChunks,
+        uploadedByUid: uid,
+        uploadedByName
+      },
+      uid,
+      uploadedByName
+    );
+    if (!cleanMeta) {
+      throw new Error('Invalid Studio item metadata.');
+    }
+
+    const { doc, setDoc, serverTimestamp } = this.sdk.fsMod;
+    const itemPath = `studioItems/${cleanMeta.id}`;
+    const itemRef = doc(this.db, 'studioItems', cleanMeta.id);
+
+    try {
+      await setDoc(itemRef, {
+        ...cleanMeta,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp()
+      });
+
+      const batchSize = 4;
+      for (let start = 0; start < totalChunks; start += batchSize) {
+        const jobs = [];
+        for (let idx = start; idx < Math.min(totalChunks, start + batchSize); idx += 1) {
+          const slice = bytes.subarray(idx * STUDIO_GLB_CHUNK_BYTES, (idx + 1) * STUDIO_GLB_CHUNK_BYTES);
+          const b64 = this._arrayBufferToBase64(slice);
+          const chunkId = `chunk_${String(idx).padStart(4, '0')}`;
+          const chunkRef = doc(this.db, 'studioItems', cleanMeta.id, 'chunks', chunkId);
+          jobs.push(
+            setDoc(chunkRef, {
+              chunkId,
+              itemId: cleanMeta.id,
+              index: idx,
+              total: totalChunks,
+              data: b64,
+              createdAt: serverTimestamp()
+            })
+          );
+        }
+        await Promise.all(jobs);
+      }
+
+      return { ok: true, item: cleanMeta };
+    } catch (error) {
+      await this.deleteStudioItemRecord(cleanMeta.id).catch(() => {});
+      this.handleFirestoreError(error, OperationType.WRITE, itemPath);
+    }
+  }
+
+  async deleteStudioItemRecord(itemId) {
+    await this.init();
+    const cleanId = sanitizeId(itemId || '', '');
+    if (!cleanId || !this.user || !this.user.emailVerified || !this.db || !this.sdk) {
+      return { ok: false };
+    }
+    const { collection, doc, query, limit, getDocs, deleteDoc } = this.sdk.fsMod;
+    const path = `studioItems/${cleanId}`;
+    try {
+      const q = query(collection(this.db, 'studioItems', cleanId, 'chunks'), limit(100));
+      const snap = await getDocs(q);
+      const deletions = [];
+      snap.forEach((d) => deletions.push(deleteDoc(d.ref)));
+      if (deletions.length > 0) {
+        await Promise.all(deletions);
+      }
+      await deleteDoc(doc(this.db, 'studioItems', cleanId));
+      return { ok: true };
+    } catch (error) {
+      const msg = String(error?.code || error?.message || '').toLowerCase();
+      if (msg.includes('permission') || msg.includes('not-found')) {
+        return { ok: false };
+      }
       this.handleFirestoreError(error, OperationType.DELETE, path);
     }
   }

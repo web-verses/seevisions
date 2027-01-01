@@ -60,6 +60,15 @@ service cloud.firestore {
       return exists(/databases/$(database)/documents/driveRooms/$(roomId));
     }
 
+    function hasParentStudioItem(itemId) {
+      return exists(/databases/$(database)/documents/studioItems/$(itemId));
+    }
+
+    function isStudioItemOwnerOrAdmin(itemId) {
+      return hasParentStudioItem(itemId)
+        && (get(/databases/$(database)/documents/studioItems/$(itemId)).data.uploadedByUid == request.auth.uid || isAdmin());
+    }
+
     // Validation blueprints
     function isValidUserProfile(data, userId) {
       return data.keys().hasAll(['uid', 'displayName', 'wishlistStoryIds', 'favoriteGenres', 'createdAt', 'updatedAt'])
@@ -178,6 +187,38 @@ service cloud.firestore {
         && data.transactions is list
         && data.transactions.size() <= 25
         && (data.transactions.size() == 0 || data.transactions[0] is map)
+        && isValidNumberInRange(data.updatedAtMs, 0, 9999999999999)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWardrobeTarget(t) {
+      return t is map
+        && t.keys().hasAll([
+          'owned', 'equipped', 'ownedModels', 'equippedModel',
+          'ownedStudioItems', 'equippedStudioItems', 'isBald'
+        ])
+        && t.keys().hasOnly([
+          'owned', 'equipped', 'ownedModels', 'equippedModel',
+          'ownedStudioItems', 'equippedStudioItems', 'isBald'
+        ])
+        && isValidStringList(t.owned, 32)
+        && isValidString(t.equipped, 1, 64)
+        && isValidStringList(t.ownedModels, 32)
+        && isValidString(t.equippedModel, 1, 64)
+        && isValidStringList(t.ownedStudioItems, 120)
+        && isValidStringList(t.equippedStudioItems, 40)
+        && t.isBald is bool;
+    }
+
+    function isValidUserWardrobe(data, userId) {
+      return data.keys().hasAll(['userId', 'taleel', 'iris', 'updatedAtMs', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'taleel', 'iris', 'updatedAtMs', 'createdAt', 'updatedAt'])
+        && data.userId == request.auth.uid
+        && data.userId == userId
+        && isValidId(data.userId)
+        && isValidWardrobeTarget(data.taleel)
+        && isValidWardrobeTarget(data.iris)
         && isValidNumberInRange(data.updatedAtMs, 0, 9999999999999)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -333,6 +374,76 @@ service cloud.firestore {
         && isValidNumberInRange(data.createdAtMs, 0, 9999999999999)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
+    }
+
+    function isValidTransformTuple(tf) {
+      return tf is map
+        && tf.keys().hasAll(['pos', 'quat', 'scale'])
+        && tf.keys().hasOnly(['pos', 'quat', 'scale'])
+        && tf.pos is list && tf.pos.size() == 3 && (tf.pos[0] is int || tf.pos[0] is float)
+        && tf.quat is list && tf.quat.size() == 4 && (tf.quat[0] is int || tf.quat[0] is float)
+        && tf.scale is list && tf.scale.size() == 3 && (tf.scale[0] is int || tf.scale[0] is float);
+    }
+
+    function isValidHideParts(hp) {
+      return hp is map
+        && hp.keys().hasAll(['top', 'bottom', 'shoes'])
+        && hp.keys().hasOnly(['top', 'bottom', 'shoes'])
+        && hp.top is bool
+        && hp.bottom is bool
+        && hp.shoes is bool;
+    }
+
+    function isValidStudioItem(data, itemId) {
+      return data.keys().hasAll([
+        'id', 'name', 'slotId', 'category', 'targetCharacter', 'bindMode', 'boneName',
+        'boneLocalTransform', 'modelLocalTransform', 'sourceCharHeight', 'sourceAvatarUrl',
+        'price', 'hideHair', 'hideParts', 'glbUrl', 'sizeBytes', 'chunkCount',
+        'uploadedByUid', 'uploadedByName', 'createdAtMs', 'createdAt', 'updatedAt'
+      ])
+        && data.keys().hasOnly([
+          'id', 'name', 'slotId', 'category', 'targetCharacter', 'bindMode', 'boneName',
+          'boneLocalTransform', 'modelLocalTransform', 'sourceCharHeight', 'sourceAvatarUrl',
+          'price', 'hideHair', 'hideParts', 'glbUrl', 'sizeBytes', 'chunkCount',
+          'uploadedByUid', 'uploadedByName', 'createdAtMs', 'createdAt', 'updatedAt'
+        ])
+        && data.id == itemId
+        && isValidId(data.id)
+        && isValidString(data.name, 1, 60)
+        && isValidString(data.slotId, 1, 40)
+        && data.category is string && data.category.size() <= 24 && data.category in ['clothing', 'accessory']
+        && data.targetCharacter is string && data.targetCharacter.size() <= 16 && data.targetCharacter in ['taleel', 'iris', 'both']
+        && data.bindMode is string && data.bindMode.size() <= 16 && data.bindMode in ['rigid', 'skinned', 'prerigged']
+        && isValidString(data.boneName, 1, 64)
+        && isValidTransformTuple(data.boneLocalTransform)
+        && isValidTransformTuple(data.modelLocalTransform)
+        && isValidNumberInRange(data.sourceCharHeight, 0.3, 5.0)
+        && isValidString(data.sourceAvatarUrl, 0, 200)
+        && data.price is int && data.price >= 0 && data.price <= 100000
+        && data.hideHair is bool
+        && isValidHideParts(data.hideParts)
+        && isValidString(data.glbUrl, 0, 260)
+        && data.sizeBytes is int && data.sizeBytes >= 1 && data.sizeBytes <= 36700160
+        && data.chunkCount is int && data.chunkCount >= 0 && data.chunkCount <= 100
+        && isValidId(data.uploadedByUid)
+        && isValidString(data.uploadedByName, 1, 60)
+        && isValidNumberInRange(data.createdAtMs, 0, 9999999999999)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStudioItemChunk(data, itemId, chunkId) {
+      return data.keys().hasAll(['chunkId', 'itemId', 'index', 'total', 'data', 'createdAt'])
+        && data.keys().hasOnly(['chunkId', 'itemId', 'index', 'total', 'data', 'createdAt'])
+        && data.chunkId == chunkId
+        && isValidId(data.chunkId)
+        && data.chunkId.size() <= 64
+        && data.itemId == itemId
+        && isValidId(data.itemId)
+        && data.index is int && data.index >= 0 && data.index < 100
+        && data.total is int && data.total >= 1 && data.total <= 100
+        && isValidString(data.data, 1, 750000)
+        && data.createdAt is timestamp;
     }
 
     // User profile documents (PII excluded)
@@ -491,6 +602,32 @@ service cloud.firestore {
           ]);
         allow delete: if false;
       }
+
+      // Synced owned and equipped 3D Drive outfits, avatars, and Outfit Studio clothing
+      match /wardrobe/{docId} {
+        allow get: if isValidId(userId) && isValidId(docId) && docId == 'main' && isOwner(userId);
+        allow list: if false;
+        allow create: if isVerifiedUser()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(docId)
+          && docId == 'main'
+          && isValidUserWardrobe(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasParentUser(userId);
+        allow update: if isVerifiedUser()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(docId)
+          && docId == 'main'
+          && isValidUserWardrobe(incoming(), userId)
+          && incoming().userId == existing().userId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['taleel', 'iris', 'updatedAtMs', 'updatedAt']);
+        allow delete: if isVerifiedUser() && isOwner(userId) && isValidId(userId) && isValidId(docId) && docId == 'main';
+      }
     }
 
     // Shared 3D Drive Multiplayer Lobbies & WebRTC Signaling (Zero PII)
@@ -617,6 +754,48 @@ service cloud.firestore {
       allow delete: if isVerifiedUser()
         && isValidId(videoId)
         && (existing().uploadedByUid == request.auth.uid || isAdmin());
+    }
+
+    // Published Outfit Studio Clothing & Accessories (Zero PII)
+    match /studioItems/{itemId} {
+      allow get: if isValidId(itemId);
+      allow list: if true;
+      allow create: if isVerifiedUser()
+        && isValidId(itemId)
+        && isValidStudioItem(incoming(), itemId)
+        && incoming().uploadedByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(itemId)
+        && isValidStudioItem(incoming(), itemId)
+        && (existing().uploadedByUid == request.auth.uid || isAdmin())
+        && incoming().id == existing().id
+        && incoming().uploadedByUid == existing().uploadedByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'price', 'targetCharacter', 'hideHair', 'hideParts', 'glbUrl', 'sizeBytes', 'chunkCount', 'updatedAt'
+        ]);
+      allow delete: if isVerifiedUser()
+        && isValidId(itemId)
+        && (existing().uploadedByUid == request.auth.uid || isAdmin());
+
+      match /chunks/{chunkId} {
+        allow get: if isValidId(itemId) && isValidId(chunkId) && hasParentStudioItem(itemId);
+        allow list: if resource.data.itemId == itemId;
+        allow create: if isVerifiedUser()
+          && isValidId(itemId)
+          && isValidId(chunkId)
+          && isValidStudioItemChunk(incoming(), itemId, chunkId)
+          && isStudioItemOwnerOrAdmin(itemId)
+          && incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if isVerifiedUser()
+          && isValidId(itemId)
+          && isValidId(chunkId)
+          && isStudioItemOwnerOrAdmin(itemId);
+      }
     }
   }
 }

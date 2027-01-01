@@ -149,6 +149,7 @@ import {
   saveOutfitState,
   fetchStudioDriveItems,
   getCachedStudioDriveItems,
+  applyCloudStudioItemsCatalog,
   applyStudioItemsToCharacterRig
 } from './DriveOutfits.js?v=4';
 import {
@@ -2172,6 +2173,7 @@ export class Driving3DModule {
       this.walletAccountUnsub();
       this.walletAccountUnsub = null;
     }
+    this._lastCloudWardrobeHash = '';
     this.walletAccountUnsub = AccountService.onChange((acc) => {
       if (!this.isActive) return;
       const incoming = acc?.wallet || AccountService.getWallet();
@@ -2184,6 +2186,12 @@ export class Driving3DModule {
           this.renderCustomsUI();
         }
         this.phoneSystem?.markDirty();
+      }
+      const incomingWardrobe = acc?.wardrobe;
+      const nextWardrobeHash = incomingWardrobe ? JSON.stringify(incomingWardrobe) : '';
+      if (nextWardrobeHash && nextWardrobeHash !== this._lastCloudWardrobeHash) {
+        this._lastCloudWardrobeHash = nextWardrobeHash;
+        void this.refreshStudioCatalogAndApply({ notify: false, forceRigs: true });
       }
     });
     this.sessionRefuelSpent = 0;
@@ -25538,6 +25546,12 @@ export class Driving3DModule {
         this._studioChannel = null;
       }
     }
+    this._studioCloudUnsub?.();
+    this._studioCloudUnsub = AccountService.subscribeStudioItems?.((cloudItems) => {
+      if (!this.isActive) return;
+      applyCloudStudioItemsCatalog(cloudItems);
+      void this.refreshStudioCatalogAndApply({ notify: false, forceRigs: true });
+    }) || null;
     if (!this._boundStageUnlock) {
       this._boundStageUnlock = () => this._unlockAllDriveAudio();
     }
@@ -25583,6 +25597,10 @@ export class Driving3DModule {
       try { this._studioChannel.close(); } catch (_err) {}
       this._studioChannel = null;
     }
+    if (typeof this._studioCloudUnsub === 'function') {
+      try { this._studioCloudUnsub(); } catch (_err) {}
+    }
+    this._studioCloudUnsub = null;
     if (this._boundStageUnlock) {
       this.stageEl?.removeEventListener('pointerdown', this._boundStageUnlock, { capture: true });
       this.stageEl?.removeEventListener('touchstart', this._boundStageUnlock, { capture: true });

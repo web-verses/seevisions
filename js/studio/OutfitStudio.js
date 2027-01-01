@@ -4,13 +4,89 @@
    UV texture/decal editing, and GLB/JSON export workspace.
    ========================================================================== */
 
-import * as THREE from 'three';
-import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { TransformControls } from 'three/addons/controls/TransformControls.js';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
-import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
-import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
+const THREE_JSDELIVR_BASE = 'https://cdn.jsdelivr.net/npm/three@0.188.0';
+const THREE_ESMSH_BASE = 'https://esm.sh/three@0.188.0';
+const DRACO_CDN_PATH = `${THREE_JSDELIVR_BASE}/examples/jsm/libs/draco/gltf/`;
+
+let THREE = null;
+let OrbitControls = null;
+let TransformControls = null;
+let GLTFLoader = null;
+let DRACOLoader = null;
+let FBXLoader = null;
+let MeshoptDecoder = null;
+let USING_CDN_THREE = false;
+let _studioThreePromise = null;
+
+async function ensureStudioThreeDeps() {
+  if (THREE && OrbitControls && GLTFLoader) return;
+  if (_studioThreePromise) return _studioThreePromise;
+
+  _studioThreePromise = (async () => {
+    const loadFromBase = async (baseUrl, isJsdelivr) => {
+      const suffix = isJsdelivr ? '/+esm' : '';
+      const threeEntry = isJsdelivr ? `${baseUrl}/+esm` : baseUrl;
+      const [
+        threeMod,
+        orbitMod,
+        tfMod,
+        gltfMod,
+        dracoMod,
+        fbxMod,
+        meshoptMod
+      ] = await Promise.all([
+        import(threeEntry),
+        import(`${baseUrl}/examples/jsm/controls/OrbitControls.js${suffix}`),
+        import(`${baseUrl}/examples/jsm/controls/TransformControls.js${suffix}`),
+        import(`${baseUrl}/examples/jsm/loaders/GLTFLoader.js${suffix}`),
+        import(`${baseUrl}/examples/jsm/loaders/DRACOLoader.js${suffix}`),
+        import(`${baseUrl}/examples/jsm/loaders/FBXLoader.js${suffix}`),
+        import(`${baseUrl}/examples/jsm/libs/meshopt_decoder.module.js${suffix}`).catch(() => ({ MeshoptDecoder: null }))
+      ]);
+      return { threeMod, orbitMod, tfMod, gltfMod, dracoMod, fbxMod, meshoptMod };
+    };
+
+    let mods = null;
+    try {
+      const [
+        threeMod,
+        orbitMod,
+        tfMod,
+        gltfMod,
+        dracoMod,
+        fbxMod,
+        meshoptMod
+      ] = await Promise.all([
+        import('three'),
+        import('three/addons/controls/OrbitControls.js'),
+        import('three/addons/controls/TransformControls.js'),
+        import('three/addons/loaders/GLTFLoader.js'),
+        import('three/addons/loaders/DRACOLoader.js'),
+        import('three/addons/loaders/FBXLoader.js'),
+        import('three/addons/libs/meshopt_decoder.module.js').catch(() => ({ MeshoptDecoder: null }))
+      ]);
+      mods = { threeMod, orbitMod, tfMod, gltfMod, dracoMod, fbxMod, meshoptMod };
+      USING_CDN_THREE = false;
+    } catch (_localErr) {
+      USING_CDN_THREE = true;
+      try {
+        mods = await loadFromBase(THREE_JSDELIVR_BASE, true);
+      } catch (_jsdErr) {
+        mods = await loadFromBase(THREE_ESMSH_BASE, false);
+      }
+    }
+
+    THREE = mods.threeMod;
+    OrbitControls = mods.orbitMod.OrbitControls;
+    TransformControls = mods.tfMod.TransformControls;
+    GLTFLoader = mods.gltfMod.GLTFLoader;
+    DRACOLoader = mods.dracoMod.DRACOLoader;
+    FBXLoader = mods.fbxMod.FBXLoader;
+    MeshoptDecoder = mods.meshoptMod?.MeshoptDecoder || mods.meshoptMod?.default || null;
+  })();
+
+  return _studioThreePromise;
+}
 
 import {
   BONE_OPTIONS,
@@ -51,8 +127,10 @@ import {
   fetchStudioDriveItems,
   deleteStudioDriveItem,
   equipStudioItemInSavedState,
-  broadcastStudioItemsUpdated
+  broadcastStudioItemsUpdated,
+  saveLocalPublishedStudioItem
 } from '../modules/DriveOutfits.js?v=4';
+import { AccountService } from '../services/AccountService.js?v=35';
 
 const GITHUB_RAW_BASE = 'https://raw.githubusercontent.com/web-verses/seevisions/main/';
 
@@ -76,7 +154,9 @@ class OutfitStudioApp {
 
     this.gltfLoader = new GLTFLoader();
     this.dracoLoader = new DRACOLoader();
-    this.dracoLoader.setDecoderPath('./vendor/three/examples/jsm/libs/draco/gltf/');
+    this.dracoLoader.setDecoderPath(
+      USING_CDN_THREE ? DRACO_CDN_PATH : './vendor/three/examples/jsm/libs/draco/gltf/'
+    );
     this.gltfLoader.setDRACOLoader(this.dracoLoader);
     if (MeshoptDecoder) {
       this.gltfLoader.setMeshoptDecoder(MeshoptDecoder);
@@ -128,6 +208,15 @@ class OutfitStudioApp {
     this.populateStaticControls();
     this.bindUI();
     this.renderSavedPresetsList();
+    AccountService.init();
+    this._lastCloudUid = null;
+    AccountService.onChange((acc) => {
+      const uid = acc?.user?.uid || null;
+      if (acc?.authReady && uid !== this._lastCloudUid) {
+        this._lastCloudUid = uid;
+        void this.refreshPublishedDriveItemsList();
+      }
+    });
     void this.refreshPublishedDriveItemsList();
     this.animate();
 
@@ -283,7 +372,7 @@ class OutfitStudioApp {
   async loadGltfFromUrl(url) {
     const cleanRel = String(url || '').replace(/^\.?\//, '');
     const encoded = /^assets\//i.test(cleanRel)
-      ? `/${cleanRel.split('/').map((s) => encodeURIComponent(s)).join('/')}`
+      ? `./${cleanRel.split('/').map((s) => encodeURIComponent(s)).join('/')}`
       : encodeURI(url);
     try {
       return await this.gltfLoader.loadAsync(encoded);
@@ -309,7 +398,7 @@ class OutfitStudioApp {
     const loadPromise = (async () => {
       const cleanRel = String(url || '').replace(/^\.?\//, '');
       const encoded = /^assets\//i.test(cleanRel)
-        ? `/${cleanRel.split('/').map((s) => encodeURIComponent(s)).join('/')}`
+        ? `./${cleanRel.split('/').map((s) => encodeURIComponent(s)).join('/')}`
         : encodeURI(url);
       try {
         return await this.fbxLoader.loadAsync(encoded);
@@ -2170,36 +2259,81 @@ class OutfitStudioApp {
         }
       };
 
-      const res = await fetch('/api/studio-items/publish', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'model/gltf-binary',
-          'x-studio-meta': encodeURIComponent(JSON.stringify(metaPayload))
-        },
-        body: glbBuffer
-      });
-      const data = await res.json().catch(() => null);
-      if (!res.ok || !data?.ok || !data.item) {
-        throw new Error(data?.error || `Server returned ${res.status}`);
+      let serverItem = null;
+      try {
+        const res = await fetch('/api/studio-items/publish', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'model/gltf-binary',
+            'x-studio-meta': encodeURIComponent(JSON.stringify(metaPayload))
+          },
+          body: glbBuffer
+        });
+        const ct = String(res.headers.get('content-type') || '').toLowerCase();
+        if (res.ok && ct.includes('json')) {
+          const data = await res.json().catch(() => null);
+          if (data?.ok && data.item) {
+            serverItem = data.item;
+          }
+        }
+      } catch (_apiErr) {}
+
+      const fallbackId = `st_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+      const baseEntry = serverItem || {
+        id: fallbackId,
+        ...metaPayload,
+        glbUrl: `cloud://${fallbackId}`,
+        sizeBytes: glbBuffer.byteLength,
+        createdAtMs: Date.now()
+      };
+
+      await saveLocalPublishedStudioItem(baseEntry, glbBuffer);
+
+      let syncedToCloud = false;
+      let cloudWarning = '';
+      try {
+        await AccountService.waitForInitialSync(1800);
+        if (AccountService.user && AccountService.user.emailVerified) {
+          const cloudRes = await AccountService.publishStudioItemRecord(baseEntry, glbBuffer);
+          if (cloudRes?.ok) {
+            syncedToCloud = true;
+            if (cloudRes.item) {
+              const mergedEntry = {
+                ...cloudRes.item,
+                glbUrl: serverItem?.glbUrl || cloudRes.item.glbUrl
+              };
+              await saveLocalPublishedStudioItem(mergedEntry, glbBuffer);
+            }
+          }
+        } else {
+          cloudWarning = 'Sign in with Google on Home to sync clothes to your live site.';
+        }
+      } catch (cloudErr) {
+        console.warn('Cloud studio item sync warning:', cloudErr?.message || cloudErr);
+        cloudWarning = 'Saved locally; cloud sync could not complete right now.';
       }
 
+      const publishedItem = baseEntry;
       const latestCatalog = await fetchStudioDriveItems({ force: true });
       if (opts.autoEquip === true) {
-        equipStudioItemInSavedState(data.item, metaPayload.targetCharacter, true, latestCatalog);
+        equipStudioItemInSavedState(publishedItem, metaPayload.targetCharacter, true, latestCatalog);
       } else {
-        broadcastStudioItemsUpdated({ action: 'publish', itemId: data.item.id });
+        broadcastStudioItemsUpdated({ action: 'publish', itemId: publishedItem.id });
       }
 
       if (!opts.skipModalClose) {
         await this.refreshPublishedDriveItemsList(latestCatalog);
         this.closePublishToDriveModal();
+        const cloudNote = syncedToCloud
+          ? ' & synced to Cloud!'
+          : (cloudWarning ? ` (${cloudWarning})` : '');
         this.showToast(
           opts.autoEquip === true
-            ? `Added "${data.item.name}" to Neon Threads Shop & equipped! Click "Open 3D Drive" to see it.`
-            : `Added "${data.item.name}" ($${data.item.price || 0}) to Shop! Click "Open 3D Drive" or Refresh Shop.`
+            ? `Added "${publishedItem.name}" to Shop${cloudNote} Click "Open 3D Drive" to see it.`
+            : `Added "${publishedItem.name}" ($${publishedItem.price || 0}) to Shop${cloudNote}`
         );
       }
-      return data.item;
+      return publishedItem;
     } finally {
       hiddenDescendants.forEach((obj) => {
         obj.visible = false;
@@ -2967,6 +3101,21 @@ class OutfitStudioApp {
   }
 }
 
-document.addEventListener('DOMContentLoaded', () => {
-  window.__coreliteStudio = new OutfitStudioApp();
-});
+async function bootOutfitStudio() {
+  try {
+    await ensureStudioThreeDeps();
+    window.__coreliteStudio = new OutfitStudioApp();
+  } catch (err) {
+    console.error('Failed to boot Outfit Studio:', err);
+    const loadingText = document.getElementById('studio-loading-text');
+    if (loadingText) {
+      loadingText.textContent = '3D engine failed to load — please refresh.';
+    }
+  }
+}
+
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', () => void bootOutfitStudio());
+} else {
+  void bootOutfitStudio();
+}

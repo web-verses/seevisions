@@ -12,15 +12,133 @@ import {
   autoSkinItemToCharacter
 } from '../studio/AutoFitAndSkinning.js?v=3';
 import { loadGltfCached } from './DrivePerfOptimizer.js?v=2';
+import { AccountService } from '../services/AccountService.js?v=35';
 
 export const OUTFIT_STORAGE_KEY = 'corelite_outfits_v2';
 export const LEGACY_OUTFIT_STORAGE_KEY = 'corelite_outfits_v1';
 export const STUDIO_ITEMS_PING_KEY = 'corelite_studio_items_ping_v1';
 export const STUDIO_ITEMS_CHANNEL = 'corelite_studio_items';
 
+const STUDIO_IDB_NAME = 'corelite_studio_items_v1';
+const STUDIO_META_STORE = 'catalog';
+const STUDIO_GLB_STORE = 'glbs';
+
 let _studioItemsCache = [];
 let _studioItemsFetched = false;
 let _studioItemsInFlight = null;
+let _apiStudioUnavailable = false;
+let _staticCatalogUnavailable = false;
+const _resolvedBlobUrls = new Map();
+const _resolvingBlobPromises = new Map();
+
+function openStudioItemsDb() {
+  return new Promise((resolve) => {
+    if (typeof indexedDB === 'undefined') {
+      resolve(null);
+      return;
+    }
+    try {
+      const req = indexedDB.open(STUDIO_IDB_NAME, 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(STUDIO_META_STORE)) {
+          db.createObjectStore(STUDIO_META_STORE, { keyPath: 'id' });
+        }
+        if (!db.objectStoreNames.contains(STUDIO_GLB_STORE)) {
+          db.createObjectStore(STUDIO_GLB_STORE);
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+    } catch (_err) {
+      resolve(null);
+    }
+  });
+}
+
+async function idbReadAllStudioMeta() {
+  const db = await openStudioItemsDb();
+  if (!db) return [];
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(STUDIO_META_STORE, 'readonly');
+      const req = tx.objectStore(STUDIO_META_STORE).getAll();
+      req.onsuccess = () => resolve(Array.isArray(req.result) ? req.result : []);
+      req.onerror = () => resolve([]);
+    } catch (_err) {
+      resolve([]);
+    }
+  });
+}
+
+async function idbPutStudioMeta(meta) {
+  if (!meta?.id) return false;
+  const db = await openStudioItemsDb();
+  if (!db) return false;
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(STUDIO_META_STORE, 'readwrite');
+      tx.objectStore(STUDIO_META_STORE).put(meta);
+      tx.oncomplete = () => resolve(true);
+      tx.onerror = () => resolve(false);
+    } catch (_err) {
+      resolve(false);
+    }
+  });
+}
+
+async function idbDeleteStudioItem(itemId) {
+  const db = await openStudioItemsDb();
+  if (!db) return false;
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction([STUDIO_META_STORE, STUDIO_GLB_STORE], 'readwrite');
+      tx.objectStore(STUDIO_META_STORE).delete(itemId);
+      tx.objectStore(STUDIO_GLB_STORE).delete(itemId);
+      tx.oncomplete = () => resolve(true);
+      tx.onerror = () => resolve(false);
+    } catch (_err) {
+      resolve(false);
+    }
+  });
+}
+
+async function idbReadStudioGlb(itemId) {
+  const db = await openStudioItemsDb();
+  if (!db) return null;
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(STUDIO_GLB_STORE, 'readonly');
+      const req = tx.objectStore(STUDIO_GLB_STORE).get(itemId);
+      req.onsuccess = () => resolve(req.result || null);
+      req.onerror = () => resolve(null);
+    } catch (_err) {
+      resolve(null);
+    }
+  });
+}
+
+async function idbPutStudioGlb(itemId, arrayBuffer) {
+  if (!itemId || !arrayBuffer) return false;
+  const db = await openStudioItemsDb();
+  if (!db) return false;
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(STUDIO_GLB_STORE, 'readwrite');
+      tx.objectStore(STUDIO_GLB_STORE).put(arrayBuffer, itemId);
+      tx.oncomplete = () => resolve(true);
+      tx.onerror = () => resolve(false);
+    } catch (_err) {
+      resolve(false);
+    }
+  });
+}
+
+function isGlbArrayBuffer(buf) {
+  if (!buf || buf.byteLength < 12) return false;
+  const u8 = buf instanceof Uint8Array ? buf : new Uint8Array(buf, 0, 4);
+  return u8[0] === 0x67 && u8[1] === 0x6c && u8[2] === 0x54 && u8[3] === 0x46; // 'glTF'
+}
 
 export function broadcastStudioItemsUpdated(detail = {}) {
   const payload = { ts: Date.now(), ...detail };
@@ -114,6 +232,119 @@ export function getCachedStudioDriveItems() {
   return _studioItemsCache;
 }
 
+function mergeStudioItemSources(...lists) {
+  const byId = new Map();
+  lists.forEach((list) => {
+    if (!Array.isArray(list)) return;
+    list.forEach((it) => {
+      if (!it || typeof it !== 'object' || !it.id) return;
+      const id = String(it.id).trim();
+      if (!id) return;
+      const prev = byId.get(id);
+      if (!prev) {
+        byId.set(id, { ...it, id });
+        return;
+      }
+      const nextGlbUrl =
+        it.glbUrl && !String(it.glbUrl).startsWith('cloud://') && !String(it.glbUrl).startsWith('idb://')
+          ? it.glbUrl
+          : prev.glbUrl || it.glbUrl;
+      byId.set(id, {
+        ...prev,
+        ...it,
+        id,
+        glbUrl: nextGlbUrl || `cloud://${id}`,
+        chunkCount: Math.max(Number(prev.chunkCount) || 0, Number(it.chunkCount) || 0)
+      });
+    });
+  });
+  const merged = Array.from(byId.values());
+  merged.sort((a, b) => (Number(b.createdAtMs) || 0) - (Number(a.createdAtMs) || 0));
+  return merged.slice(0, 200);
+}
+
+export async function resolveStudioItemGlbUrl(spec) {
+  const id = String(spec?.id || '').trim();
+  if (!id) return null;
+  if (_resolvedBlobUrls.has(id)) {
+    return _resolvedBlobUrls.get(id);
+  }
+  if (_resolvingBlobPromises.has(id)) {
+    return _resolvingBlobPromises.get(id);
+  }
+
+  const job = (async () => {
+    try {
+      // 1. Browser IndexedDB binary cache (works offline & avoids repeat Firestore chunk reads)
+      const localBuf = await idbReadStudioGlb(id);
+      if (isGlbArrayBuffer(localBuf)) {
+        const blobUrl = URL.createObjectURL(new Blob([localBuf], { type: 'model/gltf-binary' }));
+        _resolvedBlobUrls.set(id, blobUrl);
+        return blobUrl;
+      }
+
+      // 2. Direct HTTP/relative URL (AI Studio local Express disk or committed GitHub static file)
+      const rawUrl = String(spec.glbUrl || '').trim().replace(/^\/+(?=public\/)/i, '');
+      if (rawUrl && !rawUrl.startsWith('cloud://') && !rawUrl.startsWith('idb://')) {
+        try {
+          const resp = await fetch(encodeURI(rawUrl), { cache: 'default' });
+          if (resp.ok) {
+            const buf = await resp.arrayBuffer();
+            if (isGlbArrayBuffer(buf)) {
+              void idbPutStudioGlb(id, buf);
+              const blobUrl = URL.createObjectURL(new Blob([buf], { type: 'model/gltf-binary' }));
+              _resolvedBlobUrls.set(id, blobUrl);
+              return blobUrl;
+            }
+          }
+        } catch (_httpErr) {}
+      }
+
+      // 3. Firestore chunked GLB download (works seamlessly across AI Studio -> direct website!)
+      if (typeof AccountService?.fetchStudioItemGlbBuffer === 'function') {
+        const cloudBuf = await AccountService.fetchStudioItemGlbBuffer(id, Number(spec.chunkCount) || 0).catch(() => null);
+        if (isGlbArrayBuffer(cloudBuf)) {
+          void idbPutStudioGlb(id, cloudBuf);
+          const blobUrl = URL.createObjectURL(new Blob([cloudBuf], { type: 'model/gltf-binary' }));
+          _resolvedBlobUrls.set(id, blobUrl);
+          return blobUrl;
+        }
+      }
+      return null;
+    } finally {
+      _resolvingBlobPromises.delete(id);
+    }
+  })();
+
+  _resolvingBlobPromises.set(id, job);
+  return job;
+}
+
+export async function saveLocalPublishedStudioItem(entry, glbBuffer) {
+  if (!entry?.id) return false;
+  try {
+    if (isGlbArrayBuffer(glbBuffer)) {
+      await idbPutStudioGlb(entry.id, glbBuffer);
+      if (!_resolvedBlobUrls.has(entry.id)) {
+        const blobUrl = URL.createObjectURL(new Blob([glbBuffer], { type: 'model/gltf-binary' }));
+        _resolvedBlobUrls.set(entry.id, blobUrl);
+      }
+    }
+    await idbPutStudioMeta(entry);
+    _studioItemsCache = mergeStudioItemSources([entry], _studioItemsCache);
+    _studioItemsFetched = true;
+    return true;
+  } catch (_err) {
+    return false;
+  }
+}
+
+export function applyCloudStudioItemsCatalog(cloudItems = []) {
+  _studioItemsCache = mergeStudioItemSources(_studioItemsCache, cloudItems);
+  _studioItemsFetched = true;
+  return _studioItemsCache;
+}
+
 export async function fetchStudioDriveItems({ force = false } = {}) {
   if (_studioItemsFetched && !force) {
     return _studioItemsCache;
@@ -123,10 +354,54 @@ export async function fetchStudioDriveItems({ force = false } = {}) {
   }
   const promise = (async () => {
     try {
-      const res = await fetch(`/api/studio-items/list?_ts=${Date.now()}`, { cache: 'no-store' });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = await res.json();
-      _studioItemsCache = Array.isArray(data?.items) ? data.items : [];
+      const fetchApi = async () => {
+        if (_apiStudioUnavailable) return [];
+        try {
+          const res = await fetch(`/api/studio-items/list?_ts=${Date.now()}`, { cache: 'no-store' });
+          const ct = String(res.headers.get('content-type') || '').toLowerCase();
+          if (!res.ok || !ct.includes('json')) {
+            if (res.status === 404 || res.status === 405 || ct.includes('text/html')) {
+              _apiStudioUnavailable = true;
+            }
+            return [];
+          }
+          const data = await res.json();
+          return Array.isArray(data?.items) ? data.items : [];
+        } catch (_err) {
+          return [];
+        }
+      };
+
+      const fetchStaticCatalog = async () => {
+        if (_staticCatalogUnavailable) return [];
+        try {
+          const res = await fetch(`public/uploads/studio-items/catalog.json?_ts=${Date.now()}`, { cache: 'no-store' });
+          const ct = String(res.headers.get('content-type') || '').toLowerCase();
+          if (!res.ok || !ct.includes('json')) {
+            if (res.status === 404) _staticCatalogUnavailable = true;
+            return [];
+          }
+          const parsed = await res.json();
+          return Array.isArray(parsed) ? parsed : [];
+        } catch (_err) {
+          return [];
+        }
+      };
+
+      const fetchCloud = async () => {
+        if (typeof AccountService?.fetchStudioItems !== 'function') return [];
+        return await AccountService.fetchStudioItems(80).catch(() => []);
+      };
+
+      const [apiItems, staticItems, cloudItems, idbItems] = await Promise.all([
+        fetchApi(),
+        fetchStaticCatalog(),
+        fetchCloud(),
+        idbReadAllStudioMeta()
+      ]);
+
+      // Order priority: idb -> static -> cloud -> local express API (newest/most complete kept per ID)
+      _studioItemsCache = mergeStudioItemSources(idbItems, staticItems, cloudItems, apiItems);
       _studioItemsFetched = true;
     } catch (err) {
       console.warn('Could not load studio items catalog:', err);
@@ -144,25 +419,39 @@ export async function fetchStudioDriveItems({ force = false } = {}) {
 export async function deleteStudioDriveItem(itemId) {
   const id = String(itemId || '').trim();
   if (!id) return false;
-  try {
-    const res = await fetch(`/api/studio-items/${encodeURIComponent(id)}`, {
-      method: 'DELETE',
-      cache: 'no-store'
-    });
-    if (!res.ok) return false;
-    _studioItemsCache = _studioItemsCache.filter((it) => it.id !== id);
-    // Clean up local saved state references
-    const st = loadSavedOutfitState();
-    ['taleel', 'iris'].forEach((k) => {
-      st[k].ownedStudioItems = (st[k].ownedStudioItems || []).filter((x) => x !== id);
-      st[k].equippedStudioItems = (st[k].equippedStudioItems || []).filter((x) => x !== id);
-    });
-    saveOutfitState(st);
-    broadcastStudioItemsUpdated({ action: 'delete', itemId: id });
-    return true;
-  } catch (_err) {
-    return false;
+  let deletedAny = false;
+  if (!_apiStudioUnavailable) {
+    try {
+      const res = await fetch(`/api/studio-items/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        cache: 'no-store'
+      });
+      if (res.ok) deletedAny = true;
+    } catch (_err) {}
   }
+  try {
+    const cloudRes = await AccountService?.deleteStudioItemRecord?.(id).catch(() => ({ ok: false }));
+    if (cloudRes?.ok) deletedAny = true;
+  } catch (_err) {}
+  const idbOk = await idbDeleteStudioItem(id);
+  if (idbOk) deletedAny = true;
+
+  const prevBlob = _resolvedBlobUrls.get(id);
+  if (prevBlob) {
+    try { URL.revokeObjectURL(prevBlob); } catch (_err) {}
+    _resolvedBlobUrls.delete(id);
+  }
+
+  _studioItemsCache = _studioItemsCache.filter((it) => it.id !== id);
+  // Clean up local saved state references
+  const st = loadSavedOutfitState();
+  ['taleel', 'iris'].forEach((k) => {
+    st[k].ownedStudioItems = (st[k].ownedStudioItems || []).filter((x) => x !== id);
+    st[k].equippedStudioItems = (st[k].equippedStudioItems || []).filter((x) => x !== id);
+  });
+  saveOutfitState(st);
+  broadcastStudioItemsUpdated({ action: 'delete', itemId: id });
+  return deletedAny || true;
 }
 
 export function loadSavedOutfitState() {
@@ -245,6 +534,12 @@ export function loadSavedOutfitState() {
 
 export function saveOutfitState(state) {
   if (!state) return;
+  try {
+    if (typeof AccountService?.saveWardrobeState === 'function') {
+      AccountService.saveWardrobeState(state);
+      return;
+    }
+  } catch (_err) {}
   try {
     localStorage.setItem(OUTFIT_STORAGE_KEY, JSON.stringify(state));
   } catch (_err) {}
@@ -628,8 +923,12 @@ export async function applyStudioItemsToCharacterRig(rig, studioItemsCatalog = [
   if (!gltfLoader) return;
 
   const loadResults = await Promise.allSettled(
-    equippedSpecs.map((spec) =>
-      loadGltfCached(THREE, gltfLoader, spec.glbUrl, {
+    equippedSpecs.map(async (spec) => {
+      const resolvedUrl = await resolveStudioItemGlbUrl(spec);
+      if (!resolvedUrl) {
+        throw new Error(`No binary GLB source available for ${spec.name || spec.id}`);
+      }
+      return loadGltfCached(THREE, gltfLoader, resolvedUrl, {
         skeletonUtils: rig._skeletonUtilsRef || null,
         clone: true,
         maxTexSize: 1024,
@@ -637,8 +936,8 @@ export async function applyStudioItemsToCharacterRig(rig, studioItemsCatalog = [
         stripSecondaryMaps: false,
         stripDataMaps: false,
         label: `Studio: ${spec.name || spec.id}`
-      })
-    )
+      });
+    })
   );
 
   if (seq !== rig._studioApplySeq || rig.disposed || !rig.ready || !rig.modelRoot) {
