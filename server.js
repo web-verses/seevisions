@@ -1200,7 +1200,8 @@ async function readSharedVehiclesCatalog() {
         const glbPath = path.resolve(VEHICLE_UPLOAD_DIR, glbName);
         if (!glbPath.startsWith(path.resolve(VEHICLE_UPLOAD_DIR) + path.sep)) continue;
         try {
-          await fs.access(glbPath);
+          const st = await fs.stat(glbPath);
+          if (!st.isFile() || st.size <= 28) continue;
         } catch (_miss) {
           continue;
         }
@@ -1224,6 +1225,12 @@ async function writeSharedVehiclesCatalog(list) {
   return bounded;
 }
 
+function resolveRequestedVehicleId(req) {
+  const candidate = req.headers['x-vehicle-id'] ?? req.query?.vehicleId ?? '';
+  const cleaned = String(candidate).trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 100);
+  return cleaned || `veh_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+}
+
 app.get('/api/vehicles/list', async (_req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   try {
@@ -1242,19 +1249,19 @@ app.post(
     res.setHeader('Cache-Control', 'no-store');
     try {
       const buf = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
-      if (!buf.length) {
-        return res.status(400).json({ ok: false, error: 'Empty vehicle 3D file.' });
+      if (buf.length <= 28) {
+        return res.status(400).json({ ok: false, error: 'Empty or corrupt vehicle 3D file.' });
       }
       if (buf.length > 65 * 1024 * 1024) {
         return res.status(413).json({ ok: false, error: 'Vehicle model exceeds 65 MB limit.' });
       }
-      const isGlbMagic = buf.length >= 12 && buf.toString('ascii', 0, 4) === 'glTF';
+      const isGlbMagic = buf.length > 28 && buf.toString('ascii', 0, 4) === 'glTF';
       const rawName = decodeURIComponent(String(req.headers['x-vehicle-filename'] || 'vehicle.glb'));
       const extRaw = path.extname(rawName).toLowerCase();
       let ext = '.glb';
       if (isGlbMagic || extRaw === '.glb') {
-        if (!isGlbMagic) {
-          return res.status(400).json({ ok: false, error: 'Invalid binary .GLB header.' });
+        if (!isGlbMagic || buf.readUInt32LE(8) !== buf.length) {
+          return res.status(400).json({ ok: false, error: 'Invalid or truncated binary .GLB file.' });
         }
         ext = '.glb';
       } else if (extRaw === '.gltf') {
@@ -1263,8 +1270,7 @@ app.post(
         return res.status(400).json({ ok: false, error: 'Only .glb or .gltf files are supported.' });
       }
 
-      const rawId = String(req.headers['x-vehicle-id'] || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 100);
-      const vehicleId = rawId || `veh_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+      const vehicleId = resolveRequestedVehicleId(req);
       const safeFileName = `${vehicleId}${ext}`;
 
       await fs.mkdir(VEHICLE_UPLOAD_DIR, { recursive: true });
@@ -1272,7 +1278,9 @@ app.post(
       if (!destPath.startsWith(path.resolve(VEHICLE_UPLOAD_DIR) + path.sep)) {
         return res.status(400).json({ ok: false, error: 'Invalid destination path.' });
       }
-      await fs.writeFile(destPath, buf);
+      const tmpPath = `${destPath}.tmp_${Date.now()}`;
+      await fs.writeFile(tmpPath, buf);
+      await fs.rename(tmpPath, destPath);
       return res.json({
         ok: true,
         vehicleId,
@@ -1282,6 +1290,81 @@ app.post(
     } catch (err) {
       console.error('Failed uploading vehicle GLB:', err);
       return res.status(500).json({ ok: false, error: 'Vehicle upload failed on server.' });
+    }
+  }
+);
+
+app.post(
+  '/api/vehicles/upload-glb-chunk',
+  express.raw({ type: () => true, limit: '10mb' }),
+  async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      const buf = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+      if (!buf.length) {
+        return res.status(400).json({ ok: false, error: 'Empty vehicle upload chunk.' });
+      }
+      const vehicleId = resolveRequestedVehicleId(req);
+      const chunkIndex = Number(req.headers['x-chunk-index'] ?? req.query?.chunkIndex);
+      const totalChunks = Number(req.headers['x-total-chunks'] ?? req.query?.totalChunks);
+      if (
+        !Number.isInteger(chunkIndex) ||
+        !Number.isInteger(totalChunks) ||
+        totalChunks < 1 ||
+        totalChunks > 32 ||
+        chunkIndex < 0 ||
+        chunkIndex >= totalChunks
+      ) {
+        return res.status(400).json({ ok: false, error: 'Invalid upload chunk parameters.' });
+      }
+
+      const chunkDir = path.resolve(VEHICLE_UPLOAD_DIR, `.chunks_${vehicleId}`);
+      if (!chunkDir.startsWith(path.resolve(VEHICLE_UPLOAD_DIR) + path.sep)) {
+        return res.status(400).json({ ok: false, error: 'Invalid chunk directory.' });
+      }
+      await fs.mkdir(chunkDir, { recursive: true });
+      const partPath = path.resolve(chunkDir, `${String(chunkIndex).padStart(4, '0')}.part`);
+      await fs.writeFile(partPath, buf);
+
+      if (chunkIndex < totalChunks - 1) {
+        return res.json({ ok: true, complete: false, vehicleId, chunkIndex, totalChunks });
+      }
+
+      const parts = [];
+      let totalSize = 0;
+      for (let i = 0; i < totalChunks; i += 1) {
+        const p = path.resolve(chunkDir, `${String(i).padStart(4, '0')}.part`);
+        const partBuf = await fs.readFile(p);
+        parts.push(partBuf);
+        totalSize += partBuf.length;
+        if (totalSize > 80 * 1024 * 1024) {
+          await fs.rm(chunkDir, { recursive: true, force: true }).catch(() => {});
+          return res.status(413).json({ ok: false, error: 'Vehicle model exceeds 80 MB limit.' });
+        }
+      }
+
+      const fullBuf = Buffer.concat(parts, totalSize);
+      await fs.rm(chunkDir, { recursive: true, force: true }).catch(() => {});
+
+      if (fullBuf.length <= 28 || fullBuf.toString('ascii', 0, 4) !== 'glTF' || fullBuf.readUInt32LE(8) !== fullBuf.length) {
+        return res.status(400).json({ ok: false, error: 'Assembled .GLB is invalid or truncated.' });
+      }
+
+      const safeFileName = `${vehicleId}.glb`;
+      const destPath = path.resolve(VEHICLE_UPLOAD_DIR, safeFileName);
+      const tmpPath = `${destPath}.tmp_${Date.now()}`;
+      await fs.writeFile(tmpPath, fullBuf);
+      await fs.rename(tmpPath, destPath);
+      return res.json({
+        ok: true,
+        complete: true,
+        vehicleId,
+        glbUrl: `public/uploads/vehicles/${safeFileName}`,
+        sizeBytes: fullBuf.length
+      });
+    } catch (err) {
+      console.error('Failed uploading vehicle GLB chunk:', err);
+      return res.status(500).json({ ok: false, error: 'Chunked vehicle upload failed on server.' });
     }
   }
 );
@@ -1299,8 +1382,7 @@ app.post(
       if (buf.length > 10 * 1024 * 1024) {
         return res.status(413).json({ ok: false, error: 'Livery image exceeds 10 MB limit.' });
       }
-      const rawId = String(req.headers['x-vehicle-id'] || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 100);
-      const vehicleId = rawId || `veh_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+      const vehicleId = resolveRequestedVehicleId(req);
       const safeFileName = `${vehicleId}_livery.png`;
 
       await fs.mkdir(VEHICLE_UPLOAD_DIR, { recursive: true });
@@ -1308,7 +1390,9 @@ app.post(
       if (!destPath.startsWith(path.resolve(VEHICLE_UPLOAD_DIR) + path.sep)) {
         return res.status(400).json({ ok: false, error: 'Invalid livery path.' });
       }
-      await fs.writeFile(destPath, buf);
+      const tmpPath = `${destPath}.tmp_${Date.now()}`;
+      await fs.writeFile(tmpPath, buf);
+      await fs.rename(tmpPath, destPath);
       return res.json({
         ok: true,
         vehicleId,

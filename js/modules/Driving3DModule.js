@@ -128,7 +128,7 @@ import {
   roundCurrency,
   normalizeWalletData
 } from '../services/AccountService.js?v=35';
-import { getLocalSongs } from '../services/LocalMediaStore.js?v=1';
+import { getLocalSongs, resolveMediaUrl } from '../services/LocalMediaStore.js?v=2';
 import { DriveFirstPersonArms, DriveIrisPassenger } from './DriveFirstPersonArms.js?v=8';
 import { DriveWheelFFB } from './DriveWheelFFB.js?v=1';
 import { DriveDealershipsSystem, BUILTIN_DEALER_FLEET } from './DriveDealershipsSystem.js?v=2';
@@ -24944,7 +24944,12 @@ export class Driving3DModule {
     try {
       this.showPickupToast(`Adapting BMW systems for ${vehicle.name}...`, 'info');
       const loader = await this.ensureConfiguredGltfLoader();
-      const gltf = await loader.loadAsync(vehicle.glbUrl);
+      const resolvedGlbUrl = await resolveMediaUrl(vehicle.glbUrl);
+      if (!resolvedGlbUrl) {
+        this.showPickupToast('Published vehicle 3D file could not be loaded.', 'warning');
+        return false;
+      }
+      const gltf = await loader.loadAsync(resolvedGlbUrl);
       if (!this.isActive) return false;
 
       this.activePublishedVehicle = vehicle;
@@ -24992,9 +24997,12 @@ export class Driving3DModule {
         this.customsLiveryTexture = null;
       }
       if (vehicle.liveryUrl) {
-        const tex = await new Promise((resolve) => {
-          new this.THREE.TextureLoader().load(vehicle.liveryUrl, resolve, undefined, () => resolve(null));
-        });
+        const resolvedLivUrl = await resolveMediaUrl(vehicle.liveryUrl);
+        const tex = resolvedLivUrl
+          ? await new Promise((resolve) => {
+              new this.THREE.TextureLoader().load(resolvedLivUrl, resolve, undefined, () => resolve(null));
+            })
+          : null;
         if (tex && this.isActive) {
           tex.colorSpace = this.THREE.SRGBColorSpace;
           tex.anisotropy = this.maxAnisotropy || 4;

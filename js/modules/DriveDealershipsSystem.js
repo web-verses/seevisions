@@ -21,6 +21,7 @@ import {
   fetchAllPublishedVehicles
 } from './DriveVehicleAdapter.js';
 import { AccountService } from '../services/AccountService.js?v=35';
+import { resolveMediaUrl } from '../services/LocalMediaStore.js?v=2';
 
 const OWNED_STORAGE_KEY = 'corelite_owned_vehicles_v1';
 
@@ -459,7 +460,9 @@ export class DriveDealershipsSystem {
     const THREE = this.module?.THREE;
     if (!THREE || !this.loader || !vehicle?.glbUrl || this.disposed) return;
     try {
-      const gltf = await this.loader.loadAsync(vehicle.glbUrl);
+      const resolvedGlbUrl = await resolveMediaUrl(vehicle.glbUrl);
+      if (!resolvedGlbUrl || this.disposed) return;
+      const gltf = await this.loader.loadAsync(resolvedGlbUrl);
       if (this.disposed) return;
       const model = gltf.scene;
       sanitizeVehicleEnclosureBoxes(model, THREE);
@@ -471,18 +474,21 @@ export class DriveDealershipsSystem {
       const livState = { uLiveryMap: { value: null }, uUseLivery: { value: 0 } };
 
       if (vehicle.liveryUrl) {
-        new THREE.TextureLoader().load(vehicle.liveryUrl, (tex) => {
-          if (this.disposed) {
-            tex.dispose();
-            return;
-          }
-          tex.colorSpace = THREE.SRGBColorSpace;
-          tex.wrapS = THREE.ClampToEdgeWrapping;
-          tex.wrapT = THREE.ClampToEdgeWrapping;
-          this.disposables.push(tex);
-          livState.uLiveryMap.value = tex;
-          livState.uUseLivery.value = 1.0;
-        });
+        const resolvedLivUrl = await resolveMediaUrl(vehicle.liveryUrl);
+        if (resolvedLivUrl && !this.disposed) {
+          new THREE.TextureLoader().load(resolvedLivUrl, (tex) => {
+            if (this.disposed) {
+              tex.dispose();
+              return;
+            }
+            tex.colorSpace = THREE.SRGBColorSpace;
+            tex.wrapS = THREE.ClampToEdgeWrapping;
+            tex.wrapT = THREE.ClampToEdgeWrapping;
+            this.disposables.push(tex);
+            livState.uLiveryMap.value = tex;
+            livState.uUseLivery.value = 1.0;
+          });
+        }
       }
 
       classified.bodyMeshes.forEach((mesh) => {
@@ -554,7 +560,7 @@ export class DriveDealershipsSystem {
         <div class="driving-shop-item" style="border:1px solid rgba(255,255,255,0.12);border-radius:10px;padding:12px;margin-bottom:10px;background:rgba(12,16,28,0.88);display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
           <div style="min-width:220px;flex:1;">
             <div style="display:flex;align-items:center;gap:8px;margin-bottom:4px;">
-              <span style="width:14px;height:14px;border-radius:4px;background:${car.bodyColorHex || '#38ecff'};border:1px solid rgba(255,255,255,0.4);display:inline-block;"></span>
+              <span style="width:14px;height:14px;border-radius:4px;background:${car.bodyColorHex || car.bodyColor || '#38ecff'};border:1px solid rgba(255,255,255,0.4);display:inline-block;"></span>
               <strong style="font-size:15px;color:#fff;">${car.name}</strong>
               <span style="font-size:11px;padding:2px 7px;border-radius:4px;background:rgba(56,236,255,0.15);color:#74f2ff;">${car.brand}</span>
             </div>

@@ -2309,15 +2309,34 @@ class AccountServiceClass {
     try {
       const storageMod = await import('https://www.gstatic.com/firebasejs/11.4.0/firebase-storage.js');
       const storage = storageMod.getStorage(this.app);
-      const safeKind = kind === 'video' ? 'videos' : 'songs';
-      const safeId = sanitizeId(mediaId || `${safeKind === 'videos' ? 'vid' : 'sng'}_${Date.now().toString(36)}`, '');
-      const cleanName = String(file.name || (safeKind === 'videos' ? 'video.mp4' : 'track.mp3'))
+      let safeKind = 'songs';
+      let defaultName = 'track.mp3';
+      let defaultContentType = 'audio/mpeg';
+      let defaultPrefix = 'sng';
+      if (kind === 'video') {
+        safeKind = 'videos';
+        defaultName = 'video.mp4';
+        defaultContentType = 'video/mp4';
+        defaultPrefix = 'vid';
+      } else if (kind === 'vehicle') {
+        safeKind = 'vehicles';
+        defaultName = 'vehicle.glb';
+        defaultContentType = 'model/gltf-binary';
+        defaultPrefix = 'veh';
+      } else if (kind === 'livery') {
+        safeKind = 'vehicles';
+        defaultName = 'livery.png';
+        defaultContentType = 'image/png';
+        defaultPrefix = 'veh';
+      }
+      const safeId = sanitizeId(mediaId || `${defaultPrefix}_${Date.now().toString(36)}`, '');
+      const cleanName = String(file.name || defaultName)
         .replace(/[^a-zA-Z0-9._-]/g, '_')
         .slice(0, 64);
       const objectPath = `shared/${safeKind}/${safeId}_${cleanName}`;
       const storageRef = storageMod.ref(storage, objectPath);
       await storageMod.uploadBytes(storageRef, file, {
-        contentType: file.type || (safeKind === 'videos' ? 'video/mp4' : 'audio/mpeg')
+        contentType: file.type || defaultContentType
       });
       const url = await storageMod.getDownloadURL(storageRef);
       return { url, storagePath: objectPath };

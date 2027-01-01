@@ -798,6 +798,22 @@ body {
   flex-shrink: 0;
 }
 
+.vm-publish-status {
+  padding: 8px 10px;
+  border-radius: 7px;
+  font-size: 11.5px;
+  line-height: 1.4;
+  border: 1px solid rgba(56, 236, 255, 0.35);
+  background: rgba(15, 32, 46, 0.85);
+  color: #bdf8ff;
+}
+
+.vm-publish-status.is-error {
+  border-color: rgba(255, 92, 118, 0.55);
+  background: rgba(48, 14, 22, 0.88);
+  color: #ffb8c4;
+}
+
 @media (max-width: 1180px) {
   html,
   body {

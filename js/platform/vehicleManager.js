@@ -105,6 +105,11 @@ import {
   fetchAllPublishedVehicles
 } from '../modules/DriveVehicleAdapter.js';
 import { AccountService } from '../services/AccountService.js?v=35';
+import {
+  saveLocalVehicle,
+  deleteLocalVehicle,
+  resolveMediaUrl
+} from '../services/LocalMediaStore.js?v=2';
 
 const $ = (id) => document.getElementById(id);
 
@@ -395,6 +400,20 @@ class VehicleAssetManagerApp {
     this.toastTimer = setTimeout(() => el.classList.add('is-hidden'), ms);
   }
 
+  setPublishStatus(msg = '', isError = false) {
+    const el = $('vm-publish-status');
+    if (!el) return;
+    if (!msg) {
+      el.classList.add('is-hidden');
+      el.classList.remove('is-error');
+      el.textContent = '';
+      return;
+    }
+    el.textContent = msg;
+    el.classList.toggle('is-error', Boolean(isError));
+    el.classList.remove('is-hidden');
+  }
+
   disposeCurrentCar() {
     this.transformControls?.detach?.();
     this.selectedBodyPart = null;
@@ -469,6 +488,8 @@ class VehicleAssetManagerApp {
     this.runBmwAdaptation(false);
     this.hydrateLoadedBodyParts();
     $('btn-publish-car').disabled = false;
+    $('btn-publish-car-panel').disabled = false;
+    this.setPublishStatus('');
     this.setCameraPreset('iso');
     const hiddenCount = this.classified?.filteredBoxes?.length || 0;
     const extraNote = hiddenCount > 0 ? ` (${hiddenCount} enclosure box${hiddenCount === 1 ? '' : 'es'} auto-hidden)` : '';
@@ -1904,12 +1925,200 @@ class VehicleAssetManagerApp {
     });
   }
 
+  prepareCarForGlbExport(root) {
+    const savedUserData = [];
+    const savedTextures = [];
+    const texSlots = [
+      'map', 'emissiveMap', 'normalMap', 'roughnessMap', 'metalnessMap',
+      'aoMap', 'alphaMap', 'bumpMap', 'clearcoatMap', 'clearcoatNormalMap',
+      'clearcoatRoughnessMap', 'specularIntensityMap', 'specularColorMap',
+      'sheenColorMap', 'transmissionMap', 'thicknessMap'
+    ];
+    const nonSerializableKeys = new Set([
+      'ownedGeometries',
+      'ownedMaterials',
+      'liveryUniforms',
+      'origMaterial',
+      'origEmissive',
+      'autoAnchorRot',
+      'autoAnchorScale',
+      '_baseSteerQuat'
+    ]);
+
+    const sanitizeUserDataMap = (ud) => {
+      if (!ud || typeof ud !== 'object') return;
+      const stripped = {};
+      let hadAny = false;
+      Object.keys(ud).forEach((k) => {
+        const val = ud[k];
+        const isRuntimeThreeObj = val && typeof val === 'object' && (
+          val.isObject3D || val.isBufferGeometry || val.isMaterial || val.isTexture
+          || val.isQuaternion || val.isVector3 || val.isMatrix4 || val instanceof Float32Array
+          || (Array.isArray(val) && val.some((item) => item && (item.isBufferGeometry || item.isMaterial || item.isTexture || item.isObject3D)))
+        );
+        if (nonSerializableKeys.has(k) || typeof val === 'function' || isRuntimeThreeObj) {
+          stripped[k] = val;
+          delete ud[k];
+          hadAny = true;
+        }
+      });
+      if (hadAny) savedUserData.push({ ud, stripped });
+    };
+
+    const seenMats = new Set();
+    root.traverse((obj) => {
+      sanitizeUserDataMap(obj.userData);
+      if (obj.geometry?.userData) sanitizeUserDataMap(obj.geometry.userData);
+      if (!obj.isMesh || !obj.material) return;
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      mats.forEach((mat) => {
+        if (!mat || seenMats.has(mat)) return;
+        seenMats.add(mat);
+        sanitizeUserDataMap(mat.userData);
+
+        texSlots.forEach((slot) => {
+          const tex = mat[slot];
+          if (!tex || !tex.isTexture) return;
+          const img = tex.image;
+          const invalidDim = !img || (typeof img.width === 'number' && img.width === 0) || (typeof img.height === 'number' && img.height === 0);
+          const unsupportedDataTex = Boolean(tex.isDataTexture && tex.format !== THREE.RGBAFormat);
+          if (tex.isCompressedTexture || invalidDim || unsupportedDataTex) {
+            savedTextures.push({ type: 'detach', mat, slot, tex });
+            mat[slot] = null;
+            return;
+          }
+          if (typeof ImageBitmap !== 'undefined' && img instanceof ImageBitmap) {
+            try {
+              const c = document.createElement('canvas');
+              const w = Math.min(1024, Math.max(1, img.width || 256));
+              const h = Math.min(1024, Math.max(1, img.height || 256));
+              c.width = w;
+              c.height = h;
+              const ctx = c.getContext('2d');
+              if (ctx) {
+                ctx.drawImage(img, 0, 0, w, h);
+                savedTextures.push({ type: 'image', tex, origImage: img });
+                tex.image = c;
+              } else {
+                savedTextures.push({ type: 'detach', mat, slot, tex });
+                mat[slot] = null;
+              }
+            } catch (_bmErr) {
+              savedTextures.push({ type: 'detach', mat, slot, tex });
+              mat[slot] = null;
+            }
+          }
+        });
+      });
+    });
+
+    return () => {
+      savedUserData.forEach(({ ud, stripped }) => {
+        Object.assign(ud, stripped);
+      });
+      savedTextures.forEach((rec) => {
+        if (rec.type === 'detach') {
+          rec.mat[rec.slot] = rec.tex;
+        } else if (rec.type === 'image') {
+          rec.tex.image = rec.origImage;
+        }
+      });
+    };
+  }
+
+  async exportCarToGlbBuffer() {
+    const restoreExportState = this.prepareCarForGlbExport(this.carModelRoot);
+    try {
+      let glbBuffer = await this.gltfExporter.parseAsync(this.carModelRoot, {
+        binary: true,
+        onlyVisible: true,
+        maxTextureSize: 1024
+      });
+      if (glbBuffer instanceof ArrayBuffer && glbBuffer.byteLength > 26 * 1024 * 1024) {
+        glbBuffer = await this.gltfExporter.parseAsync(this.carModelRoot, {
+          binary: true,
+          onlyVisible: true,
+          maxTextureSize: 512
+        });
+      }
+      if (!(glbBuffer instanceof ArrayBuffer) || glbBuffer.byteLength <= 28) {
+        throw new Error('Exported 3D car model is empty. Make sure vehicle meshes are visible.');
+      }
+      return glbBuffer;
+    } finally {
+      restoreExportState();
+    }
+  }
+
+  async uploadGlbBufferChunked(vehicleId, glbBuffer) {
+    const bytes = new Uint8Array(glbBuffer);
+    const chunkSize = 4 * 1024 * 1024;
+    const totalChunks = Math.ceil(bytes.byteLength / chunkSize);
+    let lastJson = null;
+
+    for (let idx = 0; idx < totalChunks; idx += 1) {
+      const slice = bytes.subarray(idx * chunkSize, Math.min(bytes.byteLength, (idx + 1) * chunkSize));
+      const pct = Math.round(((idx + 1) / totalChunks) * 100);
+      this.setPublishStatus(`Uploading car 3D model (${pct}%)...`);
+      const res = await fetch(`api/vehicles/upload-glb-chunk?vehicleId=${encodeURIComponent(vehicleId)}&chunkIndex=${idx}&totalChunks=${totalChunks}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/octet-stream',
+          'x-vehicle-id': vehicleId,
+          'x-chunk-index': String(idx),
+          'x-total-chunks': String(totalChunks)
+        },
+        body: slice
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.ok) {
+        const err = new Error(json?.error || `Chunk upload failed (HTTP ${res.status})`);
+        err.httpStatus = res.status;
+        err.noServerApi = res.status === 404 || res.status === 405 || !json;
+        throw err;
+      }
+      lastJson = json;
+    }
+    return lastJson;
+  }
+
+  async uploadGlbToServer(vehicleId, glbBuffer) {
+    // Use chunked upload above 8 MB to stay comfortably under Cloud Run's 32 MB body cap
+    if (glbBuffer.byteLength > 8 * 1024 * 1024) {
+      return this.uploadGlbBufferChunked(vehicleId, glbBuffer);
+    }
+    const glbRes = await fetch(`api/vehicles/upload-glb?vehicleId=${encodeURIComponent(vehicleId)}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/octet-stream',
+        'x-vehicle-id': vehicleId
+      },
+      body: glbBuffer
+    });
+    if (glbRes.status === 413) {
+      return this.uploadGlbBufferChunked(vehicleId, glbBuffer);
+    }
+    const glbJson = await glbRes.json().catch(() => null);
+    if (!glbRes.ok || !glbJson?.ok) {
+      const err = new Error(glbJson?.error || `Failed to upload car .GLB (HTTP ${glbRes.status})`);
+      err.httpStatus = glbRes.status;
+      err.noServerApi = glbRes.status === 404 || glbRes.status === 405 || !glbJson;
+      throw err;
+    }
+    return glbJson;
+  }
+
   async publishWholeCarToDealership() {
     if (!this.carModelRoot) return;
     const btnTop = $('btn-publish-car');
     const btnSide = $('btn-publish-car-panel');
+    const origTopText = btnTop.textContent;
+    const origSideText = btnSide.textContent;
     btnTop.disabled = true;
     btnSide.disabled = true;
+    btnTop.textContent = 'Publishing...';
+    btnSide.textContent = 'Publishing...';
+    this.setPublishStatus('Packaging 3D car model & custom body parts...');
 
     try {
       this.showToast('Packaging vehicle .GLB + Livery wrap for 3D Drive...', 8000);
@@ -1928,7 +2137,7 @@ class VehicleAssetManagerApp {
 
       let glbBuffer = null;
       try {
-        glbBuffer = await this.gltfExporter.parseAsync(this.carModelRoot, { binary: true, onlyVisible: true });
+        glbBuffer = await this.exportCarToGlbBuffer();
       } finally {
         if (synth && synthParent) synthParent.add(synth);
         prevSelected.forEach((m) => this.selectMesh(m, true));
@@ -1939,32 +2148,12 @@ class VehicleAssetManagerApp {
         }
       }
 
-      // 1. Upload .GLB binary
-      const glbRes = await fetch(`api/vehicles/upload-glb?vehicleId=${encodeURIComponent(vehicleId)}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/octet-stream' },
-        body: glbBuffer
-      });
-      if (!glbRes.ok) throw new Error('Failed to upload car .GLB to server');
-      const glbJson = await glbRes.json();
-
-      // 2. Bake & Upload Livery .PNG (unless clean paint only)
-      let liveryUrl = '';
+      // 1. Bake Livery .PNG (unless clean paint only)
+      let liveryBlob = null;
       const hasLivery = this.liveryShaderState.uUseLivery.value > 0.5;
       if (hasLivery) {
         renderLiveryDocToCanvas(this.liveryDoc, this.bakeCanvas, this.imageCache, null);
-        const pngBlob = await new Promise((resolve) => this.bakeCanvas.toBlob(resolve, 'image/png'));
-        if (pngBlob) {
-          const livRes = await fetch(`api/vehicles/upload-livery?vehicleId=${encodeURIComponent(vehicleId)}`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'image/png' },
-            body: pngBlob
-          });
-          if (livRes.ok) {
-            const livJson = await livRes.json();
-            liveryUrl = livJson.liveryUrl || '';
-          }
-        }
+        liveryBlob = await new Promise((resolve) => this.bakeCanvas.toBlob(resolve, 'image/png'));
       }
 
       const name = ($('input-car-name').value || '').trim() || 'Custom Vehicle';
@@ -1973,14 +2162,14 @@ class VehicleAssetManagerApp {
       const price = Math.max(0, Math.round(Number($('input-car-price').value) || 0));
       const perfPreset = $('select-perf-preset').value || 'bmw_spec';
 
-      const payload = {
+      const basePayload = {
         vehicleId,
         name,
         brand,
         dealershipId,
         price,
-        glbUrl: glbJson.glbUrl,
-        liveryUrl,
+        glbUrl: '',
+        liveryUrl: '',
         rotY: 0, // Normalized already on export!
         scaleMul: 1,
         perfPreset,
@@ -2010,24 +2199,111 @@ class VehicleAssetManagerApp {
         createdAtMs: Date.now()
       };
 
-      const pubRes = await fetch('api/vehicles/publish', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
-      });
-      if (!pubRes.ok) throw new Error('Failed to publish vehicle metadata');
+      let publishedViaServer = false;
+      let shouldFallbackClient = false;
+      let publishedRecord = null;
+      let cloudSynced = false;
 
-      await this.accountService.publishSharedVehicleRecord(payload).catch(() => null);
+      // 2. Try Express server upload + publish
+      try {
+        this.setPublishStatus(`Uploading ${(glbBuffer.byteLength / (1024 * 1024)).toFixed(1)} MB 3D vehicle...`);
+        const glbJson = await this.uploadGlbToServer(vehicleId, glbBuffer);
+        basePayload.glbUrl = glbJson.glbUrl;
 
+        if (liveryBlob) {
+          const livRes = await fetch(`api/vehicles/upload-livery?vehicleId=${encodeURIComponent(vehicleId)}`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'image/png',
+              'x-vehicle-id': vehicleId
+            },
+            body: liveryBlob
+          });
+          const livJson = await livRes.json().catch(() => null);
+          if (livRes.ok && livJson?.liveryUrl) {
+            basePayload.liveryUrl = livJson.liveryUrl;
+          }
+        }
+
+        this.setPublishStatus('Saving vehicle listing to dealership catalog...');
+        const pubRes = await fetch('api/vehicles/publish', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(basePayload)
+        });
+        const pubJson = await pubRes.json().catch(() => null);
+        if (!pubRes.ok || !pubJson?.ok) {
+          const err = new Error(pubJson?.error || `Failed to publish vehicle metadata (HTTP ${pubRes.status})`);
+          err.noServerApi = pubRes.status === 404 || pubRes.status === 405 || !pubJson;
+          throw err;
+        }
+        publishedRecord = pubJson.vehicle || basePayload;
+        publishedViaServer = true;
+      } catch (serverErr) {
+        if (serverErr?.noServerApi || serverErr instanceof TypeError) {
+          shouldFallbackClient = true;
+        } else {
+          throw serverErr;
+        }
+      }
+
+      // 3. Fallback if static hosting / offline (Firebase Storage + Firestore, or browser IndexedDB)
+      if (shouldFallbackClient) {
+        const glbBlob = new Blob([glbBuffer], { type: 'model/gltf-binary' });
+        const cloudGlb = await this.accountService.uploadSharedMediaToCloudStorage(
+          new File([glbBlob], `${vehicleId}.glb`, { type: 'model/gltf-binary' }),
+          'vehicle',
+          vehicleId
+        );
+        if (cloudGlb?.url) {
+          basePayload.glbUrl = cloudGlb.url;
+          if (liveryBlob) {
+            const cloudLiv = await this.accountService.uploadSharedMediaToCloudStorage(
+              new File([liveryBlob], `${vehicleId}_livery.png`, { type: 'image/png' }),
+              'livery',
+              vehicleId
+            );
+            if (cloudLiv?.url) basePayload.liveryUrl = cloudLiv.url;
+          }
+          const fsRes = await this.accountService.publishSharedVehicleRecord(basePayload).catch(() => null);
+          if (fsRes?.ok) {
+            publishedRecord = fsRes.vehicle || basePayload;
+            cloudSynced = true;
+          }
+        }
+        if (!publishedRecord) {
+          publishedRecord = await saveLocalVehicle(basePayload, glbBlob, liveryBlob);
+        }
+      } else if (this.accountService?.user?.emailVerified) {
+        // Also mirror metadata to Firestore when signed in & server upload succeeded
+        const fsRes = await this.accountService.publishSharedVehicleRecord(basePayload).catch((fsErr) => {
+          console.warn('Firestore shared vehicle sync skipped:', fsErr?.message || fsErr);
+          return null;
+        });
+        cloudSynced = Boolean(fsRes?.ok);
+      }
+
+      const dealerName = DEALERSHIP_BRANDS.find((d) => d.id === dealershipId)?.name || 'Dealership';
       $('btn-open-drive').href = `player.html?story=room-114&mode=free&spawnVehicle=${encodeURIComponent(vehicleId)}`;
       await this.refreshFleetList();
-      this.showToast(`Published "${name}" to 3D Drive & ${DEALERSHIP_BRANDS.find((d) => d.id === dealershipId)?.name || 'Dealership'}!`, 4500);
+
+      let scopeLabel = 'browser storage';
+      if (publishedViaServer && cloudSynced) scopeLabel = 'server + cloud account';
+      else if (publishedViaServer) scopeLabel = 'server dealership catalog';
+      else if (cloudSynced) scopeLabel = 'cloud account';
+
+      this.setPublishStatus(`Published "${name}" to ${dealerName} (${scopeLabel})! Click "Open 3D Drive" or "Drive in 3D Drive" below to drive it.`, false);
+      this.showToast(`Published "${name}" to 3D Drive & ${dealerName}!`, 4500);
     } catch (err) {
       console.error(err);
-      this.showToast(`Publish failed: ${err?.message || 'Error'}`, 4500);
+      const errMsg = err?.message || 'Error';
+      this.setPublishStatus(`Publish failed: ${errMsg}`, true);
+      this.showToast(`Publish failed: ${errMsg}`, 5000);
     } finally {
       btnTop.disabled = false;
       btnSide.disabled = false;
+      btnTop.textContent = origTopText;
+      btnSide.textContent = origSideText;
     }
   }
 
@@ -2051,7 +2327,7 @@ class VehicleAssetManagerApp {
           <strong>${v.name}</strong>
           <span class="vm-badge vm-badge-cyan">$${Number(v.price || 0).toLocaleString()}</span>
         </div>
-        <div class="vm-fleet-meta">${v.brand} · ${dealer?.name || v.dealershipId}</div>
+        <div class="vm-fleet-meta">${v.brand} · ${dealer?.name || v.dealershipId}${v.isLocal ? ' · Local Browser' : ''}</div>
         <div class="vm-fleet-actions">
           <button type="button" class="vm-btn vm-btn-xs vm-btn-secondary" data-action="edit">Load</button>
           <a href="player.html?story=room-114&amp;mode=free&amp;spawnVehicle=${encodeURIComponent(v.vehicleId)}" class="vm-btn vm-btn-xs vm-btn-primary">Drive in 3D Drive</a>
@@ -2062,6 +2338,7 @@ class VehicleAssetManagerApp {
       item.querySelector('[data-action="delete"]').addEventListener('click', async () => {
         await fetch(`api/vehicles/${encodeURIComponent(v.vehicleId)}`, { method: 'DELETE' }).catch(() => null);
         await this.accountService.deleteSharedVehicleRecord(v.vehicleId).catch(() => null);
+        await deleteLocalVehicle(v.vehicleId).catch(() => null);
         this.showToast(`Removed "${v.name}"`);
         this.refreshFleetList();
       });
@@ -2086,12 +2363,14 @@ class VehicleAssetManagerApp {
     $('input-underglow-color').value = this.liveryDoc.underglowHex;
 
     if (v.liveryUrl) {
-      await this.preloadImage(v.liveryUrl);
+      const resolvedLiv = await resolveMediaUrl(v.liveryUrl);
+      await this.preloadImage(resolvedLiv);
       this.liveryDoc.mode = 'photo';
-      this.liveryDoc.photoOverlay.dataUrl = v.liveryUrl;
+      this.liveryDoc.photoOverlay.dataUrl = resolvedLiv;
       this.liveryDoc.photoOverlay.fitMode = 'full_wrap';
     }
-    await this.loadCarFromUrl(v.glbUrl, v.name || 'Published Car');
+    const resolvedGlb = await resolveMediaUrl(v.glbUrl);
+    await this.loadCarFromUrl(resolvedGlb || v.glbUrl, v.name || 'Published Car');
   }
 
   startRenderLoop() {

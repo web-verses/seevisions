@@ -8,6 +8,7 @@ const DB_NAME = 'corelite_media_blobs_v1';
 const STORE_NAME = 'blobs';
 const SONGS_KEY = 'corelite_local_songs_v1';
 const VIDEOS_KEY = 'corelite_local_videos_v1';
+const VEHICLES_KEY = 'corelite_local_vehicles_v1';
 
 const objectUrlCache = new Map();
 
@@ -107,6 +108,10 @@ export function getLocalVideos() {
   return readCatalog(VIDEOS_KEY).filter((v) => v && v.videoId && v.videoUrl);
 }
 
+export function getLocalVehicles() {
+  return readCatalog(VEHICLES_KEY).filter((v) => v && v.vehicleId && v.glbUrl);
+}
+
 export async function saveLocalSong(meta, fileOrBlob) {
   const songId = String(meta?.songId || `sng_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`).trim();
   const blobKey = `song:${songId}`;
@@ -187,6 +192,61 @@ export async function deleteLocalVideo(videoId) {
   return deleteBlobRecord(`video:${id}`);
 }
 
+export async function saveLocalVehicle(meta, glbFileOrBlob, liveryFileOrBlob = null) {
+  const vehicleId = String(meta?.vehicleId || `veh_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`).trim();
+  const glbKey = `vehicle:${vehicleId}`;
+  const glbBlob = glbFileOrBlob instanceof Blob
+    ? glbFileOrBlob
+    : new Blob([glbFileOrBlob], { type: 'model/gltf-binary' });
+  const okGlb = await putBlobRecord(glbKey, glbBlob);
+  if (!okGlb) {
+    throw new Error('Browser storage could not save this 3D car model.');
+  }
+
+  let liveryUrl = '';
+  if (liveryFileOrBlob) {
+    const livKey = `vehicle_livery:${vehicleId}`;
+    const livBlob = liveryFileOrBlob instanceof Blob
+      ? liveryFileOrBlob
+      : new Blob([liveryFileOrBlob], { type: 'image/png' });
+    const okLiv = await putBlobRecord(livKey, livBlob);
+    if (okLiv) {
+      liveryUrl = `idb://vehliv_${vehicleId}`;
+      try {
+        objectUrlCache.set(livKey, URL.createObjectURL(livBlob));
+      } catch (_err) {}
+    }
+  }
+
+  try {
+    objectUrlCache.set(glbKey, URL.createObjectURL(glbBlob));
+  } catch (_err) {}
+
+  const entry = {
+    ...meta,
+    vehicleId,
+    glbUrl: `idb://${vehicleId}`,
+    liveryUrl: liveryUrl || String(meta?.liveryUrl || ''),
+    sizeBytes: Number(glbBlob.size || meta?.sizeBytes || 0),
+    createdAtMs: Number(meta?.createdAtMs) || Date.now(),
+    isLocal: true
+  };
+
+  const existing = getLocalVehicles().filter((v) => v.vehicleId !== vehicleId);
+  writeCatalog(VEHICLES_KEY, [entry, ...existing]);
+  return entry;
+}
+
+export async function deleteLocalVehicle(vehicleId) {
+  const id = String(vehicleId || '').trim();
+  if (!id) return false;
+  const next = getLocalVehicles().filter((v) => v.vehicleId !== id);
+  writeCatalog(VEHICLES_KEY, next);
+  const okGlb = await deleteBlobRecord(`vehicle:${id}`);
+  await deleteBlobRecord(`vehicle_livery:${id}`);
+  return okGlb;
+}
+
 export async function resolveMediaUrl(rawUrl) {
   const url = String(rawUrl || '').trim();
   if (!url) return '';
@@ -196,9 +256,16 @@ export async function resolveMediaUrl(rawUrl) {
 
   const id = url.slice(6).trim();
   if (!id) return '';
-  const candidates = id.startsWith('vid_')
-    ? [`video:${id}`, `song:${id}`]
-    : [`song:${id}`, `video:${id}`];
+  let candidates;
+  if (id.startsWith('vehliv_')) {
+    candidates = [`vehicle_livery:${id.slice(7)}`];
+  } else if (id.startsWith('veh_')) {
+    candidates = [`vehicle:${id}`];
+  } else if (id.startsWith('vid_')) {
+    candidates = [`video:${id}`, `song:${id}`, `vehicle:${id}`];
+  } else {
+    candidates = [`song:${id}`, `video:${id}`, `vehicle:${id}`];
+  }
 
   for (const key of candidates) {
     if (objectUrlCache.has(key)) {

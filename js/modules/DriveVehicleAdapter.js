@@ -9,6 +9,8 @@
      3) Manual layer & brush placement editor
    ========================================================================== */
 
+import { getLocalVehicles } from '../services/LocalMediaStore.js?v=2';
+
 export const VEHICLE_PART_ROLES = [
   { id: 'body', label: 'Body / Livery Paint', token: 'LIVREA', color: '#38ecff' },
   { id: 'wheel_fl', label: 'Wheel Front-Left (FL)', token: 'WHEEL_LF', color: '#ffba52' },
@@ -1596,6 +1598,19 @@ export async function fetchAllPublishedVehicles(accountService = null) {
     } catch {
       // Ignore Firestore fetch error
     }
+  }
+
+  try {
+    const locals = getLocalVehicles();
+    if (Array.isArray(locals)) {
+      locals.forEach((v) => {
+        if (v?.vehicleId && !byId.has(v.vehicleId)) {
+          byId.set(v.vehicleId, v);
+        }
+      });
+    }
+  } catch {
+    // Ignore local vehicle store error
   }
 
   return Array.from(byId.values()).sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0));
