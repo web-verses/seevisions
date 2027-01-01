@@ -92,14 +92,16 @@ import {
   COUNTRYSIDE_MAX_Z,
   TRACK_WIDTH,
   getHighwayCurveSpecs,
+  getOffroadTrailSpecs,
   getSilverCreekCenterX,
   createCountrysideHighwayIndex,
   getCountrysideTerrainY,
+  getCountrysideSurfaceAt,
   createCountrysideTextures,
   buildCountrysideHighways,
   buildCountrysideLandscapeAndVegetation,
   buildCountrysideCircuit
-} from './DriveCountrysideBuilder.js?v=7';
+} from './DriveCountrysideBuilder.js?v=8';
 import {
   CUSTOMS_BODY_COLORS,
   CUSTOMS_FINISHES,
@@ -163,7 +165,7 @@ import {
   findDistrictAt,
   buildHowToPlayPaneHtml,
   buildPlacesAndServicesPaneHtml
-} from './DriveGuideAndDistricts.js?v=1';
+} from './DriveGuideAndDistricts.js?v=2';
 import { DrivePedestrianSpawner } from './DrivePedestrians.js?v=3';
 import { DriveRideShareController } from './DriveRideShare.js?v=1';
 import { DriveBusController } from './DriveBusSystem.js?v=1';
@@ -876,7 +878,7 @@ export class Driving3DModule {
     this._fullMapTransform = null;
     this._fullMapFocusIdx = 0;
     this.fullMapZoom = 1.0;
-    this.fullMapPanX = -90;
+    this.fullMapPanX = -250;
     this.fullMapPanZ = 0;
     this.fullMapCursorX = 0;
     this.fullMapCursorZ = 0;
@@ -1276,6 +1278,7 @@ export class Driving3DModule {
     this.countryHighwayIndex = null;
     this.countryTexPack = null;
     this.creekWaterMat = null;
+    this.swampWaterMat = null;
     this.highwayBridgeCurves = [];
     this.bridgeMergePts = [];
     this.highwayBridgeSamples = [];
@@ -1312,6 +1315,7 @@ export class Driving3DModule {
     this.smokeRots = null;
     this.smokeSeeds = null;
     this.smokeDarkness = null;
+    this.smokeTintMode = null;
     this.smokeCursor = 0;
     this.smokeEmitAcc = 0;
     this._smokeHadActive = false;
@@ -2137,7 +2141,7 @@ export class Driving3DModule {
     this.settingsTopMode = 'settings';
     this.fullMapOpen = false;
     this.fullMapZoom = 1.0;
-    this.fullMapPanX = -90;
+    this.fullMapPanX = -250;
     this.fullMapPanZ = 0;
     this.fullMapCursorX = 3.5;
     this.fullMapCursorZ = 34;
@@ -4926,7 +4930,7 @@ export class Driving3DModule {
     });
     document.getElementById('btn-fullmap-zoom-reset')?.addEventListener('click', (e) => {
       this.fullMapZoom = 1.0;
-      this.fullMapPanX = -90;
+      this.fullMapPanX = -250;
       this.fullMapPanZ = 0;
       this.renderFullScreenMap(false);
       e.currentTarget.blur();
@@ -4963,7 +4967,7 @@ export class Driving3DModule {
           pointerId: e.pointerId,
           startX: e.clientX,
           startY: e.clientY,
-          startPanX: this.fullMapPanX ?? -90,
+          startPanX: this.fullMapPanX ?? -250,
           startPanZ: this.fullMapPanZ ?? 0,
           moved: false
         };
@@ -6449,12 +6453,12 @@ export class Driving3DModule {
     const zoom = Math.max(1.0, Math.min(6.0, this.fullMapZoom || 1.0));
     this.fullMapZoom = zoom;
     if (zoom <= 1.02) {
-      this.fullMapPanX = -90;
+      this.fullMapPanX = -250;
       this.fullMapPanZ = 0;
       return;
     }
-    this.fullMapPanX = Math.max(-1080, Math.min(900, Number.isFinite(this.fullMapPanX) ? this.fullMapPanX : -90));
-    this.fullMapPanZ = Math.max(-465, Math.min(465, Number.isFinite(this.fullMapPanZ) ? this.fullMapPanZ : 0));
+    this.fullMapPanX = Math.max(-1390, Math.min(905, Number.isFinite(this.fullMapPanX) ? this.fullMapPanX : -250));
+    this.fullMapPanZ = Math.max(-580, Math.min(580, Number.isFinite(this.fullMapPanZ) ? this.fullMapPanZ : 0));
   }
 
   setFullMapZoom(nextZoom, anchorWorldX = null, anchorWorldZ = null) {
@@ -6465,7 +6469,7 @@ export class Driving3DModule {
     if (anchorWorldX !== null && anchorWorldZ !== null && this._fullMapTransform) {
       const tf = this._fullMapTransform;
       const ratio = prevZoom / clampedZoom;
-      const curPanX = Number.isFinite(this.fullMapPanX) ? this.fullMapPanX : -90;
+      const curPanX = Number.isFinite(this.fullMapPanX) ? this.fullMapPanX : -250;
       const curPanZ = Number.isFinite(this.fullMapPanZ) ? this.fullMapPanZ : 0;
       const offsetX = curPanX - anchorWorldX;
       const offsetZ = curPanZ - anchorWorldZ;
@@ -6473,7 +6477,7 @@ export class Driving3DModule {
       this.fullMapPanZ = anchorWorldZ + offsetZ * ratio;
       if (clampedZoom < 1.35) {
         const centerBlend = Math.max(0, Math.min(1, (1.35 - clampedZoom) / 0.35));
-        this.fullMapPanX = this.fullMapPanX * (1 - centerBlend) + (-90) * centerBlend;
+        this.fullMapPanX = this.fullMapPanX * (1 - centerBlend) + (-250) * centerBlend;
         this.fullMapPanZ = this.fullMapPanZ * (1 - centerBlend);
       }
       void tf;
@@ -6494,8 +6498,8 @@ export class Driving3DModule {
     const worldX = (px - tf.centerX) / tf.scale;
     const worldZ = (py - tf.centerY) / tf.scale;
     return {
-      x: Math.max(-1085, Math.min(905, worldX)),
-      z: Math.max(-465, Math.min(465, worldZ))
+      x: Math.max(-1395, Math.min(905, worldX)),
+      z: Math.max(-585, Math.min(585, worldZ))
     };
   }
 
@@ -6515,8 +6519,8 @@ export class Driving3DModule {
   }
 
   placeFullMapWaypointAt(worldX, worldZ, poiOverride = null) {
-    const clampedX = Math.max(-1080, Math.min(900, worldX));
-    const clampedZ = Math.max(-465, Math.min(465, worldZ));
+    const clampedX = Math.max(-1390, Math.min(905, worldX));
+    const clampedZ = Math.max(-580, Math.min(580, worldZ));
     const snapRadius = Math.max(11, 22 / Math.max(1, this.fullMapZoom || 1));
     const snapPoi = poiOverride || this._findClosestPoiNear(clampedX, clampedZ, snapRadius);
     if (snapPoi) {
@@ -6620,12 +6624,12 @@ export class Driving3DModule {
 
     const W = canvas.width;
     const H = canvas.height;
-    const ox = this.minimapMapOriginX || 1090;
-    const oz = this.minimapMapOriginZ || 470;
+    const ox = this.minimapMapOriginX || 1410;
+    const oz = this.minimapMapOriginZ || 600;
     const zoom = Math.max(1.0, Math.min(6.0, this.fullMapZoom || 1.0));
-    const panX = Number.isFinite(this.fullMapPanX) ? this.fullMapPanX : -90;
+    const panX = Number.isFinite(this.fullMapPanX) ? this.fullMapPanX : -250;
     const panZ = Number.isFinite(this.fullMapPanZ) ? this.fullMapPanZ : 0;
-    const baseScale = Math.min((W - 28) / 1960, (H - 28) / 920);
+    const baseScale = Math.min((W - 28) / 2260, (H - 28) / 1160);
     const scale = baseScale * zoom;
     const centerX = W * 0.5 - panX * scale;
     const centerY = H * 0.5 - panZ * scale;
@@ -6641,7 +6645,7 @@ export class Driving3DModule {
     ctx.save();
     ctx.translate(centerX, centerY);
     ctx.scale(scale, scale);
-    ctx.drawImage(this.minimapStaticCanvas, -ox, -oz, 2000, 940);
+    ctx.drawImage(this.minimapStaticCanvas, -ox, -oz, 2320, 1200);
 
     const invZoom = 1 / Math.sqrt(zoom);
     const cursorX = Number.isFinite(this.fullMapCursorX) ? this.fullMapCursorX : 0;
@@ -8135,7 +8139,7 @@ export class Driving3DModule {
     scene.environmentIntensity = 0.56;
     this.scene = scene;
 
-    const baseFar = qp.mobile ? 1150 : 1750;
+    const baseFar = qp.mobile ? 1200 : 1900;
     const camera = new THREE.PerspectiveCamera(56, width / height, 0.1, Math.max(1100, baseFar * (eg.drawDistance || 1)));
     camera.position.set(this.carX, 1.66, this.carZ + 4.15);
     this.camera = camera;
@@ -10841,7 +10845,7 @@ export class Driving3DModule {
       }
       const mat = mesh.material;
       if (!mat || Array.isArray(mat) || mat.isShaderMaterial) return false;
-      if (mat === this.bayWaterMat || mat === this.creekWaterMat) return false;
+      if (mat === this.bayWaterMat || mat === this.creekWaterMat || mat === this.swampWaterMat) return false;
       const geo = mesh.geometry;
       const pos = geo?.attributes?.position;
       if (!pos || pos.isInterleavedBufferAttribute || pos.itemSize !== 3) return false;
@@ -11256,6 +11260,7 @@ export class Driving3DModule {
     this.parkedCarSpots = [];
     this.trafficSignalMats = null;
     this.creekWaterMat = null;
+    this.swampWaterMat = null;
     this.customsBay = null;
     this.ferrisWheelAnim = null;
     if (this.railSubwayController) {
@@ -15159,8 +15164,8 @@ export class Driving3DModule {
     const activeYaw = this.isOnFoot ? this.playerYaw : this.carYaw;
     const overview = Boolean(this.dashMapOverview);
 
-    const scale = overview ? Math.min((w - 28) / 1880, (h - 76) / 880) : 1.08;
-    const centerX = overview ? 90 : activeX;
+    const scale = overview ? Math.min((w - 28) / 2200, (h - 76) / 1120) : 1.08;
+    const centerX = overview ? -250 : activeX;
     const centerZ = overview ? 0 : activeZ;
     const drawCx = w * 0.5;
     const drawCy = overview ? (h * 0.54) : (h * 0.58);
@@ -15171,18 +15176,45 @@ export class Driving3DModule {
     ctx.scale(scale, scale);
     ctx.translate(-centerX, -centerZ);
 
-    // Countryside lush valley & parks (#c8ebd3 Apple/Google Maps park green)
+    // Countryside lush valley & parks (#ccecd6 Apple/Google Maps park green)
     ctx.fillStyle = '#ccecd6';
-    ctx.fillRect(-1090, -470, 895, 940);
+    ctx.fillRect(-1410, -600, 1215, 1200);
 
-    // Silver Creek stream
+    // Pine Rockland northern forest reserve
+    ctx.fillStyle = '#b9e2c4';
+    ctx.fillRect(-1000, -600, 800, 320);
+
+    // Calusa Mountain Range topographic highland tint
+    ctx.fillStyle = '#d3dfd1';
+    ctx.fillRect(-1410, -600, 415, 1200);
+    ctx.fillStyle = '#c5d1c0';
+    ctx.beginPath();
+    ctx.ellipse(-1265, 95, 130, 165, 0.15, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Everglades Cypress Swamp basin & Hardwood Hammock
+    ctx.fillStyle = '#97c7ba';
+    ctx.beginPath();
+    ctx.ellipse(-452, 408, 178, 114, -0.08, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#b5ddc0';
+    ctx.beginPath();
+    ctx.ellipse(-500, 428, 34, 24, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Silver Creek stream & Central Swamp Lagoon
+    ctx.fillStyle = '#9ecbfc';
+    ctx.beginPath();
+    ctx.ellipse(-374, 92, 34, 48, 0.12, 0, Math.PI * 2);
+    ctx.fill();
+
     ctx.strokeStyle = '#9ecbfc';
     ctx.lineWidth = 14;
     ctx.lineCap = 'round';
     ctx.beginPath();
-    for (let z = -470; z <= 470; z += 18) {
+    for (let z = -600; z <= 600; z += 18) {
       const sx = getSilverCreekCenterX(z);
-      if (z === -470) ctx.moveTo(sx, z);
+      if (z === -600) ctx.moveTo(sx, z);
       else ctx.lineTo(sx, z);
     }
     ctx.stroke();
@@ -15190,10 +15222,10 @@ export class Driving3DModule {
     // Biscayne Bay & Ocean east water
     ctx.fillStyle = '#9ecbfc';
     ctx.beginPath();
-    ctx.moveTo(220, -470);
-    ctx.lineTo(910, -470);
-    ctx.lineTo(910, 470);
-    ctx.lineTo(220, 470);
+    ctx.moveTo(220, -600);
+    ctx.lineTo(910, -600);
+    ctx.lineTo(910, 600);
+    ctx.lineTo(220, 600);
     for (let z = 180; z >= -180; z -= 20) {
       const t = (z + 150) / 300;
       const shoreX = 217 + Math.sin(Math.max(0, Math.min(1, t)) * Math.PI) * 11.5;
@@ -15227,6 +15259,30 @@ export class Driving3DModule {
     ctx.fillStyle = '#ccecd6';
     ctx.fillRect(109, -186, 78, 77);
     ctx.fillRect(109, 113, 77, 73);
+
+    // Off-road dirt, mud, and mountain trails
+    const dashOffroadSpecs = getOffroadTrailSpecs();
+    if (this.THREE && Array.isArray(dashOffroadSpecs)) {
+      ctx.save();
+      ctx.strokeStyle = '#b48a5a';
+      ctx.lineWidth = 8;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.setLineDash([12, 8]);
+      dashOffroadSpecs.forEach((tr) => {
+        if (!tr?.pts?.length) return;
+        const vecs = tr.pts.map((p) => new this.THREE.Vector3(p[0], p[1], p[2]));
+        const crv = new this.THREE.CatmullRomCurve3(vecs, false, 'centripetal', 0.45);
+        ctx.beginPath();
+        for (let i = 0; i <= 48; i += 1) {
+          const pt = crv.getPointAt(i / 48);
+          if (i === 0) ctx.moveTo(pt.x, pt.z);
+          else ctx.lineTo(pt.x, pt.z);
+        }
+        ctx.stroke();
+      });
+      ctx.restore();
+    }
 
     // Silver Ring Circuit
     if (this.silverRingCircuit?.curve) {
@@ -16094,8 +16150,8 @@ export class Driving3DModule {
       const px = hitUv.x * (this.dashUiCanvas?.width || 640);
       const py = (1 - hitUv.y) * (this.dashUiCanvas?.height || 320);
       const tf = this._dashMapTransform;
-      const wx = Math.max(-1080, Math.min(900, tf.centerX + (px - tf.drawCx) / tf.scale));
-      const wz = Math.max(-465, Math.min(465, tf.centerZ + (py - tf.drawCy) / tf.scale));
+      const wx = Math.max(-1390, Math.min(905, tf.centerX + (px - tf.drawCx) / tf.scale));
+      const wz = Math.max(-580, Math.min(580, tf.centerZ + (py - tf.drawCy) / tf.scale));
       this.setPlayerWaypoint({ x: wx, z: wz, label: 'Custom Pin', category: 'Custom Waypoint' });
       this.renderFullScreenMap(true);
       this.renderFullMapLegend();
@@ -17990,6 +18046,7 @@ export class Driving3DModule {
     const rots = new Float32Array(SMOKE_COUNT);
     const seeds = new Float32Array(SMOKE_COUNT);
     const darkness = new Float32Array(SMOKE_COUNT);
+    const tintMode = new Float32Array(SMOKE_COUNT);
     const particles = new Array(SMOKE_COUNT);
 
     for (let i = 0; i < SMOKE_COUNT; i += 1) {
@@ -18010,7 +18067,8 @@ export class Driving3DModule {
         rot: 0,
         rotSpeed: 0,
         seed: 0,
-        darkness: 0
+        darkness: 0,
+        tintMode: 0
       };
     }
 
@@ -18021,6 +18079,7 @@ export class Driving3DModule {
     geo.setAttribute('aRot', new THREE.BufferAttribute(rots, 1));
     geo.setAttribute('aSeed', new THREE.BufferAttribute(seeds, 1));
     geo.setAttribute('aDarkness', new THREE.BufferAttribute(darkness, 1));
+    geo.setAttribute('aTintMode', new THREE.BufferAttribute(tintMode, 1));
 
     const viewH = Math.max(320, this.canvasWrapEl?.clientHeight || window.innerHeight || 720);
     const mat = new THREE.ShaderMaterial({
@@ -18030,6 +18089,8 @@ export class Driving3DModule {
         uMap: { value: this.smokeTex },
         uTint: { value: new THREE.Color(0xc7d2e4) },
         uShadowTint: { value: new THREE.Color(0x525d76) },
+        uDustTint: { value: new THREE.Color(0x8a6d48) },
+        uWaterTint: { value: new THREE.Color(0x7aa194) },
         uPointScale: { value: Math.max(280, viewH * 0.62) }
       },
       vertexShader: `
@@ -18038,16 +18099,19 @@ export class Driving3DModule {
         attribute float aRot;
         attribute float aSeed;
         attribute float aDarkness;
+        attribute float aTintMode;
         uniform float uPointScale;
         varying float vAlpha;
         varying float vRot;
         varying float vSeed;
         varying float vDarkness;
+        varying float vTintMode;
         void main() {
           vAlpha = aAlpha;
           vRot = aRot;
           vSeed = aSeed;
           vDarkness = aDarkness;
+          vTintMode = aTintMode;
           vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
           gl_PointSize = clamp(aSize * (uPointScale / max(1.2, -mvPosition.z)), 4.0, 220.0);
           gl_Position = projectionMatrix * mvPosition;
@@ -18057,10 +18121,13 @@ export class Driving3DModule {
         uniform sampler2D uMap;
         uniform vec3 uTint;
         uniform vec3 uShadowTint;
+        uniform vec3 uDustTint;
+        uniform vec3 uWaterTint;
         varying float vAlpha;
         varying float vRot;
         varying float vSeed;
         varying float vDarkness;
+        varying float vTintMode;
         void main() {
           vec2 p = gl_PointCoord - vec2(0.5);
           float c = cos(vRot);
@@ -18078,6 +18145,10 @@ export class Driving3DModule {
           vec3 lightCol = mix(uShadowTint, uTint, topLit * 0.72 + radial * 0.28) * detail;
           vec3 darkCol = vec3(0.07, 0.075, 0.09) * mix(0.68, 1.38, topLit);
           vec3 col = mix(lightCol, darkCol, clamp(vDarkness, 0.0, 1.0));
+          float isDust = smoothstep(0.35, 0.9, vTintMode) * (1.0 - smoothstep(1.1, 1.65, vTintMode));
+          float isWater = smoothstep(1.35, 1.9, vTintMode);
+          col = mix(col, uDustTint * mix(0.75, 1.25, topLit) * detail, isDust);
+          col = mix(col, uWaterTint * mix(0.85, 1.35, topLit + radial * 0.25) * detail, isWater);
           gl_FragColor = vec4(col, min(0.84, density));
         }
       `
@@ -18096,10 +18167,11 @@ export class Driving3DModule {
     this.smokeRots = rots;
     this.smokeSeeds = seeds;
     this.smokeDarkness = darkness;
+    this.smokeTintMode = tintMode;
     this.smokeCursor = 0;
   }
 
-  emitTireSmokePuff(x, y, z, vx, vz, intensity = 1, darkness = 0) {
+  emitTireSmokePuff(x, y, z, vx, vz, intensity = 1, darkness = 0, tintMode = 0) {
     if (!this.smokeData) return;
     const p = this.smokeData[this.smokeCursor];
     this.smokeCursor = (this.smokeCursor + 1) % SMOKE_COUNT;
@@ -18108,17 +18180,18 @@ export class Driving3DModule {
     p.y = y + Math.random() * 0.10;
     p.z = z + (Math.random() - 0.5) * 0.22;
     p.vx = vx + (Math.random() - 0.5) * 1.15;
-    p.vy = 0.72 + Math.random() * 0.78 * intensity;
+    p.vy = (tintMode >= 1.5 ? 1.15 : 0.72) + Math.random() * 0.78 * intensity;
     p.vz = vz + (Math.random() - 0.5) * 1.15;
     p.age = 0;
-    p.life = 1.05 + Math.random() * 0.65;
+    p.life = (tintMode >= 1.5 ? 0.65 : 1.05) + Math.random() * 0.55;
     p.startSize = 0.72 + intensity * 0.34;
-    p.endSize = 2.65 + intensity * 2.1;
+    p.endSize = (tintMode >= 1.5 ? 1.85 : 2.65) + intensity * 2.1;
     p.peakAlpha = Math.min(0.46, 0.22 + intensity * 0.22);
     p.rot = Math.random() * Math.PI * 2;
     p.rotSpeed = (Math.random() - 0.5) * 1.65;
     p.seed = Math.random();
     p.darkness = Math.max(0, Math.min(1, darkness));
+    p.tintMode = tintMode || 0;
   }
 
   getHeroExhaustTips() {
@@ -25938,8 +26011,8 @@ export class Driving3DModule {
       const ly = Math.abs(lyRaw) > 0.16 ? ((Math.abs(lyRaw) - 0.16) / 0.84) * Math.sign(lyRaw) : 0;
       if (lx !== 0 || ly !== 0) {
         const speed = 640 / Math.max(1, this.fullMapZoom || 1);
-        this.fullMapCursorX = Math.max(-1085, Math.min(905, (this.fullMapCursorX || 0) + lx * Math.abs(lx) * speed * dt + lx * speed * 0.35 * dt));
-        this.fullMapCursorZ = Math.max(-465, Math.min(465, (this.fullMapCursorZ || 0) + ly * Math.abs(ly) * speed * dt + ly * speed * 0.35 * dt));
+        this.fullMapCursorX = Math.max(-1395, Math.min(905, (this.fullMapCursorX || 0) + lx * Math.abs(lx) * speed * dt + lx * speed * 0.35 * dt));
+        this.fullMapCursorZ = Math.max(-585, Math.min(585, (this.fullMapCursorZ || 0) + ly * Math.abs(ly) * speed * dt + ly * speed * 0.35 * dt));
         this._fullMapCursorMode = 'stick';
 
         // Smoothly pan camera when cursor reaches viewport edges while zoomed in
@@ -25968,7 +26041,7 @@ export class Driving3DModule {
       const ry = Math.abs(ryRaw) > 0.18 ? ryRaw : 0;
       if ((rx !== 0 || ry !== 0) && (this.fullMapZoom || 1) > 1.04) {
         const panSpeed = 560 / Math.max(1, this.fullMapZoom || 1);
-        this.fullMapPanX = (this.fullMapPanX ?? -90) + rx * panSpeed * dt;
+        this.fullMapPanX = (this.fullMapPanX ?? -250) + rx * panSpeed * dt;
         this.fullMapPanZ = (this.fullMapPanZ ?? 0) + ry * panSpeed * dt;
         this._clampFullMapPan();
       }
@@ -27679,6 +27752,9 @@ export class Driving3DModule {
     if (this.creekWaterMat?.uniforms?.uWetness) {
       this.creekWaterMat.uniforms.uWetness.value = this._weatherWetness;
     }
+    if (this.swampWaterMat?.uniforms?.uWetness) {
+      this.swampWaterMat.uniforms.uWetness.value = this._weatherWetness;
+    }
     if (this._windUniforms) {
       this._windUniforms.uWindTime.value += dt;
       this._windUniforms.uWindStrength.value = (eg?.windFoliage !== false) ? 1.0 : 0.0;
@@ -28803,6 +28879,9 @@ export class Driving3DModule {
 
     this.nearbyZone = activeZone;
     this.nearbyPump = nearbyPump;
+    const countrySurface = this.carX < -218.0
+      ? getCountrysideSurfaceAt(this.carX, this.carZ, this.countryHighwayIndex, this.highwayBridgeSamples, this.carY)
+      : null;
 
     // Gentle hunger & thirst drain outdoors (paused inside shops or Customs Garage)
     if (!this.isInsideBuilding && !this.isInCustomsGarage) {
@@ -28894,7 +28973,11 @@ export class Driving3DModule {
       const dmgPenalty = (this.carDamage?.total || 0) > 55
         ? Math.max(0.76, 1 - ((this.carDamage.total - 55) / 45) * 0.22)
         : 1.0;
-      const maxFwd = (boostThrottle ? perf.maxBoostFwd : perf.maxFwd) * dmgPenalty;
+      const waterDepth = countrySurface?.inWater ? (countrySurface.waterDepth || 0.25) : 0;
+      const surfaceCap = waterDepth > 0
+        ? Math.max(0.64, 1.0 - waterDepth * 0.45)
+        : (countrySurface && !countrySurface.onPavedRoad && !countrySurface.onTimberBridge ? 0.94 : 1.0);
+      const maxFwd = (boostThrottle ? perf.maxBoostFwd : perf.maxFwd) * dmgPenalty * surfaceCap;
       const maxRev = -12.0;
       const raceGridHold = this.raceState === 'cutscene' || this.raceState === 'countdown';
       const revHold = Boolean(((this.keys.rev || this.touch.rev || this.gamepad?.rev) || (raceGridHold && (gasThrottle || boostThrottle))) && engineRunning);
@@ -28962,7 +29045,8 @@ export class Driving3DModule {
             const accel = boostThrottle
               ? (15.2 * perf.boostAccelMult * (1.12 - 0.50 * Math.pow(speedFrac, 1.35)))
               : (10.2 * perf.accelMult * throttleAmt * torqueCurve);
-            this.forwardSpeed = Math.min(maxFwd, this.forwardSpeed + accel * dt);
+            const waterDrag = waterDepth > 0 ? (waterDepth * 4.5 * Math.min(1, this.forwardSpeed / 8.0)) : 0;
+            this.forwardSpeed = Math.min(maxFwd, Math.max(0, this.forwardSpeed + (accel - waterDrag) * dt));
           }
         } else if (brake) {
           isBrakingLights = true;
@@ -28989,7 +29073,8 @@ export class Driving3DModule {
         } else {
           this.reverseHoldTimer = 0;
           const absV = Math.abs(this.forwardSpeed);
-          const drag = ((activeZone ? 6.2 : 2.1) + 0.0068 * absV * absV) * dt;
+          const waterCoastExtra = waterDepth > 0 ? (7.5 * waterDepth) : (countrySurface && !countrySurface.onPavedRoad && !countrySurface.onTimberBridge ? 1.15 : 0);
+          const drag = ((activeZone ? 6.2 : 2.1) + waterCoastExtra + 0.0068 * absV * absV) * dt;
           if (absV <= drag) {
             this.forwardSpeed = 0;
             this.isParked = true;
@@ -29531,7 +29616,7 @@ export class Driving3DModule {
 
     // Stream Force Feedback torque & road effects to connected WebHID wheel
     const onCurbStrip = Math.abs(targetCarY - groundY) > 0.04;
-    const onDirtRoad = this.carX < -232 && Math.abs(this.carZ) > 26 && !this.isInHighwayBridgeCorridor(this.carX, this.carZ, 18);
+    const onDirtRoad = Boolean(countrySurface && !countrySurface.onPavedRoad && !countrySurface.onTimberBridge);
     this.wheelFfb?.updateFfbTelemetry({
       speed: this.forwardSpeed,
       steerNorm: this.wheelFfb?.live?.steerNormalized || 0,
@@ -29559,19 +29644,25 @@ export class Driving3DModule {
       this.saveFuelLevel(this.fuel, false);
     }
 
-    // 5. Rear tire smoke emission + engine damage steam/smoke
+    // 5. Rear tire smoke, off-road dirt/mud dust & swamp water splash emission
     const slipSpeed = Math.abs(this.lateralSpeed) + (handbrake && this.speed > 4 ? this.speed * 0.42 : 0);
     const launchSpin = boost && this.forwardSpeed > 0.5 && this.forwardSpeed < 16 ? 1.0 : 0;
     const burnoutSmoke = (this.isBurnout || this.isDonut) ? Math.min(1.15, 0.72 + this.engineRpm * 0.45) : 0;
     const revvingSmoke = (this.isRevving && this.engineRpm > 0.52) ? Math.min(0.88, (this.engineRpm - 0.42) * 1.45) : 0;
+    const inSwampWater = Boolean(countrySurface?.inWater && !isAirborneNow);
+    const swampSprayRatio = inSwampWater && this.speed > 2.0 ? Math.min(0.95, 0.28 + (this.speed / 16) * 0.58) : 0;
+    const dirtRoostRatio = (onDirtRoad && !inSwampWater && !isAirborneNow && this.speed > 7.5)
+      ? Math.min(0.78, ((this.speed - 7.5) / 22.0) * 0.65)
+      : 0;
     const tireSlipRatio = Math.min(
       1.15,
-      Math.max(slipSpeed / 7.8, launchSpin * 0.72, burnoutSmoke, revvingSmoke) * (perf.smokeMult || 1.0)
+      Math.max(slipSpeed / 7.8, launchSpin * 0.72, burnoutSmoke, revvingSmoke, swampSprayRatio, dirtRoostRatio) * (perf.smokeMult || 1.0)
     );
     if (tireSlipRatio > 0.38) {
       this.triggerGamepadRumble(tireSlipRatio * 0.28, tireSlipRatio * 0.14, 75);
     }
 
+    const activeTintMode = inSwampWater ? 2.0 : (onDirtRoad ? 1.0 : 0.0);
     if (tireSlipRatio > 0.10 && this.smokeData) {
       const smokeSpawnRate = (this.isBurnout || this.isDonut) ? (42 + tireSlipRatio * 56) : (22 + tireSlipRatio * 46);
       this.smokeEmitAcc += dt * smokeSpawnRate;
@@ -29588,7 +29679,9 @@ export class Driving3DModule {
             rearCenterZ - rightZ * 0.84,
             rearVelX,
             rearVelZ,
-            tireSlipRatio
+            tireSlipRatio,
+            0,
+            activeTintMode
           );
           this.emitTireSmokePuff(
             rearCenterX + rightX * 0.84,
@@ -29596,7 +29689,9 @@ export class Driving3DModule {
             rearCenterZ + rightZ * 0.84,
             rearVelX,
             rearVelZ,
-            tireSlipRatio
+            tireSlipRatio,
+            0,
+            activeTintMode
           );
         } else {
           const sideSign = Math.random() < 0.5 ? -0.84 : 0.84;
@@ -29606,7 +29701,9 @@ export class Driving3DModule {
             rearCenterZ + rightZ * sideSign,
             rearVelX,
             rearVelZ,
-            tireSlipRatio
+            tireSlipRatio,
+            0,
+            activeTintMode
           );
         }
       }
@@ -29857,6 +29954,9 @@ export class Driving3DModule {
     }
     if (this.creekWaterMat) {
       this.creekWaterMat.uniforms.uTime.value += dt;
+    }
+    if (this.swampWaterMat) {
+      this.swampWaterMat.uniforms.uTime.value += dt;
     }
     this.railSubwayController?.update(dt, focusX, focusZ, this);
 
@@ -30493,6 +30593,7 @@ export class Driving3DModule {
         this.smokeRots[i] = p.rot;
         this.smokeSeeds[i] = p.seed;
         if (this.smokeDarkness) this.smokeDarkness[i] = p.darkness || 0;
+        if (this.smokeTintMode) this.smokeTintMode[i] = p.tintMode || 0;
       }
       if (anyActive || this._smokeHadActive || this.smokeEmitAcc > 0) {
         const attrs = this.smokeSystem.geometry.attributes;
@@ -30502,6 +30603,7 @@ export class Driving3DModule {
         attrs.aRot.needsUpdate = true;
         attrs.aSeed.needsUpdate = true;
         if (attrs.aDarkness) attrs.aDarkness.needsUpdate = true;
+        if (attrs.aTintMode) attrs.aTintMode.needsUpdate = true;
       }
       this._smokeHadActive = anyActive;
     }
@@ -31599,6 +31701,7 @@ export class Driving3DModule {
     }
     this.countryHighwayIndex = null;
     this.creekWaterMat = null;
+    this.swampWaterMat = null;
     this.highwayBridgeCurves = [];
     this.cityStreetBulbMat = null;
     this.cityStreetPoolMat = null;
@@ -31734,6 +31837,7 @@ export class Driving3DModule {
     this.smokeRots = null;
     this.smokeSeeds = null;
     this.smokeDarkness = null;
+    this.smokeTintMode = null;
     this._smokeHadActive = false;
     if (this.crashFx) {
       this.crashFx.dispose();
@@ -34302,6 +34406,37 @@ export class Driving3DModule {
     rawSegs.push([-195, -100, -362, -40]);
     rawSegs.push([-362, -40, -454, -9]);
 
+    // Countryside Off-Road Trails (Everglades Mud Trail, Pine Rockland Forest & Calusa Summit)
+    rawSegs.push([-424, 254, -534, 224]);
+    rawSegs.push([-534, 224, -568, 318]);
+    rawSegs.push([-568, 318, -554, 392]);
+    rawSegs.push([-554, 392, -500, 428]);
+    rawSegs.push([-500, 428, -438, 404]);
+    rawSegs.push([-438, 404, -404, 355]);
+    rawSegs.push([-404, 355, -345, 345]);
+    rawSegs.push([-345, 345, -292, 286]);
+    rawSegs.push([-424, 254, -358, 220]);
+    rawSegs.push([-358, 220, -380, 296]);
+    rawSegs.push([-380, 296, -404, 355]);
+
+    rawSegs.push([-458, -220, -415, -222]);
+    rawSegs.push([-415, -222, -372, -308]);
+    rawSegs.push([-372, -308, -392, -350]);
+    rawSegs.push([-392, -350, -474, -382]);
+    rawSegs.push([-474, -382, -548, -408]);
+    rawSegs.push([-548, -408, -770, -412]);
+    rawSegs.push([-770, -412, -1016, -366]);
+    rawSegs.push([-548, -408, -552, -256]);
+    rawSegs.push([-552, -256, -458, -220]);
+
+    rawSegs.push([-1016, -366, -1146, -176]);
+    rawSegs.push([-1146, -176, -1282, -108]);
+    rawSegs.push([-1282, -108, -1285, 125]);
+    rawSegs.push([-1285, 125, -1130, 336]);
+    rawSegs.push([-1130, 336, -916, 416]);
+    rawSegs.push([-916, 416, -628, 344]);
+    rawSegs.push([-628, 344, -568, 318]);
+
     // Coastal Bridges across Biscayne Bay + Crosstown Elevated Skyway + Starlight Key East Island Road Grid
     rawSegs.push([148, -195, 207, -195]);
     rawSegs.push([207, -195, 465, -195]);
@@ -34656,6 +34791,10 @@ export class Driving3DModule {
     pushPoi('Suds & Spin Laundromat', '24HR Laundromat · Rear Alley Access', -92, 81, '#52ecff');
     pushPoi('Midnight Roast Coffee', 'Coffee Shop · Zack', 30, -62, '#ff9f43');
     pushPoi('Cotton Club Night Club', 'VIP Club · Mickey', -126, -46, '#ff4ad8');
+    pushPoi('Calusa Peak Summit', 'Mountain Overlook · Elev 184 ft', -1285, 125, '#ff9f43');
+    pushPoi('Everglades Airboat Dock', 'Swamp Trails · South Basin', -345, 345, '#47d98c');
+    pushPoi('Pine Rockland Timber Bridge', 'Forest Trail Crossing', -392, -350, '#84d957');
+    pushPoi('Everglades Mud Trailhead', 'Swamp Trail Entrance', -534, 224, '#47d98c');
 
     const curX = this.isOnFoot ? this.playerX : this.carX;
     const curZ = this.isOnFoot ? this.playerZ : this.carZ;
@@ -34868,7 +35007,7 @@ export class Driving3DModule {
     this.updateSkyEnvironment();
 
     if (this.camera) {
-      const baseFar = mobileGpu ? 1150 : 1750;
+      const baseFar = mobileGpu ? 1200 : 1900;
       this.camera.far = Math.max(1100, baseFar * (eg.drawDistance || 1.0));
       this.camera.updateProjectionMatrix();
     }
@@ -37105,11 +37244,11 @@ export class Driving3DModule {
   }
 
   buildMinimapStaticLayer() {
-    const mapW = 2000; // World [-1090..910] x [-470..470] mapped 1m = 1px
-    const mapH = 940;
+    const mapW = 2320; // World [-1410..910] x [-600..600] mapped 1m = 1px
+    const mapH = 1200;
     const mmScale = this._qualityProfile?.minimapScale || (isMobileDevice() ? 0.5 : 1.0);
-    const ox = 1090;
-    const oz = 470;
+    const ox = 1410;
+    const oz = 600;
     this.minimapMapOriginX = ox;
     this.minimapMapOriginZ = oz;
     const c = document.createElement('canvas');
@@ -37123,18 +37262,49 @@ export class Driving3DModule {
     ctx.fillStyle = '#090d18';
     ctx.fillRect(0, 0, mapW, mapH);
 
-    // Countryside rolling valley & forest west of city
+    // Countryside rolling valley, Pine Rockland, Calusa Mountains & Everglades west of city
     ctx.fillStyle = '#0d1b18';
     ctx.fillRect(0, 0, ox - 195, mapH);
+
+    // Pine Rockland Reserve dense forest tint (North)
+    ctx.fillStyle = '#0a2117';
+    ctx.fillRect(ox - 1000, 0, 805, oz - 290);
+
+    // Calusa Peak Mountain Range elevation bands (Far West)
+    ctx.fillStyle = '#15201e';
+    ctx.fillRect(0, 0, ox - 995, mapH);
+    ctx.fillStyle = '#1e282d';
+    ctx.fillRect(0, 0, ox - 1120, mapH);
+    ctx.fillStyle = '#29323b';
+    ctx.fillRect(0, 0, ox - 1245, mapH);
+    ctx.strokeStyle = 'rgba(255, 178, 92, 0.35)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(ox - 1285, oz + 125, 22, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Everglades Cypress Swamp shallow water basin & Silver Creek lagoon
+    ctx.fillStyle = '#0b3634';
+    ctx.beginPath();
+    ctx.ellipse(ox - 452, oz + 408, 178, 114, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#0e241b';
+    ctx.beginPath();
+    ctx.ellipse(ox - 500, oz + 428, 34, 24, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#0b3634';
+    ctx.beginPath();
+    ctx.ellipse(ox - 374, oz + 92, 34, 48, 0, 0, Math.PI * 2);
+    ctx.fill();
 
     // Silver Creek ribbon winding through western valley
     ctx.strokeStyle = '#11435c';
     ctx.lineWidth = 14;
     ctx.lineCap = 'round';
     ctx.beginPath();
-    for (let z = -470; z <= 470; z += 16) {
+    for (let z = -600; z <= 600; z += 16) {
       const sx = getSilverCreekCenterX(z);
-      if (z === -470) ctx.moveTo(ox + sx, oz + z);
+      if (z === -600) ctx.moveTo(ox + sx, oz + z);
       else ctx.lineTo(ox + sx, oz + z);
     }
     ctx.stroke();
@@ -37188,6 +37358,34 @@ export class Driving3DModule {
     ctx.strokeRect(ox + 214, oz - 8, 64, 62);
     ctx.fillRect(ox + 210, oz + 84, 66, 54);
     ctx.strokeRect(ox + 210, oz + 84, 66, 54);
+
+    // Off-Road Dirt, Swamp Mud & Mountain Summit Trails (under paved bridges/highways)
+    const offroadSpecs = getOffroadTrailSpecs();
+    if (this.THREE && Array.isArray(offroadSpecs)) {
+      ctx.save();
+      ctx.setLineDash([8, 5]);
+      ctx.lineWidth = 7.5;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      offroadSpecs.forEach((tr) => {
+        if (!tr?.pts?.length) return;
+        const crv = new this.THREE.CatmullRomCurve3(
+          tr.pts.map((p) => new this.THREE.Vector3(p[0], p[1], p[2])),
+          false,
+          'centripetal',
+          0.38
+        );
+        ctx.strokeStyle = tr.surface === 'rock' ? '#cf853e' : (tr.surface === 'mud' ? '#6a8f5e' : '#8f6b43');
+        ctx.beginPath();
+        for (let i = 0; i <= 70; i += 1) {
+          const pt = crv.getPointAt(i / 70);
+          if (i === 0) ctx.moveTo(ox + pt.x, oz + pt.z);
+          else ctx.lineTo(ox + pt.x, oz + pt.z);
+        }
+        ctx.stroke();
+      });
+      ctx.restore();
+    }
 
     // Countryside Interstate Highways
     const hwSpecs = getHighwayCurveSpecs();
@@ -37705,8 +37903,8 @@ export class Driving3DModule {
     const activeX = this.isOnFoot ? this.playerX : this.carX;
     const activeZ = this.isOnFoot ? this.playerZ : this.carZ;
     const activeYaw = this.isOnFoot ? this.playerYaw : this.carYaw;
-    const ox = this.minimapMapOriginX || 1090;
-    const oz = this.minimapMapOriginZ || 470;
+    const ox = this.minimapMapOriginX || 1410;
+    const oz = this.minimapMapOriginZ || 600;
 
     const W = canvas.width;
     const H = canvas.height;
@@ -37715,13 +37913,13 @@ export class Driving3DModule {
 
     ctx.save();
     if (this.minimapOverview) {
-      // Full City + Coastal Bridges + Starlight Key Island + Countryside Overview
-      const scale = Math.min(W / 1940, H / 900);
-      const cx = W * 0.5 + 90 * scale;
+      // Full City + Coastal Bridges + Starlight Key Island + Everglades & Mountains Overview
+      const scale = Math.min(W / 2260, H / 1160);
+      const cx = W * 0.5 + 250 * scale;
       const cy = H * 0.5;
       ctx.translate(cx, cy);
       ctx.scale(scale, scale);
-      ctx.drawImage(this.minimapStaticCanvas, -ox, -oz, 2000, 940);
+      ctx.drawImage(this.minimapStaticCanvas, -ox, -oz, 2320, 1200);
 
       if (this.gpsRoute && this.gpsRoute.length >= 2) {
         ctx.beginPath();
@@ -37831,7 +38029,7 @@ export class Driving3DModule {
       ctx.scale(zoom, zoom);
       ctx.translate(-activeX, -activeZ);
 
-      ctx.drawImage(this.minimapStaticCanvas, -ox, -oz, 2000, 940);
+      ctx.drawImage(this.minimapStaticCanvas, -ox, -oz, 2320, 1200);
 
       if (this.gpsRoute && this.gpsRoute.length >= 2) {
         ctx.beginPath();

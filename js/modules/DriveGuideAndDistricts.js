@@ -4,32 +4,74 @@
 
 export const CITY_DISTRICT_ZONES = [
   {
+    id: 'calusa_mountains',
+    name: 'CALUSA PEAK MOUNTAINS',
+    subtitle: 'Alpine Cliffs & Summit Switchbacks',
+    minX: -1410,
+    maxX: -995,
+    minZ: -590,
+    maxZ: 590,
+    fill: 'rgba(255, 159, 67, 0.06)',
+    stroke: 'rgba(255, 159, 67, 0.30)',
+    labelColor: 'rgba(255, 198, 134, 0.85)',
+    labelX: -1205,
+    labelZ: 45
+  },
+  {
+    id: 'pine_rockland',
+    name: 'PINE ROCKLAND RESERVE',
+    subtitle: 'Slash Pine Forest & Timber Bridge',
+    minX: -995,
+    maxX: -195,
+    minZ: -590,
+    maxZ: -305,
+    fill: 'rgba(132, 217, 87, 0.06)',
+    stroke: 'rgba(132, 217, 87, 0.30)',
+    labelColor: 'rgba(176, 238, 140, 0.85)',
+    labelX: -600,
+    labelZ: -455
+  },
+  {
+    id: 'everglades_swamp',
+    name: 'EVERGLADES CYPRESS SWAMP',
+    subtitle: 'Tea-Tannin Fords & Airboat Dock',
+    minX: -995,
+    maxX: -195,
+    minZ: 305,
+    maxZ: 590,
+    fill: 'rgba(71, 217, 140, 0.06)',
+    stroke: 'rgba(71, 217, 140, 0.30)',
+    labelColor: 'rgba(148, 244, 194, 0.85)',
+    labelX: -505,
+    labelZ: 445
+  },
+  {
     id: 'silver_ring',
     name: 'SILVER RING CIRCUIT',
     subtitle: 'Countryside Race Track & Paddock',
-    minX: -1100,
+    minX: -995,
     maxX: -575,
-    minZ: -470,
-    maxZ: 470,
+    minZ: -305,
+    maxZ: 305,
     fill: 'rgba(255, 225, 77, 0.05)',
     stroke: 'rgba(255, 225, 77, 0.28)',
     labelColor: 'rgba(255, 232, 130, 0.78)',
-    labelX: -820,
-    labelZ: -310
+    labelX: -785,
+    labelZ: -240
   },
   {
     id: 'silver_creek',
     name: 'SILVER CREEK VALLEY',
-    subtitle: 'Countryside Highways & Overlook',
+    subtitle: 'Countryside Highways, Farm & Overlook',
     minX: -575,
     maxX: -195,
-    minZ: -470,
-    maxZ: 470,
+    minZ: -305,
+    maxZ: 305,
     fill: 'rgba(82, 236, 255, 0.04)',
     stroke: 'rgba(82, 236, 255, 0.22)',
     labelColor: 'rgba(155, 235, 245, 0.72)',
     labelX: -385,
-    labelZ: -310
+    labelZ: -240
   },
   {
     id: 'westside_flats',
@@ -827,6 +869,11 @@ export const GUIDE_ACTIVITIES = [
     desc: 'Visit Neon Threads Boutique to buy & equip 3D outfits (including custom Outfit Studio creations) for both Taleel and Iris. Visit CoreLite Armory for pistols, full-auto switches, and ammo.'
   },
   {
+    title: 'Off-Road Everglades, Forests & Mountains',
+    badge: 'Off-Road',
+    desc: 'Take any highway trailhead west into the Everglades cypress mud fords, slash-pine forest tracks over Timber Creek Bridge, or climb the Calusa Peak mountain switchbacks to the 184 ft summit overlook.'
+  },
+  {
     title: 'Ride Transit Across Biscayne Bay',
     badge: 'Transit',
     desc: 'Board the Metro 04 City Bus from any bus stop, ride the underground Express Metro Subway straight to Starlight Key East Island, or cruise across the three suspension & arch causeway bridges.'
@@ -945,6 +992,30 @@ export const GUIDE_PLACES = [
     z: 81,
     color: '#52ecff',
     desc: 'Walkable 24-hour laundromat with rear alley access, plus the 2-story CoreLite Storage Lock-Up elevator building nearby.'
+  },
+  {
+    name: 'Calusa Peak Summit',
+    category: 'Mountain Overlook · Far West',
+    x: -1285,
+    z: 125,
+    color: '#ff9f43',
+    desc: 'Highest mountain overlook west of Silver Ring Circuit. Climb the winding limestone switchbacks for panoramic skyline & Everglades views.'
+  },
+  {
+    name: 'Everglades Airboat Dock',
+    category: 'Swamp Trails · South Everglades',
+    x: -345,
+    z: 345,
+    color: '#47d98c',
+    desc: 'Rustic cypress boardwalk & airboat dock deep in the flooded sawgrass basin. Splash through shallow mud fords from the highway trailhead.'
+  },
+  {
+    name: 'Pine Rockland Timber Bridge',
+    category: 'Forest Trail · North Countryside',
+    x: -392,
+    z: -350,
+    color: '#84d957',
+    desc: 'Log bridge over Silver Creek linking the Slash Pine Rockland dirt loop with the mountain climb.'
   },
   {
     name: 'Starlight Key & Bayfront Piers',

@@ -18,8 +18,10 @@ import { attachMiamiRoadShader } from './DriveVisualShaders.js?v=2';
 
 export const HIGHWAY_WIDTH = 20.4;
 export const TRACK_WIDTH = 16.8;
-export const COUNTRYSIDE_MIN_X = -1040.0;
-export const COUNTRYSIDE_MAX_Z = 420.0;
+export const COUNTRYSIDE_MIN_X = -1340.0;
+export const COUNTRYSIDE_MAX_Z = 540.0;
+export const EVERGLADES_WATER_Y = -0.82;
+export const SILVER_CREEK_WATER_Y = -1.12;
 
 function smoothstep(edge0, edge1, x) {
   const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
@@ -190,6 +192,100 @@ export function getCircuitCurveSpecs() {
   };
 }
 
+export function getOffroadTrailSpecs() {
+  return [
+    {
+      id: 'everglades_mud_trail',
+      name: 'Everglades Cypress Trail',
+      surface: 'mud',
+      width: 8.8,
+      segments: 210,
+      pts: [
+        [-534, 2.16, 224],
+        [-552, 2.02, 258],
+        [-568, 1.15, 318],
+        [-554, -1.14, 392],
+        [-500, 0.36, 428],
+        [-438, -1.16, 404],
+        [-404, -0.52, 355],
+        [-352, -0.15, 344],
+        [-312, 1.18, 314],
+        [-292, 1.48, 286]
+      ]
+    },
+    {
+      id: 'everglades_east_connector',
+      name: 'Overlook Swamp Access',
+      surface: 'dirt',
+      width: 7.8,
+      segments: 90,
+      pts: [
+        [-358, 1.76, 220],
+        [-362, 1.45, 252],
+        [-380, 0.65, 296],
+        [-404, -0.52, 355]
+      ]
+    },
+    {
+      id: 'pine_rockland_trail',
+      name: 'Pine Rockland Timber Trail',
+      surface: 'dirt',
+      width: 8.4,
+      segments: 250,
+      pts: [
+        [-415, 3.15, -222],
+        [-396, 3.18, -262],
+        [-372, 2.68, -308],
+        [-366, 2.48, -346],
+        [-392, 2.52, -350],
+        [-424, 2.68, -354],
+        [-474, 3.95, -382],
+        [-548, 5.45, -408],
+        [-648, 7.65, -425],
+        [-770, 9.85, -412],
+        [-898, 11.45, -416],
+        [-1016, 13.85, -366]
+      ]
+    },
+    {
+      id: 'pine_rockland_return_spur',
+      name: 'North Forest Cutback',
+      surface: 'dirt',
+      width: 7.8,
+      segments: 90,
+      pts: [
+        [-548, 5.45, -408],
+        [-564, 4.10, -325],
+        [-552, 2.92, -256],
+        [-534, 2.72, -214]
+      ]
+    },
+    {
+      id: 'calusa_summit_trail',
+      name: 'Calusa Peak Summit Climb',
+      surface: 'rock',
+      width: 8.2,
+      segments: 340,
+      pts: [
+        [-1016, 13.85, -366],
+        [-1070, 17.8, -272],
+        [-1146, 24.2, -176],
+        [-1230, 32.0, -242],
+        [-1282, 40.5, -108],
+        [-1226, 47.4, 10],
+        [-1285, 55.8, 125],
+        [-1210, 44.2, 236],
+        [-1130, 31.2, 336],
+        [-1042, 19.2, 390],
+        [-916, 11.6, 416],
+        [-766, 6.8, 402],
+        [-628, 2.7, 344],
+        [-568, 1.15, 318]
+      ]
+    }
+  ];
+}
+
 export function createCountrysideHighwayIndex(THREE) {
   const specs = getHighwayCurveSpecs();
   const curves = [];
@@ -356,6 +452,61 @@ export function createCountrysideHighwayIndex(THREE) {
     });
   }
 
+  const offroadSpecs = getOffroadTrailSpecs();
+  const offroadCurves = [];
+  const offroadSamples = [];
+  const offroadBuckets = new Map();
+
+  offroadSpecs.forEach((spec) => {
+    const curve = new THREE.CatmullRomCurve3(
+      spec.pts.map(([x, y, z]) => new THREE.Vector3(x, y, z)),
+      false,
+      'centripetal',
+      0.38
+    );
+    const len = curve.getLength();
+    const count = Math.max(90, Math.ceil(len / 2.8));
+    offroadCurves.push({ spec, curve, totalLength: len });
+
+    for (let i = 0; i <= count; i += 1) {
+      const t = i / count;
+      const pt = curve.getPointAt(t);
+      const tan = curve.getTangentAt(t);
+      const tLen = Math.hypot(tan.x, tan.z) || 1;
+      const nTx = tan.x / tLen;
+      const nTz = tan.z / tLen;
+      const rx = -nTz;
+      const rz = nTx;
+      const creekDist = Math.abs(pt.x - getSilverCreekCenterX(pt.z));
+      const isTimberBridge = spec.id === 'pine_rockland_trail' && pt.z < -328 && pt.z > -372 && creekDist < 15.0;
+      const idx = offroadSamples.length;
+      offroadSamples.push({
+        curveId: spec.id,
+        surface: spec.surface,
+        halfWidth: spec.width * 0.5,
+        t,
+        x: pt.x,
+        y: pt.y,
+        z: pt.z,
+        tx: nTx,
+        tz: nTz,
+        rx,
+        rz,
+        isTimberBridge
+      });
+
+      const gx = Math.floor(pt.x / cellSize);
+      const gz = Math.floor(pt.z / cellSize);
+      for (let ox = -1; ox <= 1; ox += 1) {
+        for (let oz = -1; oz <= 1; oz += 1) {
+          const key = `${gx + ox}:${gz + oz}`;
+          if (!offroadBuckets.has(key)) offroadBuckets.set(key, []);
+          offroadBuckets.get(key).push(idx);
+        }
+      }
+    }
+  });
+
   return {
     curves,
     samples,
@@ -367,7 +518,11 @@ export function createCountrysideHighwayIndex(THREE) {
     spurCurve,
     southSpurCurve,
     circuitSamples,
-    circuitBuckets
+    circuitBuckets,
+    offroadSpecs,
+    offroadCurves,
+    offroadSamples,
+    offroadBuckets
   };
 }
 
@@ -423,6 +578,62 @@ export function getClosestCircuitSample(index, x, z) {
   };
 }
 
+export function getClosestOffroadSample(index, x, z) {
+  if (!index || !index.offroadBuckets) return null;
+  const gx = Math.floor(x / index.cellSize);
+  const gz = Math.floor(z / index.cellSize);
+  const bucket = index.offroadBuckets.get(`${gx}:${gz}`);
+  if (!bucket || bucket.length === 0) return null;
+
+  let best = null;
+  let bestDistSq = Infinity;
+  for (let i = 0; i < bucket.length; i += 1) {
+    const s = index.offroadSamples[bucket[i]];
+    const dx = x - s.x;
+    const dz = z - s.z;
+    const dSq = dx * dx + dz * dz;
+    if (dSq < bestDistSq) {
+      bestDistSq = dSq;
+      best = s;
+    }
+  }
+  if (!best) return null;
+  return {
+    sample: best,
+    dist: Math.sqrt(bestDistSq)
+  };
+}
+
+function ridgeNoise(vx, vz) {
+  const r1 = 1.0 - Math.abs(Math.sin(vx * 0.0085 + Math.cos(vz * 0.0072) * 0.9));
+  const r2 = 1.0 - Math.abs(Math.sin(vx * 0.017 - vz * 0.015 + 1.3));
+  const r3 = 1.0 - Math.abs(Math.cos(vx * 0.031 + vz * 0.029 - 0.6));
+  return r1 * r1 * 0.58 + r2 * r2 * 0.28 + r3 * 0.14;
+}
+
+export function getEvergladesSwampInfo(x, z) {
+  const dx = (x - (-452.0)) / 185.0;
+  const dz = (z - 406.0) / 116.0;
+  const wob = Math.sin(x * 0.026) * 0.10 + Math.cos(z * 0.032) * 0.10;
+  const rNorm = Math.hypot(dx, dz) + wob;
+  const mainSwamp = smoothstep(1.16, 0.72, rNorm);
+
+  // Dry Cypress Hammock Island inside the swamp around (-500, 428)
+  const iDist = Math.hypot((x - (-500.0)) / 28.0, (z - 428.0) / 24.0);
+  const island = smoothstep(1.15, 0.45, iDist);
+
+  // Secondary Silver Creek Marsh Lagoon pocket around (-372, 92) inside highway loop
+  const lDist = Math.hypot((x - (-374.0)) / 42.0, (z - 92.0) / 56.0);
+  const lagoon = smoothstep(1.12, 0.45, lDist);
+
+  return {
+    mainSwamp,
+    island,
+    lagoon,
+    wetness: Math.max(mainSwamp * (1.0 - island * 0.85), lagoon * 0.75)
+  };
+}
+
 /**
  * Continuous terrain height function shared identically between the rendered
  * 3D terrain mesh, foliage placement, and vehicle off-road suspension physics.
@@ -439,13 +650,22 @@ export function getCountrysideTerrainY(x, z, highwayIndex = null, bridgeSamples 
   const w3 = Math.cos(x * 0.041 + z * 0.037 - 0.7) * 0.85;
   let hillY = (w1 + w2 + w3 + 2.55) * 0.72;
 
-  // Natural perimeter forested mountain/ridge framing pushed west past Silver Ring Circuit
-  const westRidge = smoothstep(-1005.0, -1100.0, x) * (17.5 + Math.sin(z * 0.032) * 3.8);
-  const nsRidge = smoothstep(345.0, 455.0, Math.abs(z)) * (13.0 + Math.cos(x * 0.028) * 3.0);
+  // Dramatic Miami/Calusa Mountain Ranges (west foothills & tall peaks, north pine ridge, southwest mountain spur)
+  const ridges = ridgeNoise(x, z);
+  const westMountainBase = smoothstep(-998.0, -1385.0, x);
+  const westMountains = westMountainBase * (44.0 + ridges * 52.0);
+  const northMountainBase = smoothstep(-342.0, -585.0, z) * smoothstep(-360.0, -760.0, x);
+  const northMountains = northMountainBase * (18.0 + ridges * 34.0);
+  const swMountainBase = smoothstep(342.0, 585.0, z) * smoothstep(-660.0, -1120.0, x);
+  const swMountains = swMountainBase * (18.0 + ridges * 36.0);
+
+  // Keep Pine Rockland forest foothills gently undulating north of highway
+  const pineHills = smoothstep(-255.0, -430.0, z) * smoothstep(-250.0, -640.0, x) * (4.2 + Math.sin(x * 0.025) * Math.cos(z * 0.03) * 2.4);
+
   const nearBridgeZ = Math.abs(Math.abs(z) - 248.0) < 46.0 && x > -340.0;
   const bermBridgeClear = nearBridgeZ ? smoothstep(22.0, 46.0, Math.abs(Math.abs(z) - 248.0)) : 1.0;
   const cityBorderBerm = smoothstep(214.0, 268.0, Math.abs(z)) * smoothstep(-255.0, -216.0, x) * 5.2 * bermBridgeClear;
-  hillY += westRidge + nsRidge + cityBorderBerm;
+  hillY += westMountains + northMountains + swMountains + pineHills + cityBorderBerm;
 
   // Flatten Oakwood Farmstead pasture plateau around (-452, 174)
   const farmDist = Math.hypot(x - (-452), z - 174);
@@ -461,6 +681,13 @@ export function getCountrysideTerrainY(x, z, highwayIndex = null, bridgeSamples 
     hillY = hillY * (1 - lookFlat) + 1.75 * lookFlat;
   }
 
+  // Flatten Calusa Peak Summit Overlook Plateau around (-1285, 125) at 55.8m
+  const summitDist = Math.hypot(x - (-1285), z - 125);
+  if (summitDist < 34) {
+    const sumFlat = smoothstep(34, 15, summitDist);
+    hillY = hillY * (1 - sumFlat) + 55.8 * sumFlat;
+  }
+
   // Carve winding Silver Creek channel through the meadow valley
   const creekX = getSilverCreekCenterX(z);
   const creekDist = Math.abs(x - creekX);
@@ -471,11 +698,43 @@ export function getCountrysideTerrainY(x, z, highwayIndex = null, bridgeSamples 
     y = y * (1 - carve) + bedY * carve;
   }
 
+  // Carve Miami Everglades Cypress Swamp Basin & Silver Creek Marsh Lagoon
+  const swampInfo = getEvergladesSwampInfo(x, z);
+  if (swampInfo.mainSwamp > 0.001) {
+    const swampFloor = -1.26 + Math.sin(x * 0.085) * Math.cos(z * 0.075) * 0.09 + swampInfo.island * 1.62;
+    y = y * (1 - swampInfo.mainSwamp) + swampFloor * swampInfo.mainSwamp;
+  }
+  if (swampInfo.lagoon > 0.001) {
+    const lagoonBed = -1.46 + Math.sin(x * 0.11 + z * 0.09) * 0.10;
+    const lagMix = swampInfo.lagoon * 0.65;
+    if (y > lagoonBed) {
+      y = y * (1 - lagMix) + lagoonBed * lagMix;
+    }
+  }
+
   // Flatten Silver Ring Race Paddock Apron around (-614, -110)
   const padDist = Math.hypot(x - (-614), z - (-110));
   if (padDist < 32) {
     const padFlat = smoothstep(32, 16, padDist);
     y = y * (1 - padFlat) + 2.42 * padFlat;
+  }
+
+  // Grade Off-Road Trails softly into hillsides/swamps BEFORE paved highways & circuit take priority
+  if (highwayIndex?.offroadBuckets) {
+    const oHit = getClosestOffroadSample(highwayIndex, x, z);
+    if (oHit && oHit.dist < 14.5) {
+      const { sample, dist } = oHit;
+      if (!sample.isTimberBridge) {
+        const oHalf = sample.halfWidth || 4.2;
+        const gradeBlend = dist <= oHalf + 1.1
+          ? 1.0
+          : smoothstep(oHalf + 8.5, oHalf + 1.1, dist);
+        // Subtle dual tire-rut micro-undulation on dirt/mud trails
+        const rutRipple = Math.sin(sample.t * 210.0) * 0.045;
+        const targetTrailBedY = sample.y - 0.10 + rutRipple;
+        y = y * (1 - gradeBlend) + targetTrailBedY * gradeBlend;
+      }
+    }
   }
 
   // Grade highway roadbeds cleanly (skip grading inside creek bridge canyon!)
@@ -536,6 +795,59 @@ export function getCountrysideTerrainY(x, z, highwayIndex = null, bridgeSamples 
   }
 
   return y;
+}
+
+/**
+ * Classifies countryside surface under vehicles/pedestrians for realistic
+ * swamp drag, mud/dust particles, FFB rumble, and suspension vibration.
+ */
+export function getCountrysideSurfaceAt(x, z, highwayIndex = null, bridgeSamples = null, curY = 0) {
+  const terrainY = getCountrysideTerrainY(x, z, highwayIndex, bridgeSamples);
+  const hwHit = getClosestHighwaySample(highwayIndex, x, z);
+  const cHit = getClosestCircuitSample(highwayIndex, x, z);
+  const oHit = getClosestOffroadSample(highwayIndex, x, z);
+
+  const onHighway = Boolean(hwHit && hwHit.dist <= HIGHWAY_WIDTH * 0.5 + 1.2 && (!hwHit.sample.isBridge || curY >= hwHit.sample.y - 1.2));
+  const onCircuit = Boolean(cHit && cHit.dist <= (cHit.sample.halfWidth || TRACK_WIDTH * 0.5) + 1.2);
+  const onPavedRoad = onHighway || onCircuit;
+
+  const onTimberBridge = Boolean(
+    oHit && oHit.sample.isTimberBridge && oHit.dist <= (oHit.sample.halfWidth || 4.2) + 0.8 && curY >= oHit.sample.y - 1.0
+  );
+  const onOffroadTrail = Boolean(!onPavedRoad && oHit && oHit.dist <= (oHit.sample.halfWidth || 4.2) + 1.4);
+
+  const swampInfo = getEvergladesSwampInfo(x, z);
+  const creekDist = Math.abs(x - getSilverCreekCenterX(z));
+  let waterY = null;
+  if (swampInfo.mainSwamp > 0.12) {
+    waterY = EVERGLADES_WATER_Y;
+  } else if (creekDist < 24.0 || swampInfo.lagoon > 0.25) {
+    waterY = SILVER_CREEK_WATER_Y;
+  }
+
+  const waterDepth = (!onPavedRoad && !onTimberBridge && waterY !== null && terrainY < waterY - 0.03)
+    ? Math.max(0, Math.min(1.3, waterY - terrainY))
+    : 0;
+  const inWater = waterDepth > 0.04;
+
+  let surface = 'grass';
+  if (onPavedRoad) surface = 'asphalt';
+  else if (onTimberBridge) surface = 'timber_bridge';
+  else if (inWater) surface = onOffroadTrail ? 'mud_ford' : 'swamp_water';
+  else if (onOffroadTrail) surface = oHit.sample.surface || 'dirt';
+  else if (terrainY > 18.0) surface = 'mountain_rock';
+
+  return {
+    surface,
+    onPavedRoad,
+    onTimberBridge,
+    onOffroadTrail,
+    trailId: onOffroadTrail ? oHit.sample.curveId : null,
+    inWater,
+    waterDepth,
+    waterY: waterY ?? terrainY,
+    terrainY
+  };
 }
 
 export function createCountrysideTextures(THREE, maxAnisotropy = 4) {
@@ -768,6 +1080,55 @@ export function createCountrysideTextures(THREE, maxAnisotropy = 4) {
       ctx.fillText(arrowText, w * 0.56, 152);
     }, { maxAnisotropy, wrap: false });
 
+  const dirtTrailTex = createCanvasTex(THREE, 512, 512, (ctx, w, h) => {
+    ctx.fillStyle = '#5e4c36';
+    ctx.fillRect(0, 0, w, h);
+    for (let i = 0; i < 4200; i += 1) {
+      const x = deterministicRand(i * 2.13) * w;
+      const y = deterministicRand(i * 4.71 + 3) * h;
+      const sz = 1 + deterministicRand(i * 1.7) * 3.5;
+      ctx.fillStyle = i % 3 === 0 ? 'rgba(148, 126, 94, 0.34)' : (i % 2 === 0 ? 'rgba(54, 41, 28, 0.36)' : 'rgba(110, 90, 62, 0.28)');
+      ctx.fillRect(x, y, sz, sz);
+    }
+    // Dual worn limestone-marl tire ruts
+    ctx.fillStyle = 'rgba(42, 31, 20, 0.44)';
+    ctx.fillRect(w * 0.23, 0, w * 0.16, h);
+    ctx.fillRect(w * 0.61, 0, w * 0.16, h);
+    // Center grass/gravel crown
+    ctx.fillStyle = 'rgba(104, 108, 66, 0.28)';
+    ctx.fillRect(w * 0.44, 0, w * 0.12, h);
+  }, { maxAnisotropy, repeatX: 1, repeatY: 1 });
+
+  const swampMudTex = createCanvasTex(THREE, 512, 512, (ctx, w, h) => {
+    ctx.fillStyle = '#2d2419';
+    ctx.fillRect(0, 0, w, h);
+    for (let i = 0; i < 3600; i += 1) {
+      const x = deterministicRand(i * 3.31) * w;
+      const y = deterministicRand(i * 6.19 + 5) * h;
+      const r = 1.5 + deterministicRand(i * 2.9) * 5.0;
+      ctx.fillStyle = i % 3 === 0 ? 'rgba(66, 52, 35, 0.38)' : (i % 2 === 0 ? 'rgba(22, 18, 12, 0.42)' : 'rgba(48, 58, 34, 0.24)');
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = 'rgba(18, 14, 10, 0.50)';
+    ctx.fillRect(w * 0.21, 0, w * 0.19, h);
+    ctx.fillRect(w * 0.60, 0, w * 0.19, h);
+  }, { maxAnisotropy, repeatX: 1, repeatY: 1 });
+
+  const timberPlankTex = createCanvasTex(THREE, 256, 256, (ctx, w, h) => {
+    ctx.fillStyle = '#5a432e';
+    ctx.fillRect(0, 0, w, h);
+    const planks = 10;
+    const ph = h / planks;
+    for (let p = 0; p < planks; p += 1) {
+      ctx.fillStyle = p % 2 === 0 ? '#684e36' : '#533d29';
+      ctx.fillRect(0, p * ph, w, ph - 2);
+      ctx.fillStyle = '#24180f';
+      ctx.fillRect(0, (p + 1) * ph - 2, w, 2);
+    }
+  }, { maxAnisotropy, repeatX: 1, repeatY: 2 });
+
   return {
     highwayAsphaltTex,
     highwayMarkingsTex,
@@ -777,11 +1138,14 @@ export function createCountrysideTextures(THREE, maxAnisotropy = 4) {
     barkTex,
     foliageTex,
     barnWoodTex,
+    dirtTrailTex,
+    swampMudTex,
+    timberPlankTex,
     signGatewayTex: createHighwaySignTex('95', 'WEST VALLEY PKWY', 'SILVER RING RACEWAY 2 MI', '↑   CONTINUE WEST'),
     signBridgeTex: createHighwaySignTex('95', 'SILVER CREEK BRIDGE', 'SILVER RING CIRCUIT AHEAD', '↖   PADDOCK & TRACK EXIT'),
-    signFarmTex: createHighwaySignTex('95', 'OAKWOOD FARMS', 'CITY CENTER EAST', '→   LOOP RETURN'),
-    signNorthTex: createHighwaySignTex('95', 'SILVER RING CIRCUIT', 'RACEWAY PADDOCK EXIT', '←   TURN WEST ONTO TRACK'),
-    signRacewaySouthTex: createHighwaySignTex('95', 'SILVER RING CIRCUIT', 'SOUTH TRACK CONNECTOR', '←   TURN WEST NOW')
+    signFarmTex: createHighwaySignTex('95', 'OAKWOOD FARMS', 'EVERGLADES & TRAIL ACCESS', '→   LOOP RETURN'),
+    signNorthTex: createHighwaySignTex('95', 'SILVER RING CIRCUIT', 'PINE ROCKLAND TRAILHEAD', '←   TURN WEST ONTO TRACK'),
+    signRacewaySouthTex: createHighwaySignTex('95', 'SILVER RING CIRCUIT', 'SOUTH TRACK & SUMMIT TRAIL', '←   TURN WEST NOW')
   };
 }
 
@@ -827,6 +1191,58 @@ function createSilverCreekWaterMaterial(THREE, isLite = false) {
         vec3 deepCreek = vec3(0.03, 0.11, 0.15);
         vec3 shallowCreek = vec3(0.07, 0.20, 0.22);
         vec3 col = mix(deepCreek, shallowCreek, 0.5 + 0.5 * ripple) + vec3(0.28, 0.52, 0.58) * glint * (0.55 + uWetness * 0.35);
+        gl_FragColor = vec4(col, 1.0);
+      }
+    `
+  });
+}
+
+function createEvergladesWaterMaterial(THREE, isLite = false) {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uWetness: { value: 0 }
+    },
+    vertexShader: `
+      varying vec2 vWorldXZ;
+      void main() {
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorldXZ = wp.xz;
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: isLite
+      ? `
+      uniform float uTime;
+      uniform float uWetness;
+      varying vec2 vWorldXZ;
+      void main() {
+        float algae = sin(vWorldXZ.x * 0.11 + sin(vWorldXZ.y * 0.08) * 1.6) * cos(vWorldXZ.y * 0.13);
+        float rip = sin(vWorldXZ.x * 0.45 + vWorldXZ.y * 0.38 - uTime * 1.2);
+        vec3 tanninDark = vec3(0.055, 0.085, 0.055);
+        vec3 cypressTea = vec3(0.105, 0.145, 0.085);
+        vec3 duckweed = vec3(0.16, 0.25, 0.11);
+        vec3 baseCol = mix(tanninDark, cypressTea, 0.5 + 0.5 * rip);
+        baseCol = mix(baseCol, duckweed, smoothstep(0.32, 0.78, algae) * 0.45);
+        float glint = max(0.0, rip) * max(0.0, rip) * 0.12 * (1.0 + uWetness * 0.6);
+        gl_FragColor = vec4(baseCol + vec3(0.18, 0.28, 0.22) * glint, 1.0);
+      }
+    `
+      : `
+      uniform float uTime;
+      uniform float uWetness;
+      varying vec2 vWorldXZ;
+      void main() {
+        float algae = sin(vWorldXZ.x * 0.10 + cos(vWorldXZ.y * 0.09) * 1.8) * cos(vWorldXZ.y * 0.12 + sin(vWorldXZ.x * 0.07));
+        float rip = sin(vWorldXZ.x * 0.42 + vWorldXZ.y * 0.36 - uTime * 1.35 + sin(vWorldXZ.x * 0.22) * 1.1);
+        float rainWave = sin(length(fract(vWorldXZ * 0.38) - 0.5) * 24.0 - uTime * 9.5) * step(0.12, uWetness) * uWetness * 0.28;
+        float glint = pow(max(0.0, rip * 0.5 + 0.5 + rainWave), 5.0) * 0.22;
+        vec3 tanninDark = vec3(0.048, 0.078, 0.052);
+        vec3 cypressTea = vec3(0.115, 0.155, 0.092);
+        vec3 duckweed = vec3(0.17, 0.27, 0.11);
+        vec3 col = mix(tanninDark, cypressTea, 0.5 + 0.5 * rip);
+        col = mix(col, duckweed, smoothstep(0.28, 0.80, algae) * 0.52);
+        col += vec3(0.22, 0.34, 0.28) * glint * (0.7 + uWetness * 0.6);
         gl_FragColor = vec4(col, 1.0);
       }
     `
@@ -1879,10 +2295,275 @@ function buildScenicOverlook(THREE, moduleRef, root, cx, cz, baseY, mats) {
   }
 }
 
+function buildTrailheadWoodSign(THREE, moduleRef, root, x, y, z, yaw, title, subtitle, accentHex = '#f2b950') {
+  const grp = new THREE.Group();
+  grp.position.set(x, y, z);
+  grp.rotation.y = yaw;
+
+  const woodMat = new THREE.MeshStandardMaterial({ color: 0x583f28, roughness: 0.9, metalness: 0.03 });
+  [-1.35, 1.35].forEach((px) => {
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.22, 3.0, 0.22), woodMat);
+    post.position.set(px, 1.45, 0);
+    grp.add(post);
+  });
+
+  const signTex = createCanvasTex(THREE, 384, 144, (ctx, w, h) => {
+    ctx.fillStyle = '#332415';
+    ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = accentHex;
+    ctx.lineWidth = 6;
+    ctx.strokeRect(8, 8, w - 16, h - 16);
+    ctx.fillStyle = accentHex;
+    ctx.font = '800 22px Inter, system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('4x4 OFF-ROAD TRAILHEAD', w * 0.5, 38);
+    ctx.fillStyle = '#f8f2e4';
+    ctx.font = '800 28px Inter, system-ui, sans-serif';
+    ctx.fillText(title, w * 0.5, 82);
+    ctx.fillStyle = '#d7ccb4';
+    ctx.font = '600 18px Inter, system-ui, sans-serif';
+    ctx.fillText(subtitle, w * 0.5, 116);
+  }, { maxAnisotropy: 2, wrap: false });
+
+  const boardMat = new THREE.MeshStandardMaterial({
+    map: signTex,
+    emissiveMap: signTex,
+    emissive: new THREE.Color(0xffffff),
+    emissiveIntensity: 0.28,
+    roughness: 0.65
+  });
+  const board = new THREE.Mesh(new THREE.BoxGeometry(3.2, 1.25, 0.16), [
+    woodMat, woodMat, woodMat, woodMat, boardMat, boardMat
+  ]);
+  board.position.set(0, 2.35, 0);
+  grp.add(board);
+
+  root.add(grp);
+  if (typeof moduleRef.registerStreamChunk === 'function') {
+    moduleRef.registerStreamChunk(grp, x, z, 220, { tier: 'building' });
+  }
+}
+
+function buildEvergladesAirboatDock(THREE, moduleRef, root, cx, cz, texPack, mats) {
+  const grp = new THREE.Group();
+  grp.position.set(cx, EVERGLADES_WATER_Y, cz);
+  grp.rotation.y = 0.28;
+
+  const plankMat = new THREE.MeshStandardMaterial({
+    map: texPack.timberPlankTex,
+    roughness: 0.88,
+    metalness: 0.04
+  });
+  const pilingMat = new THREE.MeshStandardMaterial({ color: 0x3b2c1d, roughness: 0.92, metalness: 0.02 });
+  const roofMat = new THREE.MeshStandardMaterial({ color: 0x263f30, roughness: 0.78, metalness: 0.08 });
+  const hullMat = new THREE.MeshStandardMaterial({ color: 0x9aa4b2, roughness: 0.42, metalness: 0.68 });
+  const orangeMat = new THREE.MeshStandardMaterial({ color: 0xe66a2c, roughness: 0.48, metalness: 0.2 });
+  const darkMetalMat = new THREE.MeshStandardMaterial({ color: 0x1e242c, roughness: 0.5, metalness: 0.7 });
+  const lanternMat = new THREE.MeshBasicMaterial({ color: 0xffd078 });
+
+  // Main wooden deck & walkway extending out into cypress swamp
+  const deck = new THREE.Mesh(new THREE.BoxGeometry(10.5, 0.24, 15.0), plankMat);
+  deck.position.set(0, 0.68, 0);
+  deck.receiveShadow = !moduleRef.isSoftwareGl;
+  grp.add(deck);
+
+  // Corner & mid timber pilings anchored into swamp mud
+  [-4.8, 0, 4.8].forEach((px) => {
+    [-7.0, 0, 7.0].forEach((pz) => {
+      const pile = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.21, 2.5, 8), pilingMat);
+      pile.position.set(px, 0.22, pz);
+      grp.add(pile);
+    });
+  });
+
+  // Rustic swamp observation kiosk shelter on north end of dock
+  [[-2.2, -5.2], [2.2, -5.2], [-2.2, -2.0], [2.2, -2.0]].forEach(([px, pz]) => {
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.18, 2.65, 0.18), pilingMat);
+    post.position.set(px, 2.0, pz);
+    grp.add(post);
+  });
+  const roof = new THREE.Mesh(new THREE.ConeGeometry(3.7, 1.45, 4), roofMat);
+  roof.rotation.y = Math.PI / 4;
+  roof.position.set(0, 3.85, -3.6);
+  grp.add(roof);
+
+  const lantern = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.36, 0.32), lanternMat);
+  lantern.position.set(0, 3.05, -2.05);
+  grp.add(lantern);
+
+  if (mats?.amberPoolMat) {
+    const pool = new THREE.Mesh(new THREE.PlaneGeometry(12, 12), mats.amberPoolMat);
+    pool.rotation.x = -Math.PI / 2;
+    pool.position.set(0, 0.82, -2.5);
+    grp.add(pool);
+  }
+
+  // Moored Miami Airboat alongside the boardwalk
+  const boat = new THREE.Group();
+  boat.position.set(6.9, 0.12, 2.8);
+  boat.rotation.y = 0.18;
+  const hull = new THREE.Mesh(new THREE.BoxGeometry(2.35, 0.55, 5.4), hullMat);
+  hull.position.set(0, 0.18, 0);
+  boat.add(hull);
+  const bow = new THREE.Mesh(new THREE.ConeGeometry(1.45, 1.35, 4), hullMat);
+  bow.rotation.x = Math.PI / 2;
+  bow.rotation.z = Math.PI / 4;
+  bow.scale.set(1.15, 1.0, 0.38);
+  bow.position.set(0, 0.20, -3.2);
+  boat.add(bow);
+  const helmSeat = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.95, 0.7), orangeMat);
+  helmSeat.position.set(0, 0.88, -0.35);
+  boat.add(helmSeat);
+  const cageRing = new THREE.Mesh(new THREE.TorusGeometry(0.95, 0.055, 6, 16), darkMetalMat);
+  cageRing.position.set(0, 1.48, 2.15);
+  boat.add(cageRing);
+  const propBlade = new THREE.Mesh(new THREE.BoxGeometry(1.65, 0.14, 0.05), orangeMat);
+  propBlade.position.set(0, 1.48, 2.15);
+  propBlade.rotation.z = 0.48;
+  boat.add(propBlade);
+  const rudderL = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.95, 0.42), orangeMat);
+  rudderL.position.set(-0.42, 1.45, 2.45);
+  boat.add(rudderL);
+  const rudderR = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.95, 0.42), orangeMat);
+  rudderR.position.set(0.42, 1.45, 2.45);
+  boat.add(rudderR);
+  grp.add(boat);
+
+  if (typeof moduleRef.createWorldTagSprite === 'function') {
+    const tag = moduleRef.createWorldTagSprite(
+      'EVERGLADES AIRBOAT DOCK',
+      'Cypress Swamp & Mud Trail',
+      '#47d98c',
+      0.95
+    );
+    tag.position.set(0, 5.6, -2.5);
+    grp.add(tag);
+  }
+
+  root.add(grp);
+  if (typeof moduleRef.registerStreamChunk === 'function') {
+    moduleRef.registerStreamChunk(grp, cx, cz, 250, { tier: 'building' });
+  }
+  moduleRef.withBuilderTag?.('bldg:everglades_dock', () => {
+    moduleRef.addCityCollider(cx - 2.6, cx + 2.6, cz - 5.5, cz - 1.5, EVERGLADES_WATER_Y - 1, EVERGLADES_WATER_Y + 4.5);
+  });
+}
+
+function buildCalusaSummitOverlook(THREE, moduleRef, root, cx, cz, baseY, mats) {
+  const grp = new THREE.Group();
+  grp.position.set(cx, baseY, cz);
+
+  const gravelMat = new THREE.MeshStandardMaterial({ color: 0x524c44, roughness: 0.92, metalness: 0.04 });
+  const timberMat = new THREE.MeshStandardMaterial({ color: 0x5c422c, roughness: 0.88, metalness: 0.03 });
+  const stoneMat = new THREE.MeshStandardMaterial({ color: 0x777b82, roughness: 0.88, metalness: 0.08 });
+  const lanternMat = new THREE.MeshBasicMaterial({ color: 0xffc968 });
+
+  const pad = new THREE.Mesh(new THREE.CylinderGeometry(14.5, 15.6, 0.24, 24), gravelMat);
+  pad.position.set(0, 0.04, 0);
+  pad.receiveShadow = !moduleRef.isSoftwareGl;
+  grp.add(pad);
+
+  // Timber scenic railing facing east over Silver Ring & Miami skyline
+  for (let i = -3; i <= 3; i += 1) {
+    const rz = i * 3.4;
+    const rx = 12.2 - Math.abs(i) * 0.6;
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.22, 1.25, 0.22), timberMat);
+    post.position.set(rx, 0.65, rz);
+    grp.add(post);
+  }
+  const topRail = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.14, 21.0), timberMat);
+  topRail.position.set(11.4, 1.15, 0);
+  grp.add(topRail);
+
+  // Stone elevation monument + warm summit beacon lantern
+  const cairn = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 1.15, 2.2, 7), stoneMat);
+  cairn.position.set(-7.5, 1.1, -6.5);
+  grp.add(cairn);
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.14, 4.4, 8), timberMat);
+  pole.position.set(-7.5, 2.2, 6.5);
+  grp.add(pole);
+  const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.42, 0.42), lanternMat);
+  lamp.position.set(-7.5, 4.5, 6.5);
+  grp.add(lamp);
+
+  if (mats?.amberPoolMat) {
+    const glow = new THREE.Mesh(new THREE.PlaneGeometry(14, 14), mats.amberPoolMat);
+    glow.rotation.x = -Math.PI / 2;
+    glow.position.set(-4.5, 0.18, 5.5);
+    grp.add(glow);
+  }
+
+  if (typeof moduleRef.createWorldTagSprite === 'function') {
+    const tag = moduleRef.createWorldTagSprite(
+      'CALUSA PEAK SUMMIT',
+      'Elev 184 ft · Scenic Overlook',
+      '#ff9f43',
+      1.0
+    );
+    tag.position.set(0, 6.0, 0);
+    grp.add(tag);
+  }
+
+  root.add(grp);
+  if (typeof moduleRef.registerStreamChunk === 'function') {
+    moduleRef.registerStreamChunk(grp, cx, cz, 260, { tier: 'building' });
+  }
+  moduleRef.withBuilderTag?.('bldg:calusa_summit', () => {
+    moduleRef.addCityCollider(cx - 8.5, cx - 6.5, cz - 7.5, cz - 5.5, baseY - 1, baseY + 4);
+  });
+}
+
+function buildDistantMountainHorizonBackdrop(THREE, moduleRef, root) {
+  const grp = new THREE.Group();
+  const ridgeMat = new THREE.MeshStandardMaterial({
+    color: 0x26323e,
+    roughness: 0.96,
+    metalness: 0.02,
+    flatShading: true
+  });
+  const peakMat = new THREE.MeshStandardMaterial({
+    color: 0x3b4856,
+    roughness: 0.94,
+    metalness: 0.03,
+    flatShading: true
+  });
+
+  // Dramatic silhouetted outer mountain chain visible across the horizon (never pops in)
+  const specs = [
+    [-1560, -480, 140, 118, 0.2],
+    [-1620, -240, 165, 134, 0.7],
+    [-1580, 20, 150, 126, 1.1],
+    [-1640, 260, 175, 142, 0.4],
+    [-1560, 500, 145, 112, 0.9],
+    [-1320, -650, 130, 96, 0.5],
+    [-980, -660, 125, 86, 1.3],
+    [-680, -650, 115, 74, 0.8],
+    [-1340, 660, 135, 98, 0.6],
+    [-980, 665, 125, 84, 1.2]
+  ];
+
+  specs.forEach(([px, pz, rad, h, rot], idx) => {
+    const baseY = -2.0;
+    const cone = new THREE.Mesh(
+      new THREE.ConeGeometry(rad, h, idx % 2 === 0 ? 7 : 6),
+      idx % 2 === 0 ? ridgeMat : peakMat
+    );
+    cone.position.set(px, baseY + h * 0.5, pz);
+    cone.rotation.y = rot;
+    cone.scale.set(1.0, 1.0, 1.45);
+    grp.add(cone);
+  });
+
+  root.add(grp);
+  if (typeof moduleRef.registerStreamChunk === 'function') {
+    moduleRef.registerStreamChunk(grp, -1100, 0, 2400, { isHorizon: true, tier: 'horizon' });
+  }
+}
+
 /**
- * Builds the entire rolling countryside terrain mesh, Silver Creek stream,
- * overhead highway gantries, guardrails, streetlights, Oakwood Farmstead,
- * Scenic Overlook, and instanced grass/trees/shrubs/boulders.
+ * Builds the rolling countryside terrain mesh, Everglades swamp basins,
+ * mountain ranges, off-road trails, Silver Creek stream, Oakwood Farmstead,
+ * Scenic Overlook, and instanced grass/cypress/pine/oak/palmetto/reeds.
  */
 export function buildCountrysideLandscapeAndVegetation(moduleRef, root, highwayIndex, mats, texPack, bridgeMergePts = [], bridgeSamples = []) {
   const THREE = moduleRef.THREE;
@@ -1909,15 +2590,15 @@ export function buildCountrysideLandscapeAndVegetation(moduleRef, root, highwayI
 
   const isNearAnyBridge = (x, z, radius = 15.0) => Boolean(getNearestBridgeInfo(x, z, radius));
 
-  // 1. Streamed 5x4 Countryside Terrain Heightfield Tiles (x: -1100..-208, z: -460..460)
-  const minX = -1100;
+  // 1. Streamed 6x5 Countryside Terrain Heightfield Tiles (x: -1500..-208, z: -600..600)
+  const minX = -1500;
   const maxX = -208;
-  const minZ = -460;
-  const maxZ = 460;
-  const tilesX = 5;
-  const tilesZ = 4;
-  const segPerTileX = 52;
-  const segPerTileZ = 56;
+  const minZ = -600;
+  const maxZ = 600;
+  const tilesX = 6;
+  const tilesZ = 5;
+  const segPerTileX = 48;
+  const segPerTileZ = 48;
   const tileW = (maxX - minX) / tilesX;
   const tileD = (maxZ - minZ) / tilesZ;
 
@@ -1942,7 +2623,6 @@ export function buildCountrysideLandscapeAndVegetation(moduleRef, root, highwayI
       tileGeo.rotateX(-Math.PI / 2);
       tileGeo.translate(tileCx, 0, tileCz);
 
-      // Keep global UV tiling continuous across tile seams
       const uvAttr = tileGeo.attributes.uv;
       const posAttr = tileGeo.attributes.position;
       const normAttr = tileGeo.attributes.normal;
@@ -1958,27 +2638,29 @@ export function buildCountrysideLandscapeAndVegetation(moduleRef, root, highwayI
           uvAttr.setXY(i, (vx - minX) / (maxX - minX), 1 - (vz - minZ) / (maxZ - minZ));
         }
 
-        // Exact finite-difference surface normal so lighting is seamless across tile edges
-        const hL = getCountrysideTerrainY(vx - 0.5, vz, highwayIndex, bridgeSamples);
-        const hR = getCountrysideTerrainY(vx + 0.5, vz, highwayIndex, bridgeSamples);
-        const hD = getCountrysideTerrainY(vx, vz - 0.5, highwayIndex, bridgeSamples);
-        const hU = getCountrysideTerrainY(vx, vz + 0.5, highwayIndex, bridgeSamples);
+        const hL = getCountrysideTerrainY(vx - 0.6, vz, highwayIndex, bridgeSamples);
+        const hR = getCountrysideTerrainY(vx + 0.6, vz, highwayIndex, bridgeSamples);
+        const hD = getCountrysideTerrainY(vx, vz - 0.6, highwayIndex, bridgeSamples);
+        const hU = getCountrysideTerrainY(vx, vz + 0.6, highwayIndex, bridgeSamples);
         const nx = hL - hR;
-        const ny = 1.0;
+        const ny = 1.2;
         const nz = hD - hU;
         const nLen = Math.hypot(nx, ny, nz) || 1;
         normAttr.setXYZ(i, nx / nLen, ny / nLen, nz / nLen);
 
+        const slope = Math.hypot(hL - hR, hD - hU) / 1.2;
         const creekDist = Math.abs(vx - getSilverCreekCenterX(vz));
+        const swampInfo = getEvergladesSwampInfo(vx, vz);
         const nearRoad = getClosestHighwaySample(highwayIndex, vx, vz);
         const nearCircuit = getClosestCircuitSample(highwayIndex, vx, vz);
+        const nearTrail = getClosestOffroadSample(highwayIndex, vx, vz);
         const nearBridgeRamp = getNearestBridgeInfo(vx, vz, 14.5);
 
         if (vx >= -222) {
           const t = smoothstep(-208, -226, vx);
           cTmp.setRGB(0.24 + t * 0.44, 0.27 + t * 0.58, 0.28 + t * 0.34);
         } else if (creekDist < 12.5) {
-          cTmp.setRGB(0.56, 0.54, 0.44);
+          cTmp.setRGB(0.50, 0.48, 0.38);
         } else if ((nearRoad && nearRoad.dist < 14.2 && !nearRoad.sample.isBridge) || (nearBridgeRamp && nearBridgeRamp.sample.u >= 0.74)) {
           const rDist = nearBridgeRamp && nearBridgeRamp.sample.u >= 0.74
             ? Math.min(nearRoad && !nearRoad.sample.isBridge ? nearRoad.dist : 99, nearBridgeRamp.dist + 2.0)
@@ -1988,8 +2670,30 @@ export function buildCountrysideLandscapeAndVegetation(moduleRef, root, highwayI
         } else if (nearCircuit && nearCircuit.dist < 14.5) {
           const cMix = smoothstep(8.2, 14.5, nearCircuit.dist);
           cTmp.setRGB(0.36 + cMix * 0.40, 0.40 + cMix * 0.50, 0.38 + cMix * 0.28);
-        } else if (vy > 6.5) {
-          cTmp.setRGB(0.55, 0.72, 0.48);
+        } else if (nearTrail && nearTrail.dist < (nearTrail.sample.halfWidth || 4.2) + 4.5 && !nearTrail.sample.isTimberBridge) {
+          const tMix = smoothstep((nearTrail.sample.halfWidth || 4.2), (nearTrail.sample.halfWidth || 4.2) + 4.5, nearTrail.dist);
+          const isMud = nearTrail.sample.surface === 'mud';
+          const trR = isMud ? 0.42 : 0.62;
+          const trG = isMud ? 0.36 : 0.52;
+          const trB = isMud ? 0.26 : 0.36;
+          cTmp.setRGB(trR + tMix * 0.24, trG + tMix * 0.34, trB + tMix * 0.22);
+        } else if (swampInfo.mainSwamp > 0.2 || swampInfo.lagoon > 0.35) {
+          // Dark organic peat mud & damp mangrove soil
+          const dryBlend = swampInfo.island;
+          cTmp.setRGB(0.36 + dryBlend * 0.22, 0.38 + dryBlend * 0.30, 0.24 + dryBlend * 0.14);
+        } else if (vy > 36.0 || (slope > 0.52 && vy > 11.0)) {
+          // Alpine limestone / weathered mountain cliff rock
+          const rockVar = 0.88 + 0.16 * Math.sin(vx * 0.08 + vz * 0.06);
+          const capTint = smoothstep(38.0, 68.0, vy) * 0.16;
+          cTmp.setRGB((0.56 + capTint) * rockVar, (0.55 + capTint) * rockVar, (0.53 + capTint) * rockVar);
+        } else if (vy > 14.0 || slope > 0.34) {
+          // Rocky forested foothill slopes & pine needle duff
+          const fMix = smoothstep(12.0, 32.0, vy);
+          cTmp.setRGB(0.52 + fMix * 0.08, 0.58 - fMix * 0.04, 0.40 + fMix * 0.08);
+        } else if (vz < -245) {
+          // Warm Pine Rockland pine-straw & limestone forest floor
+          const patch = 0.86 + 0.20 * Math.cos(vx * 0.05 - vz * 0.04);
+          cTmp.setRGB(0.66 * patch, 0.78 * patch, 0.52 * patch);
         } else {
           const patch = 0.88 + 0.22 * Math.sin(vx * 0.045 + vz * 0.038);
           cTmp.setRGB(0.76 * patch, 0.96 * patch, 0.68 * patch);
@@ -2008,30 +2712,155 @@ export function buildCountrysideLandscapeAndVegetation(moduleRef, root, highwayI
       tileMesh.userData = { editSlot: 'road', editTarget: 'shoulder' };
       root.add(tileMesh);
       if (typeof moduleRef.registerStreamChunk === 'function') {
-        moduleRef.registerStreamChunk(tileMesh, tileCx, tileCz, 460, { tier: 'terrain' });
+        moduleRef.registerStreamChunk(tileMesh, tileCx, tileCz, 620, { tier: 'terrain' });
       }
     }
   }
 
-  // 2. Winding Silver Creek Flowing Water Ribbon (split North/South for streaming)
+  // 1b. Distant Mountain Silhouette Backdrop (permanent horizon framing)
+  buildDistantMountainHorizonBackdrop(THREE, moduleRef, root);
+
+  // 2. Winding Silver Creek Flowing Water Ribbon & Everglades Swamp Water Basin
   const qpWater = moduleRef._qualityProfile || getQualityProfile();
-  const creekWaterMat = createSilverCreekWaterMaterial(THREE, Boolean(qpWater.disableRoadBump || qpWater.useLiteMaterials));
+  const useLiteWater = Boolean(qpWater.disableRoadBump || qpWater.useLiteMaterials);
+  const creekWaterMat = createSilverCreekWaterMaterial(THREE, useLiteWater);
   moduleRef.creekWaterMat = creekWaterMat;
-  [[-370, 10, -180], [-10, 370, 180]].forEach(([zStart, zEnd, streamZ]) => {
+  [[-420, 10, -205], [-10, 420, 205]].forEach(([zStart, zEnd, streamZ]) => {
     const pts = [];
     for (let cz = zStart; cz <= zEnd; cz += 20) {
-      pts.push(new THREE.Vector3(getSilverCreekCenterX(cz), -1.12, cz));
+      pts.push(new THREE.Vector3(getSilverCreekCenterX(cz), SILVER_CREEK_WATER_Y, cz));
     }
     const segCurve = new THREE.CatmullRomCurve3(pts, false, 'centripetal', 0.4);
     const ribbon = new THREE.Mesh(
-      moduleRef.createCurvedRoadRibbonGeo(segCurve, 13.5, 56),
+      moduleRef.createCurvedRoadRibbonGeo(segCurve, 15.5, 60),
       creekWaterMat
     );
     root.add(ribbon);
     if (typeof moduleRef.registerStreamChunk === 'function') {
-      moduleRef.registerStreamChunk(ribbon, getSilverCreekCenterX(streamZ), streamZ, 420, { tier: 'terrain' });
+      moduleRef.registerStreamChunk(ribbon, getSilverCreekCenterX(streamZ), streamZ, 480, { tier: 'terrain' });
     }
   });
+
+  // Everglades Swamp Water Sheet covering South Cypress Basin (-650..-245, z: 270..545) & Silver Creek Lagoon
+  const swampWaterMat = createEvergladesWaterMaterial(THREE, useLiteWater);
+  moduleRef.swampWaterMat = swampWaterMat;
+  const southSwampPlane = new THREE.Mesh(new THREE.PlaneGeometry(410, 275, 1, 1), swampWaterMat);
+  southSwampPlane.rotation.x = -Math.PI / 2;
+  southSwampPlane.position.set(-448, EVERGLADES_WATER_Y, 408);
+  root.add(southSwampPlane);
+  if (typeof moduleRef.registerStreamChunk === 'function') {
+    moduleRef.registerStreamChunk(southSwampPlane, -448, 408, 520, { tier: 'terrain' });
+  }
+  const lagoonPlane = new THREE.Mesh(new THREE.PlaneGeometry(92, 118, 1, 1), swampWaterMat);
+  lagoonPlane.rotation.x = -Math.PI / 2;
+  lagoonPlane.position.set(-374, SILVER_CREEK_WATER_Y - 0.01, 92);
+  root.add(lagoonPlane);
+  if (typeof moduleRef.registerStreamChunk === 'function') {
+    moduleRef.registerStreamChunk(lagoonPlane, -374, 92, 420, { tier: 'terrain' });
+  }
+
+  // 2b. Interconnected Off-Road Dirt, Mud & Mountain Summit Trails + Timber Creek Bridge
+  if (highwayIndex?.offroadCurves?.length) {
+    const dirtTrailMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: texPack.dirtTrailTex,
+      roughness: 0.94,
+      metalness: 0.02,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1
+    });
+    const mudTrailMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: texPack.swampMudTex,
+      roughness: 0.68,
+      metalness: 0.05,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1
+    });
+    const timberDeckMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: texPack.timberPlankTex,
+      roughness: 0.88,
+      metalness: 0.03
+    });
+
+    highwayIndex.offroadCurves.forEach(({ spec, curve }) => {
+      const mat = spec.surface === 'mud' ? mudTrailMat : dirtTrailMat;
+      const ribbon = new THREE.Mesh(
+        moduleRef.createCurvedRoadRibbonGeo(curve, spec.width, spec.segments),
+        mat
+      );
+      ribbon.position.y = 0.028;
+      ribbon.receiveShadow = !moduleRef.isSoftwareGl;
+      ribbon.userData = { editSlot: 'road', editTarget: 'shoulder' };
+      root.add(ribbon);
+      const midPt = curve.getPointAt(0.5);
+      if (typeof moduleRef.registerStreamChunk === 'function') {
+        moduleRef.registerStreamChunk(ribbon, midPt.x, midPt.z, 540, { tier: 'terrain' });
+      }
+    });
+
+    // Rustic Timber Creek Bridge carrying Pine Rockland Trail across Silver Creek around (-392, 2.50, -350)
+    const bridgeSamplesPine = highwayIndex.offroadSamples.filter((s) => s.isTimberBridge);
+    if (bridgeSamplesPine.length >= 2) {
+      const postMat = new THREE.MeshStandardMaterial({ color: 0x3b2a1c, roughness: 0.92, metalness: 0.02 });
+      const bGrp = new THREE.Group();
+      const bxMid = -392;
+      const bzMid = -350;
+      const deckSpan = 34.0;
+      const bridgeYaw = -0.075;
+      const deck = new THREE.Mesh(new THREE.BoxGeometry(deckSpan, 0.34, 8.2), timberDeckMat);
+      deck.position.set(bxMid, 2.38, bzMid);
+      deck.rotation.y = bridgeYaw;
+      deck.receiveShadow = !moduleRef.isSoftwareGl;
+      bGrp.add(deck);
+
+      // Timber guardrails & bridge support pilings down into Silver Creek
+      [-3.85, 3.85].forEach((zOff) => {
+        const rail = new THREE.Mesh(new THREE.BoxGeometry(deckSpan, 0.22, 0.18), postMat);
+        rail.position.set(bxMid, 3.25, bzMid + zOff);
+        rail.rotation.y = bridgeYaw;
+        bGrp.add(rail);
+        for (let xOff = -15; xOff <= 15; xOff += 6.0) {
+          const px = bxMid + xOff;
+          const pz = bzMid + xOff * 0.075 + zOff;
+          const post = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.20, 4.9, 7), postMat);
+          post.position.set(px, 1.05, pz);
+          bGrp.add(post);
+          moduleRef.addCityCollider(px - 0.55, px + 0.55, pz - 0.55, pz + 0.55, -2.5, 4.2);
+        }
+      });
+
+      if (typeof moduleRef.createWorldTagSprite === 'function') {
+        const bTag = moduleRef.createWorldTagSprite('TIMBER CREEK BRIDGE', 'Pine Rockland Off-Road Crossing', '#84d957', 0.88);
+        bTag.position.set(bxMid, 6.0, bzMid);
+        bGrp.add(bTag);
+      }
+
+      if (typeof moduleRef.registerCurvedRoadCorridor === 'function') {
+        const tbCurve = new THREE.CatmullRomCurve3([
+          new THREE.Vector3(-372.5, 2.36, -348.5),
+          new THREE.Vector3(-377.5, 2.53, -348.9),
+          new THREE.Vector3(bxMid, 2.55, bzMid),
+          new THREE.Vector3(-406.5, 2.53, -351.1),
+          new THREE.Vector3(-411.5, 2.40, -351.5)
+        ]);
+        moduleRef.registerCurvedRoadCorridor('pine_timber_bridge', tbCurve, 8.4, false);
+      }
+
+      root.add(bGrp);
+      if (typeof moduleRef.registerStreamChunk === 'function') {
+        moduleRef.registerStreamChunk(bGrp, bxMid, bzMid, 260, { tier: 'building' });
+      }
+    }
+
+    // Wooden 4x4 Trailhead Signs
+    buildTrailheadWoodSign(THREE, moduleRef, root, -544, 2.15, 232, 0.52, 'EVERGLADES TRAIL', 'Swamp Mud Fords & Airboat Dock', '#47d98c');
+    buildTrailheadWoodSign(THREE, moduleRef, root, -404, 3.15, -234, -0.35, 'PINE ROCKLAND TRAIL', 'Forest Loop & Timber Bridge', '#84d957');
+    buildTrailheadWoodSign(THREE, moduleRef, root, -1028, 13.85, -356, 0.88, 'CALUSA PEAK CLIMB', 'Summit Overlook · Elev 184 ft', '#ff9f43');
+  }
 
   // 3. Overhead Green Highway Gantries & Cobra-Head Highway Streetlights
   if (highwayIndex?.curves?.[0] && highwayIndex?.curves?.[1]) {
@@ -2045,7 +2874,6 @@ export function buildCountrysideLandscapeAndVegetation(moduleRef, root, highwayI
     buildOverheadHighwayGantry(THREE, moduleRef, root, pickSample(mainSamples, 0.72), texPack.signFarmTex, mats);
     buildOverheadHighwayGantry(THREE, moduleRef, root, pickSample(northSamples, 0.14), texPack.signNorthTex, mats);
 
-    // Instanced Highway Cobra-Head Streetlights along outer highway edges (clear of gates, Y-merge, bridge & Raceway exits)
     const isClearOfJunctions = (s, side) => {
       const off = side * (HIGHWAY_WIDTH * 0.5 + 1.0);
       const px = s.x + s.rx * off;
@@ -2055,6 +2883,8 @@ export function buildCountrysideLandscapeAndVegetation(moduleRef, root, highwayI
       if (Math.hypot(px - (-580), pz - (-110)) < 28.0 || Math.hypot(s.x - (-580), s.z - (-110)) < 28.0) return false;
       if (Math.hypot(px - (-568), pz - 128) < 36.0 || Math.hypot(s.x - (-568), s.z - 128) < 36.0) return false;
       if (Math.hypot(px - (-553), pz - 174) < 28.0 || Math.hypot(s.x - (-553), s.z - 174) < 28.0) return false;
+      if (Math.hypot(px - (-534), pz - 224) < 22.0) return false;
+      if (Math.hypot(px - (-415), pz - (-222)) < 22.0) return false;
       if (bridgeMergePts.some((m) => Math.hypot(px - m.x, pz - m.z) < 36.0 || Math.hypot(s.x - m.x, s.z - m.z) < 36.0)) return false;
       if (isNearAnyBridge(px, pz, 19.0)) return false;
       return true;
@@ -2131,7 +2961,6 @@ export function buildCountrysideLandscapeAndVegetation(moduleRef, root, highwayI
       }
     }
 
-    // Steel W-Beam Outer Guardrail Posts along sweeping embankments (clear of Y-merge & city gates)
     const railSpots = [];
     [...mainSamples, ...northSamples].forEach((s, i) => {
       if (i > 4 && i % 5 === 0 && !s.isBridge && s.y > 1.2) {
@@ -2174,11 +3003,13 @@ export function buildCountrysideLandscapeAndVegetation(moduleRef, root, highwayI
     }
   }
 
-  // 4. Oakwood Farmstead & Silver Creek Overlook Turnout
+  // 4. Oakwood Farmstead, Silver Creek Overlook, Everglades Airboat Dock & Calusa Peak Summit
   buildOakwoodFarmstead(THREE, moduleRef, root, -452, 174, 2.25, texPack, mats);
   buildScenicOverlook(THREE, moduleRef, root, -356, 206, 1.75, mats);
+  buildEvergladesAirboatDock(THREE, moduleRef, root, -345, 345, texPack, mats);
+  buildCalusaSummitOverlook(THREE, moduleRef, root, -1285, 125, 55.8, mats);
 
-  // 5. Dense Natural Vegetation (Grass Tufts, Composite Pine & Oak Trees, Shrubs, Boulders)
+  // 5. Dense Natural Vegetation (Grass Tufts, Sawgrass Reeds, Cypress, Slash Pine, Live Oak, Saw Palmetto, Cliff Boulders)
   const grassBladeMat = new THREE.MeshStandardMaterial({
     map: texPack.grassBladeTex,
     alphaTest: 0.4,
@@ -2202,10 +3033,11 @@ export function buildCountrysideLandscapeAndVegetation(moduleRef, root, highwayI
   const rockMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     roughness: 0.9,
-    metalness: 0.06
+    metalness: 0.06,
+    flatShading: true
   });
 
-  // 5A. Wild Meadow Grass & Wildflower Tufts (3-plane crossed tuft, bottom pivot y = 0)
+  // 5A. Wild Meadow Grass & Everglades Sawgrass/Cattail Tuft Geometry (3-plane crossed tuft, bottom pivot y = 0)
   const bladeQ1 = new THREE.PlaneGeometry(1.15, 0.78);
   bladeQ1.translate(0, 0.36, 0);
   const bladeQ2 = bladeQ1.clone();
@@ -2215,29 +3047,51 @@ export function buildCountrysideLandscapeAndVegetation(moduleRef, root, highwayI
   const grassTuftGeo = mergeSimpleGeometries(THREE, [bladeQ1, bladeQ2, bladeQ3]);
 
   const grassPlacements = [];
+  const sawgrassPlacements = [];
   const grassTints = [0x6e9c52, 0x5a8544, 0x80ab5a, 0x4b743a, 0x8dae5f, 0x62904a];
-  const grassAttemptCap = Math.round(9600 * vegScale);
-  const grassCountCap = Math.round(5200 * vegScale);
+  const sawgrassTints = [0x76853c, 0x8a9144, 0x5c7232, 0x9c984c];
+
+  const grassAttemptCap = Math.round(9200 * vegScale);
+  const grassCountCap = Math.round(4600 * vegScale);
   for (let i = 0; i < grassAttemptCap && grassPlacements.length < grassCountCap; i += 1) {
-    const gx = -218 - deterministicRand(i * 1.13 + 7) * 845;
-    const gz = (deterministicRand(i * 2.41 + 19) - 0.5) * 820;
+    const gx = -218 - deterministicRand(i * 1.13 + 7) * 1140;
+    const gz = (deterministicRand(i * 2.41 + 19) - 0.5) * 1080;
     const creekDist = Math.abs(gx - getSilverCreekCenterX(gz));
     if (creekDist < 8.5) continue;
     const hit = getClosestHighwaySample(highwayIndex, gx, gz);
     if (hit && hit.dist < HIGHWAY_WIDTH * 0.5 + 3.8) continue;
     const cHit = getClosestCircuitSample(highwayIndex, gx, gz);
     if (cHit && cHit.dist < TRACK_WIDTH * 0.5 + 4.4) continue;
+    const oHit = getClosestOffroadSample(highwayIndex, gx, gz);
+    if (oHit && oHit.dist < (oHit.sample.halfWidth || 4.2) + 1.8) continue;
     if (Math.hypot(gx - (-614), gz - (-110)) < 26.0) continue;
+    if (Math.hypot(gx - (-345), gz - 345) < 16.0) continue;
+    if (Math.hypot(gx - (-1285), gz - 125) < 20.0) continue;
     if (isNearAnyBridge(gx, gz, 17.5)) continue;
     if (typeof moduleRef.isNearCurvedRoad === 'function' && moduleRef.isNearCurvedRoad(gx, gz, 4.4)) continue;
     if (Math.hypot(gx - (-356), gz - 206) < 12.5) continue;
     if (Math.hypot(gx - (-452), gz - 174) < 14.0) continue;
 
-    // Natural clumping noise so meadows have lush drifts and clearings
+    const swampInfo = getEvergladesSwampInfo(gx, gz);
+    const gy = getCountrysideTerrainY(gx, gz, highwayIndex, bridgeSamples);
+    if (gy > 26.0) continue;
+
+    if (swampInfo.mainSwamp > 0.25 || swampInfo.lagoon > 0.35) {
+      if (gy < EVERGLADES_WATER_Y - 0.52) continue;
+      sawgrassPlacements.push({
+        x: gx,
+        y: Math.max(gy, EVERGLADES_WATER_Y - 0.18),
+        z: gz,
+        ry: deterministicRand(i * 4.7) * Math.PI * 2,
+        scaleXZ: 1.05 + deterministicRand(i * 3.1) * 0.85,
+        scaleY: 1.35 + deterministicRand(i * 5.9) * 1.15,
+        colorHex: sawgrassTints[i % sawgrassTints.length]
+      });
+      continue;
+    }
+
     const clump = Math.sin(gx * 0.038) * Math.cos(gz * 0.042) + Math.sin((gx + gz) * 0.025);
     if (clump < -0.55 && (i % 3 !== 0)) continue;
-
-    const gy = getCountrysideTerrainY(gx, gz, highwayIndex, bridgeSamples);
     if (gy < -0.45) continue;
     grassPlacements.push({
       x: gx,
@@ -2250,65 +3104,88 @@ export function buildCountrysideLandscapeAndVegetation(moduleRef, root, highwayI
     });
   }
 
-  if (grassPlacements.length > 0) {
-    const sectorSize = 160;
-    const grassSectors = new Map();
-    grassPlacements.forEach((gp) => {
+  // Dedicated Sawgrass/Cattail border belts along Everglades & Creek marsh banks
+  const reedCap = Math.round(1450 * vegScale);
+  for (let i = 0; i < reedCap * 2 && sawgrassPlacements.length < reedCap; i += 1) {
+    const rx = -620 + deterministicRand(i * 3.71 + 9) * 355;
+    const rz = 278 + deterministicRand(i * 5.19 + 13) * 245;
+    const oHit = getClosestOffroadSample(highwayIndex, rx, rz);
+    if (oHit && oHit.dist < (oHit.sample.halfWidth || 4.2) + 2.2) continue;
+    if (Math.hypot(rx - (-345), rz - 345) < 16.0) continue;
+    const ry = getCountrysideTerrainY(rx, rz, highwayIndex, bridgeSamples);
+    if (ry < EVERGLADES_WATER_Y - 0.42 || ry > 1.2) continue;
+    sawgrassPlacements.push({
+      x: rx,
+      y: Math.max(ry, EVERGLADES_WATER_Y - 0.12),
+      z: rz,
+      ry: deterministicRand(i * 6.3) * Math.PI * 2,
+      scaleXZ: 1.1 + deterministicRand(i * 2.7) * 0.9,
+      scaleY: 1.45 + deterministicRand(i * 4.1) * 1.1,
+      colorHex: sawgrassTints[i % sawgrassTints.length]
+    });
+  }
+
+  const sectorSize = 160;
+  const partitionAndSpawnTufts = (list, streamRadius) => {
+    if (!list.length) return;
+    const sectors = new Map();
+    list.forEach((gp) => {
       const sx = Math.floor(gp.x / sectorSize);
       const sz = Math.floor(gp.z / sectorSize);
       const key = `${sx},${sz}`;
-      let list = grassSectors.get(key);
-      if (!list) {
-        list = [];
-        grassSectors.set(key, list);
+      let arr = sectors.get(key);
+      if (!arr) {
+        arr = [];
+        sectors.set(key, arr);
       }
-      list.push(gp);
+      arr.push(gp);
     });
-
     const dummy = new THREE.Object3D();
     const color = new THREE.Color();
-    grassSectors.forEach((list, key) => {
+    sectors.forEach((items, key) => {
       const [sx, sz] = key.split(',').map(Number);
       const sectorCx = (sx + 0.5) * sectorSize;
       const sectorCz = (sz + 0.5) * sectorSize;
-      const grassInst = new THREE.InstancedMesh(grassTuftGeo, grassBladeMat, list.length);
-      list.forEach((gp, idx) => {
+      const inst = new THREE.InstancedMesh(grassTuftGeo, grassBladeMat, items.length);
+      items.forEach((gp, idx) => {
         dummy.position.set(gp.x, gp.y - 0.03, gp.z);
         dummy.rotation.set(0, gp.ry, 0);
         dummy.scale.set(gp.scaleXZ, gp.scaleY, gp.scaleXZ);
         dummy.updateMatrix();
-        grassInst.setMatrixAt(idx, dummy.matrix);
+        inst.setMatrixAt(idx, dummy.matrix);
         color.setHex(gp.colorHex);
-        grassInst.setColorAt(idx, color);
+        inst.setColorAt(idx, color);
       });
-      grassInst.instanceMatrix.needsUpdate = true;
-      if (grassInst.instanceColor) grassInst.instanceColor.needsUpdate = true;
-      grassInst.computeBoundingSphere();
-      root.add(grassInst);
+      inst.instanceMatrix.needsUpdate = true;
+      if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+      inst.computeBoundingSphere();
+      root.add(inst);
       if (typeof moduleRef.registerStreamChunk === 'function') {
-        moduleRef.registerStreamChunk(grassInst, sectorCx, sectorCz, 165, { tier: 'detail' });
+        moduleRef.registerStreamChunk(inst, sectorCx, sectorCz, streamRadius, { tier: 'detail' });
       }
     });
-  }
+  };
+  partitionAndSpawnTufts(grassPlacements, 165);
+  partitionAndSpawnTufts(sawgrassPlacements, 185);
 
-  // 5B. Composite Multi-Tier Pine Trees (bark trunk + root flare + 3 overlapping needle bough skirts)
-  const pineTrunkLower = new THREE.CylinderGeometry(0.18, 0.36, 4.6, 8);
-  pineTrunkLower.translate(0, 2.3, 0);
-  const pineRootFlare = new THREE.CylinderGeometry(0.32, 0.56, 0.75, 7);
+  // 5B. Composite South Florida Slash Pine Trees (tall slender trunk + root flare + 3 irregular needle crowns)
+  const pineTrunkLower = new THREE.CylinderGeometry(0.17, 0.34, 5.8, 7);
+  pineTrunkLower.translate(0, 2.9, 0);
+  const pineRootFlare = new THREE.CylinderGeometry(0.30, 0.52, 0.75, 7);
   pineRootFlare.translate(0, 0.37, 0);
   const pineTrunkGeo = mergeSimpleGeometries(THREE, [pineTrunkLower, pineRootFlare]);
 
-  const b1 = new THREE.ConeGeometry(2.75, 3.3, 9);
-  b1.translate(0, 4.15, 0);
-  const b2 = new THREE.ConeGeometry(2.15, 3.0, 9);
-  b2.rotateY(0.35);
-  b2.translate(0, 6.05, 0);
-  const b3 = new THREE.ConeGeometry(1.42, 2.65, 8);
-  b3.rotateY(0.7);
-  b3.translate(0, 7.85, 0);
+  const b1 = new THREE.ConeGeometry(2.65, 3.0, 9);
+  b1.translate(0, 5.15, 0);
+  const b2 = new THREE.ConeGeometry(2.15, 2.8, 9);
+  b2.rotateY(0.4);
+  b2.translate(0.18, 6.85, -0.1);
+  const b3 = new THREE.ConeGeometry(1.45, 2.4, 8);
+  b3.rotateY(0.8);
+  b3.translate(-0.1, 8.45, 0.12);
   const pineCanopyGeo = mergeSimpleGeometries(THREE, [b1, b2, b3]);
 
-  // 5C. Composite Broadleaf Oak Trees (flared trunk + limbs + 4-cluster organic canopy)
+  // 5C. Composite Broadleaf Live Oak Trees (flared trunk + limbs + 4-cluster organic canopy)
   const oakMainTrunk = new THREE.CylinderGeometry(0.24, 0.48, 3.9, 8);
   oakMainTrunk.translate(0, 1.95, 0);
   const oakBranchA = new THREE.CylinderGeometry(0.11, 0.19, 2.2, 6);
@@ -2333,7 +3210,40 @@ export function buildCountrysideLandscapeAndVegetation(moduleRef, root, highwayI
   lobeBack.translate(0.15, 4.85, 1.25);
   const oakCanopyGeo = mergeSimpleGeometries(THREE, [lobeCenter, lobeLeft, lobeRight, lobeBack]);
 
-  // 5D. Multi-lobe Undergrowth Shrubs
+  // 5D. Everglades Bald Cypress Tree (wide buttressed swamp trunk + knees + flat-topped feathery moss crowns)
+  const cypButtress = new THREE.CylinderGeometry(0.32, 0.96, 2.3, 8);
+  cypButtress.translate(0, 1.15, 0);
+  const cypStem = new THREE.CylinderGeometry(0.14, 0.32, 5.2, 7);
+  cypStem.translate(0, 4.6, 0);
+  const cypKnee1 = new THREE.ConeGeometry(0.15, 0.95, 6);
+  cypKnee1.translate(1.15, 0.45, 0.45);
+  const cypKnee2 = new THREE.ConeGeometry(0.13, 0.82, 6);
+  cypKnee2.translate(-1.05, 0.40, -0.58);
+  const cypressTrunkGeo = mergeSimpleGeometries(THREE, [cypButtress, cypStem, cypKnee1, cypKnee2]);
+
+  const cCap1 = new THREE.ConeGeometry(3.2, 1.75, 9);
+  cCap1.translate(0, 5.8, 0);
+  const cCap2 = new THREE.ConeGeometry(2.55, 1.65, 9);
+  cCap2.rotateY(0.5);
+  cCap2.translate(0.32, 7.05, -0.2);
+  const cCap3 = new THREE.ConeGeometry(1.85, 1.4, 8);
+  cCap3.translate(-0.22, 8.15, 0.18);
+  const cypressCanopyGeo = mergeSimpleGeometries(THREE, [cCap1, cCap2, cCap3]);
+
+  // 5E. Saw Palmetto Understory Fans (5 arched palm fronds radiating from low crown)
+  const palmettoParts = [];
+  for (let p = 0; p < 5; p += 1) {
+    const ang = (p / 5) * Math.PI * 2 + 0.25;
+    const frond = new THREE.ConeGeometry(0.52, 1.45, 4);
+    frond.scale(1.0, 1.0, 0.24);
+    frond.rotateX(0.92);
+    frond.translate(0, 0.55, 0.58);
+    frond.rotateY(ang);
+    palmettoParts.push(frond);
+  }
+  const palmettoGeo = mergeSimpleGeometries(THREE, palmettoParts);
+
+  // 5F. Multi-lobe Undergrowth Shrubs & Limestone Cliff Boulders
   const sh1 = new THREE.DodecahedronGeometry(0.82, 1);
   sh1.scale(1.25, 0.78, 1.15);
   sh1.translate(0, 0.42, 0);
@@ -2343,20 +3253,23 @@ export function buildCountrysideLandscapeAndVegetation(moduleRef, root, highwayI
   sh3.translate(-0.48, 0.30, -0.22);
   const shrubGeo = mergeSimpleGeometries(THREE, [sh1, sh2, sh3]);
 
-  // 5E. Natural Boulders
   const boulderGeo = new THREE.DodecahedronGeometry(1.0, 1);
   boulderGeo.scale(1.25, 0.72, 1.05);
   boulderGeo.translate(0, 0.36, 0);
 
   const pinePlacements = [];
   const oakPlacements = [];
+  const cypressPlacements = [];
+  const palmettoPlacements = [];
   const shrubPlacements = [];
   const rockPlacements = [];
 
   const pineTints = [0x264c2e, 0x2f5b35, 0x21442a, 0x356438, 0x2a5330];
   const oakTints = [0x3d6b34, 0x4b7938, 0x315c2d, 0x5c823b, 0x6f7e3a];
+  const cypressTints = [0x4c6f3a, 0x5d7c42, 0x3f6132, 0x6c8848];
+  const palmettoTints = [0x3c7333, 0x4a8238, 0x2f612a, 0x568d3e];
   const shrubTints = [0x33622e, 0x447536, 0x2a5328, 0x54823d];
-  const rockTints = [0x6e737b, 0x5d646b, 0x77766d, 0x545d56];
+  const rockTints = [0x7b7d77, 0x696d6c, 0x89867b, 0x5d625e];
 
   const usedTrees = [];
   const canPlaceTree = (tx, tz, minSpacing) => {
@@ -2366,9 +3279,12 @@ export function buildCountrysideLandscapeAndVegetation(moduleRef, root, highwayI
     if (hit && hit.dist < HIGHWAY_WIDTH * 0.5 + 6.4) return false;
     const cHit = getClosestCircuitSample(highwayIndex, tx, tz);
     if (cHit && cHit.dist < TRACK_WIDTH * 0.5 + 7.2) return false;
-    // Keep clear paddock, south spur & valley sightline between highway loop and circuit straightaway
+    const oHit = getClosestOffroadSample(highwayIndex, tx, tz);
+    if (oHit && oHit.dist < (oHit.sample.halfWidth || 4.2) + 4.4) return false;
     if (Math.hypot(tx - (-614), tz - (-110)) < 30.0) return false;
     if (Math.hypot(tx - (-598), tz - 128) < 26.0) return false;
+    if (Math.hypot(tx - (-345), tz - 345) < 18.0) return false;
+    if (Math.hypot(tx - (-1285), tz - 125) < 24.0) return false;
     if (tx > -635 && tx < -560 && tz > -145 && tz < 155) return false;
     if (isNearAnyBridge(tx, tz, 21.0)) return false;
     if (typeof moduleRef.isNearCurvedRoad === 'function' && moduleRef.isNearCurvedRoad(tx, tz, 6.8)) return false;
@@ -2382,64 +3298,115 @@ export function buildCountrysideLandscapeAndVegetation(moduleRef, root, highwayI
     return true;
   };
 
-  const treeAttemptCap = Math.round(4200 * vegScale);
-  const treeCountCap = Math.round(720 * Math.max(0.45, vegScale));
-  for (let i = 0; i < treeAttemptCap && (pinePlacements.length + oakPlacements.length) < treeCountCap; i += 1) {
-    const tx = -222 - deterministicRand(i * 3.17 + 11) * 850;
-    const tz = (deterministicRand(i * 5.23 + 37) - 0.5) * 840;
-    const forestWave = Math.sin(tx * 0.024) * Math.cos(tz * 0.022) + (tx < -560 ? 0.45 : 0) + (Math.abs(tz) > 255 ? 0.55 : 0);
-    if (forestWave < -0.15 && (i % 4 !== 0)) continue;
-    if (!canPlaceTree(tx, tz, 7.6)) continue;
+  const treeAttemptCap = Math.round(5800 * vegScale);
+  const treeCountCap = Math.round(1080 * Math.max(0.45, vegScale));
+  for (let i = 0; i < treeAttemptCap && (pinePlacements.length + oakPlacements.length + cypressPlacements.length) < treeCountCap; i += 1) {
+    const tx = -222 - deterministicRand(i * 3.17 + 11) * 1160;
+    const tz = (deterministicRand(i * 5.23 + 37) - 0.5) * 1100;
+    const inPineForest = tz < -235 && tx > -960;
+    const inWestFoothillForest = tx < -990 && tx > -1260;
+    const swampInfo = getEvergladesSwampInfo(tx, tz);
+    const inSwamp = swampInfo.mainSwamp > 0.28 || swampInfo.lagoon > 0.4;
+
+    const forestWave = Math.sin(tx * 0.024) * Math.cos(tz * 0.022)
+      + (inPineForest ? 0.85 : 0)
+      + (inWestFoothillForest ? 0.65 : 0)
+      + (inSwamp ? 0.72 : 0)
+      + (tx < -560 ? 0.35 : 0);
+    if (forestWave < -0.10 && (i % 4 !== 0)) continue;
+    if (!canPlaceTree(tx, tz, (inPineForest || inWestFoothillForest) ? 6.8 : 7.8)) continue;
 
     const ty = getCountrysideTerrainY(tx, tz, highwayIndex, bridgeSamples);
-    if (ty < -0.3) continue;
+    // Keep high rocky alpine peaks above tree-line bare rock!
+    if (ty > 38.0) continue;
+    if (!inSwamp && ty < -0.35) continue;
 
     usedTrees.push({ x: tx, z: tz });
-    const isPine = (tx < -490 || Math.abs(tz) > 190)
-      ? (deterministicRand(i * 2.9) > 0.25)
-      : (deterministicRand(i * 2.9) > 0.52);
-
-    const sc = 0.82 + deterministicRand(i * 7.3) * 0.56;
+    const sc = 0.82 + deterministicRand(i * 7.3) * 0.62;
     const ry = deterministicRand(i * 9.1) * Math.PI * 2;
 
-    if (isPine) {
-      pinePlacements.push({
-        x: tx, y: ty, z: tz, sc, ry,
-        colorHex: pineTints[i % pineTints.length]
+    if (inSwamp) {
+      cypressPlacements.push({
+        x: tx, y: Math.min(ty, EVERGLADES_WATER_Y - 0.05), z: tz, sc: sc * 1.06, ry,
+        colorHex: cypressTints[i % cypressTints.length]
       });
     } else {
-      oakPlacements.push({
-        x: tx, y: ty, z: tz, sc, ry,
-        colorHex: oakTints[i % oakTints.length]
-      });
+      const isPine = (inPineForest || inWestFoothillForest || tx < -520)
+        ? (deterministicRand(i * 2.9) > 0.22)
+        : (deterministicRand(i * 2.9) > 0.54);
+      if (isPine) {
+        pinePlacements.push({
+          x: tx, y: ty, z: tz, sc, ry,
+          colorHex: pineTints[i % pineTints.length]
+        });
+      } else {
+        oakPlacements.push({
+          x: tx, y: ty, z: tz, sc, ry,
+          colorHex: oakTints[i % oakTints.length]
+        });
+      }
     }
 
-    // Register trunk collider for reachable trees inside driving range
     if (tx >= COUNTRYSIDE_MIN_X && Math.abs(tz) <= COUNTRYSIDE_MAX_Z) {
-      moduleRef.addCityCollider(tx - 0.55 * sc, tx + 0.55 * sc, tz - 0.55 * sc, tz + 0.55 * sc, ty - 1, ty + 8);
+      moduleRef.addCityCollider(tx - 0.6 * sc, tx + 0.6 * sc, tz - 0.6 * sc, tz + 0.6 * sc, ty - 1, ty + 8);
     }
   }
 
+  // Saw Palmetto Understory Fans in Pine Rockland, Foothills & Swamp Hammocks
+  const palmettoAttemptCap = Math.round(2400 * vegScale);
+  const palmettoCountCap = Math.round(820 * vegScale);
+  for (let i = 0; i < palmettoAttemptCap && palmettoPlacements.length < palmettoCountCap; i += 1) {
+    const px = -230 - deterministicRand(i * 3.91 + 17) * 1060;
+    const pz = (deterministicRand(i * 7.13 + 41) - 0.5) * 1060;
+    if (pz > -210 && pz < 265 && px > -975) continue; // concentrate in Pine Rockland, Foothills & Swamp Hammocks
+    const creekDist = Math.abs(px - getSilverCreekCenterX(pz));
+    if (creekDist < 9.5) continue;
+    const hit = getClosestHighwaySample(highwayIndex, px, pz);
+    if (hit && hit.dist < HIGHWAY_WIDTH * 0.5 + 4.4) continue;
+    const cHit = getClosestCircuitSample(highwayIndex, px, pz);
+    if (cHit && cHit.dist < TRACK_WIDTH * 0.5 + 5.0) continue;
+    const oHit = getClosestOffroadSample(highwayIndex, px, pz);
+    if (oHit && oHit.dist < (oHit.sample.halfWidth || 4.2) + 2.4) continue;
+    if (Math.hypot(px - (-345), pz - 345) < 16.0) continue;
+    if (Math.hypot(px - (-1285), pz - 125) < 20.0) continue;
+    if (isNearAnyBridge(px, pz, 18.0)) continue;
+
+    const py = getCountrysideTerrainY(px, pz, highwayIndex, bridgeSamples);
+    if (py < -0.35 || py > 28.0) continue;
+    palmettoPlacements.push({
+      x: px,
+      y: py - 0.04,
+      z: pz,
+      sc: 0.78 + deterministicRand(i * 2.5) * 0.65,
+      ry: deterministicRand(i * 5.7) * Math.PI * 2,
+      colorHex: palmettoTints[i % palmettoTints.length]
+    });
+  }
+
   // Shrubs along tree edges, fencerows & creek banks
-  const shrubAttemptCap = Math.round(2000 * vegScale);
-  const shrubCountCap = Math.round(680 * vegScale);
+  const shrubAttemptCap = Math.round(2100 * vegScale);
+  const shrubCountCap = Math.round(700 * vegScale);
   for (let i = 0; i < shrubAttemptCap && shrubPlacements.length < shrubCountCap; i += 1) {
-    const sx = -218 - deterministicRand(i * 4.41 + 5) * 845;
-    const sz = (deterministicRand(i * 6.73 + 29) - 0.5) * 820;
+    const sx = -218 - deterministicRand(i * 4.41 + 5) * 1080;
+    const sz = (deterministicRand(i * 6.73 + 29) - 0.5) * 1040;
     const creekDist = Math.abs(sx - getSilverCreekCenterX(sz));
     if (creekDist < 8.5) continue;
     const hit = getClosestHighwaySample(highwayIndex, sx, sz);
     if (hit && hit.dist < HIGHWAY_WIDTH * 0.5 + 4.4) continue;
     const cHit = getClosestCircuitSample(highwayIndex, sx, sz);
     if (cHit && cHit.dist < TRACK_WIDTH * 0.5 + 5.0) continue;
+    const oHit = getClosestOffroadSample(highwayIndex, sx, sz);
+    if (oHit && oHit.dist < (oHit.sample.halfWidth || 4.2) + 2.4) continue;
     if (Math.hypot(sx - (-614), sz - (-110)) < 26.0) continue;
+    if (Math.hypot(sx - (-345), sz - 345) < 16.0) continue;
+    if (Math.hypot(sx - (-1285), sz - 125) < 20.0) continue;
     if (isNearAnyBridge(sx, sz, 18.5)) continue;
     if (typeof moduleRef.isNearCurvedRoad === 'function' && moduleRef.isNearCurvedRoad(sx, sz, 4.8)) continue;
     if (Math.hypot(sx - (-356), sz - 206) < 13.5) continue;
     if (Math.hypot(sx - (-452), sz - 174) < 16.0) continue;
 
     const sy = getCountrysideTerrainY(sx, sz, highwayIndex, bridgeSamples);
-    if (sy < -0.5) continue;
+    if (sy < -0.5 || sy > 32.0) continue;
     shrubPlacements.push({
       x: sx,
       y: sy - 0.05,
@@ -2450,20 +3417,26 @@ export function buildCountrysideLandscapeAndVegetation(moduleRef, root, highwayI
     });
   }
 
-  // Natural boulders along Silver Creek banks & hillsides
-  const rockAttemptCap = Math.round(360 * Math.max(0.5, vegScale));
-  const rockCountCap = Math.round(210 * Math.max(0.5, vegScale));
+  // Natural boulders along Silver Creek banks, Mountain Cliffs & Summit Switchbacks
+  const rockAttemptCap = Math.round(520 * Math.max(0.5, vegScale));
+  const rockCountCap = Math.round(310 * Math.max(0.5, vegScale));
   for (let i = 0; i < rockAttemptCap && rockPlacements.length < rockCountCap; i += 1) {
-    const nearCreek = i < 85;
-    const rz = (deterministicRand(i * 5.13 + 3) - 0.5) * 760;
+    const nearCreek = i < 75;
+    const onMountain = i >= 75 && i < 260;
+    const rz = (deterministicRand(i * 5.13 + 3) - 0.5) * 1020;
     const rx = nearCreek
       ? getSilverCreekCenterX(rz) + ((i % 2 === 0 ? 1 : -1) * (8.5 + deterministicRand(i * 2.3) * 6.5))
-      : (-235 - deterministicRand(i * 7.7) * 815);
+      : onMountain
+        ? (-1010 - deterministicRand(i * 6.7) * 345)
+        : (-235 - deterministicRand(i * 7.7) * 1020);
     const hit = getClosestHighwaySample(highwayIndex, rx, rz);
     if (hit && hit.dist < HIGHWAY_WIDTH * 0.5 + 5.0) continue;
     const cHit = getClosestCircuitSample(highwayIndex, rx, rz);
     if (cHit && cHit.dist < TRACK_WIDTH * 0.5 + 5.6) continue;
+    const oHit = getClosestOffroadSample(highwayIndex, rx, rz);
+    if (oHit && oHit.dist < (oHit.sample.halfWidth || 4.2) + 2.8) continue;
     if (Math.hypot(rx - (-614), rz - (-110)) < 26.0) continue;
+    if (Math.hypot(rx - (-1285), rz - 125) < 19.0) continue;
     if (isNearAnyBridge(rx, rz, 19.0)) continue;
     if (typeof moduleRef.isNearCurvedRoad === 'function' && moduleRef.isNearCurvedRoad(rx, rz, 5.2)) continue;
     if (Math.hypot(rx - (-356), rz - 206) < 14) continue;
@@ -2471,10 +3444,10 @@ export function buildCountrysideLandscapeAndVegetation(moduleRef, root, highwayI
 
     const ryVal = getCountrysideTerrainY(rx, rz, highwayIndex, bridgeSamples);
     if (ryVal < -1.1) continue;
-    const sc = 0.65 + deterministicRand(i * 3.7) * 1.15;
+    const sc = (onMountain ? 1.15 : 0.65) + deterministicRand(i * 3.7) * (onMountain ? 2.4 : 1.15);
     rockPlacements.push({
       x: rx,
-      y: ryVal - 0.12,
+      y: ryVal - 0.16,
       z: rz,
       sc,
       ry: deterministicRand(i * 6.9) * Math.PI * 2,
@@ -2482,7 +3455,7 @@ export function buildCountrysideLandscapeAndVegetation(moduleRef, root, highwayI
     });
   }
 
-  // Partition trees, shrubs & boulders into 160m spatial sectors for distance streaming
+  // Partition trees, palmettos, shrubs & boulders into 160m spatial sectors for distance streaming
   const vegSectorSize = 160;
   const dummy = new THREE.Object3D();
   const col = new THREE.Color();
@@ -2529,19 +3502,22 @@ export function buildCountrysideLandscapeAndVegetation(moduleRef, root, highwayI
     });
   };
 
-  spawnStreamedInstanced(pineTrunkGeo, barkMat, pinePlacements, treeCastShadows, false, 240, 'building');
-  spawnStreamedInstanced(pineCanopyGeo, foliageMat, pinePlacements, treeCastShadows, true, 240, 'building');
+  spawnStreamedInstanced(pineTrunkGeo, barkMat, pinePlacements, treeCastShadows, false, 260, 'building');
+  spawnStreamedInstanced(pineCanopyGeo, foliageMat, pinePlacements, treeCastShadows, true, 260, 'building');
 
-  spawnStreamedInstanced(oakTrunkGeo, barkMat, oakPlacements, treeCastShadows, false, 240, 'building');
-  spawnStreamedInstanced(oakCanopyGeo, foliageMat, oakPlacements, treeCastShadows, true, 240, 'building');
+  spawnStreamedInstanced(oakTrunkGeo, barkMat, oakPlacements, treeCastShadows, false, 260, 'building');
+  spawnStreamedInstanced(oakCanopyGeo, foliageMat, oakPlacements, treeCastShadows, true, 260, 'building');
 
+  spawnStreamedInstanced(cypressTrunkGeo, barkMat, cypressPlacements, treeCastShadows, false, 260, 'building');
+  spawnStreamedInstanced(cypressCanopyGeo, foliageMat, cypressPlacements, treeCastShadows, true, 260, 'building');
+
+  spawnStreamedInstanced(palmettoGeo, foliageMat, palmettoPlacements, false, true, 180, 'detail');
   spawnStreamedInstanced(shrubGeo, foliageMat, shrubPlacements, false, true, 175, 'detail');
-  spawnStreamedInstanced(boulderGeo, rockMat, rockPlacements, false, true, 185, 'detail');
+  spawnStreamedInstanced(boulderGeo, rockMat, rockPlacements, false, true, 220, 'detail');
 
-  // Add boundary colliders along west border outside bridge corridors (|z| = 218..360)
-  // Split cleanly around North Bridge (z ≈ -252) and South Bridge (z ≈ +260) so elevated viaducts stay 100% clear
+  // Boundary colliders along west border outside bridge corridors (|z| = 218..480)
   moduleRef.addCityCollider(-221.5, -214.0, 218.0, 236.0, -5, 4.8);
-  moduleRef.addCityCollider(-221.5, -214.0, 282.0, 360.0, -5, 4.8);
+  moduleRef.addCityCollider(-221.5, -214.0, 282.0, 480.0, -5, 4.8);
   moduleRef.addCityCollider(-221.5, -214.0, -230.0, -218.0, -5, 4.8);
-  moduleRef.addCityCollider(-221.5, -214.0, -360.0, -275.0, -5, 4.8);
+  moduleRef.addCityCollider(-221.5, -214.0, -480.0, -275.0, -5, 4.8);
 }
