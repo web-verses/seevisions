@@ -6,6 +6,15 @@
    ========================================================================== */
 
 import { AccountService } from '../services/AccountService.js?v=35';
+import {
+  saveLocalSong,
+  saveLocalVideo,
+  getLocalSongs,
+  getLocalVideos,
+  deleteLocalSong,
+  deleteLocalVideo,
+  resolveMediaUrl
+} from '../services/LocalMediaStore.js?v=1';
 
 const AUDIO_EXT_RE = /\.(mp3|m4a|wav|ogg|aac|flac)$/i;
 const VIDEO_EXT_RE = /\.(mp4|m4v|webm|mov|ogv)$/i;
@@ -264,74 +273,188 @@ async function publishSelectedMedia({ sendToDrive = false } = {}) {
       const artist = String(dom.inputArtist?.value || '').trim() || uploaderName || 'Community Artist';
       const stationId = dom.selectStation?.value === 'hiphop' ? 'hiphop' : 'community';
 
-      const resp = await fetch('api/songs/upload', {
-        method: 'POST',
-        headers: {
-          'Content-Type': file.type || 'application/octet-stream',
-          'x-song-filename': encodeURIComponent(file.name || 'track.mp3'),
-          'x-song-title': encodeURIComponent(title),
-          'x-song-artist': encodeURIComponent(artist),
-          'x-song-station': stationId,
-          'x-uploader-uid': uid,
-          'x-uploader-name': encodeURIComponent(uploaderName)
-        },
-        body: file
-      });
-      const json = await resp.json().catch(() => null);
-      if (!resp.ok || !json?.ok || !json?.song) {
-        throw new Error(json?.error || `Song upload failed (${resp.status})`);
+      let uploadedSong = null;
+      let shouldFallbackToClientUpload = false;
+
+      try {
+        const resp = await fetch('api/songs/upload', {
+          method: 'POST',
+          headers: {
+            'Content-Type': file.type || 'application/octet-stream',
+            'x-song-filename': encodeURIComponent(file.name || 'track.mp3'),
+            'x-song-title': encodeURIComponent(title),
+            'x-song-artist': encodeURIComponent(artist),
+            'x-song-station': stationId,
+            'x-uploader-uid': uid,
+            'x-uploader-name': encodeURIComponent(uploaderName)
+          },
+          body: file
+        });
+        const json = await resp.json().catch(() => null);
+        if (resp.ok && json?.ok && json?.song) {
+          uploadedSong = json.song;
+        } else if (resp.status === 404 || resp.status === 405 || !json) {
+          shouldFallbackToClientUpload = true;
+        } else {
+          throw new Error(json?.error || `Song upload failed (${resp.status})`);
+        }
+      } catch (netErr) {
+        if (!shouldFallbackToClientUpload && netErr && /Song upload failed|Audio exceeds|Unsupported|Empty/i.test(netErr.message)) {
+          throw netErr;
+        }
+        shouldFallbackToClientUpload = true;
       }
 
-      if (AccountService.user && AccountService.user.emailVerified) {
-        try {
-          await AccountService.publishSharedSongRecord(json.song);
-        } catch (fsErr) {
-          console.warn('Firestore shared song metadata skipped:', fsErr);
+      let savedScope = 'everyone';
+      if (uploadedSong) {
+        if (AccountService.user && AccountService.user.emailVerified) {
+          try {
+            await AccountService.publishSharedSongRecord(uploadedSong);
+          } catch (fsErr) {
+            console.warn('Firestore shared song metadata skipped:', fsErr);
+          }
+        }
+      } else if (shouldFallbackToClientUpload) {
+        const songId = `sng_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+        const cloud = await AccountService.uploadSharedMediaToCloudStorage(file, 'song', songId);
+        if (cloud?.url) {
+          const cloudSong = {
+            songId,
+            title,
+            artist,
+            stationId,
+            songUrl: cloud.url,
+            mimeType: String(file.type || 'audio/mpeg').slice(0, 64),
+            sizeBytes: Number(file.size) || 0,
+            uploadedByUid: uid,
+            uploadedByName: uploaderName,
+            createdAtMs: Date.now()
+          };
+          try {
+            await AccountService.publishSharedSongRecord(cloudSong);
+            uploadedSong = cloudSong;
+          } catch (fsErr) {
+            console.warn('Firestore shared song metadata failed, saving locally:', fsErr);
+          }
+        }
+        if (!uploadedSong) {
+          uploadedSong = await saveLocalSong({
+            songId,
+            title,
+            artist,
+            stationId,
+            mimeType: file.type || 'audio/mpeg',
+            sizeBytes: file.size,
+            uploadedByUid: uid,
+            uploadedByName: uploaderName,
+            createdAtMs: Date.now()
+          }, file);
+          savedScope = 'local';
         }
       }
 
       clearSelectedFile();
       if (dom.inputTitle) dom.inputTitle.value = '';
       await loadAllUploadedFiles();
-      setUploadStatus(`Published "${json.song.title}" for everyone!`);
-      showToast(`Published song "${json.song.title}" to 3D Drive Car Radio.`);
+      if (savedScope === 'local') {
+        setUploadStatus(`Saved "${uploadedSong.title}" to this browser for 3D Drive Car Radio!${AccountService.user ? '' : ' (Sign in with Google to publish globally for everyone.)'}`);
+        showToast(`Saved song "${uploadedSong.title}" to 3D Drive Car Radio.`);
+      } else {
+        setUploadStatus(`Published "${uploadedSong.title}" for everyone!`);
+        showToast(`Published song "${uploadedSong.title}" to 3D Drive Car Radio.`);
+      }
 
       if (sendToDrive) {
-        window.location.href = `player.html?story=room-114&mode=free&playSong=${encodeURIComponent(json.song.songId)}`;
+        window.location.href = `player.html?story=room-114&mode=free&playSong=${encodeURIComponent(uploadedSong.songId)}`;
       }
     } else {
-      const resp = await fetch('api/videos/upload', {
-        method: 'POST',
-        headers: {
-          'Content-Type': file.type || 'application/octet-stream',
-          'x-video-filename': encodeURIComponent(file.name || 'video.mp4'),
-          'x-video-title': encodeURIComponent(title),
-          'x-uploader-uid': uid,
-          'x-uploader-name': encodeURIComponent(uploaderName)
-        },
-        body: file
-      });
-      const json = await resp.json().catch(() => null);
-      if (!resp.ok || !json?.ok || !json?.video) {
-        throw new Error(json?.error || `Video upload failed (${resp.status})`);
+      let uploadedVideo = null;
+      let shouldFallbackToClientUpload = false;
+
+      try {
+        const resp = await fetch('api/videos/upload', {
+          method: 'POST',
+          headers: {
+            'Content-Type': file.type || 'application/octet-stream',
+            'x-video-filename': encodeURIComponent(file.name || 'video.mp4'),
+            'x-video-title': encodeURIComponent(title),
+            'x-uploader-uid': uid,
+            'x-uploader-name': encodeURIComponent(uploaderName)
+          },
+          body: file
+        });
+        const json = await resp.json().catch(() => null);
+        if (resp.ok && json?.ok && json?.video) {
+          uploadedVideo = json.video;
+        } else if (resp.status === 404 || resp.status === 405 || !json) {
+          shouldFallbackToClientUpload = true;
+        } else {
+          throw new Error(json?.error || `Video upload failed (${resp.status})`);
+        }
+      } catch (netErr) {
+        if (!shouldFallbackToClientUpload && netErr && /Video upload failed|Video exceeds|Unsupported|Empty/i.test(netErr.message)) {
+          throw netErr;
+        }
+        shouldFallbackToClientUpload = true;
       }
 
-      if (AccountService.user && AccountService.user.emailVerified) {
-        try {
-          await AccountService.publishSharedVideoRecord(json.video);
-        } catch (fsErr) {
-          console.warn('Firestore shared video metadata skipped:', fsErr);
+      let savedScope = 'everyone';
+      if (uploadedVideo) {
+        if (AccountService.user && AccountService.user.emailVerified) {
+          try {
+            await AccountService.publishSharedVideoRecord(uploadedVideo);
+          } catch (fsErr) {
+            console.warn('Firestore shared video metadata skipped:', fsErr);
+          }
+        }
+      } else if (shouldFallbackToClientUpload) {
+        const videoId = `vid_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+        const cloud = await AccountService.uploadSharedMediaToCloudStorage(file, 'video', videoId);
+        if (cloud?.url) {
+          const cloudVideo = {
+            videoId,
+            title,
+            videoUrl: cloud.url,
+            mimeType: String(file.type || 'video/mp4').slice(0, 64),
+            sizeBytes: Number(file.size) || 0,
+            uploadedByUid: uid,
+            uploadedByName: uploaderName,
+            createdAtMs: Date.now()
+          };
+          try {
+            await AccountService.publishSharedVideoRecord(cloudVideo);
+            uploadedVideo = cloudVideo;
+          } catch (fsErr) {
+            console.warn('Firestore shared video metadata failed, saving locally:', fsErr);
+          }
+        }
+        if (!uploadedVideo) {
+          uploadedVideo = await saveLocalVideo({
+            videoId,
+            title,
+            mimeType: file.type || 'video/mp4',
+            sizeBytes: file.size,
+            uploadedByUid: uid,
+            uploadedByName: uploaderName,
+            createdAtMs: Date.now()
+          }, file);
+          savedScope = 'local';
         }
       }
 
       clearSelectedFile();
       if (dom.inputTitle) dom.inputTitle.value = '';
       await loadAllUploadedFiles();
-      setUploadStatus(`Published "${json.video.title}" for everyone!`);
-      showToast(`Published video "${json.video.title}" to Room 114 TV.`);
+      if (savedScope === 'local') {
+        setUploadStatus(`Saved "${uploadedVideo.title}" to this browser for Room 114 TV!${AccountService.user ? '' : ' (Sign in with Google to publish globally for everyone.)'}`);
+        showToast(`Saved video "${uploadedVideo.title}" to Room 114 TV.`);
+      } else {
+        setUploadStatus(`Published "${uploadedVideo.title}" for everyone!`);
+        showToast(`Published video "${uploadedVideo.title}" to Room 114 TV.`);
+      }
 
       if (sendToDrive) {
-        window.location.href = `player.html?story=room-114&mode=free&playVideo=${encodeURIComponent(json.video.videoId)}`;
+        window.location.href = `player.html?story=room-114&mode=free&playVideo=${encodeURIComponent(uploadedVideo.videoId)}`;
       }
     }
   } catch (err) {
@@ -375,15 +498,17 @@ async function loadAllUploadedFiles() {
     AccountService.fetchStudioItems(80).catch(() => [])
   ]);
 
+  const localSongs = getLocalSongs();
   const songMap = new Map();
-  [...(Array.isArray(songsApi?.songs) ? songsApi.songs : []), ...(Array.isArray(cloudSongs) ? cloudSongs : [])].forEach((s) => {
+  [...(Array.isArray(songsApi?.songs) ? songsApi.songs : []), ...(Array.isArray(cloudSongs) ? cloudSongs : []), ...localSongs].forEach((s) => {
     if (!s || !s.songId || !s.songUrl) return;
     if (!songMap.has(s.songId)) songMap.set(s.songId, s);
   });
   state.songs = Array.from(songMap.values()).sort((a, b) => (Number(b.createdAtMs) || 0) - (Number(a.createdAtMs) || 0));
 
+  const localVideos = getLocalVideos();
   const videoMap = new Map();
-  [...(Array.isArray(videosApi?.videos) ? videosApi.videos : []), ...(Array.isArray(cloudVideos) ? cloudVideos : [])].forEach((v) => {
+  [...(Array.isArray(videosApi?.videos) ? videosApi.videos : []), ...(Array.isArray(cloudVideos) ? cloudVideos : []), ...localVideos].forEach((v) => {
     if (!v || !v.videoId || !v.videoUrl) return;
     if (!videoMap.has(v.videoId)) videoMap.set(v.videoId, v);
   });
@@ -575,10 +700,19 @@ function renderFiles() {
     if (item.createdAtMs > 0) secondaryMetaParts.push(formatTimestamp(item.createdAtMs));
 
     let previewHtml = '';
+    const isIdbMedia = String(item.url || '').startsWith('idb://');
+    const safeUrl = /^(https?:|blob:|data:)/i.test(String(item.url || ''))
+      ? String(item.url || '')
+      : encodeURI(String(item.url || ''));
+
     if (item.kind === 'song') {
-      previewHtml = `<audio class="am-file-player" controls preload="metadata" src="${escapeHtml(encodeURI(item.url))}"></audio>`;
+      previewHtml = isIdbMedia
+        ? `<audio class="am-file-player" controls preload="metadata" data-idb-src="${escapeHtml(item.url)}"></audio>`
+        : `<audio class="am-file-player" controls preload="metadata" src="${escapeHtml(safeUrl)}"></audio>`;
     } else if (item.kind === 'video') {
-      previewHtml = `<video class="am-file-player" controls preload="metadata" playsinline src="${escapeHtml(encodeURI(item.url))}"></video>`;
+      previewHtml = isIdbMedia
+        ? `<video class="am-file-player" controls preload="metadata" playsinline data-idb-src="${escapeHtml(item.url)}"></video>`
+        : `<video class="am-file-player" controls preload="metadata" playsinline src="${escapeHtml(safeUrl)}"></video>`;
     } else {
       previewHtml = `<div class="am-file-3d-summary">${escapeHtml(item.url || 'Cloud Synced GLB')}</div>`;
     }
@@ -618,6 +752,31 @@ function renderFiles() {
       </article>
     `;
   }).join('');
+
+  dom.filesList.querySelectorAll('[data-idb-src]').forEach((el) => {
+    const idbUrl = el.dataset.idbSrc;
+    if (!idbUrl) return;
+    resolveMediaUrl(idbUrl).then((resolved) => {
+      if (resolved && el.isConnected) {
+        el.src = resolved;
+      }
+    }).catch(() => {});
+  });
+}
+
+async function deleteServerItemSafe(url) {
+  try {
+    const resp = await fetch(url, { method: 'DELETE' });
+    if (resp.status === 404 || resp.status === 405) return { staticHost: true };
+    const resJson = await resp.json().catch(() => null);
+    if (!resp.ok && !resJson) return { staticHost: true };
+    if (!resp.ok || !resJson?.ok) {
+      return { ok: false, error: resJson?.error || `Server error (${resp.status})` };
+    }
+    return { ok: true };
+  } catch (_err) {
+    return { staticHost: true };
+  }
 }
 
 async function removeUploadedItem(key) {
@@ -631,40 +790,44 @@ async function removeUploadedItem(key) {
 
   try {
     if (target.kind === 'song') {
-      const resp = await fetch(`api/songs/${encodeURIComponent(target.id)}`, { method: 'DELETE' });
-      const resJson = await resp.json().catch(() => null);
-      if (!resp.ok || !resJson?.ok) {
-        throw new Error(resJson?.error || 'Could not remove song from server.');
+      if (!String(target.url || '').startsWith('idb://')) {
+        const res = await deleteServerItemSafe(`api/songs/${encodeURIComponent(target.id)}`);
+        if (!res.ok && !res.staticHost) {
+          throw new Error(res.error || 'Could not remove song from server.');
+        }
       }
+      await deleteLocalSong(target.id).catch(() => {});
+      await AccountService.deleteCloudMediaByUrl(target.url).catch(() => {});
       if (AccountService.user && AccountService.user.emailVerified) {
         await AccountService.deleteSharedSongRecord(target.id).catch(() => {});
       }
       state.songs = state.songs.filter((s) => s.songId !== target.id);
     } else if (target.kind === 'video') {
-      const resp = await fetch(`api/videos/${encodeURIComponent(target.id)}`, { method: 'DELETE' });
-      const resJson = await resp.json().catch(() => null);
-      if (!resp.ok || !resJson?.ok) {
-        throw new Error(resJson?.error || 'Could not remove video from server.');
+      if (!String(target.url || '').startsWith('idb://')) {
+        const res = await deleteServerItemSafe(`api/videos/${encodeURIComponent(target.id)}`);
+        if (!res.ok && !res.staticHost) {
+          throw new Error(res.error || 'Could not remove video from server.');
+        }
       }
+      await deleteLocalVideo(target.id).catch(() => {});
+      await AccountService.deleteCloudMediaByUrl(target.url).catch(() => {});
       if (AccountService.user && AccountService.user.emailVerified) {
         await AccountService.deleteSharedVideoRecord(target.id).catch(() => {});
       }
       state.videos = state.videos.filter((v) => v.videoId !== target.id);
     } else if (target.kind === 'studio') {
-      const resp = await fetch(`api/studio-items/${encodeURIComponent(target.id)}`, { method: 'DELETE' });
-      const resJson = await resp.json().catch(() => null);
-      if (!resp.ok || !resJson?.ok) {
-        throw new Error(resJson?.error || 'Could not remove Studio item from server.');
+      const res = await deleteServerItemSafe(`api/studio-items/${encodeURIComponent(target.id)}`);
+      if (!res.ok && !res.staticHost) {
+        throw new Error(res.error || 'Could not remove Studio item from server.');
       }
       if (AccountService.user && AccountService.user.emailVerified) {
         await AccountService.deleteStudioItemRecord(target.id).catch(() => {});
       }
       state.studioItems = state.studioItems.filter((it) => it.id !== target.id);
     } else if (target.kind === 'model') {
-      const resp = await fetch(`api/world-builder/models/${encodeURIComponent(target.id)}`, { method: 'DELETE' });
-      const resJson = await resp.json().catch(() => null);
-      if (!resp.ok || !resJson?.ok) {
-        throw new Error(resJson?.error || 'Could not remove 3D model from server.');
+      const res = await deleteServerItemSafe(`api/world-builder/models/${encodeURIComponent(target.id)}`);
+      if (!res.ok && !res.staticHost) {
+        throw new Error(res.error || 'Could not remove 3D model from server.');
       }
       state.worldModels = state.worldModels.filter((m) => (m.url || '').split('/').pop() !== target.id);
     }

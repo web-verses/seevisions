@@ -4,6 +4,12 @@
    ========================================================================== */
 
 import { AccountService } from '../services/AccountService.js?v=35';
+import {
+  getLocalVideos,
+  saveLocalVideo,
+  deleteLocalVideo,
+  resolveMediaUrl
+} from '../services/LocalMediaStore.js?v=1';
 import { getQualityProfile } from './DrivePerfOptimizer.js?v=2';
 
 export const ROOM114_BOUNDS = Object.freeze({
@@ -1323,7 +1329,7 @@ export class DriveMotelRoomSystem {
     this._syncDockUi();
   }
 
-  loadVideoFile(fileOrUrl, label = '') {
+  async loadVideoFile(fileOrUrl, label = '') {
     if (!fileOrUrl) return;
     this.videoError = '';
     if (!this.videoEl && typeof document !== 'undefined') {
@@ -1349,8 +1355,18 @@ export class DriveMotelRoomSystem {
 
     let srcUrl = '';
     if (typeof fileOrUrl === 'string') {
-      srcUrl = fileOrUrl;
-      this.videoFileName = label || fileOrUrl.split('/').pop() || 'Video Stream';
+      if (fileOrUrl.startsWith('idb://')) {
+        srcUrl = await resolveMediaUrl(fileOrUrl);
+        this.videoFileName = label || 'Saved Video';
+      } else {
+        srcUrl = fileOrUrl;
+        this.videoFileName = label || fileOrUrl.split('/').pop() || 'Video Stream';
+      }
+      if (!srcUrl) {
+        this.videoError = 'Saved video unavailable';
+        this._syncDockUi();
+        return;
+      }
     } else {
       srcUrl = URL.createObjectURL(fileOrUrl);
       this.videoObjectUrl = srcUrl;
@@ -1398,7 +1414,7 @@ export class DriveMotelRoomSystem {
 
   _mergeAndRenderSharedVideos() {
     const map = new Map();
-    [...this.cloudVideos, ...this.serverVideos].forEach((v) => {
+    [...this.cloudVideos, ...this.serverVideos, ...getLocalVideos()].forEach((v) => {
       if (!v || !v.videoId || !v.videoUrl) return;
       if (!map.has(v.videoId)) map.set(v.videoId, v);
     });
@@ -1486,28 +1502,74 @@ export class DriveMotelRoomSystem {
         'Player'
       ).trim().slice(0, 60) || 'Player';
 
-      const resp = await fetch('api/videos/upload', {
-        method: 'POST',
-        headers: {
-          'Content-Type': file.type || 'application/octet-stream',
-          'x-video-filename': encodeURIComponent(file.name || 'video.mp4'),
-          'x-video-title': encodeURIComponent(derivedTitle),
-          'x-uploader-uid': uploaderUid,
-          'x-uploader-name': encodeURIComponent(uploaderName)
-        },
-        body: file
-      });
-      const resJson = await resp.json().catch(() => null);
-      if (!resp.ok || !resJson?.ok || !resJson?.video) {
-        throw new Error(resJson?.error || `Upload failed (${resp.status})`);
+      let uploaded = null;
+      let shouldFallback = false;
+      try {
+        const resp = await fetch('api/videos/upload', {
+          method: 'POST',
+          headers: {
+            'Content-Type': file.type || 'application/octet-stream',
+            'x-video-filename': encodeURIComponent(file.name || 'video.mp4'),
+            'x-video-title': encodeURIComponent(derivedTitle),
+            'x-uploader-uid': uploaderUid,
+            'x-uploader-name': encodeURIComponent(uploaderName)
+          },
+          body: file
+        });
+        const resJson = await resp.json().catch(() => null);
+        if (resp.ok && resJson?.ok && resJson?.video) {
+          uploaded = resJson.video;
+        } else if (resp.status === 404 || resp.status === 405 || !resJson) {
+          shouldFallback = true;
+        } else {
+          throw new Error(resJson?.error || `Upload failed (${resp.status})`);
+        }
+      } catch (netErr) {
+        if (!shouldFallback && netErr && /Upload failed|exceeds|Unsupported|Empty/i.test(netErr.message)) {
+          throw netErr;
+        }
+        shouldFallback = true;
       }
 
-      const uploaded = resJson.video;
-      if (AccountService.user && AccountService.user.emailVerified) {
-        try {
-          await AccountService.publishSharedVideoRecord(uploaded);
-        } catch (fsErr) {
-          console.warn('Firestore shared video metadata skipped:', fsErr);
+      if (uploaded) {
+        if (AccountService.user && AccountService.user.emailVerified) {
+          try {
+            await AccountService.publishSharedVideoRecord(uploaded);
+          } catch (fsErr) {
+            console.warn('Firestore shared video metadata skipped:', fsErr);
+          }
+        }
+      } else if (shouldFallback) {
+        const videoId = `vid_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+        const cloud = await AccountService.uploadSharedMediaToCloudStorage(file, 'video', videoId);
+        if (cloud?.url) {
+          const cloudVideo = {
+            videoId,
+            title: derivedTitle,
+            videoUrl: cloud.url,
+            mimeType: String(file.type || 'video/mp4').slice(0, 64),
+            sizeBytes: Number(file.size) || 0,
+            uploadedByUid: uploaderUid,
+            uploadedByName: uploaderName,
+            createdAtMs: Date.now()
+          };
+          try {
+            await AccountService.publishSharedVideoRecord(cloudVideo);
+            uploaded = cloudVideo;
+          } catch (fsErr) {
+            console.warn('Firestore shared video metadata failed, saving locally:', fsErr);
+          }
+        }
+        if (!uploaded) {
+          uploaded = await saveLocalVideo({
+            videoId,
+            title: derivedTitle,
+            mimeType: file.type || 'video/mp4',
+            sizeBytes: file.size,
+            uploadedByUid: uploaderUid,
+            uploadedByName: uploaderName,
+            createdAtMs: Date.now()
+          }, file);
         }
       }
 
@@ -1528,9 +1590,14 @@ export class DriveMotelRoomSystem {
 
   async deleteSharedVideo(videoId) {
     if (!videoId) return;
+    const target = this.sharedVideos.find((v) => v.videoId === videoId);
     try {
       await fetch(`api/videos/${encodeURIComponent(videoId)}`, { method: 'DELETE' });
     } catch (_err) {}
+    await deleteLocalVideo(videoId).catch(() => {});
+    if (target?.videoUrl) {
+      await AccountService.deleteCloudMediaByUrl(target.videoUrl).catch(() => {});
+    }
     if (AccountService.user && AccountService.user.emailVerified) {
       try {
         await AccountService.deleteSharedVideoRecord(videoId);

@@ -46,7 +46,7 @@ import {
   stepHeroDamageTransforms,
   CrashFxManager
 } from './DriveCrashPhysics.js?v=1';
-import { DriveRadioSynth } from './DriveRadioSynth.js?v=2';
+import { DriveRadioSynth } from './DriveRadioSynth.js?v=3';
 import { DrivePhoneSystem } from './DrivePhoneSystem.js?v=6';
 import {
   createArchitectureAssetPack,
@@ -128,6 +128,7 @@ import {
   roundCurrency,
   normalizeWalletData
 } from '../services/AccountService.js?v=35';
+import { getLocalSongs } from '../services/LocalMediaStore.js?v=1';
 import { DriveFirstPersonArms, DriveIrisPassenger } from './DriveFirstPersonArms.js?v=8';
 import { DriveWheelFFB } from './DriveWheelFFB.js?v=1';
 import { DriveDealershipsSystem, BUILTIN_DEALER_FLEET } from './DriveDealershipsSystem.js?v=2';
@@ -189,7 +190,7 @@ import {
   AMMO_PACK_ROUNDS
 } from './DriveWeaponsSystem.js?v=3';
 import { DriveInteriorsController } from './DriveInteriorsBuilder.js?v=3';
-import { DriveMotelRoomSystem, ROOM114_BOUNDS } from './DriveMotelRoomSystem.js?v=1';
+import { DriveMotelRoomSystem, ROOM114_BOUNDS } from './DriveMotelRoomSystem.js?v=2';
 import {
   EAST_ISLAND_MIN_X,
   EAST_ISLAND_MAX_X,
@@ -24836,7 +24837,7 @@ export class Driving3DModule {
 
   _mergeCommunitySongs() {
     const map = new Map();
-    [...(this._cloudSongs || []), ...(this._serverSongs || [])].forEach((s) => {
+    [...(this._cloudSongs || []), ...(this._serverSongs || []), ...getLocalSongs()].forEach((s) => {
       if (!s || !s.songId || !s.songUrl) return;
       if (!map.has(s.songId)) map.set(s.songId, s);
     });

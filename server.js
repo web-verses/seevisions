@@ -601,7 +601,7 @@ app.get('/api/videos/list', async (_req, res) => {
 
 app.post(
   '/api/videos/upload',
-  express.raw({ type: ['video/*', 'application/octet-stream'], limit: '85mb' }),
+  express.raw({ type: () => true, limit: '85mb' }),
   async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     try {
@@ -757,7 +757,7 @@ app.get('/api/songs/list', async (_req, res) => {
 
 app.post(
   '/api/songs/upload',
-  express.raw({ type: ['audio/*', 'video/webm', 'application/octet-stream'], limit: '50mb' }),
+  express.raw({ type: () => true, limit: '50mb' }),
   async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     try {
@@ -1237,7 +1237,7 @@ app.get('/api/vehicles/list', async (_req, res) => {
 
 app.post(
   '/api/vehicles/upload-glb',
-  express.raw({ type: ['model/gltf-binary', 'model/gltf+json', 'application/octet-stream', '*/*'], limit: '65mb' }),
+  express.raw({ type: () => true, limit: '65mb' }),
   async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     try {

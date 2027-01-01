@@ -7,6 +7,8 @@
    - Realistic acoustic door/window muffling outside vs. crystal-clear inside
    ========================================================================== */
 
+import { resolveMediaUrl } from '../services/LocalMediaStore.js?v=1';
+
 const BASE_HIPHOP_TRACKS = [
   { title: 'Track 1', artist: 'HIP HOP FM', url: 'assets/1.m4a' },
   { title: 'Track 2', artist: 'HIP HOP FM', url: 'assets/2.m4a' },
@@ -560,8 +562,35 @@ export class DriveRadioSynth {
     const safeIdx = ((this.trackIndex % tracks.length) + tracks.length) % tracks.length;
     this.trackIndex = safeIdx;
     const track = tracks[safeIdx];
-    const targetUrl = track?.url ? encodeURI(track.url) : '';
-    if (!targetUrl) return;
+    const rawUrl = String(track?.url || '').trim();
+    if (!rawUrl) return;
+
+    if (rawUrl.startsWith('idb://')) {
+      const requestKey = `${safeIdx}:${rawUrl}`;
+      this._pendingTrackKey = requestKey;
+      resolveMediaUrl(rawUrl).then((resolved) => {
+        if (this.disposed || this._pendingTrackKey !== requestKey || !resolved || !this.audioEl) return;
+        if (forceReload || this._loadedTrackUrl !== rawUrl) {
+          this._loadedTrackUrl = rawUrl;
+          this.audioEl.src = resolved;
+          this.audioEl.currentTime = 0;
+        }
+        if (this._lastShouldPlayAudio) {
+          if (this.ctx && this.ctx.state === 'suspended') {
+            this.ctx.resume().catch(() => {});
+          }
+          if (this.audioEl.paused) {
+            this.audioEl.play().catch(() => {});
+          }
+        } else if (!this.audioEl.paused) {
+          this.audioEl.pause();
+        }
+      }).catch(() => {});
+      return;
+    }
+
+    this._pendingTrackKey = '';
+    const targetUrl = /^(https?:|blob:|data:)/i.test(rawUrl) ? rawUrl : encodeURI(rawUrl);
 
     if (forceReload || this._loadedTrackUrl !== targetUrl) {
       this._loadedTrackUrl = targetUrl;

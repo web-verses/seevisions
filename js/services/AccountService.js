@@ -2301,6 +2301,48 @@ class AccountServiceClass {
     }
   }
 
+  async uploadSharedMediaToCloudStorage(file, kind = 'song', mediaId = '') {
+    await this.init();
+    if (!this.user || !this.user.emailVerified || !this.app || !file) {
+      return null;
+    }
+    try {
+      const storageMod = await import('https://www.gstatic.com/firebasejs/11.4.0/firebase-storage.js');
+      const storage = storageMod.getStorage(this.app);
+      const safeKind = kind === 'video' ? 'videos' : 'songs';
+      const safeId = sanitizeId(mediaId || `${safeKind === 'videos' ? 'vid' : 'sng'}_${Date.now().toString(36)}`, '');
+      const cleanName = String(file.name || (safeKind === 'videos' ? 'video.mp4' : 'track.mp3'))
+        .replace(/[^a-zA-Z0-9._-]/g, '_')
+        .slice(0, 64);
+      const objectPath = `shared/${safeKind}/${safeId}_${cleanName}`;
+      const storageRef = storageMod.ref(storage, objectPath);
+      await storageMod.uploadBytes(storageRef, file, {
+        contentType: file.type || (safeKind === 'videos' ? 'video/mp4' : 'audio/mpeg')
+      });
+      const url = await storageMod.getDownloadURL(storageRef);
+      return { url, storagePath: objectPath };
+    } catch (err) {
+      console.warn('Cloud storage upload unavailable, falling back to browser media store:', err?.code || err?.message || err);
+      return null;
+    }
+  }
+
+  async deleteCloudMediaByUrl(url) {
+    const raw = String(url || '').trim();
+    if (!raw || !/^https:\/\/firebasestorage\./i.test(raw)) return false;
+    await this.init();
+    if (!this.user || !this.user.emailVerified || !this.app) return false;
+    try {
+      const storageMod = await import('https://www.gstatic.com/firebasejs/11.4.0/firebase-storage.js');
+      const storage = storageMod.getStorage(this.app);
+      const storageRef = storageMod.ref(storage, raw);
+      await storageMod.deleteObject(storageRef);
+      return true;
+    } catch (_err) {
+      return false;
+    }
+  }
+
   // --------------------------------------------------------------------------
   // WARDROBE & OUTFIT STUDIO CLOUD SYNC (CATALOG + CHUNKED GLB + EQUIPPED)
   // --------------------------------------------------------------------------
