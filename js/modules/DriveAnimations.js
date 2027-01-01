@@ -151,7 +151,8 @@ export const ANIMATION_CATALOG = Object.freeze({
     label: 'Grabbing Pistol',
     category: 'Pistol Combat',
     loop: false,
-    clamp: true
+    clamp: true,
+    neutralizeYawDelta: true
   },
   pistol_idle: {
     url: 'assets/pistol idle.fbx',
@@ -256,14 +257,19 @@ export const ANIMATION_CATALOG = Object.freeze({
     label: 'Pistol Jump (Standing)',
     category: 'Pistol Combat',
     loop: false,
-    clamp: true
+    clamp: true,
+    neutralizeYawDelta: true,
+    startFrac: 0.26,
+    endFrac: 0.90
   },
   pistol_jump_run: {
     url: 'assets/pistol jump (2).fbx',
     label: 'Pistol Jump (Running)',
     category: 'Pistol Combat',
     loop: false,
-    clamp: true
+    clamp: true,
+    neutralizeYawDelta: true,
+    endFrac: 0.92
   },
   pistol_stand_to_kneel: {
     url: 'assets/pistol stand to kneel.fbx',
@@ -298,49 +304,66 @@ export const ANIMATION_CATALOG = Object.freeze({
     label: 'Entering Car (Left)',
     category: 'Vehicle',
     loop: false,
-    clamp: true
+    clamp: true,
+    neutralizeYawDelta: true,
+    endFrac: 0.85
   },
   enter_car_r: {
     url: 'assets/Entering Car right side.fbx',
     label: 'Entering Car (Right)',
     category: 'Vehicle',
     loop: false,
-    clamp: true
+    clamp: true,
+    neutralizeYawDelta: true,
+    endFrac: 0.85
   },
   exit_car_l: {
     url: 'assets/Exiting Car.fbx',
     label: 'Exiting Car (Left)',
     category: 'Vehicle',
     loop: false,
-    clamp: true
+    clamp: true,
+    neutralizeYawDelta: true,
+    startFrac: 0.38,
+    endFrac: 0.86
   },
   exit_car_r: {
     url: 'assets/Exiting Car right side.fbx',
     label: 'Exiting Car (Right)',
     category: 'Vehicle',
     loop: false,
-    clamp: true
+    clamp: true,
+    neutralizeYawDelta: true,
+    startFrac: 0.38,
+    endFrac: 0.86
   },
   remove_driver: {
     url: 'assets/Removing Driver.fbx',
     label: 'Removing Driver',
     category: 'Vehicle',
     loop: false,
-    clamp: true
+    clamp: true,
+    neutralizeYawDelta: true,
+    startFrac: 0.24,
+    endFrac: 0.88
   },
   pull_pilot_l: {
     url: 'assets/Pull Pilot From Seatleft side.fbx',
     label: 'Pull Pilot (Left Side)',
     category: 'Vehicle',
     loop: false,
-    clamp: true
+    clamp: true,
+    neutralizeYawDelta: true,
+    endFrac: 0.86
   },
   pull_pilot_r: {
     url: 'assets/Pull Pilot From Seatright side.fbx',
     label: 'Pull Pilot (Right Side)',
     category: 'Vehicle',
     loop: false,
-    clamp: true
+    clamp: true,
+    neutralizeYawDelta: true,
+    endFrac: 0.86
   },
 
   // --- World Interactions, Lifestyle & Combat ---
@@ -492,7 +515,11 @@ export const BACKGROUND_LOCOMOTION_KEYS = Object.freeze([
   'stand_to_crouch',
   'crouch_to_sprint',
   'vault',
-  'driving'
+  'driving',
+  'enter_car_l',
+  'enter_car_r',
+  'exit_car_l',
+  'exit_car_r'
 ]);
 
 // Preloaded when weapon system is active or weapon equipped (or staggered behind core movement)

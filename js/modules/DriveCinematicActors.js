@@ -399,8 +399,8 @@ export class DriveCinematicActors {
     if (!mod || !mod.isOnFoot) return false;
     this.ensureTaleelThirdPersonForScene();
 
-    const driverDoor = { near: 'car', right: side === 'right' ? 1.85 : -1.85, forward: 0.05 };
-    const passDoor = { near: 'car', right: side === 'right' ? -1.85 : 1.85, forward: 0.05 };
+    const driverDoor = { near: 'car', right: side === 'right' ? 1.60 : -1.60, forward: 0.05 };
+    const passDoor = { near: 'car', right: side === 'right' ? -1.60 : 1.60, forward: 0.05 };
 
     await Promise.all([
       this.moveTo('taleel', driverDoor, { speed: 2.35, face: 'car', timeout: 4.5 }),
@@ -428,8 +428,8 @@ export class DriveCinematicActors {
       this.ensureTaleelThirdPersonForScene();
       const tKey = side === 'right' ? 'exit_car_r' : 'exit_car_l';
       const iKey = side === 'right' ? 'exit_car_l' : 'exit_car_r';
-      void this.playAnimation('taleel', tKey, { loop: false, duration: 1.0, timeScale: 1.85, cancelOnMove: true });
-      void this.playAnimation('iris', iKey, { loop: false, duration: 1.0, timeScale: 1.85, cancelOnMove: true });
+      void this.playAnimation('taleel', tKey, { loop: false, duration: 1.35, timeScale: 1.75, cancelOnMove: true });
+      void this.playAnimation('iris', iKey, { loop: false, duration: 1.35, timeScale: 1.75, cancelOnMove: true });
       return true;
     }
     return false;

@@ -160,7 +160,12 @@ export class DriveFirstPersonArms {
     this.animActions = new Map();
     this.animLoadPromises = new Map();
     this._animWeights = new Map();
+    this._smoothedAnimWeights = new Map();
     this._animTimeScales = new Map();
+    this._animDt = 1 / 60;
+    this._smoothLocalFwd = 0;
+    this._smoothLocalStrafe = 0;
+    this._liveShoulderMid = new THREE.Vector3();
     this._animSessionSeq = 0;
     this._bgPreloadStarted = false;
     this._pistolPreloadStarted = false;
@@ -990,6 +995,8 @@ export class DriveFirstPersonArms {
     const preserveHorizontalHips = Boolean(opts?.preserveHorizontalHips);
     const neutralizeYawDelta = Boolean(opts?.neutralizeYawDelta);
     const normalizeLadderY = Boolean(opts?.normalizeLadderY);
+    const startFrac = Math.max(0, Math.min(0.88, Number(opts?.startFrac) || 0));
+    const endFrac = Math.max(startFrac + 0.06, Math.min(1, Number(opts?.endFrac) || 1));
 
     this.modelRoot.position.set(0, 0, 0);
     this.modelRoot.rotation.set(0, Math.PI, 0);
@@ -1029,7 +1036,10 @@ export class DriveFirstPersonArms {
     if (!matchedKeys.length) return null;
 
     const sampleFps = 36;
-    const duration = Math.max(0.25, fbxClip.duration || 1.2);
+    const rawDuration = Math.max(0.25, fbxClip.duration || 1.2);
+    const startTime = rawDuration * startFrac;
+    const endTime = rawDuration * endFrac;
+    const duration = Math.max(0.22, endTime - startTime);
     const frameCount = Math.max(8, Math.ceil(duration * sampleFps) + 1);
     const times = new Float32Array(frameCount);
     const quatBuffers = new Map();
@@ -1069,13 +1079,16 @@ export class DriveFirstPersonArms {
     const worldYAxis = new THREE.Vector3(0, 1, 0);
     let hipStartYaw = 0;
     let hipStartYRaw = 0;
+    let hipStartXRaw = 0;
+    let hipStartZRaw = 0;
     let hasFrame0Yaw = false;
 
     try {
       for (let f = 0; f < frameCount; f += 1) {
-        const t = (f / (frameCount - 1)) * duration;
-        times[f] = t;
-        fbxMixer.setTime(t);
+        const localT = (f / (frameCount - 1)) * duration;
+        const sampleT = startTime + localT;
+        times[f] = localT;
+        fbxMixer.setTime(sampleT);
         fbxRoot.updateMatrixWorld(true);
 
         let frameYawUndo = 0;
@@ -1095,14 +1108,18 @@ export class DriveFirstPersonArms {
 
         if (hipPosBuffer && fbxHipBone) {
           fbxHipBone.getWorldPosition(pFbxHip);
-          if (f === 0) hipStartYRaw = pFbxHip.y;
+          if (f === 0) {
+            hipStartXRaw = pFbxHip.x;
+            hipStartYRaw = pFbxHip.y;
+            hipStartZRaw = pFbxHip.z;
+          }
           const hOff = f * 3;
           if (preserveHorizontalHips && glbHipBone?.parent) {
             glbHipBone.parent.updateMatrixWorld(true);
             targetHipW.set(
-              glbHipRestWorld.x + (pFbxHip.x - fbxHipRestPos.x) * worldHipScale,
+              glbHipRestWorld.x + (pFbxHip.x - hipStartXRaw) * worldHipScale,
               pFbxHip.y * worldHipScale,
-              glbHipRestWorld.z + (pFbxHip.z - fbxHipRestPos.z) * worldHipScale
+              glbHipRestWorld.z + (pFbxHip.z - hipStartZRaw) * worldHipScale
             );
             glbHipBone.parent.worldToLocal(targetHipW);
             hipPosBuffer[hOff] = targetHipW.x;
@@ -1161,7 +1178,7 @@ export class DriveFirstPersonArms {
     return new THREE.AnimationClip(clipName, duration, tracks);
   }
 
-  _applyClipWeightMap(weightsMap, timeScalesMap = null) {
+  _applyClipWeightMap(weightsMap, timeScalesMap = null, immediate = false) {
     const kissW = Math.max(0, Math.min(1, this.kissBlend || 0));
     const ovKey = this.activeActionOverlay?.key || null;
     const ovW = Math.max(0, Math.min(1, this.overlayBlend || 0)) * (1 - kissW);
@@ -1169,6 +1186,21 @@ export class DriveFirstPersonArms {
 
     const shortKissKey = this.isIris ? 'iris_short_kiss' : 'tal_short_kiss';
     const longKissKey = this.isIris ? 'iris_kiss' : 'tal_kiss';
+
+    const alpha = immediate ? 1 : dampAlpha(12.5, this._animDt || (1 / 60));
+    let smoothSum = 0;
+
+    this.animActions.forEach((action, key) => {
+      if (!action || key === shortKissKey || key === longKissKey) return;
+      const targetW = weightsMap?.get(key) || 0;
+      const prevW = this._smoothedAnimWeights.get(key) || 0;
+      let nextW = immediate ? targetW : (prevW + (targetW - prevW) * alpha);
+      if (nextW < 0.002 && targetW <= 0.002) nextW = 0;
+      this._smoothedAnimWeights.set(key, nextW);
+      smoothSum += nextW;
+    });
+
+    const norm = smoothSum > 0.001 ? (1 / smoothSum) : 1;
 
     this.animActions.forEach((action, key) => {
       if (!action) return;
@@ -1182,13 +1214,14 @@ export class DriveFirstPersonArms {
         action.setEffectiveTimeScale(1.0);
         return;
       }
+      const smoothedW = (this._smoothedAnimWeights.get(key) || 0) * norm;
       if (ovKey && key === ovKey && ovW > 0.001) {
-        const baseW = (weightsMap?.get(key) || 0) * locoScale;
+        const baseW = smoothedW * locoScale;
         action.setEffectiveWeight(Math.min(1, baseW + ovW));
         action.setEffectiveTimeScale(this.activeActionOverlay?.timeScale || 1.0);
         return;
       }
-      const w = (weightsMap?.get(key) || 0) * locoScale;
+      const w = smoothedW * locoScale;
       action.setEffectiveWeight(w);
       if (w > 0.001 && timeScalesMap && timeScalesMap.has(key)) {
         action.setEffectiveTimeScale(timeScalesMap.get(key));
@@ -1208,7 +1241,7 @@ export class DriveFirstPersonArms {
     wMap.set('run', runW);
     tsMap.set('walk', walkScale);
     tsMap.set('run', runScale);
-    this._applyClipWeightMap(wMap, tsMap);
+    this._applyClipWeightMap(wMap, tsMap, true);
   }
 
   _resetAllBonesToRest() {
@@ -1331,6 +1364,7 @@ export class DriveFirstPersonArms {
             this.animActions.clear();
             this.animClips.clear();
             this.animLoadPromises.clear();
+            this._smoothedAnimWeights.clear();
             this.activeActionOverlay = null;
             this.overlayBlend = 0;
             this.idleAction = null;
@@ -2119,9 +2153,6 @@ export class DriveFirstPersonArms {
     );
     if (showWeapon && equippedWeaponId !== this._prevEquippedWeaponId) {
       this.preloadPistolPack();
-      if (footThirdPerson && !this.activeActionOverlay) {
-        void this.playAction('pistol_grab', { loop: false, duration: 0.72, timeScale: 2.2, cancelOnMove: false });
-      }
     }
     this._prevEquippedWeaponId = showWeapon ? equippedWeaponId : null;
     this._activeWeaponId = showWeapon ? equippedWeaponId : null;
@@ -2308,11 +2339,12 @@ export class DriveFirstPersonArms {
       isJumping = false
     } = params;
 
+    this._animDt = dt;
     if (this._hasPrevCharYaw) {
       let dYaw = yaw - this._prevCharYaw;
       dYaw = Math.atan2(Math.sin(dYaw), Math.cos(dYaw));
       const instantRate = dYaw / Math.max(0.004, dt);
-      this._charTurnRate += (instantRate - this._charTurnRate) * dampAlpha(14, dt);
+      this._charTurnRate += (instantRate - this._charTurnRate) * dampAlpha(12, dt);
     } else {
       this._hasPrevCharYaw = true;
       this._charTurnRate = 0;
@@ -2323,14 +2355,14 @@ export class DriveFirstPersonArms {
     if (isCrouching && !this._prevCrouching) {
       if (hasWeapon) {
         if (this.animActions.has('pistol_stand_to_kneel')) {
-          void this.playAction('pistol_stand_to_kneel', { loop: false, duration: 0.42, timeScale: 1.8, cancelOnMove: true });
+          void this.playAction('pistol_stand_to_kneel', { loop: false, duration: 0.36, timeScale: 2.0, cancelOnMove: true });
         }
       } else if (speed < 1.2 && this.animActions.has('stand_to_crouch')) {
         void this.playAction('stand_to_crouch', { loop: false, duration: 0.36, timeScale: 1.65, cancelOnMove: false });
       }
     } else if (!isCrouching && this._prevCrouching) {
       if (hasWeapon && this.animActions.has('pistol_kneel_to_stand')) {
-        void this.playAction('pistol_kneel_to_stand', { loop: false, duration: 0.42, timeScale: 1.8, cancelOnMove: true });
+        void this.playAction('pistol_kneel_to_stand', { loop: false, duration: 0.36, timeScale: 2.0, cancelOnMove: true });
       } else if (isSprinting && speed > 2.2 && this.animActions.has('crouch_to_sprint')) {
         void this.playAction('crouch_to_sprint', { loop: false, duration: 0.38, timeScale: 1.35, cancelOnMove: false });
       }
@@ -2338,23 +2370,32 @@ export class DriveFirstPersonArms {
     this._prevCrouching = isCrouching;
 
     if (isJumping && !this._prevJumpClip) {
-      const jumpKey = hasWeapon ? (speed > 2.4 ? 'pistol_jump_run' : 'pistol_jump') : 'jump';
+      const jumpKey = hasWeapon ? (speed > 2.6 ? 'pistol_jump_run' : 'pistol_jump') : 'jump';
       void this.playAction(jumpKey, {
         loop: false,
-        duration: jumpKey === 'pistol_jump_run' ? 0.72 : 0.92,
-        timeScale: jumpKey === 'pistol_jump_run' ? 1.15 : 1.75,
+        duration: jumpKey === 'pistol_jump_run' ? 0.72 : (jumpKey === 'pistol_jump' ? 0.88 : 0.92),
+        timeScale: jumpKey === 'pistol_jump_run' ? 1.08 : (jumpKey === 'pistol_jump' ? 1.42 : 1.75),
         cancelOnMove: false
       });
     }
     this._prevJumpClip = Boolean(isJumping);
 
+    const dirAlpha = dampAlpha(hasWeapon ? 11 : 13, dt);
+    this._smoothLocalFwd += (localFwd - this._smoothLocalFwd) * dirAlpha;
+    this._smoothLocalStrafe += (localStrafe - this._smoothLocalStrafe) * dirAlpha;
+    if (Math.abs(this._smoothLocalFwd) < 0.03 && Math.abs(localFwd) < 0.03) this._smoothLocalFwd = 0;
+    if (Math.abs(this._smoothLocalStrafe) < 0.03 && Math.abs(localStrafe) < 0.03) this._smoothLocalStrafe = 0;
+
+    const sFwd = this._smoothLocalFwd;
+    const sStrafe = this._smoothLocalStrafe;
+
     const walkTarget = Math.max(0, Math.min(1, (speed - 0.14) / 0.95));
-    this.walkBlend += (walkTarget - this.walkBlend) * dampAlpha(14, dt);
+    this.walkBlend += (walkTarget - this.walkBlend) * dampAlpha(12, dt);
     if (this.walkBlend < 0.004 && walkTarget === 0) this.walkBlend = 0;
 
     const wantRun = (Boolean(isSprinting) && speed > 4.6) || speed > 5.6;
     const runTarget = wantRun ? Math.max(0, Math.min(1, (speed - 4.5) / 2.1)) : 0;
-    this.runBlend += (runTarget - this.runBlend) * dampAlpha(12, dt);
+    this.runBlend += (runTarget - this.runBlend) * dampAlpha(10, dt);
     if (this.runBlend < 0.004 && runTarget === 0) this.runBlend = 0;
 
     const wMap = this._animWeights;
@@ -2396,50 +2437,78 @@ export class DriveFirstPersonArms {
     const turnRate = this._charTurnRate;
     const absTurn = Math.abs(turnRate);
     const isTurningLeft = turnRate > 0.45;
-    const isTurningRight = turnRate < -0.45;
 
-    const absFwd = Math.abs(localFwd);
-    const absStrafe = Math.abs(localStrafe);
+    const absFwd = Math.abs(sFwd);
+    const absStrafe = Math.abs(sStrafe);
     const totalDir = Math.max(0.001, absFwd + absStrafe);
     const fwdShare = absFwd / totalDir;
     const strafeShare = absStrafe / totalDir;
 
     if (hasWeapon) {
-      const walkScale = Math.max(0.68, Math.min(1.45, speed / 4.2));
-      const runScale = Math.max(0.75, Math.min(1.38, speed / 7.5));
+      const standingW = Math.max(0, 1 - crouchBlend);
+      const crouchW = Math.max(0, crouchBlend);
 
-      // Idle / Kneeling Idle
-      if (wIdle > 0.001) {
-        const kneelW = crouchBlend;
-        addWeight('pistol_kneel_idle', wIdle * kneelW, 1.0);
-        addWeight('pistol_idle', wIdle * (1 - kneelW), 1.0);
+      // Synchronized pistol stride cadence helper (keeps walk 0.80s / back 1.03s / strafe 0.57s footsteps in lockstep)
+      const cadenceScale = (clipKey, targetPeriod) => {
+        const clip = this.animClips.get(clipKey);
+        if (!clip || clip.duration <= 0.05) return 1.0;
+        return clip.duration / targetPeriod;
+      };
+
+      // 1. Crouched pistol idle & sneaky crouch-walking (never pops upright when pressing WASD while crouched)
+      if (crouchW > 0.001) {
+        addWeight('pistol_kneel_idle', crouchW * wIdle, 1.0);
+        if (wMove > 0.001) {
+          const cWalkScale = Math.max(0.68, Math.min(1.38, speed / 2.5));
+          if (absStrafe > absFwd * 1.15) {
+            addWeight(sStrafe < 0 ? 'crouch_sneak_l' : 'crouch_sneak_r', crouchW * wMove, cWalkScale);
+          } else {
+            addWeight('crouch_walk', crouchW * wMove, cWalkScale * (sFwd < -0.15 ? 0.92 : 1.0));
+          }
+        }
       }
 
-      // Pistol Walk (Fwd / Back / Strafe / Turn Arcs)
-      if (wWalk > 0.001) {
-        if (fwdShare > 0.01) {
-          const isBack = localFwd < -0.15;
-          const baseKey = isBack
-            ? (absTurn > 1.1 ? (isTurningLeft ? 'pistol_walk_back_arc_l' : 'pistol_walk_back_arc_r') : 'pistol_walk_back')
-            : (absTurn > 1.1 ? (isTurningLeft ? 'pistol_walk_arc_l' : 'pistol_walk_arc_r') : 'pistol_walk');
-          addWeight(baseKey, wWalk * fwdShare, walkScale);
-        }
-        if (strafeShare > 0.01) {
-          addWeight(localStrafe < 0 ? 'pistol_strafe_l' : 'pistol_strafe_r', wWalk * strafeShare, walkScale);
-        }
-      }
+      // 2. Standing pistol stance + smooth 2D directional blending (no erratic arc-clip snapping)
+      if (standingW > 0.001) {
+        addWeight('pistol_idle', standingW * wIdle, 1.0);
 
-      // Pistol Run (Fwd / Back / Strafe / Turn Arcs)
-      if (wRun > 0.001) {
-        if (fwdShare > 0.01) {
-          const isBack = localFwd < -0.15;
-          const baseKey = isBack
-            ? (absTurn > 1.1 ? (isTurningLeft ? 'pistol_run_back_arc_l' : 'pistol_run_back_arc_r') : 'pistol_run_back')
-            : (absTurn > 1.1 ? (isTurningLeft ? 'pistol_run_arc_l' : 'pistol_run_arc_r') : 'pistol_run');
-          addWeight(baseKey, wRun * fwdShare, runScale);
+        const walkCadence = Math.max(0.65, Math.min(1.42, speed / 4.1));
+        const runCadence = Math.max(0.76, Math.min(1.36, speed / 7.2));
+        const walkRefPeriod = 0.78 / walkCadence;
+        const runRefPeriod = 0.51 / runCadence;
+
+        // Soft zero-crossing blend between forward & backward so reversing never snaps
+        const backMix = Math.max(0, Math.min(1, (-sFwd + 0.14) / 0.28));
+        const fwdMix = 1 - backMix;
+
+        if (wWalk > 0.001) {
+          if (fwdShare > 0.005) {
+            if (fwdMix > 0.005) {
+              addWeight('pistol_walk', standingW * wWalk * fwdShare * fwdMix, cadenceScale('pistol_walk', walkRefPeriod));
+            }
+            if (backMix > 0.005) {
+              addWeight('pistol_walk_back', standingW * wWalk * fwdShare * backMix, cadenceScale('pistol_walk_back', walkRefPeriod));
+            }
+          }
+          if (strafeShare > 0.005) {
+            const stKey = sStrafe < 0 ? 'pistol_strafe_l' : 'pistol_strafe_r';
+            addWeight(stKey, standingW * wWalk * strafeShare, cadenceScale(stKey, walkRefPeriod));
+          }
         }
-        if (strafeShare > 0.01) {
-          addWeight(localStrafe < 0 ? 'pistol_strafe_l' : 'pistol_strafe_r', wRun * strafeShare, runScale * 1.25);
+
+        if (wRun > 0.001) {
+          if (fwdShare > 0.005) {
+            if (fwdMix > 0.005) {
+              addWeight('pistol_run', standingW * wRun * fwdShare * fwdMix, cadenceScale('pistol_run', runRefPeriod));
+            }
+            if (backMix > 0.005) {
+              addWeight('pistol_run_back', standingW * wRun * fwdShare * backMix, cadenceScale('pistol_run_back', runRefPeriod));
+            }
+          }
+          if (strafeShare > 0.005) {
+            const stKey = sStrafe < 0 ? 'pistol_strafe_l' : 'pistol_strafe_r';
+            addWeight(stKey, standingW * wRun * strafeShare, cadenceScale(stKey, runRefPeriod * 1.12));
+          }
         }
       }
     } else if (this.drunkMode) {
@@ -2456,7 +2525,7 @@ export class DriveFirstPersonArms {
         addWeight('crouch_idle', crouchW * wIdle, 1.0);
         if (wMove > 0.001) {
           if (absStrafe > absFwd * 1.25) {
-            addWeight(localStrafe < 0 ? 'crouch_sneak_l' : 'crouch_sneak_r', crouchW * wMove, crouchWalkScale);
+            addWeight(sStrafe < 0 ? 'crouch_sneak_l' : 'crouch_sneak_r', crouchW * wMove, crouchWalkScale);
           } else {
             addWeight('crouch_walk', crouchW * wMove, crouchWalkScale);
           }
@@ -2480,20 +2549,19 @@ export class DriveFirstPersonArms {
         const walkScale = Math.max(0.65, Math.min(1.45, speed / 4.4));
         const runScale = Math.max(0.75, Math.min(1.35, speed / 8.0));
 
-        // Blend directional strafe when moving primarily sideways relative to facing
-        const useStrafe = absStrafe > absFwd * 0.82 && absStrafe > 0.35;
+        // Smooth directional blend between forward and strafe walking/running
+        const strafeBlend = Math.max(0, Math.min(1, (absStrafe - absFwd * 0.55) / Math.max(0.25, absFwd * 0.55 + 0.25)));
+        const fwdBlend = 1 - strafeBlend;
         if (wWalk > 0.001) {
-          if (useStrafe) {
-            addWeight(localStrafe < 0 ? 'strafe_walk_l' : 'strafe_walk_r', standingW * wWalk, walkScale);
-          } else {
-            addWeight('walk', standingW * wWalk, walkScale);
+          if (fwdBlend > 0.005) addWeight('walk', standingW * wWalk * fwdBlend, walkScale);
+          if (strafeBlend > 0.005) {
+            addWeight(sStrafe < 0 ? 'strafe_walk_l' : 'strafe_walk_r', standingW * wWalk * strafeBlend, walkScale);
           }
         }
         if (wRun > 0.001) {
-          if (useStrafe) {
-            addWeight(localStrafe < 0 ? 'strafe_run_l' : 'strafe_run_r', standingW * wRun, runScale);
-          } else {
-            addWeight('run', standingW * wRun, runScale);
+          if (fwdBlend > 0.005) addWeight('run', standingW * wRun * fwdBlend, runScale);
+          if (strafeBlend > 0.005) {
+            addWeight(sStrafe < 0 ? 'strafe_run_l' : 'strafe_run_r', standingW * wRun * strafeBlend, runScale);
           }
         }
       }
@@ -2509,17 +2577,32 @@ export class DriveFirstPersonArms {
       wMap.set('idle', 1);
     }
 
-    // Sync Walk & Run stride phase smoothly
-    if (this.walkAction && this.runAction && this.walkClip && this.runClip) {
-      const prevRunW = this.runAction.getEffectiveWeight();
-      const prevWalkW = this.walkAction.getEffectiveWeight();
-      const nextRunW = wMap.get('run') || 0;
-      const nextWalkW = wMap.get('walk') || 0;
-      if (nextRunW > 0.05 && prevRunW <= 0.05 && this.walkClip.duration > 0) {
-        this.runAction.time = ((this.walkAction.time % this.walkClip.duration) / this.walkClip.duration) * this.runClip.duration;
-      } else if (nextWalkW > 0.05 && prevWalkW <= 0.05 && this.runClip.duration > 0) {
-        this.walkAction.time = ((this.runAction.time % this.runClip.duration) / this.runClip.duration) * this.walkClip.duration;
+    // Synchronize normalized stride phase across active moving locomotion clips
+    let refPhase = -1;
+    let refBestW = 0.06;
+    wMap.forEach((w, k) => {
+      if (k === 'idle' || k === 'pistol_idle' || k === 'crouch_idle' || k === 'pistol_kneel_idle' || k === 'drunk_idle') {
+        return;
       }
+      const act = this.animActions.get(k);
+      const clp = this.animClips.get(k);
+      const prevW = act ? act.getEffectiveWeight() : 0;
+      if (act && clp && clp.duration > 0.05 && prevW > refBestW) {
+        refBestW = prevW;
+        refPhase = ((act.time % clp.duration) + clp.duration) % clp.duration / clp.duration;
+      }
+    });
+    if (refPhase >= 0) {
+      wMap.forEach((w, k) => {
+        if (k === 'idle' || k === 'pistol_idle' || k === 'crouch_idle' || k === 'pistol_kneel_idle' || k === 'drunk_idle') {
+          return;
+        }
+        const act = this.animActions.get(k);
+        const clp = this.animClips.get(k);
+        if (act && clp && clp.duration > 0.05 && w > 0.05 && act.getEffectiveWeight() <= 0.04) {
+          act.time = refPhase * clp.duration;
+        }
+      });
     }
 
     this._applyClipWeightMap(wMap, tsMap);
@@ -2601,21 +2684,22 @@ export class DriveFirstPersonArms {
     this.smoothedReachRight += (refuelTarget - this.smoothedReachRight) * dampAlpha(10, dt);
 
     const gunPoseW = this.phoneBlend < 0.2 && this.kissBlend < 0.05 && this.overlayBlend < 0.35 && this._activeWeaponId ? this.weaponBlend : 0;
-    const pistolIkWeight = gunPoseW * Math.max(this.aimBlend, this.reloadPoseBlend, this.weaponRecoilKick);
+    const crouchMoveGunIk = this.crouchBlend * Math.min(1, footSpeed / 0.9);
+    const pistolIkWeight = gunPoseW * Math.max(this.aimBlend, this.reloadPoseBlend, this.weaponRecoilKick * 0.85, crouchMoveGunIk * 0.92);
     const needFallbackPistolIk = gunPoseW > 0.05 && !this.animActions.has('pistol_idle');
     const foodPoseWeight = this.phoneBlend < 0.2 && this.kissBlend < 0.05 && !gunPoseW && this.overlayBlend < 0.35
       ? Math.max(this.holdFoodBlend * 0.85, this.eatBlend)
       : 0;
     const phonePoseActive = this.phoneBlend > 0.02 && this.kissBlend < 0.05;
 
-    if ((pistolIkWeight > 0.05 || needFallbackPistolIk) && gunPoseW > 0.05) {
-      // Layer GTA-style two-handed pistol aiming & recoil IK over pistol clip legs/torso
+    if ((pistolIkWeight > 0.04 || needFallbackPistolIk) && gunPoseW > 0.05) {
+      // Layer smooth two-handed pistol aiming & recoil IK tracked to live animated shoulders
       const ikStrength = needFallbackPistolIk ? Math.max(0.85, pistolIkWeight) : pistolIkWeight;
       const pitchClamp = Math.max(-0.68, Math.min(0.68, state.playerPitch || 0));
-      const aimW = Math.max(0.15, this.aimBlend);
-      if (this.aimBlend > 0.08) {
-        this._applyWorldBoneOffset('mixamorigSpine', -pitchClamp * 0.35 * this.aimBlend, -0.18 * this.aimBlend, 0, 1.0);
-        this._applyWorldBoneOffset('mixamorigSpine1', -pitchClamp * 0.35 * this.aimBlend, -0.12 * this.aimBlend, 0, 1.0);
+      const aimW = Math.max(0.18, this.aimBlend);
+      if (this.aimBlend > 0.06) {
+        this._applyWorldBoneOffset('mixamorigSpine1', -pitchClamp * 0.38 * this.aimBlend, 0, 0, 1.0);
+        this._applyWorldBoneOffset('mixamorigNeck', -pitchClamp * 0.30 * this.aimBlend, 0, 0, 1.0);
       }
       this.sides.right.upper.updateWorldMatrix(true, false);
       this.sides.right.upper.getWorldPosition(this._shoulderPos);
@@ -2624,25 +2708,26 @@ export class DriveFirstPersonArms {
       const aimFwdY = Math.sin(pitchClamp);
       const aimFwdZ = -Math.cos(playerYaw) * Math.cos(pitchClamp);
 
-      const kickBack = this.weaponRecoilKick * 0.06;
+      const kickBack = this.weaponRecoilKick * 0.055;
       const relDrop = this.reloadPoseBlend * 0.14;
-      const crouchDrop = this.crouchBlend * 0.42;
-      const shoulderH = 1.43 - crouchDrop - (1 - this.aimBlend) * 0.22 - relDrop;
-      const fwdLen = (0.34 + this.aimBlend * 0.20) - kickBack - this.reloadPoseBlend * 0.08;
-      const sideX = 0.17 - this.aimBlend * 0.04;
+      // Anchor hand target off live animated right shoulder height so stride/crouch stay cohesive
+      const liveShoulderY = this._shoulderPos.y;
+      const readyDrop = (1 - this.aimBlend) * 0.14 + relDrop;
+      const fwdLen = (0.36 + this.aimBlend * 0.19) - kickBack - this.reloadPoseBlend * 0.08;
+      const sideX = 0.08 - this.aimBlend * 0.05;
 
       this._gunWristGoal
-        .set(playerX, playerY + shoulderH, playerZ)
-        .addScaledVector(this._v6.set(rightX, 0, rightZ), sideX)
+        .set(this._shoulderPos.x, liveShoulderY - readyDrop, this._shoulderPos.z)
+        .addScaledVector(this._v6.set(rightX, 0, rightZ), -sideX)
         .addScaledVector(this._v5.set(aimFwdX, aimFwdY * aimW, aimFwdZ), fwdLen);
 
       this._polePos
         .copy(this._shoulderPos)
-        .addScaledVector(this._v6, 0.26)
+        .addScaledVector(this._v6, 0.24)
         .add(this._v4.set(0, -0.34, 0));
 
       this._anchorEuler.set(
-        pitchClamp * aimW + this.weaponRecoilKick * 0.25 - this.reloadPoseBlend * 0.55,
+        pitchClamp * aimW + this.weaponRecoilKick * 0.22 - this.reloadPoseBlend * 0.55,
         playerYaw,
         this.reloadPoseBlend * 0.42,
         'YXZ'
@@ -2650,14 +2735,15 @@ export class DriveFirstPersonArms {
       this._anchorQuat.setFromEuler(this._anchorEuler);
       this._buildGunHandQuatLocal(1, this._gunQuatGoal);
       this._qRightGoal.multiplyQuaternions(this._anchorQuat, this._gunQuatGoal);
-      this._solveArmIK(this.sides.right, this._gunWristGoal, this._qRightGoal, this._polePos, 0.92 * ikStrength);
+      this._solveArmIK(this.sides.right, this._gunWristGoal, this._qRightGoal, this._polePos, 0.90 * ikStrength);
 
-      if (this.aimBlend > 0.18) {
+      const supportBlend = Math.max(this.aimBlend, crouchMoveGunIk * 0.78);
+      if (supportBlend > 0.16) {
         this.sides.left.upper.updateWorldMatrix(true, false);
         this.sides.left.upper.getWorldPosition(this._shoulderPos);
         this._gunLeftWristGoal
           .copy(this._gunWristGoal)
-          .addScaledVector(this._v6, -0.045)
+          .addScaledVector(this._v6, -0.042)
           .addScaledVector(this._v5, 0.015)
           .add(this._v4.set(0, -0.02, 0));
         this._polePos
@@ -2666,7 +2752,7 @@ export class DriveFirstPersonArms {
           .add(this._v4.set(0, -0.34, 0));
         this._buildGunHandQuatLocal(-1, this._gunLeftQuatGoal);
         this._qLeftGoal.multiplyQuaternions(this._anchorQuat, this._gunLeftQuatGoal);
-        this._solveArmIK(this.sides.left, this._gunLeftWristGoal, this._qLeftGoal, this._polePos, 0.85 * this.aimBlend * ikStrength);
+        this._solveArmIK(this.sides.left, this._gunLeftWristGoal, this._qLeftGoal, this._polePos, 0.84 * supportBlend * ikStrength);
       }
     } else if (phonePoseActive || this.smoothedReachRight > 0.02 || foodPoseWeight > 0.02) {
       this.sides.right.upper.updateWorldMatrix(true, false);
@@ -3066,7 +3152,8 @@ export class DriveFirstPersonArms {
 
     const eye = interiorEyeOffset || { x: -0.25, y: 1.14, z: 0.02 };
 
-    // Sample Driving.fbx (or idle fallback) subtly on upper body while keeping legs seated cleanly in bucket seat
+    // Sample Driving.fbx (or idle fallback) cleanly inside bucket seat with zero sinking below car floor
+    this._animDt = dt;
     if (this.idleMixer && (this.animActions.has('driving') || this.idleClipLoaded)) {
       const wMap = this._animWeights;
       wMap.clear();
@@ -3075,7 +3162,7 @@ export class DriveFirstPersonArms {
       } else {
         wMap.set('idle', 1);
       }
-      this._applyClipWeightMap(wMap);
+      this._applyClipWeightMap(wMap, null, true);
       this.idleMixer.update(dt);
     } else {
       this._resetAllBonesToRest();
@@ -3083,13 +3170,10 @@ export class DriveFirstPersonArms {
 
     const seatScale = 0.88;
     this._setHeadHidden(Boolean(hideHeadForInterior));
+    this.rigRoot.scale.setScalar(1.0);
     this.modelRoot.scale.setScalar(seatScale);
     this.modelRoot.rotation.set(0, Math.PI, 0);
-    this.modelRoot.position.set(
-      0,
-      -this.shoulderMidLocalY * seatScale,
-      -this.shoulderMidLocalZ * seatScale
-    );
+    this.modelRoot.position.set(0, 0, 0);
 
     if (steerWheelObj) {
       steerWheelObj.updateMatrixWorld(true);
@@ -3135,15 +3219,36 @@ export class DriveFirstPersonArms {
     const wheelCenterCarZ = this._v1.z;
 
     const shoulderCarX = wheelCenterCarX;
-    const shoulderCarY = Math.min(eye.y - 0.175, Math.max(0.86, wheelCenterCarY + 0.055));
+    const shoulderCarY = Math.min(eye.y - 0.165, Math.max(0.88, wheelCenterCarY + 0.065));
     const shoulderCarZ = Math.max(eye.z + 0.05, wheelCenterCarZ + 0.44);
 
     this.rigRoot.position.set(shoulderCarX, shoulderCarY, shoulderCarZ).applyMatrix4(carBodyGroup.matrixWorld);
     this.rigRoot.quaternion.copy(this._q3);
+    this.rigRoot.updateMatrixWorld(true);
+
+    // Measure live animated shoulder midpoint so Driving.fbx (which lowers hips ~36cm relative to rest pose)
+    // anchors Taleel's torso cleanly in the seat instead of dropping below the car chassis!
+    if (this.sides.left?.upper && this.sides.right?.upper) {
+      this.sides.left.upper.getWorldPosition(this._v4);
+      this.sides.right.upper.getWorldPosition(this._v5);
+      this._liveShoulderMid.copy(this._v4).add(this._v5).multiplyScalar(0.5);
+      this.rigRoot.worldToLocal(this._liveShoulderMid);
+      this.modelRoot.position.set(
+        -this._liveShoulderMid.x,
+        -this._liveShoulderMid.y,
+        -this._liveShoulderMid.z
+      );
+    } else {
+      this.modelRoot.position.set(
+        0,
+        -this.shoulderMidLocalY * seatScale,
+        -this.shoulderMidLocalZ * seatScale
+      );
+    }
     this.rigRoot.updateWorldMatrix(true, false);
     this.modelRoot.updateWorldMatrix(false, false);
 
-    // Fit Taleel firmly in the driver seat (keep exact footwell thigh/knee angles so knees never clip dashboard)
+    // Fit Taleel firmly in the driver seat with thighs/feet tucked inside cabin footwell
     const chestBreath = Math.sin(this.breathTime * 2.1) * 0.014;
     if (!this.animActions.has('driving')) {
       this._applyWorldBoneOffset('mixamorigSpine', -0.14 + chestBreath, 0, 0, 1.0);
@@ -3158,10 +3263,10 @@ export class DriveFirstPersonArms {
       const rq = this.restLocalQuats.get(legName);
       if (b && rq) b.quaternion.copy(rq);
     }
-    this._applyWorldBoneOffset('mixamorigLeftUpLeg', 1.48, 0.04, -0.03, 1.0);
-    this._applyWorldBoneOffset('mixamorigRightUpLeg', 1.48, -0.04, 0.03, 1.0);
-    this._applyWorldBoneOffset('mixamorigLeftLeg', -1.40, 0, 0, 1.0);
-    this._applyWorldBoneOffset('mixamorigRightLeg', -1.40, 0, 0, 1.0);
+    this._applyWorldBoneOffset('mixamorigLeftUpLeg', 1.54, 0.04, -0.03, 1.0);
+    this._applyWorldBoneOffset('mixamorigRightUpLeg', 1.54, -0.04, 0.03, 1.0);
+    this._applyWorldBoneOffset('mixamorigLeftLeg', -1.48, 0, 0, 1.0);
+    this._applyWorldBoneOffset('mixamorigRightLeg', -1.48, 0, 0, 1.0);
 
     this._updateCarClavicles(steerAngle, this.phoneBlend);
 
@@ -3425,6 +3530,7 @@ export class DriveFirstPersonArms {
     this.animActions.clear();
     this.animClips.clear();
     this.animLoadPromises.clear();
+    this._smoothedAnimWeights.clear();
     this.activeActionOverlay = null;
     this.overlayBlend = 0;
     this.idleAction = null;
@@ -3798,8 +3904,8 @@ export class DriveIrisPassenger extends DriveFirstPersonArms {
         const cRightZ = -Math.sin(carYaw);
         const cFwdX = -Math.sin(carYaw);
         const cFwdZ = -Math.cos(carYaw);
-        this.worldX = carX + cRightX * 2.05 - cFwdX * 0.15;
-        this.worldZ = carZ + cRightZ * 2.05 - cFwdZ * 0.15;
+        this.worldX = carX + cRightX * 1.58 - cFwdX * 0.08;
+        this.worldZ = carZ + cRightZ * 1.58 - cFwdZ * 0.08;
         this.worldYaw = carYaw;
       } else {
         this.worldX = playerX + pRightX * 1.45 - pFwdX * 0.9;

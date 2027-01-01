@@ -24051,13 +24051,13 @@ export class Driving3DModule {
 
     // Prefer driver door (-right), then passenger (+right), then behind/ahead
     const sideCandidates = [
-      { rx: -2.05, fx: -0.1 },
-      { rx: 2.05, fx: -0.1 },
-      { rx: 0, fx: -3.1 },
-      { rx: 0, fx: 3.1 }
+      { rx: -1.58, fx: -0.08 },
+      { rx: 1.58, fx: -0.08 },
+      { rx: 0, fx: -2.9 },
+      { rx: 0, fx: 2.9 }
     ];
-    let spawnX = this.carX - rightX * 2.05;
-    let spawnZ = this.carZ - rightZ * 2.05;
+    let spawnX = this.carX - rightX * 1.58;
+    let spawnZ = this.carZ - rightZ * 1.58;
     const cy = this.carY || 0;
 
     for (let s = 0; s < sideCandidates.length; s += 1) {
@@ -24107,15 +24107,15 @@ export class Driving3DModule {
     if (this.footThirdPerson) {
       this.firstPersonArms?.playAction?.('exit_car_l', {
         loop: false,
-        duration: 1.1,
-        timeScale: 1.9,
+        duration: 1.35,
+        timeScale: 1.75,
         cancelOnMove: true
       });
     }
     this.irisPassenger?.playAction?.('exit_car_r', {
       loop: false,
-      duration: 1.1,
-      timeScale: 1.9,
+      duration: 1.35,
+      timeScale: 1.75,
       cancelOnMove: true
     });
   }
