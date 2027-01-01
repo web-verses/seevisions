@@ -352,11 +352,11 @@ const CITY_BUILD2_LOTS = [
 ];
 // Surrounding city building perimeter lots for any newly added *build* models or uploaded buildings
 const CITY_SURROUNDING_LOTS = [
-  { id: 'sur_n0', x: -50.0, z: -230.0, lotW: 32, lotD: 26, rotY: 0, label: 'North Blvd Surrounding' },
+  { id: 'sur_n0', x: 14.0, z: -270.0, lotW: 32, lotD: 26, rotY: 0, label: 'North Blvd Surrounding' },
   { id: 'sur_n3', x: 76.0, z: -230.0, lotW: 32, lotD: 26, rotY: 0, label: 'North Bay Surrounding' },
   { id: 'sur_s1', x: -8.0, z: 230.0, lotW: 32, lotD: 26, rotY: Math.PI, label: 'South Ocean Surrounding' },
   { id: 'sur_n4', x: 118.0, z: -230.0, lotW: 32, lotD: 26, rotY: 0, label: 'Northeast Blvd Surrounding' },
-  { id: 'sur_s0', x: -50.0, z: 230.0, lotW: 32, lotD: 26, rotY: Math.PI, label: 'Southwest Ocean Surrounding' },
+  { id: 'sur_s0', x: 14.0, z: 270.0, lotW: 32, lotD: 26, rotY: Math.PI, label: 'Southwest Ocean Surrounding' },
   { id: 'sur_s3', x: 76.0, z: 230.0, lotW: 32, lotD: 26, rotY: Math.PI, label: 'Southeast Bay Surrounding' },
   { id: 'sur_n5', x: 160.0, z: -230.0, lotW: 32, lotD: 26, rotY: 0, label: 'Northeast Point Surrounding' },
   { id: 'sur_s4', x: 118.0, z: 230.0, lotW: 32, lotD: 26, rotY: Math.PI, label: 'Southeast Blvd Surrounding' },
@@ -10231,6 +10231,7 @@ export class Driving3DModule {
       const oceanEmbankment = new THREE.Mesh(this.createCurvedEmbankmentGeo(oceanCurve, 15.0, 440), curbMat);
       oceanEmbankment.userData = { editSlot: 'road', editTarget: 'curb' };
       grp.add(oceanEmbankment);
+      this.oceanDriveCurve = oceanCurve;
       this.registerCurvedRoadCorridor('ocean_drive', oceanCurve, 15.0, true);
     }, 0, 0);
 
@@ -10427,14 +10428,15 @@ export class Driving3DModule {
         id: 'north_highway_bridge',
         label: 'North Interstate Bridge',
         width: 14.0,
-        segments: 156,
-        skywayMergePt: { x: -168, z: -252 },
+        segments: 164,
+        skywayMergePt: { x: -186, z: -252 },
         mergePt: { x: mergePt.x, z: mergePt.z },
         pts: [
           [-100, northStartPt.y, -195],
-          [-100, northStartPt.y + 0.15, -208],
-          [-116, 2.0, -234],
-          [-168, 5.9, -252],
+          [-100, northStartPt.y + 0.35, -207],
+          [-114, 1.85, -224],
+          [-142, 4.15, -238],
+          [-186, 6.25, -252],
           [-250, 7.1, -252],
           [-330, 5.1, -244],
           [preMerge2X, mergePt.y + 0.68, preMerge2Z],
@@ -10457,16 +10459,17 @@ export class Driving3DModule {
         id: 'south_highway_bridge',
         label: 'South Interstate Bridge',
         width: 14.0,
-        segments: 156,
-        skywayMergePt: { x: -174, z: 258 },
+        segments: 164,
+        skywayMergePt: { x: -186, z: 254 },
         mergePt: { x: mergePt.x, z: mergePt.z },
         pts: [
           [-100, southStartPt.y, 195],
-          [-100, southStartPt.y + 0.15, 208],
-          [-116, 2.0, 236],
-          [-174, 5.9, 258],
-          [-256, 7.1, 262],
-          [-332, 4.9, 262],
+          [-100, southStartPt.y + 0.35, 207],
+          [-114, 1.85, 224],
+          [-142, 4.15, 238],
+          [-186, 6.25, 254],
+          [-256, 7.1, 260],
+          [-332, 4.9, 260],
           [preMerge2X, mergePt.y + 0.68, preMerge2Z],
           [preMergeX, mergePt.y + 0.05, preMergeZ],
           [mergePt.x, mergePt.y + 0.005, mergePt.z]
@@ -10536,61 +10539,6 @@ export class Driving3DModule {
           const u = i / bSamples;
           const bp = bCurve.getPointAt(u);
           this.highwayBridgeSamples.push({ x: bp.x, y: bp.y, z: bp.z, u });
-        }
-
-        // Add clean bridge piers & parapet guardrails (gapped at city entrance, highway merge, and skyway merge)
-        const halfW = bSpec.width * 0.5;
-        const startPt = bCurve.getPointAt(0);
-        const endPt = bCurve.getPointAt(1);
-        for (let i = 1; i < 8; i += 1) {
-          const u = i / 8;
-          const pt = bCurve.getPointAt(u);
-          if (pt.y < 2.2) continue;
-          if (Math.abs(pt.x - (-209.5)) < 9.5) continue;
-          if (bSpec.skywayMergePt && Math.hypot(pt.x - bSpec.skywayMergePt.x, pt.z - bSpec.skywayMergePt.z) < 22) continue;
-          const tan = bCurve.getTangentAt(u);
-          const yaw = Math.atan2(tan.x, tan.z);
-          const rLen = Math.hypot(tan.z, -tan.x) || 1;
-          const nx = tan.z / rLen;
-          const nz = -tan.x / rLen;
-          [-1, 1].forEach((side) => {
-            const pile = new THREE.Mesh(new THREE.BoxGeometry(1.1, pt.y + 0.4, 1.3), curbMat);
-            pile.position.set(pt.x + side * nx * (halfW - 1.1), (pt.y - 0.5) * 0.5, pt.z + side * nz * (halfW - 1.1));
-            pile.rotation.y = yaw;
-            grp.add(pile);
-          });
-          const cap = new THREE.Mesh(new THREE.BoxGeometry(bSpec.width - 0.4, 0.72, 1.4), curbMat);
-          cap.position.set(pt.x, pt.y - 0.55, pt.z);
-          cap.rotation.y = yaw;
-          grp.add(cap);
-        }
-
-        const railSegs = 46;
-        for (let s = 0; s < railSegs; s += 1) {
-          const p0 = bCurve.getPointAt(s / railSegs);
-          const p1 = bCurve.getPointAt((s + 1) / railSegs);
-          const midX = (p0.x + p1.x) * 0.5;
-          const midY = (p0.y + p1.y) * 0.5;
-          const midZ = (p0.z + p1.z) * 0.5;
-          if (midY < 1.2) continue;
-          if (Math.hypot(midX - startPt.x, midZ - startPt.z) < 18.0) continue;
-          if (Math.hypot(midX - endPt.x, midZ - endPt.z) < 26.0) continue;
-          if (bSpec.skywayMergePt && Math.hypot(midX - bSpec.skywayMergePt.x, midZ - bSpec.skywayMergePt.z) < 28.0) continue;
-          const dx = p1.x - p0.x;
-          const dz = p1.z - p0.z;
-          const segLen = Math.hypot(dx, dz) || 1;
-          const yaw = Math.atan2(dx, dz);
-          const pitch = -Math.atan2(p1.y - p0.y, segLen);
-          const rx = dz / segLen;
-          const rz = -dx / segLen;
-          [-1, 1].forEach((side) => {
-            const wall = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.88, segLen + 0.2), curbMat);
-            wall.position.set(midX + side * rx * (halfW + 0.3), midY + 0.42, midZ + side * rz * (halfW + 0.3));
-            wall.rotation.order = 'YXZ';
-            wall.rotation.y = yaw;
-            wall.rotation.x = pitch;
-            grp.add(wall);
-          });
         }
       }, -255, bridgeCz, 230);
     });
@@ -11165,10 +11113,10 @@ export class Driving3DModule {
       { cx: 515, cz: 58, w: 26, d: 26, h: 16, col: 0x1d393a, glow: 0x5effb2, swapR: 205 },
       { cx: 715, cz: 98, w: 46, d: 90, h: 14, col: 0x2c283d, glow: 0xffaa38, swapR: 215 },
       // Outer downtown North & South skyline framing blocks
-      { cx: -50, cz: -230, w: 26, d: 22, h: 36, col: 0x1d2840, glow: 0x56f0ff, swapR: 95 },
+      { cx: 14, cz: -270, w: 26, d: 22, h: 36, col: 0x1d2840, glow: 0x56f0ff, swapR: 95 },
       { cx: 34, cz: -230, w: 26, d: 22, h: 48, col: 0x202d48, glow: 0xff66cc, swapR: 95 },
       { cx: 118, cz: -230, w: 26, d: 22, h: 38, col: 0x1e2c46, glow: 0x56f0ff, swapR: 95 },
-      { cx: -50, cz: 230, w: 26, d: 22, h: 34, col: 0x1c2842, glow: 0xffb24c, swapR: 95 },
+      { cx: 14, cz: 270, w: 26, d: 22, h: 34, col: 0x1c2842, glow: 0xffb24c, swapR: 95 },
       { cx: 34, cz: 230, w: 26, d: 22, h: 44, col: 0x1f2d48, glow: 0x4ef5ff, swapR: 95 },
       { cx: 118, cz: 230, w: 26, d: 22, h: 36, col: 0x1e2b45, glow: 0xff66cc, swapR: 95 },
       { cx: -38, cz: -306, w: 28, d: 22, h: 52, col: 0x1b263e, glow: 0x56f0ff, swapR: 0 },
@@ -13041,6 +12989,56 @@ export class Driving3DModule {
     const archSteelMat = mats.landmarkAssets?.mats?.galvanizedSteelMat || mats.poleMat;
     const bulbMat = this.cityStreetBulbMat || mats.lampGlowMat;
 
+    const sampleCorridorPts = (id, curve, halfWidth) => {
+      if (!curve) return null;
+      const len = curve.getLength();
+      const count = Math.max(60, Math.ceil(len / 3.0));
+      const pts = [];
+      for (let i = 0; i <= count; i += 1) {
+        const p = curve.getPointAt(i / count);
+        pts.push({ x: p.x, y: p.y, z: p.z });
+      }
+      return { id, halfWidth, pts };
+    };
+    const allCorridors = [];
+    this.highwayBridgeCurves.forEach((hb) => allCorridors.push(sampleCorridorPts(hb.id, hb.curve, (hb.width || 14.0) * 0.5)));
+    (this.citySkywayCurves || []).forEach((sw) => allCorridors.push(sampleCorridorPts(sw.id, sw.curve, ((sw.spec?.width) || 12.0) * 0.5)));
+    (this.countryHighwayIndex?.curves || []).forEach((c) => allCorridors.push(sampleCorridorPts(c.spec?.id || 'country_hwy', c.curve, (c.spec?.width || 20.4) * 0.5)));
+    (this.coastalBridgeCurves || []).forEach((cb) => allCorridors.push(sampleCorridorPts(cb.id, cb.curve, (cb.width || 14.5) * 0.5)));
+    if (this.oceanDriveCurve) allCorridors.push(sampleCorridorPts('ocean_drive', this.oceanDriveCurve, 7.5));
+    const railLoopCurve = new THREE.CatmullRomCurve3(getMainRailLoopPoints(THREE), true, 'centripetal', 0.35);
+    allCorridors.push(sampleCorridorPts('rail_loop', railLoopCurve, 4.8));
+
+    const findClosestHit = (x, z, excludeId) => {
+      let best = null;
+      for (let ci = 0; ci < allCorridors.length; ci += 1) {
+        const c = allCorridors[ci];
+        if (!c || c.id === excludeId) continue;
+        let bestSq = Infinity;
+        let bestY = 0;
+        for (let pi = 0; pi < c.pts.length; pi += 1) {
+          const dx = x - c.pts[pi].x;
+          const dz = z - c.pts[pi].z;
+          const dSq = dx * dx + dz * dz;
+          if (dSq < bestSq) {
+            bestSq = dSq;
+            bestY = c.pts[pi].y;
+          }
+        }
+        const dist = Math.sqrt(bestSq);
+        if (!best || dist - c.halfWidth < best.edgeDist) {
+          best = { id: c.id, dist, edgeDist: dist - c.halfWidth, y: bestY };
+        }
+      }
+      return best;
+    };
+    const isOnCityGroundStreet = (x, z, pad = 2.0) => {
+      if (x < -208 || x > 222 || Math.abs(z) > 206) return false;
+      if (Math.abs(x) < 9.5 + pad || Math.abs(Math.abs(x) - 100) < 7.0 + pad || Math.abs(x + 195) < 7.5 + pad || Math.abs(x - 207) < 7.5 + pad) return true;
+      if (Math.abs(z) < 8.0 + pad || Math.abs(Math.abs(z) - 100) < 7.0 + pad || Math.abs(Math.abs(z) - 195) < 7.5 + pad) return true;
+      return false;
+    };
+
     this.highwayBridgeCurves.forEach((b) => {
       const grp = new THREE.Group();
       const bridgePoolGeos = [];
@@ -13050,7 +13048,7 @@ export class Driving3DModule {
       const startPt = curve.getPointAt(0);
       const endPt = curve.getPointAt(1);
 
-      // 1. Reinforced Concrete T-Piers reaching down to countryside terrain (never inside road intersections or merges)
+      // 1. Reinforced Concrete T-Piers reaching down to countryside terrain (never inside road intersections, rail, or merges)
       const pierCount = Math.max(5, Math.round(totalLen / 28));
       for (let i = 1; i < pierCount; i += 1) {
         const u = i / pierCount;
@@ -13058,6 +13056,10 @@ export class Driving3DModule {
         const pt = curve.getPointAt(u);
         if (Math.hypot(pt.x - startPt.x, pt.z - startPt.z) < 22.0) continue;
         if (Math.hypot(pt.x - endPt.x, pt.z - endPt.z) < 26.0) continue;
+        if (isOnCityGroundStreet(pt.x, pt.z, 2.2)) continue;
+        const hit = findClosestHit(pt.x, pt.z, b.id);
+        if (hit && hit.id === 'rail_loop' && hit.dist < 6.0) continue;
+        if (hit && hit.edgeDist < 2.4 && (hit.y < pt.y - 1.5 || Math.abs(pt.y - hit.y) < 3.0)) continue;
         const tan = curve.getTangentAt(u);
         const yaw = Math.atan2(tan.x, tan.z);
         const terrainY = pt.x < -198
@@ -13080,8 +13082,8 @@ export class Driving3DModule {
       }
 
       // 2. Concrete Bridge Parapet Walls, Steel Top Handrails & Colliders along elevated shoulders only
-      // (strictly trimmed clear of Ocean Drive T-junction & Countryside Highway merge apron!)
-      const segs = 44;
+      // (strictly trimmed clear of Ocean Drive T-junction, Midtown Skyway Y-merge & Countryside Highway merge apron!)
+      const segs = 48;
       for (let s = 0; s < segs; s += 1) {
         const u0 = s / segs;
         const u1 = (s + 1) / segs;
@@ -13106,6 +13108,8 @@ export class Driving3DModule {
         [-1, 1].forEach((side) => {
           const wx = midX + side * rx * (halfW + 0.34);
           const wz = midZ + side * rz * (halfW + 0.34);
+          const sideHit = findClosestHit(wx, wz, b.id);
+          if (sideHit && sideHit.edgeDist < 1.6 && Math.abs(midY - sideHit.y) < 2.8) return;
 
           const parapet = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.92, segLen + 0.25), concreteMat);
           parapet.position.set(wx, midY + 0.44, wz);
@@ -13131,30 +13135,33 @@ export class Driving3DModule {
           }
         });
 
-        // Bridge road streetlamps along elevated span every 6 segments
+        // Bridge road streetlamps along elevated span every 6 segments (skipping merge aprons)
         if (s % 6 === 2 && dStart >= 22.0 && dEnd >= 28.0) {
           const lx = midX - rx * (halfW + 0.36);
           const lz = midZ - rz * (halfW + 0.36);
-          const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.14, 6.2, 8), mats.poleMat);
-          pole.position.set(lx, midY + 3.1, lz);
-          grp.add(pole);
+          const lampHit = findClosestHit(lx, lz, b.id);
+          if (!lampHit || lampHit.edgeDist >= 1.8 || Math.abs(midY - lampHit.y) >= 2.8) {
+            const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.14, 6.2, 8), mats.poleMat);
+            pole.position.set(lx, midY + 3.1, lz);
+            grp.add(pole);
 
-          const arm = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.12, 0.14), mats.poleMat);
-          arm.position.set(lx + rx * 0.82, midY + 6.1, lz + rz * 0.82);
-          arm.rotation.y = yaw + Math.PI / 2;
-          grp.add(arm);
+            const arm = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.12, 0.14), mats.poleMat);
+            arm.position.set(lx + rx * 0.82, midY + 6.1, lz + rz * 0.82);
+            arm.rotation.y = yaw + Math.PI / 2;
+            grp.add(arm);
 
-          const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.16, 1.0), bulbMat);
-          lamp.position.set(lx + rx * 1.55, midY + 5.98, lz + rz * 1.55);
-          lamp.rotation.y = yaw + Math.PI / 2;
-          grp.add(lamp);
+            const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.16, 1.0), bulbMat);
+            lamp.position.set(lx + rx * 1.55, midY + 5.98, lz + rz * 1.55);
+            lamp.rotation.y = yaw + Math.PI / 2;
+            grp.add(lamp);
 
-          if (this.cityStreetPoolMat) {
-            const bridgePoolGeo = new THREE.PlaneGeometry(11.0, 12.5);
-            bridgePoolGeo.rotateX(-Math.PI / 2);
-            bridgePoolGeo.rotateY(yaw);
-            bridgePoolGeo.translate(midX - rx * 1.6, midY + 0.045, midZ - rz * 1.6);
-            bridgePoolGeos.push(bridgePoolGeo);
+            if (this.cityStreetPoolMat) {
+              const bridgePoolGeo = new THREE.PlaneGeometry(11.0, 12.5);
+              bridgePoolGeo.rotateX(-Math.PI / 2);
+              bridgePoolGeo.rotateY(yaw);
+              bridgePoolGeo.translate(midX - rx * 1.6, midY + 0.045, midZ - rz * 1.6);
+              bridgePoolGeos.push(bridgePoolGeo);
+            }
           }
         }
       }
@@ -13168,11 +13175,11 @@ export class Driving3DModule {
         this.cityStreetPoolMeshes.push(bridgePool);
       }
 
-      // 3. Structural Twin Steel Arch Ribs over main elevated crown span (u = 0.30..0.68)
+      // 3. Structural Twin Steel Arch Ribs over main elevated crown span west of Midtown merge (u = 0.44..0.78)
       const archSegs = 12;
       for (let a = 0; a < archSegs; a += 1) {
-        const ua = 0.30 + (a / archSegs) * 0.38;
-        const ub = 0.30 + ((a + 1) / archSegs) * 0.38;
+        const ua = 0.44 + (a / archSegs) * 0.34;
+        const ub = 0.44 + ((a + 1) / archSegs) * 0.34;
         const pa = curve.getPointAt(ua);
         const pb = curve.getPointAt(ub);
         const ta = a / archSegs;
@@ -13209,7 +13216,7 @@ export class Driving3DModule {
         });
       }
 
-      const midPt = curve.getPointAt(0.48);
+      const midPt = curve.getPointAt(0.60);
       const bridgeTag = this.createWorldTagSprite(b.label, 'Elevated Highway Viaduct · 7.2m', '#52ecff', 0.98);
       bridgeTag.position.set(midPt.x, midPt.y + 8.6, midPt.z);
       grp.add(bridgeTag);
@@ -34282,10 +34289,18 @@ export class Driving3DModule {
     rawSegs.push([0, 34, 0, 72.5]);
     rawSegs.push([0, 72.5, 0, 100]);
     rawSegs.push([0, 72.5, 14, 72.5]);
-    rawSegs.push([-100, -195, -246, -252]);
-    rawSegs.push([-246, -252, -418, -221]);
+    rawSegs.push([-100, -195, -250, -252]);
+    rawSegs.push([-250, -252, -458, -220]);
     rawSegs.push([-100, 195, -256, 260]);
-    rawSegs.push([-256, 260, -424, 253]);
+    rawSegs.push([-256, 260, -424, 254]);
+    rawSegs.push([-195, 0, -338, -66]);
+    rawSegs.push([-338, -66, -454, -9]);
+    rawSegs.push([-454, -9, -580, -110]);
+    rawSegs.push([-580, -110, -458, -220]);
+    rawSegs.push([-580, -110, -568, 128]);
+    rawSegs.push([-568, 128, -424, 254]);
+    rawSegs.push([-195, -100, -362, -40]);
+    rawSegs.push([-362, -40, -454, -9]);
 
     // Coastal Bridges across Biscayne Bay + Crosstown Elevated Skyway + Starlight Key East Island Road Grid
     rawSegs.push([148, -195, 207, -195]);

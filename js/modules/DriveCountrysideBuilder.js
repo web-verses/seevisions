@@ -121,7 +121,7 @@ export function getHighwayCurveSpecs() {
     {
       id: 'country_highway_north',
       width: HIGHWAY_WIDTH,
-      segments: 240,
+      segments: 260,
       pts: [
         [-202, 0.0, -100],
         [-222, 0.0, -100],
@@ -130,9 +130,11 @@ export function getHighwayCurveSpecs() {
         [-415, 3.15, -222],
         [-530, 2.75, -212],
         [-580, 2.08, -110],
-        [-556, 2.26, -44],
-        [-526, 2.42, -8],
-        [-516, 2.45, 36]
+        [-590, 2.12, -45],
+        [-592, 2.10, 18],
+        [-582, 2.00, 80],
+        [-568, 1.90, 128],
+        [-553, 1.98, 174]
       ]
     }
   ];
@@ -509,6 +511,7 @@ export function getCountrysideTerrainY(x, z, highwayIndex = null, bridgeSamples 
     let bestBSq = 26.0 * 26.0;
     for (let i = 0; i < bridgeSamples.length; i += 1) {
       const bs = bridgeSamples[i];
+      if (bs.skipTerrainGrade) continue;
       const dx = x - bs.x;
       const dz = z - bs.z;
       const dSq = dx * dx + dz * dz;
@@ -973,19 +976,18 @@ export function buildCountrysideHighways(moduleRef, root, curbMat, texPack, opts
     emb.userData = { editSlot: 'road', editTarget: 'curb' };
     root.add(emb);
 
-    // Concrete Jersey median barriers — cleanly gapped at City Gates, (-516, 36) Y-merge, bridges, AND BOTH Raceway exits
+    // Concrete Jersey median barriers — cleanly gapped at City Gates, Flyover Merges, Bridges, AND Raceway exits
     const totalPts = 160;
     let currentRun = [];
     for (let i = 0; i <= totalPts; i += 1) {
       const t = i / totalPts;
       const pt = curve.getPointAt(t);
       const nearCityGate = pt.x > -226.0;
-      const nearWestSkywayPortal = Math.hypot(pt.x - (-298), pt.z - (-22)) < 28.0;
-      const nearMerge = Math.hypot(pt.x - (-516), pt.z - 36) < 26.0;
+      const nearWestSkywayPortal = Math.hypot(pt.x - (-454), pt.z - (-9)) < 36.0;
       const nearNorthRaceExit = Math.hypot(pt.x - (-580), pt.z - (-110)) < 28.0;
-      const nearSouthRaceExit = Math.hypot(pt.x - (-568), pt.z - 128) < 28.0;
+      const nearSouthRaceExit = Math.hypot(pt.x - (-568), pt.z - 128) < 36.0 || Math.hypot(pt.x - (-553), pt.z - 174) < 28.0;
       const nearBridgeMerge = bridgeMergePts.some((m) => Math.hypot(pt.x - m.x, pt.z - m.z) < 36.0);
-      if (nearCityGate || nearWestSkywayPortal || nearMerge || nearNorthRaceExit || nearSouthRaceExit || nearBridgeMerge || t < 0.05 || t > 0.95) {
+      if (nearCityGate || nearWestSkywayPortal || nearNorthRaceExit || nearSouthRaceExit || nearBridgeMerge || t < 0.05 || t > 0.95) {
         if (currentRun.length > 6) addBarrierRun(currentRun);
         currentRun = [];
       } else {
@@ -999,9 +1001,9 @@ export function buildCountrysideHighways(moduleRef, root, curbMat, texPack, opts
 
   // Smooth flared Y-merge & Raceway exit aprons
   [
-    [-516, 2.466, 36, 14.8],
+    [-454, 3.455, -9, 14.5],
     [-579, 2.095, -110, 13.8],
-    [-568, 1.922, 128, 13.8]
+    [-568, 1.922, 128, 15.2]
   ].forEach(([ax, ay, az, rad]) => {
     const cap = new THREE.Mesh(new THREE.CircleGeometry(rad, 32), junctionMat);
     cap.rotation.x = -Math.PI / 2;
@@ -2049,12 +2051,12 @@ export function buildCountrysideLandscapeAndVegetation(moduleRef, root, highwayI
       const px = s.x + s.rx * off;
       const pz = s.z + s.rz * off;
       if (px > -228.0) return false;
-      if (Math.hypot(px - (-516), pz - 36) < 28.0) return false;
-      if (Math.hypot(s.x - (-516), s.z - 36) < 28.0) return false;
+      if (Math.hypot(px - (-454), pz - (-9)) < 36.0 || Math.hypot(s.x - (-454), s.z - (-9)) < 36.0) return false;
       if (Math.hypot(px - (-580), pz - (-110)) < 28.0 || Math.hypot(s.x - (-580), s.z - (-110)) < 28.0) return false;
-      if (Math.hypot(px - (-568), pz - 128) < 28.0 || Math.hypot(s.x - (-568), s.z - 128) < 28.0) return false;
+      if (Math.hypot(px - (-568), pz - 128) < 36.0 || Math.hypot(s.x - (-568), s.z - 128) < 36.0) return false;
+      if (Math.hypot(px - (-553), pz - 174) < 28.0 || Math.hypot(s.x - (-553), s.z - 174) < 28.0) return false;
       if (bridgeMergePts.some((m) => Math.hypot(px - m.x, pz - m.z) < 36.0 || Math.hypot(s.x - m.x, s.z - m.z) < 36.0)) return false;
-      if (isNearAnyBridge(px, pz, 17.0)) return false;
+      if (isNearAnyBridge(px, pz, 19.0)) return false;
       return true;
     };
 

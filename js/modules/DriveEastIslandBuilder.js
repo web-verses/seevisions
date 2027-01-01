@@ -93,11 +93,11 @@ export function getCoastalBridgeSpecs() {
       style: 'bascule',
       pts: [
         [208, 0.0, -44],
-        [240, 1.55, -44],
-        [288, 5.15, -44],
-        [336, 6.65, -44],
-        [384, 5.15, -44],
-        [432, 1.55, -44],
+        [242, 1.25, -44],
+        [288, 3.85, -44],
+        [336, 5.20, -44],
+        [384, 3.85, -44],
+        [430, 1.25, -44],
         [465, 0.0, -44]
       ]
     },
@@ -167,7 +167,7 @@ export function buildCoastalBridgeRoads(host, root, mats) {
     for (let i = 0; i <= bSamples; i += 1) {
       const u = i / bSamples;
       const bp = bCurve.getPointAt(u);
-      host.highwayBridgeSamples.push({ x: bp.x, y: bp.y, z: bp.z, u });
+      host.highwayBridgeSamples.push({ x: bp.x, y: bp.y, z: bp.z, u, skipTerrainGrade: true });
     }
 
     // Visual marine piers, parapets, suspension cable towers / arches / bascule towers
@@ -211,10 +211,10 @@ export function buildCoastalBridgeRoads(host, root, mats) {
       const midZ = (p0.z + p1.z) * 0.5;
       if (Math.hypot(midX - startPt.x, midZ - startPt.z) < 20.0) continue;
       if (Math.hypot(midX - endPt.x, midZ - endPt.z) < 16.0) continue;
-      // Leave clean opening where Bay Interchange skyway ramps peel off North/South bridges
+      // Leave clean opening where open-water Bay Interchange skyway ramps peel off North/South bridges
       if (
         (bSpec.id === 'coastal_north_bridge' || bSpec.id === 'coastal_south_bridge') &&
-        midX >= 216 && midX <= 264
+        midX >= 286 && midX <= 334
       ) continue;
 
       const dx = p1.x - p0.x;
@@ -267,7 +267,7 @@ export function buildCoastalBridgeRoads(host, root, mats) {
 
     // Architectural Bridge Signature Superstructure
     if (bSpec.style === 'suspension') {
-      [0.36, 0.64].forEach((tu) => {
+      [0.30, 0.76].forEach((tu) => {
         const pt = bCurve.getPointAt(tu);
         const tan = bCurve.getTangentAt(tu);
         const yaw = Math.atan2(tan.x, tan.z);
@@ -297,12 +297,12 @@ export function buildCoastalBridgeRoads(host, root, mats) {
         neonBar.rotation.y = yaw;
         grp.add(neonBar);
 
-        // Fan stay cables forward and backward down to bridge edge
+        // Fan stay cables forward and backward down to bridge edge (leaving center bay ramp opening clear)
         [-1, 1].forEach((side) => {
           const topX = pt.x + side * nx * (halfW + 0.85);
           const topY = pt.y + towerH * 0.82;
           const topZ = pt.z + side * nz * (halfW + 0.85);
-          [-0.14, -0.09, -0.05, 0.05, 0.09, 0.14].forEach((du) => {
+          [-0.10, -0.06, 0.06, 0.10].forEach((du) => {
             const anchorU = Math.max(0.15, Math.min(0.85, tu + du));
             const ap = bCurve.getPointAt(anchorU);
             const at = bCurve.getTangentAt(anchorU);
@@ -1071,8 +1071,8 @@ export function buildEastIslandDistricts(host, root, mats, landmarkAssets) {
   }
 
   // Island outer seawall colliders (prevent driving directly into deep ocean except bridge/waterfront landings)
-  // West coast (x = 444): open at z = -195 (North Bridge), z = 0 (Midbay Bridge & Skyway), z = +195 (South Bridge)
-  [[-214, -206], [-182, -16], [16, 182], [206, 214]].forEach(([z0, z1]) => {
+  // West coast (x = 444): open at z = -195 (North Bridge), z = -44 (Midbay Bridge), z = 0 (Skyway), z = +195 (South Bridge)
+  [[-214, -206], [-182, -55], [-33, -16], [16, 182], [206, 214]].forEach(([z0, z1]) => {
     host.addCityCollider(440, 444, z0, z1, -4, 6, 'island_seawall');
   });
   // East Atlantic edge (x = 794)
