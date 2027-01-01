@@ -378,7 +378,7 @@ export function buildCoastalBridgeRoads(host, root, mats) {
     grp.add(bTag);
 
     root.add(grp);
-    host.registerStreamChunk(grp, midPt.x, midPt.z, 340);
+    host.registerStreamChunk(grp, midPt.x, midPt.z, 420, { tier: 'terrain' });
 
     builtCurves.push({
       id: bSpec.id,
@@ -643,7 +643,7 @@ export function buildEastIslandDistricts(host, root, mats, landmarkAssets) {
     });
 
     root.add(grp);
-    host.registerStreamChunk(grp, 515, -98, 200);
+    host.registerStreamChunk(grp, 515, -98, 260, { tier: 'building' });
   }
 
   // =========================================================================
@@ -691,7 +691,7 @@ export function buildEastIslandDistricts(host, root, mats, landmarkAssets) {
     grp.add(techTag);
 
     root.add(grp);
-    host.registerStreamChunk(grp, 615, -98, 200);
+    host.registerStreamChunk(grp, 615, -98, 260, { tier: 'building' });
   }
 
   // =========================================================================
@@ -811,7 +811,7 @@ export function buildEastIslandDistricts(host, root, mats, landmarkAssets) {
     });
 
     root.add(grp);
-    host.registerStreamChunk(grp, 715, -98, 220);
+    host.registerStreamChunk(grp, 715, -98, 275, { tier: 'building' });
   }
 
   // =========================================================================
@@ -887,7 +887,7 @@ export function buildEastIslandDistricts(host, root, mats, landmarkAssets) {
     grp.add(parkTag);
 
     root.add(grp);
-    host.registerStreamChunk(grp, 515, 98, 200);
+    host.registerStreamChunk(grp, 515, 98, 260, { tier: 'building' });
   }
 
   // =========================================================================
@@ -943,7 +943,7 @@ export function buildEastIslandDistricts(host, root, mats, landmarkAssets) {
     grp.add(yardTag);
 
     root.add(grp);
-    host.registerStreamChunk(grp, 615, 98, 200);
+    host.registerStreamChunk(grp, 615, 98, 260, { tier: 'building' });
   }
 
   // =========================================================================
@@ -1067,7 +1067,7 @@ export function buildEastIslandDistricts(host, root, mats, landmarkAssets) {
     }
 
     root.add(grp);
-    host.registerStreamChunk(grp, 715, 98, 220);
+    host.registerStreamChunk(grp, 715, 98, 275, { tier: 'building' });
   }
 
   // Island outer seawall colliders (prevent driving directly into deep ocean except bridge/waterfront landings)

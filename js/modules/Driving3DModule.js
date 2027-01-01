@@ -792,6 +792,9 @@ export class Driving3DModule {
     this.cityBuildingCatalog = [];
     this.activeCityBuildingIndex = 0;
     this.cityBuildingGroup = null;
+    this.distantSkylineGroup = null;
+    this._distantSkylineState = null;
+    this._streamHasPending = false;
     this.slotScaleSliderEl = null;
     this.cityBuildingsEl = null;
     this.worldBuilder = null;
@@ -2309,6 +2312,9 @@ export class Driving3DModule {
     this.cityBuildingCatalog = [];
     this.activeCityBuildingIndex = 0;
     this.cityBuildingGroup = null;
+    this.distantSkylineGroup = null;
+    this._distantSkylineState = null;
+    this._streamHasPending = false;
     this.trafficLightClock = 0;
     this.trafficSignalMats = null;
     this.bayWaterMat = null;
@@ -3941,6 +3947,15 @@ export class Driving3DModule {
                       <option value="quality" ${getQualityMode() === 'quality' ? 'selected' : ''}>High / Sharp</option>
                     </select>
                   </label>
+                  <label class="driving-inline-label" title="How far buildings, terrain, and city skyline remain visible">
+                    <span>View Distance</span>
+                    <select id="select-drive-draw-distance" class="driving-select">
+                      <option value="0.80">Compact (Max FPS)</option>
+                      <option value="1.00">Balanced</option>
+                      <option value="1.30">Wide Skyline</option>
+                      <option value="1.65">Full Horizon</option>
+                    </select>
+                  </label>
                   <button type="button" class="driving-btn driving-btn-sm driving-btn-upload" id="btn-drive-graphics" title="Configure GTAO, SSR Puddles, Volumetrics, Auto-Exposure, Motion Blur &amp; Shadows">
                     Graphics Pipeline
                   </button>
@@ -5422,6 +5437,7 @@ export class Driving3DModule {
     this.graphicsPanelEl = document.getElementById('driving-graphics-panel');
     this.graphicsBodyEl = document.getElementById('driving-graphics-body');
     const studioQualitySel = document.getElementById('select-drive-quality');
+    const studioDrawDistSel = document.getElementById('select-drive-draw-distance');
     const diagQualitySel = document.getElementById('select-diag-quality');
     const openDiagBtn = document.getElementById('btn-drive-diagnostics');
     const openGraphicsBtn = document.getElementById('btn-drive-graphics');
@@ -5443,6 +5459,19 @@ export class Driving3DModule {
       studioQualitySel.addEventListener('change', (e) => {
         handleQualityChange(e.target.value);
         studioQualitySel.blur();
+      });
+    }
+    if (studioDrawDistSel) {
+      this.syncDrawDistanceUI();
+      studioDrawDistSel.addEventListener('change', (e) => {
+        const distVal = parseFloat(e.target.value);
+        if (Number.isFinite(distVal)) {
+          const qpCur = this._qualityProfile || getQualityProfile();
+          const curGs = this._graphicsSettings || getGraphicsSettings(qpCur);
+          this.applyGraphicsSettings({ ...curGs, drawDistance: distVal, preset: 'custom' }, { persist: true });
+          if (this.graphicsPanelOpen) this.renderGraphicsSettingsModal();
+        }
+        studioDrawDistSel.blur();
       });
     }
     if (diagQualitySel) {
@@ -8106,8 +8135,8 @@ export class Driving3DModule {
     scene.environmentIntensity = 0.56;
     this.scene = scene;
 
-    const baseFar = qp.mobile ? 950 : 1600;
-    const camera = new THREE.PerspectiveCamera(56, width / height, 0.1, baseFar * (eg.drawDistance || 1));
+    const baseFar = qp.mobile ? 1150 : 1750;
+    const camera = new THREE.PerspectiveCamera(56, width / height, 0.1, Math.max(1100, baseFar * (eg.drawDistance || 1)));
     camera.position.set(this.carX, 1.66, this.carZ + 4.15);
     this.camera = camera;
 
@@ -10615,9 +10644,34 @@ export class Driving3DModule {
     obj.visible = true;
     obj.userData = obj.userData || {};
     obj.userData._isStreamChunk = true;
-    const minRad = this._qualityProfile?.constrained ? 68 : 185;
+    const inferredTier = meta?.tier || (
+      meta?.isHorizon
+        ? 'horizon'
+        : meta?.isParkedCar
+          ? 'detail'
+          : meta?.isCityBuilding
+            ? 'building'
+            : obj.isInstancedMesh
+              ? 'detail'
+              : radius >= 280
+                ? 'terrain'
+                : radius <= 165
+                  ? 'detail'
+                  : 'building'
+    );
+    const minRad = inferredTier === 'terrain'
+      ? 440
+      : inferredTier === 'building'
+        ? (this._qualityProfile?.constrained ? 230 : 250)
+        : (this._qualityProfile?.constrained ? 95 : 145);
     const effR = Math.max(radius, minRad);
-    this.streamChunks.push({ obj, cx, cz, rSq: effR * effR, meta });
+    this.streamChunks.push({
+      obj,
+      cx,
+      cz,
+      rSq: effR * effR,
+      meta: { ...meta, tier: inferredTier }
+    });
   }
 
   registerStreamLight(light, cx, cz, radius = 64, meta = {}) {
@@ -10650,11 +10704,31 @@ export class Driving3DModule {
     this._streamTickCount = (this._streamTickCount + 1) & 0x7fffffff;
     const moveSq = (fx - this._lastStreamX) * (fx - this._lastStreamX) + (fz - this._lastStreamZ) * (fz - this._lastStreamZ);
 
-    if (!force && moveSq < 12.25 && (this._streamTickCount % 8) !== 0) {
+    if (!force && !this._streamHasPending && moveSq < 12.25 && (this._streamTickCount % 8) !== 0) {
       return;
     }
     this._lastStreamX = fx;
     this._lastStreamZ = fz;
+
+    const qp = this._qualityProfile;
+    const drawDist = this._effectiveGraphics?.drawDistance || 1.0;
+    const streamRadScale = qp?.streamRadiusScale || 1.0;
+    const detailRadScale = qp?.detailRadiusScale || streamRadScale;
+    const perfTier = this._perfTier || 0;
+
+    const terrainTierMult = perfTier >= 4 ? 0.92 : 1.0;
+    const buildingTierMult = perfTier >= 4 ? 0.80 : (perfTier >= 3 ? 0.88 : (perfTier >= 2 ? 0.94 : 1.0));
+    const detailTierMult = perfTier >= 4 ? 0.56 : (perfTier >= 3 ? 0.68 : (perfTier >= 2 ? 0.80 : (perfTier >= 1 ? 0.90 : 1.0)));
+
+    const terrainScale = Math.max(0.86, streamRadScale * Math.max(0.88, drawDist) * terrainTierMult);
+    const buildingScale = Math.max(0.74, streamRadScale * drawDist * buildingTierMult);
+    const detailScale = Math.max(0.36, detailRadScale * drawDist * detailTierMult);
+
+    const terrainScaleSq = terrainScale * terrainScale;
+    const buildingScaleSq = buildingScale * buildingScale;
+    const detailScaleSq = detailScale * detailScale;
+
+    const pendingReveals = !force ? [] : null;
 
     for (let i = 0; i < this.streamChunks.length; i += 1) {
       const ch = this.streamChunks[i];
@@ -10663,20 +10737,50 @@ export class Driving3DModule {
         ch.obj.visible = false;
         continue;
       }
-      if (ch.meta?.isHorizon) {
+      const tier = ch.meta?.tier;
+      if (ch.meta?.isHorizon || tier === 'horizon') {
         ch.obj.visible = true;
         continue;
       }
       const dx = fx - ch.cx;
       const dz = fz - ch.cz;
       const dSq = dx * dx + dz * dz;
-      const tierRadScale = this._perfTier >= 4 ? 0.48 : (this._perfTier >= 3 ? 0.60 : (this._perfTier >= 2 ? 0.74 : (this._perfTier >= 1 ? 0.88 : 1.0)));
-      const radScale = (this._qualityProfile?.streamRadiusScale || 1.0) * (this._effectiveGraphics?.drawDistance || 1.0) * tierRadScale;
-      const effRSq = ch.rSq * radScale * radScale;
-      // Slight hysteresis band prevents edge pop
-      const showLimit = ch.obj.visible ? effRSq * 1.48 : effRSq * 1.28;
-      ch.obj.visible = dSq <= showLimit;
+      const scaleSq = tier === 'terrain'
+        ? terrainScaleSq
+        : (tier === 'detail' ? detailScaleSq : buildingScaleSq);
+      const effRSq = ch.rSq * scaleSq;
+      // Wide hysteresis band prevents edge flicker while driving
+      const showLimit = ch.obj.visible ? effRSq * 1.56 : effRSq * 1.30;
+      const wantVisible = dSq <= showLimit;
+
+      if (!wantVisible) {
+        ch.obj.visible = false;
+      } else if (!ch.obj.visible) {
+        if (force || tier === 'terrain') {
+          ch.obj.visible = true;
+        } else {
+          pendingReveals.push({ ch, dSq });
+        }
+      }
     }
+
+    if (pendingReveals) {
+      if (pendingReveals.length > 0) {
+        pendingReveals.sort((a, b) => a.dSq - b.dSq);
+        const revealBudget = qp?.constrained ? 3 : 8;
+        const count = Math.min(revealBudget, pendingReveals.length);
+        for (let r = 0; r < count; r += 1) {
+          pendingReveals[r].ch.obj.visible = true;
+        }
+        this._streamHasPending = pendingReveals.length > count;
+      } else {
+        this._streamHasPending = false;
+      }
+    } else {
+      this._streamHasPending = false;
+    }
+
+    this.updateDistantSkylineProxies(fx, fz, buildingScale);
 
     if (Array.isArray(this.worldTagSprites) && this.worldTagSprites.length > 0) {
       const tagMaxSq = this._qualityProfile?.constrained ? 4225 : 13225;
@@ -11024,6 +11128,150 @@ export class Driving3DModule {
     }
   }
 
+  buildDistantSkylineLayer() {
+    const THREE = this.THREE;
+    if (!THREE || !this.scene) return;
+    if (this.distantSkylineGroup) {
+      this.scene.remove(this.distantSkylineGroup);
+      this.disposeObject3D(this.distantSkylineGroup, true);
+      this.distantSkylineGroup = null;
+    }
+    this._distantSkylineState = null;
+    this.unregisterStreamChunksBy((entry) => entry.meta?.isDistantSkyline);
+
+    const skylineSpecs = [
+      // Mainland core skyline & block silhouettes (disappear seamlessly when close detailed blocks load)
+      { cx: -73, cz: -31.5, w: 30, d: 34, h: 42, col: 0x1e2b45, glow: 0x3ef2ff, swapR: 185 },
+      { cx: 73.5, cz: -36.5, w: 28, d: 30, h: 46, col: 0x202d48, glow: 0xff62c8, swapR: 185 },
+      { cx: 69, cz: 50.5, w: 26, d: 46, h: 38, col: 0x1d2942, glow: 0x52f2ff, swapR: 185 },
+      { cx: 148, cz: -50, w: 54, d: 54, h: 24, col: 0x222c44, glow: 0xff8ed6, swapR: 195 },
+      { cx: 148, cz: -148, w: 46, d: 46, h: 18, col: 0x233046, glow: 0xffd278, swapR: 195 },
+      { cx: 148, cz: 148, w: 48, d: 48, h: 24, col: 0x212f48, glow: 0x62f2ff, swapR: 195 },
+      { cx: -148, cz: 148, w: 48, d: 48, h: 26, col: 0x1e2c44, glow: 0x4ef5b8, swapR: 195 },
+      { cx: -148, cz: -120, w: 42, d: 42, h: 16, col: 0x222a3c, glow: 0xffaa52, swapR: 190 },
+      { cx: -72, cz: -147.5, w: 32, d: 54, h: 34, col: 0x1f2b44, glow: 0x5cf2ff, swapR: 185 },
+      { cx: 73, cz: -147.5, w: 32, d: 54, h: 36, col: 0x222d48, glow: 0xff62c8, swapR: 185 },
+      { cx: 168.5, cz: 50.5, w: 28, d: 56, h: 22, col: 0x233046, glow: 0xff9a44, swapR: 185 },
+      { cx: 127, cz: 72, w: 28, d: 30, h: 32, col: 0x1d2b45, glow: 0x4ef5ff, swapR: 185 },
+      { cx: 56, cz: 134, w: 36, d: 28, h: 20, col: 0x1b2b48, glow: 0x3fa8ff, swapR: 185 },
+      { cx: -52, cz: 143, w: 44, d: 44, h: 20, col: 0x242e42, glow: 0xffc668, swapR: 185 },
+      { cx: -169.5, cz: 50.5, w: 26, d: 52, h: 18, col: 0x222c40, glow: 0xff80c2, swapR: 185 },
+      // Starlight Key East Island skyline (visible from downtown & Biscayne waterfront!)
+      { cx: 590, cz: -148, w: 22, d: 28, h: 52, col: 0x192a46, glow: 0x48f2ff, swapR: 205 },
+      { cx: 590, cz: -60, w: 22, d: 28, h: 42, col: 0x1d2d4a, glow: 0x48f2ff, swapR: 205 },
+      { cx: 642, cz: -148, w: 22, d: 28, h: 58, col: 0x1a2844, glow: 0xff5ec8, swapR: 205 },
+      { cx: 642, cz: -56, w: 22, d: 28, h: 46, col: 0x1c2c4a, glow: 0x52f2ff, swapR: 205 },
+      { cx: 722, cz: -98, w: 32, d: 48, h: 48, col: 0x2a2d46, glow: 0xffcf58, swapR: 215 },
+      { cx: 515, cz: 58, w: 26, d: 26, h: 16, col: 0x1d393a, glow: 0x5effb2, swapR: 205 },
+      { cx: 715, cz: 98, w: 46, d: 90, h: 14, col: 0x2c283d, glow: 0xffaa38, swapR: 215 },
+      // Outer downtown North & South skyline framing blocks
+      { cx: -50, cz: -230, w: 26, d: 22, h: 36, col: 0x1d2840, glow: 0x56f0ff, swapR: 95 },
+      { cx: 34, cz: -230, w: 26, d: 22, h: 48, col: 0x202d48, glow: 0xff66cc, swapR: 95 },
+      { cx: 118, cz: -230, w: 26, d: 22, h: 38, col: 0x1e2c46, glow: 0x56f0ff, swapR: 95 },
+      { cx: -50, cz: 230, w: 26, d: 22, h: 34, col: 0x1c2842, glow: 0xffb24c, swapR: 95 },
+      { cx: 34, cz: 230, w: 26, d: 22, h: 44, col: 0x1f2d48, glow: 0x4ef5ff, swapR: 95 },
+      { cx: 118, cz: 230, w: 26, d: 22, h: 36, col: 0x1e2b45, glow: 0xff66cc, swapR: 95 },
+      { cx: -38, cz: -306, w: 28, d: 22, h: 52, col: 0x1b263e, glow: 0x56f0ff, swapR: 0 },
+      { cx: 14, cz: -306, w: 28, d: 22, h: 62, col: 0x1e2b46, glow: 0xff66cc, swapR: 0 },
+      { cx: 66, cz: -306, w: 28, d: 22, h: 46, col: 0x1c2942, glow: 0x56f0ff, swapR: 0 },
+      { cx: -38, cz: 306, w: 28, d: 22, h: 44, col: 0x1b273e, glow: 0xffb24c, swapR: 0 },
+      { cx: 14, cz: 306, w: 28, d: 22, h: 56, col: 0x1e2b46, glow: 0x4ef5ff, swapR: 0 },
+      { cx: 66, cz: 306, w: 28, d: 22, h: 42, col: 0x1c2942, glow: 0xff66cc, swapR: 0 }
+    ];
+
+    const grp = new THREE.Group();
+    grp.name = 'distant-skyline-proxies';
+    const boxGeo = new THREE.BoxGeometry(1, 1, 1);
+    const bodyMat = new THREE.MeshLambertMaterial({
+      color: 0xffffff,
+      emissive: 0x091020,
+      emissiveIntensity: 0.72
+    });
+    const capMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff
+    });
+
+    const count = skylineSpecs.length;
+    const bodyInst = new THREE.InstancedMesh(boxGeo, bodyMat, count);
+    const capInst = new THREE.InstancedMesh(boxGeo, capMat, count);
+    bodyInst.frustumCulled = false;
+    capInst.frustumCulled = false;
+    bodyInst.matrixAutoUpdate = false;
+    capInst.matrixAutoUpdate = false;
+    bodyInst.updateMatrix();
+    capInst.updateMatrix();
+
+    const colorTmp = new THREE.Color();
+    skylineSpecs.forEach((sp, idx) => {
+      colorTmp.setHex(sp.col);
+      bodyInst.setColorAt(idx, colorTmp);
+      colorTmp.setHex(sp.glow);
+      capInst.setColorAt(idx, colorTmp);
+    });
+    if (bodyInst.instanceColor) bodyInst.instanceColor.needsUpdate = true;
+    if (capInst.instanceColor) capInst.instanceColor.needsUpdate = true;
+
+    grp.add(bodyInst);
+    grp.add(capInst);
+    this.scene.add(grp);
+    this.distantSkylineGroup = grp;
+    this._distantSkylineState = {
+      bodyInst,
+      capInst,
+      specs: skylineSpecs,
+      dummy: new THREE.Object3D(),
+      visibleMask: new Uint8Array(count)
+    };
+    this.registerStreamChunk(grp, 120, 0, 2000, { isHorizon: true, isDistantSkyline: true, tier: 'horizon' });
+    const fx = this.isOnFoot ? this.playerX : this.carX;
+    const fz = this.isOnFoot ? this.playerZ : this.carZ;
+    this.updateDistantSkylineProxies(fx, fz, 1.0, true);
+  }
+
+  updateDistantSkylineProxies(fx, fz, buildingScale = 1.0, force = false) {
+    const st = this._distantSkylineState;
+    if (!st || !st.bodyInst || !st.capInst) return;
+    const { bodyInst, capInst, specs, dummy, visibleMask } = st;
+    const scaleClamped = Math.max(0.65, Math.min(1.15, buildingScale || 1.0));
+    let dirty = false;
+
+    for (let i = 0; i < specs.length; i += 1) {
+      const sp = specs[i];
+      const dx = fx - sp.cx;
+      const dz = fz - sp.cz;
+      const dSq = dx * dx + dz * dz;
+      const swapDist = sp.swapR * scaleClamped;
+      const shouldShow = dSq >= (swapDist * swapDist) ? 1 : 0;
+      if (!force && visibleMask[i] === shouldShow) continue;
+      visibleMask[i] = shouldShow;
+      dirty = true;
+
+      if (shouldShow) {
+        dummy.position.set(sp.cx, sp.h * 0.5, sp.cz);
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.set(sp.w, sp.h, sp.d);
+        dummy.updateMatrix();
+        bodyInst.setMatrixAt(i, dummy.matrix);
+
+        dummy.position.set(sp.cx, sp.h + 0.55, sp.cz);
+        dummy.scale.set(sp.w * 0.92, 1.05, sp.d * 0.92);
+        dummy.updateMatrix();
+        capInst.setMatrixAt(i, dummy.matrix);
+      } else {
+        dummy.position.set(sp.cx, -200, sp.cz);
+        dummy.scale.set(0, 0, 0);
+        dummy.updateMatrix();
+        bodyInst.setMatrixAt(i, dummy.matrix);
+        capInst.setMatrixAt(i, dummy.matrix);
+      }
+    }
+
+    if (dirty) {
+      bodyInst.instanceMatrix.needsUpdate = true;
+      capInst.instanceMatrix.needsUpdate = true;
+    }
+  }
+
   clearSideScenery() {
     this.sideProps.forEach((chunk) => {
       this.scene?.remove(chunk);
@@ -11031,6 +11279,13 @@ export class Driving3DModule {
         this.disposeObject3D(chunk, true);
       }
     });
+    if (this.distantSkylineGroup) {
+      this.scene?.remove(this.distantSkylineGroup);
+      this.disposeObject3D(this.distantSkylineGroup, true);
+      this.distantSkylineGroup = null;
+    }
+    this._distantSkylineState = null;
+    this._streamHasPending = false;
     if (this.cityBuildingGroup) {
       this.scene?.remove(this.cityBuildingGroup);
       this.disposeCityBuildingGroupShellOnly(this.cityBuildingGroup);
@@ -11043,7 +11298,7 @@ export class Driving3DModule {
       }
       this.parkedCarGroup = null;
     }
-    this.unregisterStreamChunksBy((entry) => !entry.meta?.isHorizon);
+    this.unregisterStreamChunksBy((entry) => !entry.meta?.isHorizon || entry.meta?.isDistantSkyline);
     this._lastStreamX = Infinity;
     this._lastStreamZ = Infinity;
     this.sideProps = [];
@@ -12078,7 +12333,7 @@ export class Driving3DModule {
     grp.add(bayPool);
 
     root.add(grp);
-    this.registerStreamChunk(grp, cx, cz, 145);
+    this.registerStreamChunk(grp, cx, cz, 145, { tier: 'detail' });
     this.stopZones.push({
       kind: 'bay',
       label,
@@ -12101,7 +12356,7 @@ export class Driving3DModule {
 
     const blkGrp = new THREE.Group();
     root.add(blkGrp);
-    this.registerStreamChunk(blkGrp, cx, cz, Math.max(165, Math.hypot(w, d) * 0.65 + 115));
+    this.registerStreamChunk(blkGrp, cx, cz, Math.max(225, Math.hypot(w, d) * 0.65 + 145), { tier: 'building' });
 
     const slabBlocked = this.isNearCurvedRoad(cx, cz, Math.min(w, d) * 0.35);
     if (!slabBlocked) {
@@ -12726,7 +12981,7 @@ export class Driving3DModule {
         });
 
         root.add(intGrp);
-        this.registerStreamChunk(intGrp, ix, iz, 155);
+        this.registerStreamChunk(intGrp, ix, iz, 155, { tier: 'detail' });
       });
     });
 
@@ -12960,7 +13215,7 @@ export class Driving3DModule {
       grp.add(bridgeTag);
 
       root.add(grp);
-      this.registerStreamChunk(grp, -210, b.id.includes('north') ? -220 : 220, 340);
+      this.registerStreamChunk(grp, -210, b.id.includes('north') ? -220 : 220, 420, { tier: 'terrain' });
     });
   }
 
@@ -13100,10 +13355,10 @@ export class Driving3DModule {
     root.add(northEastGrp);
     root.add(southWestGrp);
     root.add(southEastGrp);
-    this.registerStreamChunk(northWestGrp, -100, -100, 195);
-    this.registerStreamChunk(northEastGrp, 100, -100, 195);
-    this.registerStreamChunk(southWestGrp, -100, 100, 195);
-    this.registerStreamChunk(southEastGrp, 100, 100, 195);
+    this.registerStreamChunk(northWestGrp, -100, -100, 175, { tier: 'detail' });
+    this.registerStreamChunk(northEastGrp, 100, -100, 175, { tier: 'detail' });
+    this.registerStreamChunk(southWestGrp, -100, 100, 175, { tier: 'detail' });
+    this.registerStreamChunk(southEastGrp, 100, 100, 175, { tier: 'detail' });
 
     if (!this.isSoftwareGl) {
       [
@@ -13834,7 +14089,7 @@ export class Driving3DModule {
         },
         { recenter: true, cx: 0, cz: gz }
       );
-      this.registerStreamChunk(gantry, 0, gz, 155);
+      this.registerStreamChunk(gantry, 0, gz, 155, { tier: 'detail' });
     });
 
     // 2. 16 Interior City Blocks (4 x 4 grid): Neighborhood House Areas, Shops, Restaurants & Urban Mid-Rises
@@ -14046,8 +14301,8 @@ export class Driving3DModule {
     root.add(blvdSouthPalms);
     this.worldBuilder?.registerBuiltInTarget('prop:palms_blvd_n', blvdNorthPalms, { kind: 'prop', label: 'Grand Ocean North Palms' });
     this.worldBuilder?.registerBuiltInTarget('prop:palms_blvd_s', blvdSouthPalms, { kind: 'prop', label: 'Grand Ocean South Palms' });
-    this.registerStreamChunk(blvdNorthPalms, 0, -100, 175);
-    this.registerStreamChunk(blvdSouthPalms, 0, 115, 175);
+    this.registerStreamChunk(blvdNorthPalms, 0, -100, 170, { tier: 'detail' });
+    this.registerStreamChunk(blvdSouthPalms, 0, 115, 170, { tier: 'detail' });
 
     const crossWestPalms = new THREE.Group();
     const crossEastPalms = new THREE.Group();
@@ -14066,8 +14321,8 @@ export class Driving3DModule {
     root.add(crossEastPalms);
     this.worldBuilder?.registerBuiltInTarget('prop:palms_cross_w', crossWestPalms, { kind: 'prop', label: 'West Crossway Palms' });
     this.worldBuilder?.registerBuiltInTarget('prop:palms_cross_e', crossEastPalms, { kind: 'prop', label: 'East Crossway Palms' });
-    this.registerStreamChunk(crossWestPalms, -98, 0, 195);
-    this.registerStreamChunk(crossEastPalms, 98, 0, 195);
+    this.registerStreamChunk(crossWestPalms, -98, 0, 180, { tier: 'detail' });
+    this.registerStreamChunk(crossEastPalms, 98, 0, 180, { tier: 'detail' });
 
     // Biscayne Bay Boardwalk Coastal Palms & Glowing Miami Bollards (skipping piers & curved roads)
     const bayBoardwalkNorth = new THREE.Group();
@@ -14100,8 +14355,8 @@ export class Driving3DModule {
     root.add(bayBoardwalkSouth);
     this.worldBuilder?.registerBuiltInTarget('prop:bay_boardwalk_n', bayBoardwalkNorth, { kind: 'prop', label: 'Biscayne North Boardwalk' });
     this.worldBuilder?.registerBuiltInTarget('prop:bay_boardwalk_s', bayBoardwalkSouth, { kind: 'prop', label: 'Biscayne South Boardwalk' });
-    this.registerStreamChunk(bayBoardwalkNorth, 216, -70, 175);
-    this.registerStreamChunk(bayBoardwalkSouth, 216, 70, 175);
+    this.registerStreamChunk(bayBoardwalkNorth, 216, -70, 170, { tier: 'detail' });
+    this.registerStreamChunk(bayBoardwalkSouth, 216, 70, 170, { tier: 'detail' });
 
     // Seawall boundary colliders segmented between the 3 East Bay Piers & Mid-Bay Drawbridge (z = -44)
     this._activeBuilderTag = 'bldg:seawall_colliders';
@@ -14231,6 +14486,7 @@ export class Driving3DModule {
     }
     this.refreshDayNightAppearance();
     this.rebuildParkedCars();
+    this.buildDistantSkylineLayer();
     this.worldBuilder?.applyLayout({ rebuildMinimap: false });
     this.updateWorldStreaming(true);
 
@@ -20174,11 +20430,11 @@ export class Driving3DModule {
       const szB = Number(b?.fileSizeBytes) || 5 * 1024 * 1024;
       return szA - szB;
     });
-    const filteredSpecs = qp.mobile
+    const filteredSpecs = (qp.mobile || qp.chromebook || qp.lowPowerGpu)
       ? orderedSpecs.filter((s) => (
         s?.id === 'builtin-build-1' ||
         s?.id === 'builtin-build-2' ||
-        (Number(s?.fileSizeBytes) || 0) <= 4.5 * 1024 * 1024
+        (Number(s?.fileSizeBytes) || 0) <= (qp.mobile ? 4.5 : 5.5) * 1024 * 1024
       ))
       : orderedSpecs;
     const maxBuildings = Number.isFinite(qp.maxRepoBuildings)
@@ -31051,6 +31307,9 @@ export class Driving3DModule {
     this.cityBuildingCatalog = [];
     this.activeCityBuildingIndex = 0;
     this.cityBuildingGroup = null;
+    this.distantSkylineGroup = null;
+    this._distantSkylineState = null;
+    this._streamHasPending = false;
 
     for (const key of Array.from(this.createdTextureSets.keys())) {
       this.disposeCreatedTextureSet(key);
@@ -34594,8 +34853,8 @@ export class Driving3DModule {
     this.updateSkyEnvironment();
 
     if (this.camera) {
-      const baseFar = mobileGpu ? 950 : 1600;
-      this.camera.far = baseFar * (eg.drawDistance || 1.0);
+      const baseFar = mobileGpu ? 1150 : 1750;
+      this.camera.far = Math.max(1100, baseFar * (eg.drawDistance || 1.0));
       this.camera.updateProjectionMatrix();
     }
 
@@ -34685,7 +34944,25 @@ export class Driving3DModule {
       this._carProbeNeedsRefresh = true;
     }
 
+    this.syncDrawDistanceUI();
     this.updateWorldStreaming(true);
+  }
+
+  syncDrawDistanceUI() {
+    const sel = document.getElementById('select-drive-draw-distance');
+    if (!sel) return;
+    const dist = Number(this._graphicsSettings?.drawDistance ?? this._effectiveGraphics?.drawDistance ?? 1.0);
+    const options = [0.80, 1.00, 1.30, 1.65];
+    let best = options[1];
+    let bestDiff = Infinity;
+    for (let i = 0; i < options.length; i += 1) {
+      const diff = Math.abs(options[i] - dist);
+      if (diff < bestDiff) {
+        bestDiff = diff;
+        best = options[i];
+      }
+    }
+    sel.value = best.toFixed(2);
   }
 
   openGraphicsModal() {
@@ -34883,7 +35160,7 @@ export class Driving3DModule {
             <span class="gfx-label">Draw &amp; Streaming Distance</span>
             <strong class="gfx-val" data-gfx-val="drawDistance">${Math.round(gs.drawDistance * 100)}%</strong>
           </div>
-          <input type="range" class="builder-range" data-gfx-key="drawDistance" min="0.6" max="1.35" step="0.05" value="${gs.drawDistance}">
+          <input type="range" class="builder-range" data-gfx-key="drawDistance" min="0.6" max="1.8" step="0.05" value="${gs.drawDistance}">
         </div>
         <div class="gfx-row gfx-row-stack">
           <div class="gfx-row-head">

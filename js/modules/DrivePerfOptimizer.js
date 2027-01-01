@@ -234,7 +234,8 @@ export function getQualityProfile(overrideMode = null, { gpuRenderer = null } = 
     pedestrianVisRadius: mobile ? 44 : ((chromebook || lowPowerGpu || mode === 'performance') ? 34 : (lowEndDesktop ? 92 : 130)),
     trafficVisRadius: mobile ? 96 : ((chromebook || lowPowerGpu || mode === 'performance') ? 76 : (dedicatedGpu ? 250 : 195)),
     maxVisibleTrafficCars: (chromebook || lowPowerGpu || mode === 'performance') ? 5 : (lowEndDesktop ? 16 : Infinity),
-    streamRadiusScale: mobile ? (mode === 'performance' ? 0.56 : 0.66) : ((chromebook || lowPowerGpu || mode === 'performance') ? 0.48 : (lowEndDesktop ? 0.80 : (dedicatedGpu ? 1.05 : 0.95))),
+    streamRadiusScale: mobile ? (mode === 'performance' ? 0.70 : 0.82) : ((chromebook || lowPowerGpu || mode === 'performance') ? (mode === 'performance' ? 0.76 : 0.92) : (lowEndDesktop ? 0.92 : (dedicatedGpu ? 1.08 : 0.98))),
+    detailRadiusScale: mobile ? (mode === 'performance' ? 0.44 : 0.56) : ((chromebook || lowPowerGpu || mode === 'performance') ? 0.48 : (lowEndDesktop ? 0.68 : (dedicatedGpu ? 1.05 : 0.88))),
     vegetationScale: mobile ? (mode === 'performance' ? 0.34 : 0.45) : ((chromebook || lowPowerGpu || mode === 'performance') ? 0.30 : (lowEndDesktop ? 0.62 : 1.0)),
     rainCount: mobile ? 75 : ((chromebook || lowPowerGpu || mode === 'performance') ? 50 : (lowEndDesktop ? 200 : 520)),
     pbrSize: (mobile || effectivePerfDesktop) ? 128 : 512,
@@ -242,11 +243,11 @@ export function getQualityProfile(overrideMode = null, { gpuRenderer = null } = 
     minimapScale: mobile ? 0.45 : ((chromebook || lowPowerGpu) ? 0.45 : 1.0),
     skipBlockingCompileOnLaunch: mobile || constrainedDesktop || mode === 'performance',
     maxRepoBuildings: mobile
-      ? (mode === 'quality' ? 3 : (mode === 'performance' ? 1 : 2))
+      ? (mode === 'quality' ? 4 : (mode === 'performance' ? 2 : 3))
       : (chromebook || lowPowerGpu)
-        ? (mode === 'quality' ? 6 : (mode === 'performance' ? 1 : 2))
+        ? (mode === 'quality' ? 8 : (mode === 'performance' ? 3 : 6))
         : lowEndDesktop
-          ? (mode === 'quality' ? 10 : (mode === 'performance' ? 3 : 5))
+          ? (mode === 'quality' ? 12 : (mode === 'performance' ? 4 : 7))
           : Infinity
   };
 }
@@ -273,7 +274,7 @@ export const GRAPHICS_PRESETS = {
     windFoliage: false,
     trafficDensity: 0.6,
     pedestrianDensity: 0.5,
-    drawDistance: 0.76,
+    drawDistance: 0.88,
     fpsCap: 0
   },
   balanced: {
@@ -359,7 +360,7 @@ export function getDefaultGraphicsSettings(qualityProfile = null) {
     base.windFoliage = qp.mode === 'quality';
     base.trafficDensity = qp.mode === 'performance' ? 0.6 : (qp.mode === 'quality' ? 0.85 : 0.72);
     base.pedestrianDensity = qp.mode === 'performance' ? 0.45 : (qp.mode === 'quality' ? 0.8 : 0.6);
-    base.drawDistance = qp.mode === 'performance' ? 0.76 : (qp.mode === 'quality' ? 0.96 : 0.86);
+    base.drawDistance = qp.mode === 'performance' ? 0.82 : (qp.mode === 'quality' ? 1.05 : 0.92);
     return base;
   }
   if (qp.mode === 'performance' || qp.chromebook || qp.lowPowerGpu) {
@@ -380,7 +381,7 @@ export function getDefaultGraphicsSettings(qualityProfile = null) {
     base.windFoliage = false;
     base.trafficDensity = qp.mode === 'performance' ? 0.45 : 0.55;
     base.pedestrianDensity = qp.mode === 'performance' ? 0.38 : 0.45;
-    base.drawDistance = 0.66;
+    base.drawDistance = qp.mode === 'performance' ? 0.82 : 0.98;
     return base;
   }
   if (qp.constrained) {
@@ -400,7 +401,7 @@ export function getDefaultGraphicsSettings(qualityProfile = null) {
     base.windFoliage = false;
     base.trafficDensity = 0.75;
     base.pedestrianDensity = 0.70;
-    base.drawDistance = 0.88;
+    base.drawDistance = 0.96;
     return base;
   }
   if (qp.dedicatedGpu) {
@@ -461,7 +462,7 @@ export function sanitizeGraphicsSettings(raw = {}, fallbackProfile = null) {
     windFoliage: typeof src.windFoliage === 'boolean' ? src.windFoliage : defaults.windFoliage,
     trafficDensity: clampNum(src.trafficDensity, 0.25, 1.0, defaults.trafficDensity),
     pedestrianDensity: clampNum(src.pedestrianDensity, 0.25, 1.0, defaults.pedestrianDensity),
-    drawDistance: clampNum(src.drawDistance, 0.6, 1.35, defaults.drawDistance),
+    drawDistance: clampNum(src.drawDistance, 0.6, 1.8, defaults.drawDistance),
     fpsCap: validFps.has(fpsNum) ? fpsNum : defaults.fpsCap
   };
 }

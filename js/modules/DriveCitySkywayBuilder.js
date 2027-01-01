@@ -466,8 +466,8 @@ export function buildCitySkywayInfrastructure(host, root, roadMats, mats, landma
 
     root.add(grp);
     const midPt = curve.getPointAt(0.5);
-    const streamRad = isConstrained ? Math.max(165, Math.min(390, len * 0.52)) : Math.max(220, Math.min(540, len * 0.62));
-    host.registerStreamChunk(grp, midPt.x, midPt.z, streamRad);
+    const streamRad = isConstrained ? Math.max(260, Math.min(460, len * 0.65)) : Math.max(280, Math.min(560, len * 0.70));
+    host.registerStreamChunk(grp, midPt.x, midPt.z, streamRad, { tier: 'terrain' });
     builtSkyways.push({ id: spec.id, label: spec.label, curve, width: spec.width });
   });
 

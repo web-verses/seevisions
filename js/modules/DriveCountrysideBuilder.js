@@ -1636,7 +1636,7 @@ function buildOverheadHighwayGantry(THREE, moduleRef, root, sample, signTex, mat
 
   root.add(grp);
   if (typeof moduleRef.registerStreamChunk === 'function') {
-    moduleRef.registerStreamChunk(grp, sample.x, sample.z, 220);
+    moduleRef.registerStreamChunk(grp, sample.x, sample.z, 240, { tier: 'building' });
   }
 }
 
@@ -1783,7 +1783,7 @@ function buildOakwoodFarmstead(THREE, moduleRef, root, cx, cz, baseY, texPack, m
 
   root.add(grp);
   if (typeof moduleRef.registerStreamChunk === 'function') {
-    moduleRef.registerStreamChunk(grp, cx, cz, 220);
+    moduleRef.registerStreamChunk(grp, cx, cz, 260, { tier: 'building' });
   }
   moduleRef.withBuilderTag?.('bldg:country_barn', () => {
     moduleRef.addCityCollider(cx - 10, cx + 11, cz - 10, cz + 10, baseY - 1, baseY + 10);
@@ -1851,7 +1851,7 @@ function buildScenicOverlook(THREE, moduleRef, root, cx, cz, baseY, mats) {
 
   root.add(grp);
   if (typeof moduleRef.registerStreamChunk === 'function') {
-    moduleRef.registerStreamChunk(grp, cx, cz, 195);
+    moduleRef.registerStreamChunk(grp, cx, cz, 220, { tier: 'building' });
   }
   moduleRef.withBuilderTag?.('bldg:country_overlook', () => {
     moduleRef.addCityCollider(cx + px - 2.3, cx + px + 2.3, cz + pz - 1.9, cz + pz + 1.9, baseY - 1, baseY + 5);
@@ -2006,7 +2006,7 @@ export function buildCountrysideLandscapeAndVegetation(moduleRef, root, highwayI
       tileMesh.userData = { editSlot: 'road', editTarget: 'shoulder' };
       root.add(tileMesh);
       if (typeof moduleRef.registerStreamChunk === 'function') {
-        moduleRef.registerStreamChunk(tileMesh, tileCx, tileCz, 330);
+        moduleRef.registerStreamChunk(tileMesh, tileCx, tileCz, 460, { tier: 'terrain' });
       }
     }
   }
@@ -2027,7 +2027,7 @@ export function buildCountrysideLandscapeAndVegetation(moduleRef, root, highwayI
     );
     root.add(ribbon);
     if (typeof moduleRef.registerStreamChunk === 'function') {
-      moduleRef.registerStreamChunk(ribbon, getSilverCreekCenterX(streamZ), streamZ, 300);
+      moduleRef.registerStreamChunk(ribbon, getSilverCreekCenterX(streamZ), streamZ, 420, { tier: 'terrain' });
     }
   });
 
@@ -2284,7 +2284,7 @@ export function buildCountrysideLandscapeAndVegetation(moduleRef, root, highwayI
       grassInst.computeBoundingSphere();
       root.add(grassInst);
       if (typeof moduleRef.registerStreamChunk === 'function') {
-        moduleRef.registerStreamChunk(grassInst, sectorCx, sectorCz, 175);
+        moduleRef.registerStreamChunk(grassInst, sectorCx, sectorCz, 165, { tier: 'detail' });
       }
     });
   }
@@ -2484,7 +2484,7 @@ export function buildCountrysideLandscapeAndVegetation(moduleRef, root, highwayI
   const vegSectorSize = 160;
   const dummy = new THREE.Object3D();
   const col = new THREE.Color();
-  const spawnStreamedInstanced = (geo, mat, list, castShadow = false, hasColor = true, streamRadius = 250) => {
+  const spawnStreamedInstanced = (geo, mat, list, castShadow = false, hasColor = true, streamRadius = 250, tier = 'detail') => {
     if (!list.length) return;
     const buckets = new Map();
     list.forEach((item) => {
@@ -2522,19 +2522,19 @@ export function buildCountrysideLandscapeAndVegetation(moduleRef, root, highwayI
       mesh.computeBoundingSphere();
       root.add(mesh);
       if (typeof moduleRef.registerStreamChunk === 'function') {
-        moduleRef.registerStreamChunk(mesh, sectorCx, sectorCz, streamRadius);
+        moduleRef.registerStreamChunk(mesh, sectorCx, sectorCz, streamRadius, { tier });
       }
     });
   };
 
-  spawnStreamedInstanced(pineTrunkGeo, barkMat, pinePlacements, treeCastShadows, false, 255);
-  spawnStreamedInstanced(pineCanopyGeo, foliageMat, pinePlacements, treeCastShadows, true, 255);
+  spawnStreamedInstanced(pineTrunkGeo, barkMat, pinePlacements, treeCastShadows, false, 240, 'building');
+  spawnStreamedInstanced(pineCanopyGeo, foliageMat, pinePlacements, treeCastShadows, true, 240, 'building');
 
-  spawnStreamedInstanced(oakTrunkGeo, barkMat, oakPlacements, treeCastShadows, false, 255);
-  spawnStreamedInstanced(oakCanopyGeo, foliageMat, oakPlacements, treeCastShadows, true, 255);
+  spawnStreamedInstanced(oakTrunkGeo, barkMat, oakPlacements, treeCastShadows, false, 240, 'building');
+  spawnStreamedInstanced(oakCanopyGeo, foliageMat, oakPlacements, treeCastShadows, true, 240, 'building');
 
-  spawnStreamedInstanced(shrubGeo, foliageMat, shrubPlacements, false, true, 215);
-  spawnStreamedInstanced(boulderGeo, rockMat, rockPlacements, false, true, 230);
+  spawnStreamedInstanced(shrubGeo, foliageMat, shrubPlacements, false, true, 175, 'detail');
+  spawnStreamedInstanced(boulderGeo, rockMat, rockPlacements, false, true, 185, 'detail');
 
   // Add boundary colliders along west border outside bridge corridors (|z| = 218..360)
   // Split cleanly around North Bridge (z ≈ -252) and South Bridge (z ≈ +260) so elevated viaducts stay 100% clear
