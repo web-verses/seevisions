@@ -12165,6 +12165,52 @@ html.is-mobile-device .driving-held-food-hud {
   color: #ffffff;
 }
 
+.driving-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(4, 7, 15, 0.76);
+  backdrop-filter: blur(8px);
+}
+
+.driving-modal.is-hidden {
+  display: none !important;
+}
+
+.driving-modal-card {
+  position: relative;
+  pointer-events: auto;
+}
+
+.driving-btn-primary {
+  background: linear-gradient(135deg, rgba(18, 130, 178, 0.96), rgba(56, 212, 248, 0.88));
+  border-color: rgba(94, 242, 255, 0.88);
+  color: #06101e;
+  font-weight: 700;
+}
+
+.driving-btn-primary:hover:not(:disabled) {
+  background: linear-gradient(135deg, rgba(32, 160, 212, 0.98), rgba(94, 236, 255, 0.95));
+  border-color: #aef8ff;
+  color: #040b14;
+}
+
+.driving-btn-danger {
+  background: rgba(92, 18, 34, 0.92);
+  border-color: rgba(255, 92, 128, 0.56);
+  color: #ffd5de;
+}
+
+.driving-btn-danger:hover:not(:disabled) {
+  background: rgba(138, 22, 48, 0.96);
+  border-color: rgba(255, 118, 148, 0.9);
+  color: #ffffff;
+}
+
 
 
 

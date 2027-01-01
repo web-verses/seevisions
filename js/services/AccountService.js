@@ -3131,6 +3131,62 @@ class AccountServiceClass {
     }
   }
 
+  async updateSharedVehicleRecord(vehicleId, patch = {}) {
+    await this.init();
+    const cleanId = sanitizeId(vehicleId || '', '');
+    if (!cleanId || !this.user || !this.user.emailVerified || !this.db || !this.sdk) {
+      return { ok: false, reason: 'not_signed_in' };
+    }
+    const { doc, getDoc, updateDoc, serverTimestamp } = this.sdk.fsMod;
+    const path = `sharedVehicles/${cleanId}`;
+    const ref = doc(this.db, 'sharedVehicles', cleanId);
+    try {
+      const snap = await getDoc(ref);
+      if (!snap.exists()) return { ok: false, reason: 'not_found' };
+      const existing = snap.data() || {};
+      const updateFields = {};
+      if (typeof patch.name === 'string' && patch.name.trim()) {
+        updateFields.name = patch.name.trim().slice(0, 80);
+      }
+      if (typeof patch.brand === 'string' && patch.brand.trim()) {
+        updateFields.brand = patch.brand.trim().slice(0, 48);
+      }
+      const validDealers = ['dealer_euro', 'dealer_jdm', 'dealer_exotic', 'dealer_custom'];
+      if (patch.dealershipId && validDealers.includes(patch.dealershipId)) {
+        updateFields.dealershipId = patch.dealershipId;
+      }
+      const validPerfs = ['bmw_spec', 'drift_spec', 'street_sport', 'hyper_track'];
+      if (patch.perfPreset && validPerfs.includes(patch.perfPreset)) {
+        updateFields.perfPreset = patch.perfPreset;
+      }
+      if (patch.price !== undefined) {
+        const p = Number(patch.price);
+        if (Number.isFinite(p)) updateFields.price = Math.max(0, Math.min(50000000, Math.round(p)));
+      }
+      if (typeof patch.bodyColor === 'string' && patch.bodyColor.trim()) {
+        updateFields.bodyColor = patch.bodyColor.trim().slice(0, 24);
+      }
+      if (typeof patch.accentColor === 'string' && patch.accentColor.trim()) {
+        updateFields.accentColor = patch.accentColor.trim().slice(0, 24);
+      }
+      if (Object.keys(updateFields).length === 0) {
+        return { ok: true, vehicle: this._sanitizeSharedVehicleRecord(existing) };
+      }
+      updateFields.updatedAt = serverTimestamp();
+      await updateDoc(ref, updateFields);
+      return {
+        ok: true,
+        vehicle: this._sanitizeSharedVehicleRecord({ ...existing, ...updateFields, vehicleId: cleanId })
+      };
+    } catch (error) {
+      const msg = String(error?.code || error?.message || '').toLowerCase();
+      if (msg.includes('permission') || msg.includes('not-found')) {
+        return { ok: false, reason: msg };
+      }
+      this.handleFirestoreError(error, OperationType.WRITE, path);
+    }
+  }
+
   async deleteSharedVehicleRecord(vehicleId) {
     await this.init();
     const cleanId = sanitizeId(vehicleId || '', '');

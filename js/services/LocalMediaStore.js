@@ -9,6 +9,7 @@ const STORE_NAME = 'blobs';
 const SONGS_KEY = 'corelite_local_songs_v1';
 const VIDEOS_KEY = 'corelite_local_videos_v1';
 const VEHICLES_KEY = 'corelite_local_vehicles_v1';
+const DEALER_OVERRIDES_KEY = 'corelite_dealer_overrides_v1';
 
 const objectUrlCache = new Map();
 
@@ -235,6 +236,63 @@ export async function saveLocalVehicle(meta, glbFileOrBlob, liveryFileOrBlob = n
   const existing = getLocalVehicles().filter((v) => v.vehicleId !== vehicleId);
   writeCatalog(VEHICLES_KEY, [entry, ...existing]);
   return entry;
+}
+
+export function updateLocalVehicle(vehicleId, patch = {}) {
+  const id = String(vehicleId || '').trim();
+  if (!id) return null;
+  const current = getLocalVehicles();
+  let updated = null;
+  const next = current.map((v) => {
+    if (v.vehicleId !== id) return v;
+    updated = {
+      ...v,
+      ...(typeof patch.name === 'string' && patch.name.trim() ? { name: patch.name.trim().slice(0, 80) } : {}),
+      ...(typeof patch.brand === 'string' && patch.brand.trim() ? { brand: patch.brand.trim().slice(0, 48) } : {}),
+      ...(patch.dealershipId ? { dealershipId: patch.dealershipId } : {}),
+      ...(patch.perfPreset ? { perfPreset: patch.perfPreset } : {}),
+      ...(patch.price !== undefined && Number.isFinite(Number(patch.price))
+        ? { price: Math.max(0, Math.min(50000000, Math.round(Number(patch.price)))) }
+        : {}),
+      ...(typeof patch.bodyColor === 'string' && patch.bodyColor.trim() ? { bodyColor: patch.bodyColor.trim().slice(0, 24) } : {})
+    };
+    return updated;
+  });
+  if (updated) writeCatalog(VEHICLES_KEY, next);
+  return updated;
+}
+
+export function getLocalDealerOverrides() {
+  try {
+    const raw = localStorage.getItem(DEALER_OVERRIDES_KEY);
+    const parsed = raw ? JSON.parse(raw) : {};
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch (_err) {
+    return {};
+  }
+}
+
+export function saveLocalDealerOverride(vehicleId, patch = {}) {
+  const id = String(vehicleId || '').trim();
+  if (!id) return getLocalDealerOverrides();
+  const current = getLocalDealerOverrides();
+  if (patch?.clear === true) {
+    delete current[id];
+  } else {
+    current[id] = { ...(current[id] || {}), ...patch, updatedAtMs: Date.now() };
+  }
+  try {
+    localStorage.setItem(DEALER_OVERRIDES_KEY, JSON.stringify(current));
+  } catch (_err) {}
+  return current;
+}
+
+export function replaceLocalDealerOverrides(overrides = {}) {
+  const safe = overrides && typeof overrides === 'object' && !Array.isArray(overrides) ? overrides : {};
+  try {
+    localStorage.setItem(DEALER_OVERRIDES_KEY, JSON.stringify(safe));
+  } catch (_err) {}
+  return safe;
 }
 
 export async function deleteLocalVehicle(vehicleId) {

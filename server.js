@@ -14,6 +14,8 @@ const HOST = '0.0.0.0';
 
 // Expose only the static site asset directories and HTML entry points.
 app.use('/api/vehicles/publish', express.json({ type: ['application/json', 'text/plain'], limit: '512kb' }));
+app.use('/api/vehicles/update', express.json({ type: ['application/json', 'text/plain'], limit: '128kb' }));
+app.use('/api/vehicles/dealer-overrides', express.json({ type: ['application/json', 'text/plain'], limit: '128kb' }));
 app.use(express.json({ type: ['application/json', 'text/plain'], limit: '32kb' }));
 app.use('/assets', express.static(path.join(__dirname, 'assets')));
 const ASSETS_GITHUB_REPO = (process.env.GITHUB_ASSET_REPO || 'web-verses/seevisions').trim();
@@ -1077,8 +1079,63 @@ app.delete('/api/studio-items/:itemId', async (req, res) => {
 // ============================================================================
 const VEHICLE_UPLOAD_DIR = path.join(__dirname, 'public', 'uploads', 'vehicles');
 const VEHICLE_CATALOG_PATH = path.join(VEHICLE_UPLOAD_DIR, 'catalog.json');
+const VEHICLE_OVERRIDES_PATH = path.join(VEHICLE_UPLOAD_DIR, 'dealer-overrides.json');
 const VALID_DEALERSHIP_IDS = new Set(['dealer_euro', 'dealer_jdm', 'dealer_exotic', 'dealer_custom']);
 const VALID_PERF_PRESETS = new Set(['bmw_spec', 'drift_spec', 'street_sport', 'hyper_track']);
+
+function sanitizeDealerOverridePatchServer(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const out = {};
+  if (typeof raw.hidden === 'boolean') out.hidden = raw.hidden;
+  if (typeof raw.name === 'string' && raw.name.trim()) {
+    out.name = raw.name.trim().slice(0, 80);
+  }
+  if (typeof raw.brand === 'string' && raw.brand.trim()) {
+    out.brand = raw.brand.trim().slice(0, 48);
+  }
+  if (raw.dealershipId !== undefined && VALID_DEALERSHIP_IDS.has(raw.dealershipId)) {
+    out.dealershipId = raw.dealershipId;
+  }
+  if (raw.perfPreset !== undefined && VALID_PERF_PRESETS.has(raw.perfPreset)) {
+    out.perfPreset = raw.perfPreset;
+  }
+  if (raw.price !== undefined) {
+    const p = Number(raw.price);
+    if (Number.isFinite(p)) out.price = Math.max(0, Math.min(50000000, Math.round(p)));
+  }
+  if (typeof raw.bodyColor === 'string' && raw.bodyColor.trim()) {
+    out.bodyColor = raw.bodyColor.trim().slice(0, 24);
+  }
+  out.updatedAtMs = Date.now();
+  return out;
+}
+
+async function readDealerOverrides() {
+  try {
+    await fs.mkdir(VEHICLE_UPLOAD_DIR, { recursive: true });
+    const raw = await fs.readFile(VEHICLE_OVERRIDES_PATH, 'utf8');
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const out = {};
+    for (const [k, v] of Object.entries(parsed).slice(0, 300)) {
+      const cleanId = String(k || '').trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
+      if (!cleanId) continue;
+      const patch = sanitizeDealerOverridePatchServer(v);
+      if (patch) out[cleanId] = patch;
+    }
+    return out;
+  } catch (_err) {
+    return {};
+  }
+}
+
+async function writeDealerOverrides(map) {
+  await fs.mkdir(VEHICLE_UPLOAD_DIR, { recursive: true });
+  const tmp = `${VEHICLE_OVERRIDES_PATH}.tmp_${Date.now()}`;
+  await fs.writeFile(tmp, JSON.stringify(map || {}, null, 2), 'utf8');
+  await fs.rename(tmp, VEHICLE_OVERRIDES_PATH);
+  return map || {};
+}
 
 function sanitizeVehicleRecordServer(raw) {
   if (!raw || typeof raw !== 'object') return null;
@@ -1425,6 +1482,77 @@ app.post('/api/vehicles/publish', async (req, res) => {
   } catch (err) {
     console.error('Failed publishing vehicle metadata:', err);
     return res.status(500).json({ ok: false, error: 'Failed saving vehicle metadata.' });
+  }
+});
+
+app.post('/api/vehicles/update', async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    const vehicleId = String(req.body?.vehicleId || '').trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
+    if (!vehicleId) {
+      return res.status(400).json({ ok: false, error: 'Missing vehicleId.' });
+    }
+    const catalog = await readSharedVehiclesCatalog();
+    const existing = catalog.find((v) => v.vehicleId === vehicleId);
+    if (!existing) {
+      return res.status(404).json({ ok: false, error: 'Vehicle not found in server catalog.' });
+    }
+    const patch = sanitizeDealerOverridePatchServer(req.body) || {};
+    const merged = sanitizeVehicleRecordServer({
+      ...existing,
+      ...patch,
+      vehicleId: existing.vehicleId,
+      glbUrl: existing.glbUrl
+    });
+    if (!merged) {
+      return res.status(400).json({ ok: false, error: 'Invalid vehicle update fields.' });
+    }
+    const metaPath = path.resolve(VEHICLE_UPLOAD_DIR, `${merged.vehicleId}.meta.json`);
+    if (metaPath.startsWith(path.resolve(VEHICLE_UPLOAD_DIR) + path.sep)) {
+      await fs.writeFile(metaPath, JSON.stringify(merged, null, 2), 'utf8');
+    }
+    const next = catalog.map((v) => (v.vehicleId === merged.vehicleId ? merged : v));
+    await writeSharedVehiclesCatalog(next);
+    return res.json({ ok: true, vehicle: merged });
+  } catch (err) {
+    console.error('Failed updating vehicle metadata:', err);
+    return res.status(500).json({ ok: false, error: 'Failed updating vehicle metadata.' });
+  }
+});
+
+app.get('/api/vehicles/dealer-overrides', async (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    const overrides = await readDealerOverrides();
+    return res.json({ ok: true, overrides });
+  } catch (_err) {
+    return res.status(500).json({ ok: false, overrides: {} });
+  }
+});
+
+app.post('/api/vehicles/dealer-overrides', async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    if (req.body?.resetAll === true) {
+      await writeDealerOverrides({});
+      return res.json({ ok: true, overrides: {} });
+    }
+    const vehicleId = String(req.body?.vehicleId || '').trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
+    if (!vehicleId) {
+      return res.status(400).json({ ok: false, error: 'Missing vehicleId.' });
+    }
+    const overrides = await readDealerOverrides();
+    if (req.body?.clear === true) {
+      delete overrides[vehicleId];
+    } else {
+      const patch = sanitizeDealerOverridePatchServer(req.body);
+      overrides[vehicleId] = { ...(overrides[vehicleId] || {}), ...patch };
+    }
+    await writeDealerOverrides(overrides);
+    return res.json({ ok: true, overrides });
+  } catch (err) {
+    console.error('Failed saving dealer overrides:', err);
+    return res.status(500).json({ ok: false, error: 'Failed saving dealer overrides.' });
   }
 });
 

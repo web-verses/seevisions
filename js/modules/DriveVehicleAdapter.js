@@ -9,7 +9,14 @@
      3) Manual layer & brush placement editor
    ========================================================================== */
 
-import { getLocalVehicles } from '../services/LocalMediaStore.js?v=2';
+import {
+  getLocalVehicles,
+  updateLocalVehicle,
+  deleteLocalVehicle,
+  getLocalDealerOverrides,
+  saveLocalDealerOverride,
+  replaceLocalDealerOverrides
+} from '../services/LocalMediaStore.js?v=3';
 
 export const VEHICLE_PART_ROLES = [
   { id: 'body', label: 'Body / Livery Paint', token: 'LIVREA', color: '#38ecff' },
@@ -1614,4 +1621,187 @@ export async function fetchAllPublishedVehicles(accountService = null) {
   }
 
   return Array.from(byId.values()).sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0));
+}
+
+export async function fetchDealerOverrides() {
+  const local = getLocalDealerOverrides();
+  try {
+    const res = await fetch('api/vehicles/dealer-overrides', { cache: 'no-store' });
+    if (res.ok) {
+      const data = await res.json().catch(() => null);
+      if (data?.ok && data.overrides && typeof data.overrides === 'object') {
+        replaceLocalDealerOverrides(data.overrides);
+        return data.overrides;
+      }
+    }
+  } catch {
+    // Ignore offline / static fallback
+  }
+  return local;
+}
+
+export async function saveDealerOverride(vehicleId, patch = {}) {
+  if (!vehicleId) return {};
+  const nextLocal = saveLocalDealerOverride(vehicleId, patch);
+  try {
+    const res = await fetch('api/vehicles/dealer-overrides', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ vehicleId, ...patch })
+    });
+    if (res.ok) {
+      const data = await res.json().catch(() => null);
+      if (data?.ok && data.overrides) {
+        replaceLocalDealerOverrides(data.overrides);
+        return data.overrides;
+      }
+    }
+  } catch {
+    // Keep local override on offline fallback
+  }
+  return nextLocal;
+}
+
+export async function restoreBuiltinDealershipCars() {
+  replaceLocalDealerOverrides({});
+  try {
+    await fetch('api/vehicles/dealer-overrides', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ resetAll: true })
+    });
+  } catch {
+    // Ignore offline error
+  }
+  return {};
+}
+
+export async function fetchEffectiveDealershipFleet(accountService = null, builtinFleet = []) {
+  const [published, overrides] = await Promise.all([
+    fetchAllPublishedVehicles(accountService),
+    fetchDealerOverrides()
+  ]);
+
+  const applyOverride = (car) => {
+    if (!car?.vehicleId) return null;
+    const ov = overrides?.[car.vehicleId];
+    if (ov?.hidden) return null;
+    if (!ov) return { ...car };
+    return {
+      ...car,
+      ...(ov.name ? { name: ov.name } : {}),
+      ...(ov.brand ? { brand: ov.brand } : {}),
+      ...(ov.dealershipId ? { dealershipId: ov.dealershipId } : {}),
+      ...(ov.perfPreset ? { perfPreset: ov.perfPreset } : {}),
+      ...(ov.price !== undefined ? { price: Number(ov.price) } : {}),
+      ...(ov.bodyColor ? { bodyColor: ov.bodyColor, bodyColorHex: ov.bodyColor } : {})
+    };
+  };
+
+  const merged = [];
+  const seen = new Set();
+  published.forEach((v) => {
+    const eff = applyOverride(v);
+    if (eff && !seen.has(eff.vehicleId)) {
+      seen.add(eff.vehicleId);
+      merged.push(eff);
+    }
+  });
+  (Array.isArray(builtinFleet) ? builtinFleet : []).forEach((v) => {
+    const eff = applyOverride(v);
+    if (eff && !seen.has(eff.vehicleId)) {
+      seen.add(eff.vehicleId);
+      merged.push(eff);
+    }
+  });
+  return merged;
+}
+
+export async function updateDealershipVehicle(vehicle, patch = {}, accountService = null) {
+  if (!vehicle?.vehicleId) return { ok: false, error: 'Missing vehicle.' };
+  const cleanPatch = {
+    ...(typeof patch.name === 'string' && patch.name.trim() ? { name: patch.name.trim().slice(0, 80) } : {}),
+    ...(typeof patch.brand === 'string' && patch.brand.trim() ? { brand: patch.brand.trim().slice(0, 48) } : {}),
+    ...(patch.dealershipId ? { dealershipId: patch.dealershipId } : {}),
+    ...(patch.perfPreset ? { perfPreset: patch.perfPreset } : {}),
+    ...(patch.price !== undefined && Number.isFinite(Number(patch.price))
+      ? { price: Math.max(0, Math.min(50000000, Math.round(Number(patch.price)))) }
+      : {}),
+    ...(typeof patch.bodyColor === 'string' && patch.bodyColor.trim() ? { bodyColor: patch.bodyColor.trim().slice(0, 24) } : {})
+  };
+
+  if (vehicle.isBuiltin) {
+    await saveDealerOverride(vehicle.vehicleId, cleanPatch);
+    return {
+      ok: true,
+      vehicle: {
+        ...vehicle,
+        ...cleanPatch,
+        ...(cleanPatch.bodyColor ? { bodyColorHex: cleanPatch.bodyColor } : {})
+      }
+    };
+  }
+
+  let updated = null;
+  try {
+    const res = await fetch('api/vehicles/update', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ vehicleId: vehicle.vehicleId, ...cleanPatch })
+    });
+    const data = await res.json().catch(() => null);
+    if (res.ok && data?.ok && data.vehicle) updated = data.vehicle;
+  } catch {
+    // Ignore offline error
+  }
+
+  if (accountService && typeof accountService.updateSharedVehicleRecord === 'function') {
+    const fsRes = await accountService.updateSharedVehicleRecord(vehicle.vehicleId, cleanPatch).catch(() => null);
+    if (fsRes?.ok && fsRes.vehicle) updated = updated || fsRes.vehicle;
+  }
+
+  const localUpd = updateLocalVehicle(vehicle.vehicleId, cleanPatch);
+  if (localUpd && !updated) updated = localUpd;
+
+  // Also persist an override when user edits a community/Firestore vehicle they didn't originally upload
+  await saveDealerOverride(vehicle.vehicleId, { ...cleanPatch, hidden: false });
+
+  return {
+    ok: true,
+    vehicle: updated || {
+      ...vehicle,
+      ...cleanPatch,
+      ...(cleanPatch.bodyColor ? { bodyColorHex: cleanPatch.bodyColor } : {})
+    }
+  };
+}
+
+export async function removeVehicleFromDealership(vehicle, accountService = null) {
+  if (!vehicle?.vehicleId) return { ok: false };
+  if (vehicle.isBuiltin) {
+    await saveDealerOverride(vehicle.vehicleId, { hidden: true });
+    return { ok: true, mode: 'hidden' };
+  }
+
+  let serverDeleted = false;
+  try {
+    const res = await fetch(`api/vehicles/${encodeURIComponent(vehicle.vehicleId)}`, { method: 'DELETE' });
+    if (res.ok) serverDeleted = true;
+  } catch {
+    // Ignore offline error
+  }
+
+  let fsDeleted = false;
+  if (accountService && typeof accountService.deleteSharedVehicleRecord === 'function') {
+    const fsRes = await accountService.deleteSharedVehicleRecord(vehicle.vehicleId).catch(() => null);
+    fsDeleted = Boolean(fsRes?.ok);
+  }
+
+  await deleteLocalVehicle(vehicle.vehicleId).catch(() => null);
+
+  // Ensure it stays hidden from dealerships even if mirrored in Firestore by another account
+  if (!fsDeleted || !serverDeleted) {
+    await saveDealerOverride(vehicle.vehicleId, { hidden: true });
+  }
+  return { ok: true, mode: 'deleted' };
 }

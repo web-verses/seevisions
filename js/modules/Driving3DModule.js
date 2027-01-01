@@ -128,10 +128,10 @@ import {
   roundCurrency,
   normalizeWalletData
 } from '../services/AccountService.js?v=35';
-import { getLocalSongs, resolveMediaUrl } from '../services/LocalMediaStore.js?v=2';
+import { getLocalSongs, resolveMediaUrl } from '../services/LocalMediaStore.js?v=3';
 import { DriveFirstPersonArms, DriveIrisPassenger } from './DriveFirstPersonArms.js?v=8';
 import { DriveWheelFFB } from './DriveWheelFFB.js?v=1';
-import { DriveDealershipsSystem, BUILTIN_DEALER_FLEET } from './DriveDealershipsSystem.js?v=2';
+import { DriveDealershipsSystem, BUILTIN_DEALER_FLEET } from './DriveDealershipsSystem.js?v=3';
 import {
   DEALERSHIP_BRANDS,
   PERF_PRESETS,
@@ -141,8 +141,8 @@ import {
   classifyVehicleMeshes,
   computeCarSpaceAttributes,
   synthesizeBmwAuxFeatures,
-  fetchAllPublishedVehicles
-} from './DriveVehicleAdapter.js?v=1';
+  fetchEffectiveDealershipFleet
+} from './DriveVehicleAdapter.js?v=2';
 import {
   RACE_TRACK_CATALOG,
   loadRacePersonalBests,
@@ -24929,8 +24929,7 @@ export class Driving3DModule {
 
   async spawnPublishedVehicleById(vehicleId) {
     if (!vehicleId || !this.isActive) return false;
-    const fleet = await fetchAllPublishedVehicles(AccountService);
-    const merged = [...fleet, ...BUILTIN_DEALER_FLEET];
+    const merged = await fetchEffectiveDealershipFleet(AccountService, BUILTIN_DEALER_FLEET);
     const target = merged.find((v) => v.vehicleId === vehicleId);
     if (!target) {
       this.showPickupToast('Vehicle not found in published fleet.', 'warning');
@@ -24939,7 +24938,7 @@ export class Driving3DModule {
     return this.equipPublishedVehicleInDrive(target, { isTestDrive: false });
   }
 
-  async equipPublishedVehicleInDrive(vehicle, { isTestDrive = false } = {}) {
+  async equipPublishedVehicleInDrive(vehicle, { isTestDrive = false, fromDealership = false } = {}) {
     if (!vehicle || !vehicle.glbUrl || !this.isActive) return false;
     try {
       this.showPickupToast(`Adapting BMW systems for ${vehicle.name}...`, 'info');
@@ -25017,9 +25016,9 @@ export class Driving3DModule {
         this.livreaShaderState.uUseLivery.value = 0.0;
       }
 
-      // If player was on foot in a dealership showroom, place car & player on forecourt ready to drive!
+      // If triggered from a dealership (or on foot in showroom), place car & player on forecourt ready to drive!
       const dealer = DEALERSHIP_BRANDS.find((d) => d.id === vehicle.dealershipId);
-      if (this.isOnFoot && dealer) {
+      if ((fromDealership || this.isOnFoot) && dealer) {
         const dirZ = Math.cos(dealer.facingYaw || 0);
         this.carX = dealer.x;
         this.carZ = dealer.apronZ || (dealer.z + dirZ * 18);
@@ -25683,6 +25682,12 @@ export class Driving3DModule {
     ) {
       return true;
     }
+    if (
+      (this.isOnFoot || this.speed <= 3.5) &&
+      this.dealershipsSystem?.getNearestInteractable?.({ x: px, y: this.playerY, z: pz })
+    ) {
+      return true;
+    }
     return (
       (
         this.nearbyZone?.kind === 'motel_lot' ||
@@ -25954,6 +25959,14 @@ export class Driving3DModule {
       if (e.code === 'KeyE' || e.code === 'Escape') {
         e.preventDefault();
         this.exitCustomsGarage();
+      }
+      return;
+    }
+
+    if (this.dealershipsSystem?.isModalOpen?.()) {
+      if (e.code === 'Escape') {
+        e.preventDefault();
+        this.dealershipsSystem.closeShowroomModal();
       }
       return;
     }

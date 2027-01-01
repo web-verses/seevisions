@@ -102,14 +102,17 @@ import {
   buildAdaptationReport,
   createDefaultLiveryDoc,
   renderLiveryDocToCanvas,
-  fetchAllPublishedVehicles
-} from '../modules/DriveVehicleAdapter.js';
+  fetchEffectiveDealershipFleet,
+  updateDealershipVehicle,
+  removeVehicleFromDealership,
+  restoreBuiltinDealershipCars
+} from '../modules/DriveVehicleAdapter.js?v=2';
+import { BUILTIN_DEALER_FLEET } from '../modules/DriveDealershipsSystem.js?v=3';
 import { AccountService } from '../services/AccountService.js?v=35';
 import {
   saveLocalVehicle,
-  deleteLocalVehicle,
   resolveMediaUrl
-} from '../services/LocalMediaStore.js?v=2';
+} from '../services/LocalMediaStore.js?v=3';
 
 const $ = (id) => document.getElementById(id);
 
@@ -2310,13 +2313,35 @@ class VehicleAssetManagerApp {
   async refreshFleetList() {
     const container = $('published-fleet-list');
     if (!container) return;
-    const fleet = await fetchAllPublishedVehicles(this.accountService);
+    const fleet = await fetchEffectiveDealershipFleet(this.accountService, BUILTIN_DEALER_FLEET);
     container.innerHTML = '';
 
+    const restoreWrap = document.createElement('div');
+    restoreWrap.style.cssText = 'display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;gap:8px;';
+    restoreWrap.innerHTML = `
+      <span class="vm-hint" style="margin:0;">${fleet.length} car(s) across dealerships</span>
+      <button type="button" class="vm-btn vm-btn-xs vm-btn-ghost" data-action="restore-builtins">Restore Default Cars</button>
+    `;
+    restoreWrap.querySelector('[data-action="restore-builtins"]').addEventListener('click', async () => {
+      await restoreBuiltinDealershipCars();
+      this.showToast('Restored default dealership cars & prices.');
+      this.refreshFleetList();
+    });
+    container.appendChild(restoreWrap);
+
     if (fleet.length === 0) {
-      container.innerHTML = '<div class="vm-hint">No custom cars published yet. Upload or customize one above and publish!</div>';
+      const empty = document.createElement('div');
+      empty.className = 'vm-hint';
+      empty.textContent = 'No cars in dealerships. Publish one above or restore default cars.';
+      container.appendChild(empty);
       return;
     }
+
+    const esc = (str) => String(str ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
 
     fleet.forEach((v) => {
       const dealer = DEALERSHIP_BRANDS.find((d) => d.id === v.dealershipId);
@@ -2324,22 +2349,65 @@ class VehicleAssetManagerApp {
       item.className = 'vm-fleet-item';
       item.innerHTML = `
         <div class="vm-fleet-top">
-          <strong>${v.name}</strong>
+          <strong>${esc(v.name)}</strong>
           <span class="vm-badge vm-badge-cyan">$${Number(v.price || 0).toLocaleString()}</span>
         </div>
-        <div class="vm-fleet-meta">${v.brand} · ${dealer?.name || v.dealershipId}${v.isLocal ? ' · Local Browser' : ''}</div>
+        <div class="vm-fleet-meta">${esc(v.brand)} · ${esc(dealer?.name || v.dealershipId)}${v.isBuiltin ? ' · Dealership Stock' : ''}${v.isLocal ? ' · Local Browser' : ''}</div>
         <div class="vm-fleet-actions">
           <button type="button" class="vm-btn vm-btn-xs vm-btn-secondary" data-action="edit">Load</button>
-          <a href="player.html?story=room-114&amp;mode=free&amp;spawnVehicle=${encodeURIComponent(v.vehicleId)}" class="vm-btn vm-btn-xs vm-btn-primary">Drive in 3D Drive</a>
+          <button type="button" class="vm-btn vm-btn-xs vm-btn-ghost" data-action="edit-info">Edit Info / Price</button>
+          <a href="player.html?story=room-114&amp;mode=free&amp;spawnVehicle=${encodeURIComponent(v.vehicleId)}" class="vm-btn vm-btn-xs vm-btn-primary">Drive</a>
           <button type="button" class="vm-btn vm-btn-xs vm-btn-danger" data-action="delete">Remove</button>
         </div>
+        <div class="vm-fleet-edit-box is-hidden" style="margin-top:8px;padding-top:8px;border-top:1px solid rgba(255,255,255,0.1);display:none;flex-direction:column;gap:6px;">
+          <input type="text" class="vm-input" data-field="name" value="${esc(v.name)}" placeholder="Car Name" maxlength="80">
+          <div class="vm-grid-2">
+            <input type="text" class="vm-input" data-field="brand" value="${esc(v.brand)}" placeholder="Brand Label" maxlength="48">
+            <input type="number" class="vm-input" data-field="price" value="${Math.max(0, Math.round(Number(v.price || 0)))}" min="0" max="50000000" step="100" placeholder="Price ($)">
+          </div>
+          <div class="vm-grid-2">
+            <select class="vm-select" data-field="dealershipId">
+              ${DEALERSHIP_BRANDS.map((d) => `<option value="${d.id}" ${d.id === v.dealershipId ? 'selected' : ''}>${esc(d.name)}</option>`).join('')}
+            </select>
+            <select class="vm-select" data-field="perfPreset">
+              ${PERF_PRESETS.map((p) => `<option value="${p.id}" ${p.id === v.perfPreset ? 'selected' : ''}>${esc(p.label)}</option>`).join('')}
+            </select>
+          </div>
+          <div class="vm-inline-actions">
+            <button type="button" class="vm-btn vm-btn-xs vm-btn-ghost" data-action="cancel-info">Cancel</button>
+            <button type="button" class="vm-btn vm-btn-xs vm-btn-accent" data-action="save-info">Save Info &amp; Price</button>
+          </div>
+        </div>
       `;
+
+      const editBox = item.querySelector('.vm-fleet-edit-box');
       item.querySelector('[data-action="edit"]').addEventListener('click', () => this.loadPublishedIntoEditor(v));
+      item.querySelector('[data-action="edit-info"]').addEventListener('click', () => {
+        const open = editBox.style.display === 'flex';
+        editBox.style.display = open ? 'none' : 'flex';
+      });
+      item.querySelector('[data-action="cancel-info"]').addEventListener('click', () => {
+        editBox.style.display = 'none';
+      });
+      item.querySelector('[data-action="save-info"]').addEventListener('click', async () => {
+        const nameVal = editBox.querySelector('[data-field="name"]').value.trim();
+        const brandVal = editBox.querySelector('[data-field="brand"]').value.trim();
+        const priceVal = Number(editBox.querySelector('[data-field="price"]').value);
+        const dealerVal = editBox.querySelector('[data-field="dealershipId"]').value;
+        const perfVal = editBox.querySelector('[data-field="perfPreset"]').value;
+        await updateDealershipVehicle(v, {
+          ...(nameVal ? { name: nameVal } : {}),
+          ...(brandVal ? { brand: brandVal } : {}),
+          ...(Number.isFinite(priceVal) ? { price: Math.max(0, Math.round(priceVal)) } : {}),
+          ...(dealerVal ? { dealershipId: dealerVal } : {}),
+          ...(perfVal ? { perfPreset: perfVal } : {})
+        }, this.accountService);
+        this.showToast(`Updated "${nameVal || v.name}"!`);
+        this.refreshFleetList();
+      });
       item.querySelector('[data-action="delete"]').addEventListener('click', async () => {
-        await fetch(`api/vehicles/${encodeURIComponent(v.vehicleId)}`, { method: 'DELETE' }).catch(() => null);
-        await this.accountService.deleteSharedVehicleRecord(v.vehicleId).catch(() => null);
-        await deleteLocalVehicle(v.vehicleId).catch(() => null);
-        this.showToast(`Removed "${v.name}"`);
+        await removeVehicleFromDealership(v, this.accountService);
+        this.showToast(`Removed "${v.name}" from dealership`);
         this.refreshFleetList();
       });
       container.appendChild(item);
