@@ -2159,6 +2159,135 @@ class AccountServiceClass {
     }
   }
 
+  async fetchSharedSongs(maxCount = 80) {
+    try {
+      await Promise.race([
+        this.init(),
+        new Promise((_, reject) => setTimeout(() => reject(new Error('auth_init_timeout')), 3500))
+      ]);
+    } catch (_err) {
+      return [];
+    }
+    if (!this.db || !this.sdk) return [];
+    const { collection, query, orderBy, limit, getDocs } = this.sdk.fsMod;
+    const path = 'sharedSongs';
+    try {
+      const q = query(
+        collection(this.db, 'sharedSongs'),
+        orderBy('createdAtMs', 'desc'),
+        limit(Math.max(1, Math.min(120, maxCount)))
+      );
+      const snap = await getDocs(q);
+      const out = [];
+      snap.forEach((d) => {
+        const data = d.data();
+        if (data && data.songId && data.songUrl) out.push(data);
+      });
+      return out;
+    } catch (error) {
+      this.handleFirestoreError(error, OperationType.LIST, path);
+      return [];
+    }
+  }
+
+  subscribeSharedSongs(callback, maxCount = 80) {
+    if (typeof callback !== 'function') return () => {};
+    let unsub = null;
+    let cancelled = false;
+    this.init().then(() => {
+      if (cancelled || !this.db || !this.sdk) return;
+      const { collection, query, orderBy, limit, onSnapshot } = this.sdk.fsMod;
+      const q = query(
+        collection(this.db, 'sharedSongs'),
+        orderBy('createdAtMs', 'desc'),
+        limit(Math.max(1, Math.min(120, maxCount)))
+      );
+      unsub = onSnapshot(
+        q,
+        (snap) => {
+          const out = [];
+          snap.forEach((d) => {
+            const data = d.data();
+            if (data && data.songId && data.songUrl) out.push(data);
+          });
+          callback(out);
+        },
+        (error) => {
+          console.warn('Shared songs listener paused:', error?.code || error?.message || error);
+        }
+      );
+    }).catch(() => {});
+    return () => {
+      cancelled = true;
+      if (typeof unsub === 'function') {
+        try { unsub(); } catch (_err) {}
+      }
+    };
+  }
+
+  async publishSharedSongRecord(meta) {
+    await this.init();
+    if (!this.user || !this.user.emailVerified || !this.db || !this.sdk) {
+      return { ok: false, reason: 'not_signed_in' };
+    }
+    const songId = sanitizeId(meta?.songId || '');
+    if (!songId) throw new Error('Invalid song identifier.');
+    const uid = sanitizeId(this.user.uid);
+    const uploadedByName = String(this.user.displayName || this.profile?.displayName || meta?.uploadedByName || 'Player')
+      .trim()
+      .slice(0, 60) || 'Player';
+    const title = String(meta?.title || 'Published Track').trim().slice(0, 80) || 'Published Track';
+    const artist = String(meta?.artist || 'Community Artist').trim().slice(0, 60);
+    const stationId = meta?.stationId === 'hiphop' ? 'hiphop' : 'community';
+    const songUrl = String(meta?.songUrl || '').trim().slice(0, 500);
+    if (!songUrl) throw new Error('Missing song URL.');
+    const mimeType = String(meta?.mimeType || 'audio/mpeg').trim().slice(0, 64);
+    const sizeBytes = Math.max(0, Math.min(52428800, Math.floor(Number(meta?.sizeBytes) || 0)));
+    const createdAtMs = Math.max(0, Math.floor(Number(meta?.createdAtMs) || Date.now()));
+
+    const { doc, setDoc, serverTimestamp } = this.sdk.fsMod;
+    const path = `sharedSongs/${songId}`;
+    const ref = doc(this.db, 'sharedSongs', songId);
+    const payload = {
+      songId,
+      title,
+      artist,
+      stationId,
+      songUrl,
+      mimeType,
+      sizeBytes,
+      uploadedByUid: uid,
+      uploadedByName,
+      createdAtMs
+    };
+    try {
+      await setDoc(ref, {
+        ...payload,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp()
+      });
+      return { ok: true, song: payload };
+    } catch (error) {
+      this.handleFirestoreError(error, OperationType.WRITE, path);
+    }
+  }
+
+  async deleteSharedSongRecord(songId) {
+    await this.init();
+    const cleanId = sanitizeId(songId || '');
+    if (!cleanId || !this.user || !this.user.emailVerified || !this.db || !this.sdk) {
+      return { ok: false };
+    }
+    const { doc, deleteDoc } = this.sdk.fsMod;
+    const path = `sharedSongs/${cleanId}`;
+    try {
+      await deleteDoc(doc(this.db, 'sharedSongs', cleanId));
+      return { ok: true };
+    } catch (error) {
+      this.handleFirestoreError(error, OperationType.DELETE, path);
+    }
+  }
+
   // --------------------------------------------------------------------------
   // WARDROBE & OUTFIT STUDIO CLOUD SYNC (CATALOG + CHUNKED GLB + EQUIPPED)
   // --------------------------------------------------------------------------

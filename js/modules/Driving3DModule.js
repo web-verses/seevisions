@@ -180,7 +180,7 @@ import {
   AMMO_PACK_ROUNDS
 } from './DriveWeaponsSystem.js?v=3';
 import { DriveInteriorsController } from './DriveInteriorsBuilder.js?v=3';
-import { DriveMotelRoomSystem } from './DriveMotelRoomSystem.js?v=1';
+import { DriveMotelRoomSystem, ROOM114_BOUNDS } from './DriveMotelRoomSystem.js?v=1';
 import {
   EAST_ISLAND_MIN_X,
   EAST_ISLAND_MAX_X,
@@ -995,6 +995,9 @@ export class Driving3DModule {
     this.insideZone = null;
     this.motelLocation = { x: 22, z: 30, label: 'Neon Moonlight Motel' };
     this.motelRoomSystem = null;
+    this._sharedSongsUnsub = null;
+    this._serverSongs = [];
+    this._cloudSongs = [];
     this.railSubwayController = null;
     this.coastalBridgeCurves = [];
     this.citySkywayCurves = [];
@@ -2388,6 +2391,7 @@ export class Driving3DModule {
       ),
       getAudioContext: () => this.driveAudio?.ctx || null
     });
+    this.startSharedSongsSync();
     this.policeSystem = new DrivePoliceSystem({
       isSoundEnabled: () => this.isSoundEnabled(),
       getAudioContext: () => this._getSharedVoiceAudioContext(false)
@@ -2604,8 +2608,16 @@ export class Driving3DModule {
       const urlParams = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
       const urlDiag = urlParams?.get('diag') === '1';
       const urlShop = String(urlParams?.get('openShop') || '').toLowerCase();
+      const urlPlaySong = String(urlParams?.get('playSong') || '').trim();
+      const urlPlayVideo = String(urlParams?.get('playVideo') || '').trim();
       if (urlDiag) {
         this.openDiagnosticsModal();
+      } else if (urlPlaySong && !this._consumedUrlMedia) {
+        this._consumedUrlMedia = true;
+        void this.playSharedSongInDrive(urlPlaySong);
+      } else if (urlPlayVideo && !this._consumedUrlMedia) {
+        this._consumedUrlMedia = true;
+        void this.playSharedVideoInDrive(urlPlayVideo);
       } else if ((urlShop === 'wardrobe' || urlShop === 'boutique') && !this._consumedUrlShop) {
         this._consumedUrlShop = true;
         void this.openWardrobeBoutique();
@@ -3276,6 +3288,11 @@ export class Driving3DModule {
     if (this.worldBuilder) {
       this.worldBuilder.dispose();
       this.worldBuilder = null;
+    }
+
+    if (this._sharedSongsUnsub) {
+      try { this._sharedSongsUnsub(); } catch (_err) {}
+      this._sharedSongsUnsub = null;
     }
 
     if (this.driveRadio) {
@@ -15326,16 +15343,23 @@ export class Driving3DModule {
       ];
     }
     if (this.osScreen === 'media') {
-      return [
+      const radioSt = this.driveRadio?.getState?.();
+      const hasTracks = Number(radioSt?.trackCount || 0) > 0;
+      const list = [
         { action: 'goHome', arg: null },
         { action: 'radioPrev', arg: null },
         { action: 'radioPower', arg: null },
         { action: 'radioNext', arg: null },
         { action: 'radioBass', arg: null },
         { action: 'radioVolDown', arg: null },
-        { action: 'radioVolUp', arg: null },
-        { action: 'closeOs', arg: null }
+        { action: 'radioVolUp', arg: null }
       ];
+      if (hasTracks) {
+        list.push({ action: 'radioPrevTrack', arg: null });
+        list.push({ action: 'radioNextTrack', arg: null });
+      }
+      list.push({ action: 'closeOs', arg: null });
+      return list;
     }
     if (this.osScreen === 'maps') {
       const list = [
@@ -16109,7 +16133,10 @@ export class Driving3DModule {
 
       ctx.fillStyle = radioState.enabled ? '#9ab6de' : '#6c768b';
       ctx.font = 'bold 12px system-ui, sans-serif';
-      ctx.fillText(`${radioState.enabled ? (radioState.acousticMode || 'IN-CAR CLEAR') : 'RADIO OFF'} · VOL ${volPct}%`, 34, 160);
+      const nowPlayingSub = radioState.trackTitle
+        ? `${String(radioState.trackTitle).slice(0, 26)} · VOL ${volPct}%`
+        : `${radioState.enabled ? (radioState.acousticMode || 'IN-CAR CLEAR') : 'RADIO OFF'} · VOL ${volPct}%`;
+      ctx.fillText(nowPlayingSub, 34, 160);
 
       const bars = this.driveRadio?.getVisualizerBars?.(12) || [];
       const eqBaseX = w - 202;
@@ -16124,16 +16151,22 @@ export class Driving3DModule {
       }
 
       const radioButtons = [
-        { action: 'radioPrev', label: '< PREV', active: false, color: '#1b2844' },
+        { action: 'radioPrev', label: '< ST', active: false, color: '#1b2844' },
         { action: 'radioPower', label: radioState.enabled ? 'ON' : 'OFF', active: radioState.enabled, color: '#18845c' },
-        { action: 'radioNext', label: 'NEXT >', active: false, color: '#1b2844' },
+        { action: 'radioNext', label: 'ST >', active: false, color: '#1b2844' },
         { action: 'radioBass', label: radioState.bassBoost ? 'BASS+' : 'BASS', active: Boolean(radioState.bassBoost && radioState.enabled), color: '#8a34c9' },
         { action: 'radioVolDown', label: 'VOL -', active: false, color: '#1b2844' },
         { action: 'radioVolUp', label: 'VOL +', active: false, color: '#1b2844' }
       ];
-      const rPadX = 28;
-      const rGap = 8;
-      const rW = (w - rPadX * 2 - rGap * 5) / 6;
+      if (radioState.trackCount > 0) {
+        radioButtons.push(
+          { action: 'radioPrevTrack', label: '<< SONG', active: false, color: '#1b2844' },
+          { action: 'radioNextTrack', label: 'SONG >>', active: false, color: '#1b2844' }
+        );
+      }
+      const rPadX = 22;
+      const rGap = 6;
+      const rW = (w - rPadX * 2 - rGap * (radioButtons.length - 1)) / radioButtons.length;
       const rY = isLowFuel ? 184 : 194;
       const rH = isLowFuel ? 60 : 74;
       radioButtons.forEach((b, i) => {
@@ -16148,7 +16181,7 @@ export class Driving3DModule {
         ctx.stroke();
         ctx.fillStyle = '#ffffff';
         ctx.textAlign = 'center';
-        ctx.font = 'bold 14px system-ui, sans-serif';
+        ctx.font = radioButtons.length > 6 ? 'bold 12px system-ui, sans-serif' : 'bold 14px system-ui, sans-serif';
         ctx.fillText(b.label, bx + rW * 0.5, rY + rH * 0.5);
         this.osHitboxes.push({ x: bx, y: rY, w: rW, h: rH, action: b.action, arg: null });
       });
@@ -16364,6 +16397,14 @@ export class Driving3DModule {
       this.phoneSystem?.markDirty();
     } else if (action === 'radioNext') {
       this.driveRadio?.nextStation();
+      this.syncRadioHUD();
+      this.phoneSystem?.markDirty();
+    } else if (action === 'radioPrevTrack') {
+      this.driveRadio?.prevTrack();
+      this.syncRadioHUD();
+      this.phoneSystem?.markDirty();
+    } else if (action === 'radioNextTrack') {
+      this.driveRadio?.nextTrack();
       this.syncRadioHUD();
       this.phoneSystem?.markDirty();
     } else if (action === 'radioPower') {
@@ -24739,6 +24780,111 @@ export class Driving3DModule {
 
   syncRadioHUD() {
     this.updateDashDisplayCanvas(false);
+  }
+
+  startSharedSongsSync() {
+    if (!this._sharedSongsUnsub && typeof AccountService.subscribeSharedSongs === 'function') {
+      this._sharedSongsUnsub = AccountService.subscribeSharedSongs((list) => {
+        this._cloudSongs = Array.isArray(list) ? list : [];
+        this._mergeCommunitySongs();
+      });
+    }
+    void this.refreshSharedSongs();
+  }
+
+  async refreshSharedSongs() {
+    try {
+      const resp = await fetch('api/songs/list', { cache: 'no-store' });
+      if (resp.ok) {
+        const data = await resp.json();
+        if (Array.isArray(data?.songs)) {
+          this._serverSongs = data.songs;
+        }
+      }
+    } catch (_err) {}
+    try {
+      if (typeof AccountService.fetchSharedSongs === 'function') {
+        const cloud = await AccountService.fetchSharedSongs(80);
+        if (Array.isArray(cloud) && cloud.length > 0) {
+          this._cloudSongs = cloud;
+        }
+      }
+    } catch (_err) {}
+    return this._mergeCommunitySongs();
+  }
+
+  _mergeCommunitySongs() {
+    const map = new Map();
+    [...(this._cloudSongs || []), ...(this._serverSongs || [])].forEach((s) => {
+      if (!s || !s.songId || !s.songUrl) return;
+      if (!map.has(s.songId)) map.set(s.songId, s);
+    });
+    const merged = Array.from(map.values()).sort(
+      (a, b) => (Number(b.createdAtMs) || 0) - (Number(a.createdAtMs) || 0)
+    );
+    this.driveRadio?.setCommunitySongs?.(merged);
+    this.syncRadioHUD();
+    this.phoneSystem?.markDirty();
+    return merged;
+  }
+
+  async playSharedSongInDrive(songId) {
+    if (!songId || !this.isActive || !this.driveRadio) return false;
+    const songs = await this.refreshSharedSongs();
+    const target = songs.find((s) => s.songId === songId) || songId;
+    const res = this.driveRadio.playSong(target);
+    this.syncRadioHUD();
+    this.phoneSystem?.markDirty();
+    if (res?.ok) {
+      this.showPickupToast(`Playing on Car Radio: ${res.track?.title || 'Published Track'}`, 'info');
+      if (this.statusBadgeEl) {
+        this.statusBadgeEl.textContent = `Radio tuned to ${res.station?.freq || '103.5'} ${res.station?.name || 'COMMUNITY FM'} · ${res.track?.title || ''}`;
+      }
+      return true;
+    }
+    this.showPickupToast('Song not found or audio could not start (click anywhere if browser muted audio).', 'warning');
+    return false;
+  }
+
+  async playSharedVideoInDrive(videoId) {
+    if (!videoId || !this.isActive || !this.motelRoomSystem) return false;
+    await this.motelRoomSystem.refreshSharedVideos();
+    const vid = (this.motelRoomSystem.sharedVideos || []).find((v) => v.videoId === videoId);
+    if (!vid) {
+      this.showPickupToast('Video could not be found in the Room 114 catalog.', 'warning');
+      return false;
+    }
+
+    // Place player on foot inside Room 114 facing the Smart TV
+    this.forwardSpeed = 0;
+    this.lateralSpeed = 0;
+    this.speed = 0;
+    this.gearMode = 'P';
+    this.isParked = true;
+    this.inRideShare = false;
+    this.inBusRide = false;
+    this.isOnFoot = true;
+    this.playerX = ROOM114_BOUNDS.camPos.x;
+    this.playerY = ROOM114_BOUNDS.floorY;
+    this.playerZ = ROOM114_BOUNDS.camPos.z;
+    this.playerYaw = Math.PI;
+    this.playerPitch = 0;
+    this.footCamYaw = Math.PI;
+    this.footCamPitch = 0;
+    this.footVelX = 0;
+    this.footVelZ = 0;
+    this.footVelY = 0;
+    this.footGrounded = true;
+    this.resetInputs();
+    this.syncInteriorCameraVisuals(false);
+    this.syncFootModeUI();
+
+    this.motelRoomSystem.activeSharedVideoId = vid.videoId;
+    this.motelRoomSystem.loadVideoFile(vid.videoUrl, vid.title);
+    this.motelRoomSystem.openTvDock();
+    this.motelRoomSystem.toggleTvCamera(true);
+    this.showPickupToast(`Now playing on Room 114 TV: ${vid.title}`, 'info');
+    return true;
   }
 
   addHeatPoints(points = 100, reason = '') {

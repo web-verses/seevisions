@@ -64,3 +64,8 @@
 ## 8. User Wardrobe Sync Invariants (`/users/{userId}/wardrobe/{docId}`)
 1. Only verified authenticated owner (`isVerifiedUser() && isOwner(userId)`) can read/create/update/delete `/users/{userId}/wardrobe/main`; `allow list: if false`.
 2. Requires parent `/users/{userId}` document (`hasParentUser(userId)`), strict schema validation (`isValidUserWardrobe`), and bounded arrays (`ownedStudioItems <= 120`, `equippedStudioItems <= 40`).
+
+## 9. Shared Radio Song Library Invariants (`/sharedSongs/{songId}`)
+1. Public read (`allow get, list: if true;`) allows all players (including guests) to browse and play songs published for everyone on the Asset Manager and 3D Drive Car Radio; zero PII (`email`, etc.) is stored.
+2. Creating a shared song record requires `isVerifiedUser()`, `isValidId(songId)`, `incoming().uploadedByUid == request.auth.uid`, strict key allowlists (`hasAll`/`hasOnly`), bounded fields (`title <= 80`, `artist <= 60`, `stationId in ['community', 'hiphop']`, `songUrl <= 500`, `sizeBytes <= 52428800`), and server `request.time`.
+3. Updates/Deletes are strictly scoped to the creator (`existing().uploadedByUid == request.auth.uid`) or `isAdmin()`, keeping `songId`, `uploadedByUid`, and `createdAt` immutable.

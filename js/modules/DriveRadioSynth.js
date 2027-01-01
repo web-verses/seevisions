@@ -7,6 +7,12 @@
    - Realistic acoustic door/window muffling outside vs. crystal-clear inside
    ========================================================================== */
 
+const BASE_HIPHOP_TRACKS = [
+  { title: 'Track 1', artist: 'HIP HOP FM', url: 'assets/1.m4a' },
+  { title: 'Track 2', artist: 'HIP HOP FM', url: 'assets/2.m4a' },
+  { title: 'Track 3', artist: 'HIP HOP FM', url: 'assets/3.m4a' }
+];
+
 export const RADIO_STATIONS = [
   {
     id: 'nightwave',
@@ -46,11 +52,15 @@ export const RADIO_STATIONS = [
     name: 'HIP HOP FM',
     genre: 'Hip Hop',
     accent: '#ff7a38',
-    tracks: [
-      { title: 'Track 1', url: 'assets/1.m4a' },
-      { title: 'Track 2', url: 'assets/2.m4a' },
-      { title: 'Track 3', url: 'assets/3.m4a' }
-    ]
+    tracks: [...BASE_HIPHOP_TRACKS]
+  },
+  {
+    id: 'community',
+    freq: '103.5',
+    name: 'COMMUNITY FM',
+    genre: 'Published Songs',
+    accent: '#ff2ea6',
+    tracks: []
   },
   {
     id: 'neonclub',
@@ -194,18 +204,130 @@ export class DriveRadioSynth {
     const tracks = Array.isArray(station?.tracks) ? station.tracks : null;
     const trackCount = tracks ? tracks.length : 0;
     const trackIndex = trackCount > 0 ? (this.trackIndex % trackCount) : 0;
+    const activeTrack = trackCount > 0 ? tracks[trackIndex] : null;
     return {
       enabled: this.enabled,
       stationIndex: this.stationIndex,
       station,
       trackIndex,
       trackCount,
-      trackTitle: trackCount > 0 ? tracks[trackIndex]?.title || null : null,
+      trackId: activeTrack?.songId || null,
+      trackTitle: activeTrack?.title || null,
+      trackArtist: activeTrack?.artist || null,
       volume: this.volume,
       bassBoost: this.bassBoost,
       acousticMode: this._lastAcousticMode,
       bassLevel: this._currentBassLevel
     };
+  }
+
+  setCommunitySongs(songs = []) {
+    const normalized = Array.isArray(songs)
+      ? songs
+          .filter((s) => s && (s.songUrl || s.url))
+          .map((s) => ({
+            songId: String(s.songId || '').trim(),
+            title: String(s.title || 'Published Track').trim() || 'Published Track',
+            artist: String(s.artist || s.uploadedByName || 'Community Artist').trim() || 'Community Artist',
+            url: String(s.songUrl || s.url).trim(),
+            stationId: s.stationId === 'hiphop' ? 'hiphop' : 'community'
+          }))
+      : [];
+
+    const commSt = RADIO_STATIONS.find((s) => s.id === 'community');
+    const hiphopSt = RADIO_STATIONS.find((s) => s.id === 'hiphop');
+
+    if (commSt) {
+      commSt.tracks = normalized;
+    }
+    if (hiphopSt) {
+      const hiphopUploads = normalized.filter((t) => t.stationId === 'hiphop');
+      hiphopSt.tracks = [...BASE_HIPHOP_TRACKS, ...hiphopUploads];
+    }
+
+    const active = this.getStation();
+    if (Array.isArray(active?.tracks)) {
+      if (active.tracks.length === 0) {
+        this.trackIndex = 0;
+      } else if (this.trackIndex >= active.tracks.length) {
+        this.trackIndex = 0;
+      }
+      if (!this.disposed) {
+        this._syncTrackPlayback(false);
+      }
+    }
+    return {
+      communityCount: commSt ? commSt.tracks.length : 0,
+      hiphopCount: hiphopSt ? hiphopSt.tracks.length : 0
+    };
+  }
+
+  playSong(target) {
+    if (this.disposed) return { ok: false, reason: 'disposed' };
+    const wantId = typeof target === 'string'
+      ? target.trim()
+      : String(target?.songId || '').trim();
+    const wantUrl = typeof target === 'object' && target
+      ? String(target.songUrl || target.url || '').trim()
+      : '';
+    const prefStation = typeof target === 'object' && target && target.stationId === 'hiphop'
+      ? 'hiphop'
+      : 'community';
+
+    let foundStationIdx = -1;
+    let foundTrackIdx = -1;
+
+    // Prefer the song's assigned station first, then fall back to any track-based station
+    const searchOrder = [prefStation, prefStation === 'hiphop' ? 'community' : 'hiphop'];
+    for (const stId of searchOrder) {
+      const stIdx = RADIO_STATIONS.findIndex((s) => s.id === stId);
+      if (stIdx < 0) continue;
+      const tracks = Array.isArray(RADIO_STATIONS[stIdx].tracks) ? RADIO_STATIONS[stIdx].tracks : [];
+      const tIdx = tracks.findIndex((t) => (
+        (wantId && t.songId === wantId) ||
+        (wantUrl && t.url === wantUrl)
+      ));
+      if (tIdx >= 0) {
+        foundStationIdx = stIdx;
+        foundTrackIdx = tIdx;
+        break;
+      }
+    }
+
+    if (foundStationIdx < 0 && wantUrl) {
+      const commIdx = RADIO_STATIONS.findIndex((s) => s.id === 'community');
+      if (commIdx >= 0) {
+        const comm = RADIO_STATIONS[commIdx];
+        if (!Array.isArray(comm.tracks)) comm.tracks = [];
+        comm.tracks.unshift({
+          songId: wantId || `sng_direct_${Date.now().toString(36)}`,
+          title: String(target?.title || 'Published Track').trim() || 'Published Track',
+          artist: String(target?.artist || target?.uploadedByName || 'Community Artist').trim(),
+          url: wantUrl,
+          stationId: 'community'
+        });
+        foundStationIdx = commIdx;
+        foundTrackIdx = 0;
+      }
+    }
+
+    if (foundStationIdx < 0 || foundTrackIdx < 0) {
+      return { ok: false, reason: 'not_found' };
+    }
+
+    this.stationIndex = foundStationIdx;
+    this.trackIndex = foundTrackIdx;
+    this.enabled = true;
+    this.stepIndex = 0;
+    this.chordIndex = 0;
+    this._audioErrorCount = 0;
+    this._savePrefs();
+    this.unlock();
+    this._playStaticBurst(0.18);
+    this._syncTrackPlayback(true);
+    const st = this.getStation();
+    const track = st?.tracks?.[this.trackIndex] || null;
+    return { ok: true, station: st, track };
   }
 
   unlock() {
@@ -606,7 +728,7 @@ export class DriveRadioSynth {
   _scheduleAhead() {
     if (this.disposed || !this.initialized || !this.ctx) return;
     const station = this.getStation();
-    if (!this.enabled || !this.isSoundEnabled() || this.ctx.state !== 'running' || (station?.tracks && station.tracks.length > 0)) {
+    if (!this.enabled || !this.isSoundEnabled() || this.ctx.state !== 'running' || Array.isArray(station?.tracks) || !Array.isArray(station?.chords)) {
       this.nextStepTime = this.ctx.currentTime + 0.04;
       return;
     }

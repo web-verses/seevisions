@@ -890,6 +890,83 @@
         }
       },
       "required": ["userId", "taleel", "iris", "updatedAtMs", "createdAt", "updatedAt"]
+    },
+    "SharedSong": {
+      "title": "SharedSong",
+      "description": "Published community radio song available in 3D Drive Car Radio and Asset Manager for everyone (zero PII).",
+      "type": "object",
+      "properties": {
+        "songId": {
+          "type": "string",
+          "description": "Song document ID matching path wildcard.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "description": "Display title of the song.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "artist": {
+          "type": "string",
+          "description": "Artist or creator credit.",
+          "maxLength": 60
+        },
+        "stationId": {
+          "type": "string",
+          "enum": ["community", "hiphop"],
+          "description": "Target 3D Drive radio station.",
+          "maxLength": 24
+        },
+        "songUrl": {
+          "type": "string",
+          "description": "Relative or HTTPS audio URL.",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "mimeType": {
+          "type": "string",
+          "description": "Audio MIME type.",
+          "maxLength": 64
+        },
+        "sizeBytes": {
+          "type": "integer",
+          "description": "File size in bytes."
+        },
+        "uploadedByUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the uploader.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "uploadedByName": {
+          "type": "string",
+          "description": "Uploader display name label (zero PII).",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "createdAtMs": {
+          "type": "number",
+          "description": "Client creation timestamp in milliseconds for sorting."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp."
+        }
+      },
+      "required": [
+        "songId", "title", "artist", "stationId", "songUrl", "mimeType", "sizeBytes",
+        "uploadedByUid", "uploadedByName", "createdAtMs", "createdAt", "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -940,6 +1017,10 @@
     "/sharedVideos/{videoId}": {
       "schema": { "$ref": "#/entities/SharedVideo" },
       "description": "Community videos uploaded from the game and published to Saved for Everyone for all players to watch."
+    },
+    "/sharedSongs/{songId}": {
+      "schema": { "$ref": "#/entities/SharedSong" },
+      "description": "Community songs uploaded via Asset Manager and published for everyone to play in 3D Drive."
     },
     "/studioItems/{itemId}": {
       "schema": { "$ref": "#/entities/StudioItem" },

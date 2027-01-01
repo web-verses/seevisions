@@ -2660,8 +2660,9 @@ export class DrivePhoneSystem {
 
     RADIO_STATIONS.forEach((st, idx) => {
       const active = r.stationIndex === idx && r.enabled;
-      const hasTracks = Array.isArray(st.tracks) && st.tracks.length > 0;
-      const sh = active && hasTracks ? 132 : 104;
+      const isTrackStation = Array.isArray(st.tracks);
+      const hasTracks = isTrackStation && st.tracks.length > 0;
+      const sh = active && hasTracks ? 136 : 104;
       this._roundRect(ctx, 28, cy, CANVAS_W - 56, sh, 20);
       ctx.fillStyle = active ? 'rgba(24, 44, 72, 0.94)' : 'rgba(18, 24, 42, 0.88)';
       ctx.fill();
@@ -2679,10 +2680,17 @@ export class DrivePhoneSystem {
       ctx.fillText(st.name, 148, cy + 38);
 
       ctx.fillStyle = 'rgba(205, 220, 245, 0.72)';
-      ctx.font = '500 18px Inter, system-ui, sans-serif';
-      const subText = active && hasTracks
-        ? `${st.genre} · Playing Track ${(r.trackIndex || 0) + 1}/${st.tracks.length}`
-        : (hasTracks ? `${st.genre} · ${st.tracks.length} Tracks` : st.genre);
+      ctx.font = '500 17px Inter, system-ui, sans-serif';
+      let subText = st.genre;
+      if (active && hasTracks) {
+        const trackTitle = String(r.trackTitle || `Track ${(r.trackIndex || 0) + 1}`).trim();
+        const clipped = trackTitle.length > 26 ? `${trackTitle.slice(0, 24)}..` : trackTitle;
+        subText = `${clipped} (${(r.trackIndex || 0) + 1}/${st.tracks.length})`;
+      } else if (hasTracks) {
+        subText = `${st.genre} · ${st.tracks.length} ${st.tracks.length === 1 ? 'Song' : 'Songs'}`;
+      } else if (isTrackStation) {
+        subText = `${st.genre} · Upload in Asset Manager`;
+      }
       ctx.fillText(subText, 148, cy + 72);
 
       const id = `rad_st_${idx}`;
@@ -2693,20 +2701,33 @@ export class DrivePhoneSystem {
       });
 
       if (active && hasTracks) {
+        const prevId = `rad_prev_track_${idx}`;
+        const prevX = 148;
+        const trackY = cy + 94;
+        const btnW = 140;
+        const btnH = 30;
+        this._roundRect(ctx, prevX, trackY, btnW, btnH, 10);
+        ctx.fillStyle = 'rgba(255, 122, 56, 0.2)';
+        ctx.fill();
+        ctx.fillStyle = '#ffd6bf';
+        ctx.font = '700 14px Inter, system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('<<  Prev Song', prevX + btnW * 0.5, trackY + 15);
+        this._drawFocusOutline(ctx, prevId, prevX, trackY, btnW, btnH, 10, st.accent);
+        this._registerHitbox(prevId, prevX, trackY, btnW, btnH, () => {
+          this.onRadioCommand('prevTrack');
+          this.dirty = true;
+        });
+
         const skipId = `rad_next_track_${idx}`;
-        const skipX = 148;
-        const skipY = cy + 92;
-        const skipW = 190;
-        const skipH = 30;
-        this._roundRect(ctx, skipX, skipY, skipW, skipH, 10);
+        const skipX = prevX + btnW + 12;
+        this._roundRect(ctx, skipX, trackY, btnW, btnH, 10);
         ctx.fillStyle = 'rgba(255, 122, 56, 0.24)';
         ctx.fill();
         ctx.fillStyle = '#ffd6bf';
-        ctx.font = '700 15px Inter, system-ui, sans-serif';
-        ctx.textAlign = 'center';
-        ctx.fillText('Next Song  >>', skipX + skipW * 0.5, skipY + 15);
-        this._drawFocusOutline(ctx, skipId, skipX, skipY, skipW, skipH, 10, st.accent);
-        this._registerHitbox(skipId, skipX, skipY, skipW, skipH, () => {
+        ctx.fillText('Next Song  >>', skipX + btnW * 0.5, trackY + 15);
+        this._drawFocusOutline(ctx, skipId, skipX, trackY, btnW, btnH, 10, st.accent);
+        this._registerHitbox(skipId, skipX, trackY, btnW, btnH, () => {
           this.onRadioCommand('nextTrack');
           this.dirty = true;
         });

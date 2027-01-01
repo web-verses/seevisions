@@ -376,6 +376,34 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidSharedSong(data, songId) {
+      return data.keys().hasAll([
+        'songId', 'title', 'artist', 'stationId', 'songUrl', 'mimeType', 'sizeBytes',
+        'uploadedByUid', 'uploadedByName', 'createdAtMs', 'createdAt', 'updatedAt'
+      ])
+        && data.keys().hasOnly([
+          'songId', 'title', 'artist', 'stationId', 'songUrl', 'mimeType', 'sizeBytes',
+          'uploadedByUid', 'uploadedByName', 'createdAtMs', 'createdAt', 'updatedAt'
+        ])
+        && data.songId == songId
+        && isValidId(data.songId)
+        && isValidString(data.title, 1, 80)
+        && isValidString(data.artist, 0, 60)
+        && data.stationId is string
+        && data.stationId.size() <= 24
+        && data.stationId in ['community', 'hiphop']
+        && isValidString(data.songUrl, 1, 500)
+        && isValidString(data.mimeType, 0, 64)
+        && data.sizeBytes is int
+        && data.sizeBytes >= 0
+        && data.sizeBytes <= 52428800
+        && isValidId(data.uploadedByUid)
+        && isValidString(data.uploadedByName, 1, 60)
+        && isValidNumberInRange(data.createdAtMs, 0, 9999999999999)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     function isValidTransformTuple(tf) {
       return tf is map
         && tf.keys().hasAll(['pos', 'quat', 'scale'])
@@ -753,6 +781,30 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'updatedAt']);
       allow delete: if isVerifiedUser()
         && isValidId(videoId)
+        && (existing().uploadedByUid == request.auth.uid || isAdmin());
+    }
+
+    // Shared 3D Drive Car Radio Song Library ("Published for Everyone", zero PII)
+    match /sharedSongs/{songId} {
+      allow get: if isValidId(songId);
+      allow list: if true;
+      allow create: if isVerifiedUser()
+        && isValidId(songId)
+        && isValidSharedSong(incoming(), songId)
+        && incoming().uploadedByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(songId)
+        && isValidSharedSong(incoming(), songId)
+        && (existing().uploadedByUid == request.auth.uid || isAdmin())
+        && incoming().songId == existing().songId
+        && incoming().uploadedByUid == existing().uploadedByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'artist', 'stationId', 'updatedAt']);
+      allow delete: if isVerifiedUser()
+        && isValidId(songId)
         && (existing().uploadedByUid == request.auth.uid || isAdmin());
     }
 

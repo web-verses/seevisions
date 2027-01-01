@@ -98,6 +98,14 @@ app.get(['/outfit-studio', '/outfit-studio.html'], (req, res) => {
   res.sendFile(path.join(__dirname, 'outfit-studio.html'));
 });
 
+app.get(['/asset-manager', '/asset-manager.html'], (req, res) => {
+  if (req.path === '/asset-manager/') {
+    return res.redirect(302, '/asset-manager.html');
+  }
+  res.setHeader('Cache-Control', 'no-store');
+  res.sendFile(path.join(__dirname, 'asset-manager.html'));
+});
+
 app.get('/firebase-applet-config.json', (_req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   res.sendFile(path.join(__dirname, 'firebase-applet-config.json'));
@@ -497,6 +505,28 @@ app.post(
   }
 );
 
+app.delete('/api/world-builder/models/:fileName', async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const rawFile = String(req.params.fileName || '').trim();
+  if (!/^[a-zA-Z0-9_.-]+\.(glb|gltf)$/i.test(rawFile) || rawFile.includes('..')) {
+    return res.status(400).json({ ok: false, error: 'Invalid model filename.' });
+  }
+  try {
+    const filePath = path.resolve(MODEL_UPLOAD_DIR, rawFile);
+    if (!filePath.startsWith(path.resolve(MODEL_UPLOAD_DIR) + path.sep)) {
+      return res.status(400).json({ ok: false, error: 'Invalid model path.' });
+    }
+    await fs.unlink(filePath);
+    return res.json({ ok: true });
+  } catch (err) {
+    if (err?.code === 'ENOENT') {
+      return res.json({ ok: true });
+    }
+    console.error('Failed deleting uploaded model:', err);
+    return res.status(500).json({ ok: false, error: 'Delete failed.' });
+  }
+});
+
 // ============================================================================
 // SHARED TV VIDEO UPLOAD & "SAVED FOR EVERYONE" CATALOG
 // ============================================================================
@@ -517,9 +547,23 @@ async function readSharedVideoCatalog() {
     const raw = await fs.readFile(VIDEO_CATALOG_PATH, 'utf8');
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-    return parsed
-      .filter((v) => v && typeof v === 'object' && v.videoId && v.videoUrl)
-      .slice(0, 120);
+    const valid = [];
+    for (const v of parsed) {
+      if (!v || typeof v !== 'object' || !v.videoId || !v.videoUrl) continue;
+      if (String(v.videoUrl).startsWith('public/uploads/videos/')) {
+        const fileName = path.basename(String(v.videoUrl));
+        const filePath = path.resolve(VIDEO_UPLOAD_DIR, fileName);
+        if (!filePath.startsWith(path.resolve(VIDEO_UPLOAD_DIR) + path.sep)) continue;
+        try {
+          await fs.access(filePath);
+        } catch (_miss) {
+          continue;
+        }
+      }
+      valid.push(v);
+      if (valid.length >= 120) break;
+    }
+    return valid;
   } catch (_err) {
     return [];
   }
@@ -634,6 +678,171 @@ app.delete('/api/videos/:videoId', async (req, res) => {
     return res.json({ ok: true });
   } catch (err) {
     console.error('Failed deleting shared video:', err);
+    return res.status(500).json({ ok: false, error: 'Delete failed.' });
+  }
+});
+
+// ============================================================================
+// SHARED RADIO SONG UPLOAD & "SAVED FOR EVERYONE" CATALOG
+// ============================================================================
+const SONG_UPLOAD_DIR = path.join(__dirname, 'public', 'uploads', 'songs');
+const SONG_CATALOG_PATH = path.join(SONG_UPLOAD_DIR, 'catalog.json');
+const ALLOWED_SONG_EXTS = new Map([
+  ['.mp3', 'audio/mpeg'],
+  ['.m4a', 'audio/mp4'],
+  ['.wav', 'audio/wav'],
+  ['.ogg', 'audio/ogg'],
+  ['.aac', 'audio/aac'],
+  ['.flac', 'audio/flac'],
+  ['.webm', 'audio/webm']
+]);
+
+async function readSharedSongCatalog() {
+  try {
+    await fs.mkdir(SONG_UPLOAD_DIR, { recursive: true });
+    const raw = await fs.readFile(SONG_CATALOG_PATH, 'utf8');
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const valid = [];
+    for (const s of parsed) {
+      if (!s || typeof s !== 'object' || !s.songId || !s.songUrl) continue;
+      if (String(s.songUrl).startsWith('public/uploads/songs/')) {
+        const fileName = path.basename(String(s.songUrl));
+        const filePath = path.resolve(SONG_UPLOAD_DIR, fileName);
+        if (!filePath.startsWith(path.resolve(SONG_UPLOAD_DIR) + path.sep)) continue;
+        try {
+          await fs.access(filePath);
+        } catch (_miss) {
+          continue;
+        }
+      }
+      valid.push(s);
+      if (valid.length >= 160) break;
+    }
+    return valid;
+  } catch (_err) {
+    return [];
+  }
+}
+
+async function writeSharedSongCatalog(list) {
+  await fs.mkdir(SONG_UPLOAD_DIR, { recursive: true });
+  const bounded = Array.isArray(list) ? list.slice(0, 160) : [];
+  const tmp = `${SONG_CATALOG_PATH}.tmp_${Date.now()}`;
+  await fs.writeFile(tmp, JSON.stringify(bounded, null, 2), 'utf8');
+  await fs.rename(tmp, SONG_CATALOG_PATH);
+  return bounded;
+}
+
+app.get('/api/songs/list', async (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    const songs = await readSharedSongCatalog();
+    songs.sort((a, b) => (Number(b.createdAtMs) || 0) - (Number(a.createdAtMs) || 0));
+    res.json({ ok: true, songs });
+  } catch (err) {
+    console.error('Failed reading shared song catalog:', err);
+    res.status(500).json({ ok: false, songs: [] });
+  }
+});
+
+app.post(
+  '/api/songs/upload',
+  express.raw({ type: ['audio/*', 'video/webm', 'application/octet-stream'], limit: '50mb' }),
+  async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      const buf = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+      if (!buf.length) {
+        return res.status(400).json({ ok: false, error: 'Empty audio file.' });
+      }
+      if (buf.length > 50 * 1024 * 1024) {
+        return res.status(413).json({ ok: false, error: 'Song exceeds 50 MB upload limit.' });
+      }
+
+      const rawName = decodeURIComponent(String(req.headers['x-song-filename'] || 'track.mp3'));
+      const extRaw = path.extname(rawName).toLowerCase();
+      let ext = ALLOWED_SONG_EXTS.has(extRaw) ? extRaw : '';
+      const contentTypeHeader = String(req.headers['content-type'] || '').toLowerCase();
+      if (!ext) {
+        if (contentTypeHeader.includes('mp4') || contentTypeHeader.includes('m4a')) ext = '.m4a';
+        else if (contentTypeHeader.includes('wav')) ext = '.wav';
+        else if (contentTypeHeader.includes('ogg')) ext = '.ogg';
+        else if (contentTypeHeader.includes('aac')) ext = '.aac';
+        else if (contentTypeHeader.includes('flac')) ext = '.flac';
+        else if (contentTypeHeader.includes('webm')) ext = '.webm';
+        else ext = '.mp3';
+      }
+
+      const mimeType = ALLOWED_SONG_EXTS.get(ext) || 'audio/mpeg';
+      const rawTitleHeader = decodeURIComponent(String(req.headers['x-song-title'] || ''));
+      const fallbackTitle = path.basename(rawName, path.extname(rawName)).replace(/[_-]+/g, ' ').trim();
+      const title = (rawTitleHeader || fallbackTitle || 'Published Track').trim().slice(0, 80);
+      const rawArtistHeader = decodeURIComponent(String(req.headers['x-song-artist'] || ''));
+      const artist = rawArtistHeader.trim().slice(0, 60) || 'Community Artist';
+      const rawStation = String(req.headers['x-song-station'] || 'community').trim().toLowerCase();
+      const stationId = rawStation === 'hiphop' ? 'hiphop' : 'community';
+      const uploadedByUid = String(req.headers['x-uploader-uid'] || 'guest')
+        .replace(/[^a-zA-Z0-9_-]/g, '')
+        .slice(0, 128) || 'guest';
+      const uploadedByName = decodeURIComponent(String(req.headers['x-uploader-name'] || 'Player'))
+        .trim()
+        .slice(0, 60) || 'Player';
+
+      const songId = `sng_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+      const safeFileName = `${songId}${ext}`;
+      await fs.mkdir(SONG_UPLOAD_DIR, { recursive: true });
+      const destPath = path.resolve(SONG_UPLOAD_DIR, safeFileName);
+      if (!destPath.startsWith(path.resolve(SONG_UPLOAD_DIR) + path.sep)) {
+        return res.status(400).json({ ok: false, error: 'Invalid upload path.' });
+      }
+      await fs.writeFile(destPath, buf);
+
+      const entry = {
+        songId,
+        title,
+        artist,
+        stationId,
+        songUrl: `public/uploads/songs/${safeFileName}`,
+        mimeType,
+        sizeBytes: buf.length,
+        uploadedByUid,
+        uploadedByName,
+        createdAtMs: Date.now()
+      };
+
+      const catalog = await readSharedSongCatalog();
+      const next = [entry, ...catalog.filter((s) => s.songId !== songId)];
+      await writeSharedSongCatalog(next);
+      return res.json({ ok: true, song: entry });
+    } catch (err) {
+      console.error('Failed uploading shared song:', err);
+      return res.status(500).json({ ok: false, error: 'Song upload failed on server.' });
+    }
+  }
+);
+
+app.delete('/api/songs/:songId', async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const songId = String(req.params.songId || '').trim();
+  if (!/^[a-zA-Z0-9_-]{3,128}$/.test(songId)) {
+    return res.status(400).json({ ok: false, error: 'Invalid song ID.' });
+  }
+  try {
+    const catalog = await readSharedSongCatalog();
+    const target = catalog.find((s) => s.songId === songId);
+    const next = catalog.filter((s) => s.songId !== songId);
+    await writeSharedSongCatalog(next);
+    if (target?.songUrl?.startsWith('public/uploads/songs/')) {
+      const fileName = path.basename(target.songUrl);
+      const filePath = path.resolve(SONG_UPLOAD_DIR, fileName);
+      if (filePath.startsWith(path.resolve(SONG_UPLOAD_DIR) + path.sep)) {
+        await fs.unlink(filePath).catch(() => {});
+      }
+    }
+    return res.json({ ok: true });
+  } catch (err) {
+    console.error('Failed deleting shared song:', err);
     return res.status(500).json({ ok: false, error: 'Delete failed.' });
   }
 });
