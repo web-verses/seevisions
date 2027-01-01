@@ -30,7 +30,7 @@ import {
   renderLiveryDocToCanvas,
   fetchAllPublishedVehicles
 } from '../modules/DriveVehicleAdapter.js';
-import { AccountService } from '../services/AccountService.js';
+import { AccountService } from '../services/AccountService.js?v=35';
 
 const $ = (id) => document.getElementById(id);
 

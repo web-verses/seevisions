@@ -220,7 +220,8 @@ function handlePickedFile(file) {
   }
   if (detectedMode === 'song' && dom.inputArtist && !dom.inputArtist.value.trim()) {
     const acc = AccountService.getState?.();
-    const defaultArtist = acc?.displayName && acc.displayName !== 'Guest' ? acc.displayName : '';
+    const rawName = acc?.profile?.displayName || acc?.user?.displayName || '';
+    const defaultArtist = rawName && rawName !== 'Guest' ? rawName : '';
     if (defaultArtist) dom.inputArtist.value = defaultArtist;
   }
 
@@ -230,10 +231,11 @@ function handlePickedFile(file) {
 
 function getUploaderIdentity() {
   const acc = AccountService.getState?.();
-  const uid = AccountService.user?.uid || 'guest';
+  const uid = AccountService.user?.uid || acc?.user?.uid || 'guest';
   const name = String(
     AccountService.user?.displayName ||
-    acc?.displayName ||
+    acc?.profile?.displayName ||
+    acc?.user?.displayName ||
     'Player'
   ).trim().slice(0, 60) || 'Player';
   return { uid, name };
@@ -689,17 +691,24 @@ function renderAvatarInto(container, photoUrl, displayName) {
 
 function syncAccountUI(accountState) {
   if (!dom.accountBtn) return;
-  if (accountState?.signedIn) {
+  const user = accountState?.user || null;
+  const profile = accountState?.profile || null;
+  const signedIn = Boolean(user);
+  const displayName = profile?.displayName || user?.displayName || user?.email?.split('@')[0] || 'Traveler';
+  const photoUrl = profile?.avatarUrl || user?.photoURL || '';
+  const email = user?.email || '';
+
+  if (signedIn) {
     dom.accountBtn.classList.add('is-signed-in');
-    if (dom.headerAccountLabel) dom.headerAccountLabel.textContent = accountState.displayName;
-    renderAvatarInto(dom.headerAccountAvatar, accountState.photoUrl, accountState.displayName);
+    if (dom.headerAccountLabel) dom.headerAccountLabel.textContent = displayName;
+    renderAvatarInto(dom.headerAccountAvatar, photoUrl, displayName);
     dom.accountSignedOutView?.classList.add('is-hidden');
     dom.accountSignedInView?.classList.remove('is-hidden');
-    renderAvatarInto(dom.modalAccountAvatar, accountState.photoUrl, accountState.displayName);
-    if (dom.modalAccountName) dom.modalAccountName.textContent = accountState.displayName;
-    if (dom.modalAccountEmail) dom.modalAccountEmail.textContent = accountState.email || '';
+    renderAvatarInto(dom.modalAccountAvatar, photoUrl, displayName);
+    if (dom.modalAccountName) dom.modalAccountName.textContent = displayName;
+    if (dom.modalAccountEmail) dom.modalAccountEmail.textContent = email;
     if (dom.accountDisplayNameInput && document.activeElement !== dom.accountDisplayNameInput) {
-      dom.accountDisplayNameInput.value = accountState.displayName;
+      dom.accountDisplayNameInput.value = displayName;
     }
   } else {
     dom.accountBtn.classList.remove('is-signed-in');
@@ -843,9 +852,13 @@ function bindEvents() {
 
   dom.googleSignInBtn?.addEventListener('click', async () => {
     if (dom.accountAuthHint) dom.accountAuthHint.classList.add('is-hidden');
+    const originalText = dom.googleSignInBtn.textContent;
+    dom.googleSignInBtn.disabled = true;
+    dom.googleSignInBtn.textContent = 'Signing in...';
     try {
       const user = await AccountService.signInWithGoogle();
       if (user) {
+        closeAccountModal();
         showToast(`Signed in as ${user.displayName || user.email || 'Player'}.`);
       }
     } catch (err) {
@@ -853,6 +866,9 @@ function bindEvents() {
         dom.accountAuthHint.textContent = err?.message || 'Sign-in could not complete.';
         dom.accountAuthHint.classList.remove('is-hidden');
       }
+    } finally {
+      dom.googleSignInBtn.disabled = false;
+      dom.googleSignInBtn.textContent = originalText;
     }
   });
 

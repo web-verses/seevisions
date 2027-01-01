@@ -590,6 +590,7 @@ class AccountServiceClass {
     return {
       available: this.available,
       authReady: this.authReady,
+      signedIn: Boolean(this.user),
       user: this.user,
       profile: this.profile,
       savesByStory: { ...this.savesByStory },
@@ -712,6 +713,15 @@ class AccountServiceClass {
       this.sdk = { appMod, authMod, fsMod };
       this.app = appMod.getApps().length ? appMod.getApp() : appMod.initializeApp(cfg);
       this.auth = authMod.getAuth(this.app);
+      if (typeof authMod.setPersistence === 'function') {
+        try {
+          await authMod.setPersistence(this.auth, authMod.indexedDBLocalPersistence);
+        } catch (_idbErr) {
+          try {
+            await authMod.setPersistence(this.auth, authMod.browserLocalPersistence);
+          } catch (_lsErr) {}
+        }
+      }
       this.googleProvider = new authMod.GoogleAuthProvider();
       this.googleProvider.setCustomParameters({ prompt: 'select_account' });
       try {
@@ -744,6 +754,9 @@ class AccountServiceClass {
           this.notify();
           return;
         }
+
+        // Notify immediately so restored user UI updates without waiting on network sync
+        this.notify();
 
         try {
           await this._runUserSync(this.user);

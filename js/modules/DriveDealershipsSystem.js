@@ -18,7 +18,7 @@ import {
   synthesizeBmwAuxFeatures,
   fetchAllPublishedVehicles
 } from './DriveVehicleAdapter.js';
-import { AccountService } from '../services/AccountService.js';
+import { AccountService } from '../services/AccountService.js?v=35';
 
 const OWNED_STORAGE_KEY = 'corelite_owned_vehicles_v1';
 
