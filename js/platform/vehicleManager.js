@@ -12,6 +12,7 @@ const DRACO_CDN_PATH = `${THREE_JSDELIVR_BASE}/examples/jsm/libs/draco/gltf/`;
 
 let THREE = null;
 let OrbitControls = null;
+let TransformControls = null;
 let GLTFLoader = null;
 let DRACOLoader = null;
 let GLTFExporter = null;
@@ -21,37 +22,39 @@ let USING_CDN_THREE = false;
 let _vehicleThreePromise = null;
 
 async function ensureVehicleThreeDeps() {
-  if (THREE && OrbitControls && GLTFLoader && DRACOLoader && GLTFExporter && RoomEnvironment) return;
+  if (THREE && OrbitControls && TransformControls && GLTFLoader && DRACOLoader && GLTFExporter && RoomEnvironment) return;
   if (_vehicleThreePromise) return _vehicleThreePromise;
 
   _vehicleThreePromise = (async () => {
     const loadFromBase = async (baseUrl, isJsdelivr) => {
       const suffix = isJsdelivr ? '/+esm' : '';
       const threeEntry = isJsdelivr ? `${baseUrl}/+esm` : baseUrl;
-      const [threeMod, orbitMod, gltfMod, dracoMod, exporterMod, roomMod, meshoptMod] = await Promise.all([
+      const [threeMod, orbitMod, transformMod, gltfMod, dracoMod, exporterMod, roomMod, meshoptMod] = await Promise.all([
         import(threeEntry),
         import(`${baseUrl}/examples/jsm/controls/OrbitControls.js${suffix}`),
+        import(`${baseUrl}/examples/jsm/controls/TransformControls.js${suffix}`),
         import(`${baseUrl}/examples/jsm/loaders/GLTFLoader.js${suffix}`),
         import(`${baseUrl}/examples/jsm/loaders/DRACOLoader.js${suffix}`),
         import(`${baseUrl}/examples/jsm/exporters/GLTFExporter.js${suffix}`),
         import(`${baseUrl}/examples/jsm/environments/RoomEnvironment.js${suffix}`),
         import(`${baseUrl}/examples/jsm/libs/meshopt_decoder.module.js${suffix}`).catch(() => ({ MeshoptDecoder: null }))
       ]);
-      return { threeMod, orbitMod, gltfMod, dracoMod, exporterMod, roomMod, meshoptMod };
+      return { threeMod, orbitMod, transformMod, gltfMod, dracoMod, exporterMod, roomMod, meshoptMod };
     };
 
     let mods = null;
     try {
-      const [threeMod, orbitMod, gltfMod, dracoMod, exporterMod, roomMod, meshoptMod] = await Promise.all([
+      const [threeMod, orbitMod, transformMod, gltfMod, dracoMod, exporterMod, roomMod, meshoptMod] = await Promise.all([
         import('three'),
         import('three/addons/controls/OrbitControls.js'),
+        import('three/addons/controls/TransformControls.js'),
         import('three/addons/loaders/GLTFLoader.js'),
         import('three/addons/loaders/DRACOLoader.js'),
         import('three/addons/exporters/GLTFExporter.js'),
         import('three/addons/environments/RoomEnvironment.js'),
         import('three/addons/libs/meshopt_decoder.module.js').catch(() => ({ MeshoptDecoder: null }))
       ]);
-      mods = { threeMod, orbitMod, gltfMod, dracoMod, exporterMod, roomMod, meshoptMod };
+      mods = { threeMod, orbitMod, transformMod, gltfMod, dracoMod, exporterMod, roomMod, meshoptMod };
       USING_CDN_THREE = false;
     } catch (_localErr) {
       USING_CDN_THREE = true;
@@ -64,6 +67,7 @@ async function ensureVehicleThreeDeps() {
 
     THREE = mods.threeMod;
     OrbitControls = mods.orbitMod.OrbitControls;
+    TransformControls = mods.transformMod.TransformControls;
     GLTFLoader = mods.gltfMod.GLTFLoader;
     DRACOLoader = mods.dracoMod.DRACOLoader;
     GLTFExporter = mods.exporterMod.GLTFExporter;
@@ -74,7 +78,14 @@ async function ensureVehicleThreeDeps() {
   return _vehicleThreePromise;
 }
 
-import { CUSTOMS_FINISHES, attachLivreaShaderHook } from '../modules/DriveCustomsBuilder.js';
+import {
+  CUSTOMS_FINISHES,
+  CUSTOM_BODY_PART_DEFS,
+  CUSTOM_BODY_KIT_PRESETS,
+  attachLivreaShaderHook,
+  buildAutoFitBodyPartGroup,
+  applyBodyPartMaterialStyle
+} from '../modules/DriveCustomsBuilder.js';
 import {
   VEHICLE_PART_ROLES,
   DEALERSHIP_BRANDS,
@@ -85,6 +96,8 @@ import {
   normalizeVehicleTransform,
   classifyVehicleMeshes,
   computeCarSpaceAttributes,
+  computeVehicleAnchors,
+  alignChildGroupToFrameRoot,
   synthesizeBmwAuxFeatures,
   buildAdaptationReport,
   createDefaultLiveryDoc,
@@ -146,10 +159,20 @@ class VehicleAssetManagerApp {
     this.raycaster = null;
     this.mouseNdc = null;
     this.toastTimer = null;
+
+    this.transformControls = null;
+    this.transformHelper = null;
+    this.isGizmoDragging = false;
+    this.justEndedGizmoDragAt = 0;
+    this.gizmoMode = 'translate';
+    this.selectedBodyPart = null;
+    this.activeBodyKitId = 'stock';
+    this.cachedCarAnchors = null;
   }
 
   async init() {
     this.initStaticDropdowns();
+    this.initBodyPartUi();
     this.accountService.init().catch(() => {});
 
     try {
@@ -175,6 +198,20 @@ class VehicleAssetManagerApp {
       const found = fleet.find((v) => v.vehicleId === editId);
       if (found) await this.loadPublishedIntoEditor(found);
     }
+  }
+
+  initBodyPartUi() {
+    const grid = $('bodypart-add-grid');
+    if (!grid) return;
+    grid.innerHTML = '';
+    CUSTOM_BODY_PART_DEFS.forEach((def) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'vm-btn vm-btn-xs vm-btn-ghost vm-bodypart-add-btn';
+      btn.dataset.addBodypart = def.id;
+      btn.textContent = `+ ${def.label}`;
+      grid.appendChild(btn);
+    });
   }
 
   initStaticDropdowns() {
@@ -309,6 +346,24 @@ class VehicleAssetManagerApp {
     this.controls.minDistance = 1.6;
     this.controls.maxDistance = 16;
 
+    if (TransformControls) {
+      this.transformControls = new TransformControls(this.camera, this.canvas);
+      this.transformControls.setSize(0.75);
+      this.transformHelper = typeof this.transformControls.getHelper === 'function'
+        ? this.transformControls.getHelper()
+        : this.transformControls;
+      this.scene.add(this.transformHelper);
+      this.transformControls.addEventListener('dragging-changed', (event) => {
+        const dragging = Boolean(event.value);
+        this.isGizmoDragging = dragging;
+        if (!dragging) this.justEndedGizmoDragAt = performance.now();
+        if (this.controls) this.controls.enabled = !dragging;
+      });
+      this.transformControls.addEventListener('objectChange', () => {
+        this.syncBodyPartInspectorFromSelected(true);
+      });
+    }
+
     const draco = new DRACOLoader();
     draco.setDecoderPath(
       USING_CDN_THREE ? DRACO_CDN_PATH : './vendor/three/examples/jsm/libs/draco/gltf/'
@@ -341,6 +396,10 @@ class VehicleAssetManagerApp {
   }
 
   disposeCurrentCar() {
+    this.transformControls?.detach?.();
+    this.selectedBodyPart = null;
+    this.activeBodyKitId = 'stock';
+    this.cachedCarAnchors = null;
     this.clearSelection();
     if (this.carModelRoot) {
       this.carModelRoot.traverse((obj) => {
@@ -355,6 +414,8 @@ class VehicleAssetManagerApp {
     }
     this.classified = null;
     this.synthResult = null;
+    this.renderBodyPartsList();
+    this.syncBodyPartInspectorUi();
   }
 
   async loadCarFromUrl(url, displayLabel = 'Uploaded Vehicle') {
@@ -406,15 +467,19 @@ class VehicleAssetManagerApp {
     this.carFrameRoot.add(this.carModelRoot);
 
     this.runBmwAdaptation(false);
+    this.hydrateLoadedBodyParts();
     $('btn-publish-car').disabled = false;
     this.setCameraPreset('iso');
-    this.showToast(`${displayLabel}: Auto-BMW features adapted!`, 2800);
+    const hiddenCount = this.classified?.filteredBoxes?.length || 0;
+    const extraNote = hiddenCount > 0 ? ` (${hiddenCount} enclosure box${hiddenCount === 1 ? '' : 'es'} auto-hidden)` : '';
+    this.showToast(`${displayLabel}: Auto-BMW features adapted!${extraNote}`, 3000);
   }
 
   runBmwAdaptation(overwriteExisting = false) {
     if (!this.carModelRoot) return;
     normalizeVehicleTransform(this.carModelRoot, THREE, 4.46, this.yawQuarterTurns * (Math.PI / 2));
     this.classified = classifyVehicleMeshes(this.carModelRoot, THREE, { overwriteExisting });
+    this.cachedCarAnchors = computeVehicleAnchors(this.carModelRoot, this.classified, this.carFrameRoot, THREE);
     this.synthResult = synthesizeBmwAuxFeatures({
       rootObj: this.carModelRoot,
       classified: this.classified,
@@ -422,12 +487,24 @@ class VehicleAssetManagerApp {
       THREE
     });
 
-    computeCarSpaceAttributes(this.classified.bodyMeshes, this.carFrameRoot, THREE);
+    const carSpaceTargets = [...this.classified.bodyMeshes];
+    this.getCustomBodyParts().forEach((partGrp) => {
+      if (partGrp.userData?.bodyPartMaterialMode === 'body') {
+        partGrp.traverse((obj) => {
+          if (obj.isMesh && !obj.userData?.isAccentSubpart && !obj.userData?.isDarkInletSubpart) {
+            carSpaceTargets.push(obj);
+          }
+        });
+      }
+    });
+    computeCarSpaceAttributes(carSpaceTargets, this.carFrameRoot, THREE);
     this.applyPaintAndFinishToCar();
     this.rebuildLiveryTextureAndApply();
     this.syncLiveLightsAndGlow();
     this.renderBmwReport();
     this.renderOutlinerList();
+    this.renderBodyPartsList();
+    this.syncBodyPartInspectorUi();
     this.rebuildSelectionHelpers();
   }
 
@@ -452,6 +529,16 @@ class VehicleAssetManagerApp {
         <strong>${v}</strong>
       </div>
     `).join('');
+
+    const filteredCount = rep.filteredBoxes || 0;
+    const banner = $('filtered-boxes-banner');
+    const text = $('filtered-boxes-text');
+    if (banner && text) {
+      banner.classList.toggle('is-hidden', filteredCount === 0);
+      if (filteredCount > 0) {
+        text.textContent = `${filteredCount} enclosure/collider box${filteredCount === 1 ? '' : 'es'} auto-hidden`;
+      }
+    }
   }
 
   renderOutlinerList() {
@@ -459,7 +546,7 @@ class VehicleAssetManagerApp {
     if (!list || !this.classified) return;
     const filter = ($('input-part-search').value || '').trim().toLowerCase();
     const visibleMeshes = this.classified.allMeshes.filter((m) => {
-      if (m.userData?.isSyntheticPod) return false;
+      if (m.userData?.isSyntheticPod || m.userData?.isFilteredBox) return false;
       const role = m.userData?.vehicleRole || 'other';
       const label = getReadablePartName(m.name).toLowerCase();
       return !filter || label.includes(filter) || role.includes(filter);
@@ -604,6 +691,7 @@ class VehicleAssetManagerApp {
     const rimCol = new THREE.Color(this.liveryDoc.rimHex || '#1a1f2b');
 
     this.classified.bodyMeshes.forEach((mesh) => {
+      if (mesh.userData?.preserveCustomPartMaterial) return;
       const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
       mats.forEach((m) => {
         if (!m) return;
@@ -618,6 +706,17 @@ class VehicleAssetManagerApp {
         if ('envMapIntensity' in m) m.envMapIntensity = fin.envMapIntensity ?? 1.6;
         attachLivreaShaderHook(m, this.liveryShaderState);
         m.needsUpdate = true;
+      });
+    });
+
+    this.getCustomBodyParts().forEach((partGrp) => {
+      const mode = partGrp.userData?.bodyPartMaterialMode || 'carbon';
+      applyBodyPartMaterialStyle(partGrp, mode, {
+        bodyHex: this.liveryDoc.bodyColorHex,
+        finishSpec: fin,
+        accentHex: this.liveryDoc.accentHex,
+        customHex: partGrp.userData?.bodyPartCustomHex || '#1a1f2b',
+        liveryShaderState: this.liveryShaderState
       });
     });
 
@@ -703,15 +802,21 @@ class VehicleAssetManagerApp {
     this.controls.update();
   }
 
+  switchRightTab(tabId) {
+    document.querySelectorAll('.vm-tab').forEach((b) => {
+      const isActive = b.dataset.tab === tabId;
+      b.classList.toggle('is-active', isActive);
+      b.setAttribute('aria-selected', String(isActive));
+    });
+    document.querySelectorAll('.vm-tab-pane').forEach((p) => {
+      p.classList.toggle('is-active', p.id === `tab-${tabId}`);
+    });
+  }
+
   bindUiEvents() {
     // Tabs
     document.querySelectorAll('.vm-tab').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        document.querySelectorAll('.vm-tab').forEach((b) => b.classList.remove('is-active'));
-        document.querySelectorAll('.vm-tab-pane').forEach((p) => p.classList.remove('is-active'));
-        btn.classList.add('is-active');
-        $(`tab-${btn.dataset.tab}`)?.classList.add('is-active');
-      });
+      btn.addEventListener('click', () => this.switchRightTab(btn.dataset.tab));
     });
 
     // Livery Mode Switch
@@ -746,11 +851,25 @@ class VehicleAssetManagerApp {
       this.showToast('Re-detected all BMW wheel, light, body & exhaust parts!');
     });
 
-    // 3D Viewport Raycasting + Shift Multi-Select
+    $('btn-restore-boxes')?.addEventListener('click', () => {
+      const filtered = this.classified?.filteredBoxes || [];
+      if (filtered.length === 0) return;
+      filtered.forEach((m) => {
+        m.userData = m.userData || {};
+        m.userData.keepFilteredBox = true;
+        delete m.userData.isFilteredBox;
+        m.visible = true;
+      });
+      this.runBmwAdaptation(false);
+      this.showToast(`Restored ${filtered.length} hidden enclosure mesh(es)`);
+    });
+
+    // 3D Viewport Raycasting + Shift Multi-Select + Custom Body Part Selection
     this.canvas.addEventListener('pointerdown', (e) => {
       this.pointerDownPos = { x: e.clientX, y: e.clientY };
     });
     this.canvas.addEventListener('pointerup', (e) => {
+      if (this.isGizmoDragging || (performance.now() - this.justEndedGizmoDragAt) < 160) return;
       const dist = Math.hypot(e.clientX - this.pointerDownPos.x, e.clientY - this.pointerDownPos.y);
       if (dist > 5 || !this.carModelRoot || e.button !== 0) return;
 
@@ -760,17 +879,26 @@ class VehicleAssetManagerApp {
       this.raycaster.setFromCamera(this.mouseNdc, this.camera);
 
       const hits = this.raycaster.intersectObject(this.carModelRoot, true)
-        .filter((h) => h.object.isMesh && !h.object.userData?.isSyntheticPod && h.object.visible);
+        .filter((h) => h.object.isMesh && !h.object.userData?.isSyntheticPod && !h.object.userData?.isFilteredBox && h.object.visible);
 
       if (hits.length === 0) {
         if (!e.shiftKey) {
           this.clearSelection();
           this.syncSelectionUi();
+          if (this.selectedBodyPart) this.selectBodyPart(null);
         }
         return;
       }
 
       const hitMesh = hits[0].object;
+      const customPartGroup = this.findOwningBodyPartGroup(hitMesh);
+      if (customPartGroup) {
+        this.selectBodyPart(customPartGroup);
+        this.switchRightTab('bodyparts');
+        return;
+      }
+
+      if (this.selectedBodyPart) this.selectBodyPart(null);
       if (e.shiftKey || e.ctrlKey || e.metaKey) {
         this.toggleMeshSelection(hitMesh);
       } else {
@@ -779,6 +907,8 @@ class VehicleAssetManagerApp {
       }
       this.syncSelectionUi();
     });
+
+    this.bindBodyPartsUiEvents();
 
     // Outliner search, clear, rename, role assignment
     $('input-part-search').addEventListener('input', () => this.renderOutlinerList());
@@ -879,6 +1009,7 @@ class VehicleAssetManagerApp {
     $('input-accent-color').addEventListener('input', (e) => {
       this.liveryDoc.accentHex = e.target.value;
       this.rebuildLiveryTextureAndApply();
+      this.applyPaintAndFinishToCar();
     });
     $('input-secondary-color').addEventListener('input', (e) => {
       this.liveryDoc.secondaryHex = e.target.value;
@@ -1238,6 +1369,541 @@ class VehicleAssetManagerApp {
     });
   }
 
+  getCustomBodyKitRoot(createIfMissing = false) {
+    if (!this.carModelRoot) return null;
+    let kitRoot = this.carModelRoot.getObjectByName('__CORELITE_CUSTOM_BODY_KIT');
+    if (!kitRoot && createIfMissing) {
+      kitRoot = new THREE.Group();
+      kitRoot.name = '__CORELITE_CUSTOM_BODY_KIT';
+      this.carModelRoot.add(kitRoot);
+    }
+    if (kitRoot && this.carFrameRoot) {
+      alignChildGroupToFrameRoot(kitRoot, this.carModelRoot, this.carFrameRoot, THREE);
+    }
+    return kitRoot;
+  }
+
+  getCustomBodyParts() {
+    const kitRoot = this.getCustomBodyKitRoot(false);
+    if (!kitRoot) return [];
+    return kitRoot.children.filter((c) => {
+      if (c.userData?.isCustomBodyPart) return true;
+      let hasPartMesh = false;
+      c.traverse((m) => {
+        if (m.isMesh && m.userData?.isCustomBodyPartMesh) hasPartMesh = true;
+      });
+      return hasPartMesh;
+    });
+  }
+
+  findOwningBodyPartGroup(obj) {
+    let cur = obj;
+    while (cur && cur !== this.carModelRoot) {
+      if (cur.userData?.isCustomBodyPart) return cur;
+      if (cur.parent?.name === '__CORELITE_CUSTOM_BODY_KIT') return cur;
+      cur = cur.parent;
+    }
+    return null;
+  }
+
+  hydrateLoadedBodyParts() {
+    const kitRoot = this.getCustomBodyKitRoot(false);
+    if (!kitRoot) return;
+    const parts = this.getCustomBodyParts();
+    parts.forEach((partGrp, idx) => {
+      partGrp.userData = partGrp.userData || {};
+      partGrp.userData.isCustomBodyPart = true;
+      if (!partGrp.userData.bodyPartId) {
+        partGrp.userData.bodyPartId = `bp_loaded_${idx}_${Date.now().toString(36)}`;
+      }
+      if (!partGrp.userData.bodyPartType) {
+        let inferredType = 'front_splitter';
+        partGrp.traverse((m) => {
+          if (m.userData?.bodyPartType) inferredType = m.userData.bodyPartType;
+        });
+        partGrp.userData.bodyPartType = inferredType;
+      }
+      const def = CUSTOM_BODY_PART_DEFS.find((d) => d.id === partGrp.userData.bodyPartType);
+      if (!partGrp.userData.bodyPartLabel) {
+        partGrp.userData.bodyPartLabel = def?.label || getReadablePartName(partGrp.name) || 'Custom Part';
+      }
+      if (!partGrp.userData.bodyPartMaterialMode) {
+        partGrp.userData.bodyPartMaterialMode = def?.defaultMat || 'carbon';
+      }
+      partGrp.userData.uniformScale = partGrp.userData.uniformScale ?? 1;
+      partGrp.userData.axisScale = partGrp.userData.axisScale || {
+        x: partGrp.scale.x || 1,
+        y: partGrp.scale.y || 1,
+        z: partGrp.scale.z || 1
+      };
+    });
+    if (parts.length > 0) {
+      this.applyPaintAndFinishToCar();
+    }
+    this.renderBodyPartsList();
+    this.syncBodyPartInspectorUi();
+  }
+
+  getCarAnchors(forceRecompute = false) {
+    if (!this.carModelRoot) return null;
+    if (forceRecompute || !this.cachedCarAnchors) {
+      this.cachedCarAnchors = computeVehicleAnchors(this.carModelRoot, this.classified, this.carFrameRoot, THREE);
+    }
+    return this.cachedCarAnchors;
+  }
+
+  disposeBodyPartGroup(partGrp) {
+    if (!partGrp) return;
+    if (this.selectedBodyPart === partGrp) {
+      this.selectBodyPart(null);
+    }
+    partGrp.traverse((obj) => {
+      if (obj.isMesh) {
+        obj.geometry?.dispose?.();
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        mats.forEach((m) => m?.dispose?.());
+      }
+    });
+    partGrp.parent?.remove(partGrp);
+  }
+
+  clearCustomBodyParts() {
+    this.selectBodyPart(null);
+    this.getCustomBodyParts().forEach((p) => this.disposeBodyPartGroup(p));
+  }
+
+  applyBodyKitPreset(presetId = 'stock') {
+    if (!this.carModelRoot) return;
+    this.activeBodyKitId = presetId;
+    document.querySelectorAll('[data-kit-preset]').forEach((b) => {
+      b.classList.toggle('is-active', b.dataset.kitPreset === presetId);
+    });
+
+    this.clearCustomBodyParts();
+    const partIds = CUSTOM_BODY_KIT_PRESETS[presetId] || [];
+    if (partIds.length === 0) {
+      this.renderBodyPartsList();
+      this.syncBodyPartInspectorUi();
+      this.showToast('Cleared custom aero body parts (Stock)');
+      return;
+    }
+
+    const anchors = this.getCarAnchors(true);
+    const kitRoot = this.getCustomBodyKitRoot(true);
+    const fin = CUSTOMS_FINISHES.find((f) => f.id === this.liveryDoc.finishId) || CUSTOMS_FINISHES[0];
+
+    let firstAdded = null;
+    partIds.forEach((typeId) => {
+      const partGrp = buildAutoFitBodyPartGroup(THREE, typeId, anchors, {
+        bodyHex: this.liveryDoc.bodyColorHex,
+        finishSpec: fin,
+        accentHex: this.liveryDoc.accentHex,
+        liveryShaderState: this.liveryShaderState
+      });
+      if (partGrp) {
+        partGrp.userData.uniformScale = 1;
+        partGrp.userData.axisScale = { x: 1, y: 1, z: 1 };
+        kitRoot.add(partGrp);
+        if (!firstAdded) firstAdded = partGrp;
+      }
+    });
+
+    this.syncCustomBodyPartsCarSpace();
+    this.renderBodyPartsList();
+    this.selectBodyPart(firstAdded);
+    this.showToast(`Auto-fitted ${partIds.length} ${presetId.replace('_', ' ')} body parts to car!`);
+  }
+
+  addSingleBodyPart(typeId) {
+    if (!this.carModelRoot) return;
+    const anchors = this.getCarAnchors(true);
+    const kitRoot = this.getCustomBodyKitRoot(true);
+    const fin = CUSTOMS_FINISHES.find((f) => f.id === this.liveryDoc.finishId) || CUSTOMS_FINISHES[0];
+
+    const existingSame = this.getCustomBodyParts().filter((p) => p.userData?.bodyPartType === typeId).length;
+    const partGrp = buildAutoFitBodyPartGroup(THREE, typeId, anchors, {
+      bodyHex: this.liveryDoc.bodyColorHex,
+      finishSpec: fin,
+      accentHex: this.liveryDoc.accentHex,
+      liveryShaderState: this.liveryShaderState
+    });
+    if (!partGrp) return;
+
+    if (existingSame > 0) {
+      partGrp.position.y += 0.06 * existingSame;
+      partGrp.userData.bodyPartLabel = `${partGrp.userData.bodyPartLabel} #${existingSame + 1}`;
+      applyPartNameAndRole(partGrp, partGrp.userData.bodyPartLabel, partGrp.userData.vehicleRole);
+    }
+    partGrp.userData.uniformScale = 1;
+    partGrp.userData.axisScale = { x: 1, y: 1, z: 1 };
+    kitRoot.add(partGrp);
+
+    this.syncCustomBodyPartsCarSpace();
+    this.renderBodyPartsList();
+    this.selectBodyPart(partGrp);
+    this.showToast(`Added & auto-fitted ${partGrp.userData.bodyPartLabel} — drag 3D handles or use sliders to fine-tune!`);
+  }
+
+  refitAllBodyPartsToAnchors() {
+    const parts = this.getCustomBodyParts();
+    if (parts.length === 0) {
+      this.showToast('Add a body part or kit first to auto-fit.');
+      return;
+    }
+    const anchors = this.getCarAnchors(true);
+    parts.forEach((partGrp) => {
+      const ref = buildAutoFitBodyPartGroup(THREE, partGrp.userData?.bodyPartType, anchors, {
+        matMode: partGrp.userData?.bodyPartMaterialMode,
+        bodyHex: this.liveryDoc.bodyColorHex,
+        accentHex: this.liveryDoc.accentHex,
+        customHex: partGrp.userData?.bodyPartCustomHex
+      });
+      if (ref) {
+        partGrp.position.copy(ref.position);
+        partGrp.rotation.set(0, 0, 0);
+        partGrp.scale.set(1, 1, 1);
+        partGrp.userData.autoAnchorPos = { ...ref.userData.autoAnchorPos };
+        partGrp.userData.uniformScale = 1;
+        partGrp.userData.axisScale = { x: 1, y: 1, z: 1 };
+        ref.traverse((obj) => {
+          if (obj.isMesh) {
+            obj.geometry?.dispose?.();
+            obj.material?.dispose?.();
+          }
+        });
+      }
+    });
+    this.syncBodyPartInspectorFromSelected(false);
+    this.showToast(`Auto-snapped ${parts.length} body part(s) back to car measurements`);
+  }
+
+  syncCustomBodyPartsCarSpace() {
+    const targets = [];
+    this.getCustomBodyParts().forEach((partGrp) => {
+      if (partGrp.userData?.bodyPartMaterialMode === 'body') {
+        partGrp.traverse((obj) => {
+          if (obj.isMesh && !obj.userData?.isAccentSubpart && !obj.userData?.isDarkInletSubpart) {
+            targets.push(obj);
+          }
+        });
+      }
+    });
+    if (targets.length > 0) {
+      computeCarSpaceAttributes(targets, this.carFrameRoot, THREE);
+    }
+  }
+
+  setGizmoMode(mode) {
+    this.gizmoMode = ['translate', 'rotate', 'scale', 'off'].includes(mode) ? mode : 'translate';
+    document.querySelectorAll('[data-gizmo-mode]').forEach((b) => {
+      b.classList.toggle('is-active', b.dataset.gizmoMode === this.gizmoMode);
+    });
+    this.syncTransformGizmo();
+  }
+
+  syncTransformGizmo() {
+    if (!this.transformControls) return;
+    const hud = $('vm-gizmo-hud');
+    if (!this.selectedBodyPart) {
+      this.transformControls.detach();
+      hud?.classList.add('is-hidden');
+      return;
+    }
+    hud?.classList.remove('is-hidden');
+    if (this.gizmoMode === 'off') {
+      this.transformControls.detach();
+    } else {
+      this.transformControls.setMode(this.gizmoMode);
+      this.transformControls.attach(this.selectedBodyPart);
+    }
+  }
+
+  selectBodyPart(partGroup) {
+    if (partGroup) {
+      this.clearSelection();
+      this.syncSelectionUi();
+    }
+    this.selectedBodyPart = partGroup || null;
+    this.syncTransformGizmo();
+    this.renderBodyPartsList();
+    this.syncBodyPartInspectorUi();
+  }
+
+  renderBodyPartsList() {
+    const list = $('bodyparts-list');
+    const badge = $('bodyparts-count-badge');
+    if (!list || !badge) return;
+    const parts = this.getCustomBodyParts();
+    badge.textContent = `${parts.length} added`;
+    list.innerHTML = '';
+
+    if (parts.length === 0) {
+      list.innerHTML = '<div class="vm-hint">Pick a Body Kit above or click "+ Add Single Body Part" to auto-attach adjustable parts.</div>';
+      return;
+    }
+
+    parts.forEach((partGrp) => {
+      const row = document.createElement('div');
+      const isSel = partGrp === this.selectedBodyPart;
+      row.className = `vm-layer-row${isSel ? ' is-selected' : ''}`;
+      const label = partGrp.userData?.bodyPartLabel || getReadablePartName(partGrp.name);
+      const mode = partGrp.userData?.bodyPartMaterialMode || 'carbon';
+      row.innerHTML = `
+        <span>${label}${partGrp.visible ? '' : ' (Hidden)'}</span>
+        <div class="vm-layer-row-actions">
+          <span class="vm-badge">${mode}</span>
+        </div>
+      `;
+      row.addEventListener('click', () => {
+        this.selectBodyPart(partGrp);
+      });
+      list.appendChild(row);
+    });
+  }
+
+  syncBodyPartInspectorUi() {
+    const box = $('bodypart-inspector');
+    if (!box) return;
+    const part = this.selectedBodyPart;
+    if (!part) {
+      box.classList.add('is-hidden');
+      return;
+    }
+    box.classList.remove('is-hidden');
+    $('bp-inspector-title').textContent = part.userData?.bodyPartLabel || 'Adjust Part';
+    const matMode = part.userData?.bodyPartMaterialMode || 'carbon';
+    $('select-bp-material').value = matMode;
+    $('bp-custom-color-wrap').classList.toggle('is-hidden', matMode !== 'custom');
+    $('input-bp-color').value = part.userData?.bodyPartCustomHex || '#1a1f2b';
+    $('btn-bp-vis').textContent = part.visible ? 'Hide Part' : 'Show Part';
+    this.syncBodyPartInspectorFromSelected(false);
+  }
+
+  syncBodyPartInspectorFromSelected(fromGizmo = false) {
+    const part = this.selectedBodyPart;
+    if (!part) return;
+    const anchor = part.userData?.autoAnchorPos || { x: 0, y: 0, z: 0 };
+    const dx = part.position.x - anchor.x;
+    const dy = part.position.y - anchor.y;
+    const dz = part.position.z - anchor.z;
+
+    const setRangeVal = (rangeId, valId, val, fmt) => {
+      const r = $(rangeId);
+      const vEl = $(valId);
+      if (r) {
+        const min = Number(r.min);
+        const max = Number(r.max);
+        r.value = String(Math.max(min, Math.min(max, val)));
+      }
+      if (vEl) vEl.textContent = fmt(val);
+    };
+
+    setRangeVal('range-bp-px', 'val-bp-px', dx, (v) => `${v >= 0 ? '+' : ''}${v.toFixed(2)}m`);
+    setRangeVal('range-bp-py', 'val-bp-py', dy, (v) => `${v >= 0 ? '+' : ''}${v.toFixed(2)}m`);
+    setRangeVal('range-bp-pz', 'val-bp-pz', dz, (v) => `${v >= 0 ? '+' : ''}${v.toFixed(2)}m`);
+
+    const deg = (rad) => Math.round((rad * 180) / Math.PI);
+    setRangeVal('range-bp-rx', 'val-bp-rx', deg(part.rotation.x), (v) => `${v}°`);
+    setRangeVal('range-bp-ry', 'val-bp-ry', deg(part.rotation.y), (v) => `${v}°`);
+    setRangeVal('range-bp-rz', 'val-bp-rz', deg(part.rotation.z), (v) => `${v}°`);
+
+    if (fromGizmo) {
+      part.userData.uniformScale = 1;
+      part.userData.axisScale = { x: part.scale.x, y: part.scale.y, z: part.scale.z };
+    }
+    const uScale = part.userData?.uniformScale ?? 1;
+    const ax = part.userData?.axisScale || { x: part.scale.x, y: part.scale.y, z: part.scale.z };
+    setRangeVal('range-bp-scale', 'val-bp-scale', uScale, (v) => `${Number(v).toFixed(2)}×`);
+    setRangeVal('range-bp-sx', 'val-bp-sx', ax.x, (v) => `${Number(v).toFixed(2)}×`);
+    setRangeVal('range-bp-sy', 'val-bp-sy', ax.y, (v) => `${Number(v).toFixed(2)}×`);
+    setRangeVal('range-bp-sz', 'val-bp-sz', ax.z, (v) => `${Number(v).toFixed(2)}×`);
+  }
+
+  applyPartScale(part) {
+    if (!part) return;
+    const u = part.userData?.uniformScale ?? 1;
+    const ax = part.userData?.axisScale || { x: 1, y: 1, z: 1 };
+    part.scale.set(u * ax.x, u * ax.y, u * ax.z);
+  }
+
+  bindBodyPartsUiEvents() {
+    document.querySelectorAll('[data-kit-preset]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.applyBodyKitPreset(btn.dataset.kitPreset);
+      });
+    });
+
+    $('btn-refit-all-parts')?.addEventListener('click', () => {
+      this.refitAllBodyPartsToAnchors();
+    });
+
+    $('bodypart-add-grid')?.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-add-bodypart]');
+      if (!btn) return;
+      this.addSingleBodyPart(btn.dataset.addBodypart);
+    });
+
+    document.querySelectorAll('[data-gizmo-mode]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.setGizmoMode(btn.dataset.gizmoMode);
+      });
+    });
+
+    const applyPartTransform = (mutator) => {
+      const part = this.selectedBodyPart;
+      if (!part) return;
+      mutator(part, part.userData?.autoAnchorPos || { x: 0, y: 0, z: 0 });
+      this.syncBodyPartInspectorFromSelected(false);
+    };
+
+    $('range-bp-px')?.addEventListener('input', (e) => applyPartTransform((p, a) => { p.position.x = a.x + Number(e.target.value); }));
+    $('range-bp-py')?.addEventListener('input', (e) => applyPartTransform((p, a) => { p.position.y = a.y + Number(e.target.value); }));
+    $('range-bp-pz')?.addEventListener('input', (e) => applyPartTransform((p, a) => { p.position.z = a.z + Number(e.target.value); }));
+
+    document.querySelectorAll('[data-bp-nudge]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const [axis, deltaStr] = String(btn.dataset.bpNudge || '').split(':');
+        const delta = Number(deltaStr || 0);
+        applyPartTransform((p) => {
+          if (axis === 'px') p.position.x += delta;
+          else if (axis === 'py') p.position.y += delta;
+          else if (axis === 'pz') p.position.z += delta;
+        });
+      });
+    });
+
+    const rad = (degVal) => (Number(degVal) * Math.PI) / 180;
+    $('range-bp-rx')?.addEventListener('input', (e) => applyPartTransform((p) => { p.rotation.x = rad(e.target.value); }));
+    $('range-bp-ry')?.addEventListener('input', (e) => applyPartTransform((p) => { p.rotation.y = rad(e.target.value); }));
+    $('range-bp-rz')?.addEventListener('input', (e) => applyPartTransform((p) => { p.rotation.z = rad(e.target.value); }));
+
+    $('range-bp-scale')?.addEventListener('input', (e) => applyPartTransform((p) => {
+      p.userData.uniformScale = Number(e.target.value);
+      this.applyPartScale(p);
+    }));
+    $('range-bp-sx')?.addEventListener('input', (e) => applyPartTransform((p) => {
+      p.userData.axisScale = p.userData.axisScale || { x: 1, y: 1, z: 1 };
+      p.userData.axisScale.x = Number(e.target.value);
+      this.applyPartScale(p);
+    }));
+    $('range-bp-sy')?.addEventListener('input', (e) => applyPartTransform((p) => {
+      p.userData.axisScale = p.userData.axisScale || { x: 1, y: 1, z: 1 };
+      p.userData.axisScale.y = Number(e.target.value);
+      this.applyPartScale(p);
+    }));
+    $('range-bp-sz')?.addEventListener('input', (e) => applyPartTransform((p) => {
+      p.userData.axisScale = p.userData.axisScale || { x: 1, y: 1, z: 1 };
+      p.userData.axisScale.z = Number(e.target.value);
+      this.applyPartScale(p);
+    }));
+
+    $('select-bp-material')?.addEventListener('change', (e) => {
+      const part = this.selectedBodyPart;
+      if (!part) return;
+      const fin = CUSTOMS_FINISHES.find((f) => f.id === this.liveryDoc.finishId) || CUSTOMS_FINISHES[0];
+      const mode = e.target.value;
+      $('bp-custom-color-wrap').classList.toggle('is-hidden', mode !== 'custom');
+      applyBodyPartMaterialStyle(part, mode, {
+        bodyHex: this.liveryDoc.bodyColorHex,
+        finishSpec: fin,
+        accentHex: this.liveryDoc.accentHex,
+        customHex: $('input-bp-color').value,
+        liveryShaderState: this.liveryShaderState
+      });
+      if (mode === 'body') this.syncCustomBodyPartsCarSpace();
+      this.renderBodyPartsList();
+    });
+
+    $('input-bp-color')?.addEventListener('input', (e) => {
+      const part = this.selectedBodyPart;
+      if (!part) return;
+      const fin = CUSTOMS_FINISHES.find((f) => f.id === this.liveryDoc.finishId) || CUSTOMS_FINISHES[0];
+      applyBodyPartMaterialStyle(part, 'custom', {
+        bodyHex: this.liveryDoc.bodyColorHex,
+        finishSpec: fin,
+        accentHex: this.liveryDoc.accentHex,
+        customHex: e.target.value,
+        liveryShaderState: this.liveryShaderState
+      });
+    });
+
+    $('btn-bp-snap')?.addEventListener('click', () => {
+      const part = this.selectedBodyPart;
+      if (!part) return;
+      const anchors = this.getCarAnchors(true);
+      const ref = buildAutoFitBodyPartGroup(THREE, part.userData?.bodyPartType, anchors);
+      if (ref) {
+        part.position.copy(ref.position);
+        part.rotation.set(0, 0, 0);
+        part.scale.set(1, 1, 1);
+        part.userData.autoAnchorPos = { ...ref.userData.autoAnchorPos };
+        part.userData.uniformScale = 1;
+        part.userData.axisScale = { x: 1, y: 1, z: 1 };
+        ref.traverse((obj) => {
+          if (obj.isMesh) {
+            obj.geometry?.dispose?.();
+            obj.material?.dispose?.();
+          }
+        });
+        this.syncBodyPartInspectorFromSelected(false);
+        this.showToast(`Re-snapped ${part.userData?.bodyPartLabel || 'part'} to car surface`);
+      }
+    });
+
+    $('btn-bp-dup')?.addEventListener('click', () => {
+      const part = this.selectedBodyPart;
+      if (!part) return;
+      const kitRoot = this.getCustomBodyKitRoot(true);
+      const clone = part.clone(true);
+      clone.traverse((obj) => {
+        if (obj.isMesh) {
+          obj.geometry = obj.geometry?.clone?.() || obj.geometry;
+          if (Array.isArray(obj.material)) obj.material = obj.material.map((m) => m?.clone?.() || m);
+          else if (obj.material) obj.material = obj.material.clone();
+        }
+      });
+      clone.position.y += 0.06;
+      clone.userData = {
+        ...JSON.parse(JSON.stringify({
+          isCustomBodyPart: true,
+          bodyPartId: `bp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+          bodyPartType: part.userData?.bodyPartType || 'front_splitter',
+          bodyPartLabel: `${part.userData?.bodyPartLabel || 'Part'} Copy`,
+          bodyPartMaterialMode: part.userData?.bodyPartMaterialMode || 'carbon',
+          bodyPartCustomHex: part.userData?.bodyPartCustomHex || '#1a1f2b',
+          vehicleRole: part.userData?.vehicleRole || 'other',
+          autoAnchorPos: part.userData?.autoAnchorPos || { x: 0, y: 0, z: 0 },
+          uniformScale: part.userData?.uniformScale ?? 1,
+          axisScale: { ...(part.userData?.axisScale || { x: 1, y: 1, z: 1 }) }
+        }))
+      };
+      applyPartNameAndRole(clone, clone.userData.bodyPartLabel, clone.userData.vehicleRole);
+      kitRoot.add(clone);
+      this.renderBodyPartsList();
+      this.selectBodyPart(clone);
+    });
+
+    $('btn-bp-vis')?.addEventListener('click', () => {
+      const part = this.selectedBodyPart;
+      if (!part) return;
+      part.visible = !part.visible;
+      if (!part.visible) this.transformControls?.detach?.();
+      else this.syncTransformGizmo();
+      this.renderBodyPartsList();
+      this.syncBodyPartInspectorUi();
+    });
+
+    $('btn-bp-delete')?.addEventListener('click', () => {
+      const part = this.selectedBodyPart;
+      if (!part) return;
+      const label = part.userData?.bodyPartLabel || 'Part';
+      this.disposeBodyPartGroup(part);
+      this.renderBodyPartsList();
+      this.syncBodyPartInspectorUi();
+      this.showToast(`Removed ${label}`);
+    });
+  }
+
   async publishWholeCarToDealership() {
     if (!this.carModelRoot) return;
     const btnTop = $('btn-publish-car');
@@ -1249,18 +1915,29 @@ class VehicleAssetManagerApp {
       this.showToast('Packaging vehicle .GLB + Livery wrap for 3D Drive...', 8000);
       const vehicleId = `veh_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
 
-      // Clear temporary selection tint cleanly before export
+      // Clear temporary selection tint & gizmo cleanly before export
       const prevSelected = Array.from(this.selectedMeshes);
+      const prevBodyPart = this.selectedBodyPart;
       this.clearSelection();
+      this.transformControls?.detach?.();
 
-      // Export carFrameRoot cleanly without transient synthetic pods (runtime re-synthesizes lights if needed)
+      // Temporarily detach synthetic rig so dummy LED boxes are NEVER baked into exported GLB
       const synth = this.carModelRoot.getObjectByName('__CORELITE_SYNTHETIC_BMW_RIG');
-      if (synth) synth.visible = false;
+      const synthParent = synth?.parent || null;
+      if (synth && synthParent) synthParent.remove(synth);
 
-      const glbBuffer = await this.gltfExporter.parseAsync(this.carModelRoot, { binary: true });
-      if (synth) synth.visible = true;
-      prevSelected.forEach((m) => this.selectMesh(m, true));
-      this.syncSelectionUi();
+      let glbBuffer = null;
+      try {
+        glbBuffer = await this.gltfExporter.parseAsync(this.carModelRoot, { binary: true, onlyVisible: true });
+      } finally {
+        if (synth && synthParent) synthParent.add(synth);
+        prevSelected.forEach((m) => this.selectMesh(m, true));
+        this.syncSelectionUi();
+        if (prevBodyPart && prevBodyPart.parent) {
+          this.selectedBodyPart = prevBodyPart;
+          this.syncTransformGizmo();
+        }
+      }
 
       // 1. Upload .GLB binary
       const glbRes = await fetch(`api/vehicles/upload-glb?vehicleId=${encodeURIComponent(vehicleId)}`, {

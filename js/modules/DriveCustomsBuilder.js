@@ -929,116 +929,548 @@ export function attachLivreaShaderHook(mat, sharedState) {
   mat.needsUpdate = true;
 }
 
-export function buildCarBodyModsGroup(THREE, bodyModId = 'stock', bodyHex = '#12151e', finishSpec = null, accentHex = '#38ecff') {
-  if (!THREE || !bodyModId || bodyModId === 'stock') return null;
+export const CUSTOM_BODY_PART_DEFS = [
+  { id: 'front_splitter', label: 'Front Splitter', role: 'bumper_f', defaultMat: 'carbon', category: 'Front' },
+  { id: 'front_canards', label: 'Front Canards', role: 'bumper_f', defaultMat: 'carbon', category: 'Front' },
+  { id: 'side_skirts', label: 'Side Skirts', role: 'body', defaultMat: 'carbon', category: 'Side' },
+  { id: 'fender_flares', label: 'Fender Flares', role: 'body', defaultMat: 'body', category: 'Side' },
+  { id: 'rear_diffuser', label: 'Rear Diffuser', role: 'bumper_r', defaultMat: 'carbon', category: 'Rear' },
+  { id: 'ducktail_spoiler', label: 'Ducktail Spoiler', role: 'spoiler', defaultMat: 'body', category: 'Rear' },
+  { id: 'gt_wing', label: 'GT Carbon Wing', role: 'spoiler', defaultMat: 'carbon', category: 'Rear' },
+  { id: 'hood_scoop', label: 'Hood Scoop', role: 'hood', defaultMat: 'carbon', category: 'Top' },
+  { id: 'roof_scoop', label: 'Roof Scoop', role: 'body', defaultMat: 'carbon', category: 'Top' },
+  { id: 'quad_exhaust', label: 'Quad Exhaust', role: 'exhaust', defaultMat: 'chrome', category: 'Rear' }
+];
 
-  const grp = new THREE.Group();
-  grp.userData.isBodyModGroup = true;
-  const ownedGeometries = [];
-  const ownedMaterials = [];
-  grp.userData.ownedGeometries = ownedGeometries;
-  grp.userData.ownedMaterials = ownedMaterials;
+export const CUSTOM_BODY_KIT_PRESETS = {
+  stock: [],
+  street_lip: ['front_splitter', 'side_skirts', 'rear_diffuser', 'ducktail_spoiler'],
+  gt_wing: ['front_splitter', 'front_canards', 'side_skirts', 'rear_diffuser', 'gt_wing'],
+  wide_endurance: ['front_splitter', 'front_canards', 'side_skirts', 'rear_diffuser', 'gt_wing', 'fender_flares', 'hood_scoop'],
+  rally_spec: ['front_splitter', 'side_skirts', 'fender_flares', 'hood_scoop', 'roof_scoop', 'quad_exhaust']
+};
 
+function getDefaultAnchors() {
+  return {
+    minX: -0.95, maxX: 0.95, width: 1.9,
+    minY: 0, maxY: 1.38, height: 1.38,
+    minZ: -2.23, maxZ: 2.23, length: 4.46,
+    centerX: 0, centerY: 0.69, centerZ: 0,
+    frontZ: -2.23, rearZ: 2.23,
+    rockerY: 0.14, bumperFrontY: 0.24, bumperRearY: 0.24,
+    trunkY: 0.98, trunkZ: 2.02,
+    hoodY: 0.84, hoodZ: -1.18,
+    roofY: 1.38, roofZ: 0.05,
+    wheelFrontZ: -1.34, wheelRearZ: 1.34,
+    wheelTrackHalfX: 0.92, wheelRadius: 0.34
+  };
+}
+
+function createBodyPartMaterials(THREE, { bodyHex = '#151c2e', finishSpec = null, accentHex = '#38ecff', customHex = '#1a1f2b', matMode = 'carbon' } = {}) {
   const fin = finishSpec || CUSTOMS_FINISHES[0];
   const carbonMat = new THREE.MeshPhysicalMaterial({
-    color: 0x161922,
-    metalness: 0.34,
-    roughness: 0.24,
+    name: 'CORELITE_PART_CARBON',
+    color: 0x161a24,
+    metalness: 0.36,
+    roughness: 0.26,
     clearcoat: 0.78,
     clearcoatRoughness: 0.14,
     envMapIntensity: 1.55
   });
-  const bodyAeroMat = new THREE.MeshPhysicalMaterial({
-    color: bodyHex || '#12151e',
-    metalness: typeof fin.metalness === 'number' ? fin.metalness : 0.35,
-    roughness: typeof fin.roughness === 'number' ? fin.roughness : 0.2,
+  const bodyMat = new THREE.MeshPhysicalMaterial({
+    name: 'CORELITE_PART_BODY',
+    color: bodyHex || '#151c2e',
+    metalness: typeof fin.metalness === 'number' ? fin.metalness : 0.45,
+    roughness: typeof fin.roughness === 'number' ? fin.roughness : 0.18,
     clearcoat: typeof fin.clearcoat === 'number' ? fin.clearcoat : 0.9,
-    clearcoatRoughness: typeof fin.clearcoatRoughness === 'number' ? fin.clearcoatRoughness : 0.08,
-    envMapIntensity: typeof fin.envMapIntensity === 'number' ? fin.envMapIntensity : 1.6
+    clearcoatRoughness: typeof fin.clearcoatRoughness === 'number' ? fin.clearcoatRoughness : 0.07,
+    envMapIntensity: typeof fin.envMapIntensity === 'number' ? fin.envMapIntensity : 1.65
   });
-  const trimMat = new THREE.MeshStandardMaterial({
+  const accentMat = new THREE.MeshStandardMaterial({
+    name: 'CORELITE_PART_ACCENT',
     color: accentHex || '#38ecff',
     metalness: 0.45,
-    roughness: 0.26,
+    roughness: 0.24,
     emissive: accentHex || '#38ecff',
-    emissiveIntensity: 0.16
+    emissiveIntensity: 0.14
   });
-  ownedMaterials.push(carbonMat, bodyAeroMat, trimMat);
+  const satinMat = new THREE.MeshStandardMaterial({
+    name: 'CORELITE_PART_SATIN',
+    color: 0x14171f,
+    metalness: 0.25,
+    roughness: 0.56
+  });
+  const chromeMat = new THREE.MeshPhysicalMaterial({
+    name: 'CORELITE_PART_CHROME',
+    color: 0xdbe4f0,
+    metalness: 0.94,
+    roughness: 0.12,
+    clearcoat: 0.85,
+    envMapIntensity: 2.0
+  });
+  const customMat = new THREE.MeshPhysicalMaterial({
+    name: 'CORELITE_PART_CUSTOM',
+    color: customHex || '#1a1f2b',
+    metalness: 0.45,
+    roughness: 0.24,
+    clearcoat: 0.72,
+    envMapIntensity: 1.55
+  });
 
-  const addBox = (w, h, d, mat, x, y, z, rx = 0, ry = 0, rz = 0) => {
-    const geo = new THREE.BoxGeometry(w, h, d);
+  const primaryMap = {
+    carbon: carbonMat,
+    body: bodyMat,
+    accent: accentMat,
+    satin: satinMat,
+    chrome: chromeMat,
+    custom: customMat
+  };
+  return {
+    primary: primaryMap[matMode] || carbonMat,
+    carbonMat,
+    bodyMat,
+    accentMat,
+    satinMat,
+    chromeMat,
+    customMat,
+    all: [carbonMat, bodyMat, accentMat, satinMat, chromeMat, customMat]
+  };
+}
+
+/**
+ * Updates material appearance on an existing custom body part group without rebuilding geometry.
+ */
+export function applyBodyPartMaterialStyle(partGroup, matMode, {
+  bodyHex = '#151c2e',
+  finishSpec = null,
+  accentHex = '#38ecff',
+  customHex = '#1a1f2b',
+  liveryShaderState = null
+} = {}) {
+  if (!partGroup) return;
+  const def = CUSTOM_BODY_PART_DEFS.find((d) => d.id === partGroup.userData?.bodyPartType);
+  const mode = matMode || partGroup.userData?.bodyPartMaterialMode || def?.defaultMat || 'carbon';
+  const fin = finishSpec || CUSTOMS_FINISHES[0];
+
+  partGroup.userData.bodyPartMaterialMode = mode;
+  partGroup.userData.bodyPartCustomHex = customHex || partGroup.userData.bodyPartCustomHex || '#1a1f2b';
+  const nextRole = mode === 'body' ? (def?.role || 'body') : (def?.role || 'other');
+  partGroup.userData.vehicleRole = nextRole;
+
+  partGroup.traverse((obj) => {
+    if (!obj.isMesh || !obj.material) return;
+    if (obj.userData?.isAccentSubpart) {
+      if (obj.material.color) obj.material.color.set(accentHex || '#38ecff');
+      if (obj.material.emissive) obj.material.emissive.set(accentHex || '#38ecff');
+      obj.material.needsUpdate = true;
+      return;
+    }
+    if (obj.userData?.isDarkInletSubpart) return;
+
+    const m = obj.material;
+    obj.userData.bodyPartMaterialMode = mode;
+    obj.userData.preserveCustomPartMaterial = mode !== 'body';
+    obj.userData.vehicleRole = nextRole;
+
+    if (mode === 'body') {
+      if (m.color) m.color.set(bodyHex || '#151c2e');
+      if ('metalness' in m) m.metalness = typeof fin.metalness === 'number' ? fin.metalness : 0.45;
+      if ('roughness' in m) m.roughness = typeof fin.roughness === 'number' ? fin.roughness : 0.18;
+      if ('clearcoat' in m) m.clearcoat = typeof fin.clearcoat === 'number' ? fin.clearcoat : 0.9;
+      if ('clearcoatRoughness' in m) m.clearcoatRoughness = typeof fin.clearcoatRoughness === 'number' ? fin.clearcoatRoughness : 0.08;
+      if ('envMapIntensity' in m) m.envMapIntensity = typeof fin.envMapIntensity === 'number' ? fin.envMapIntensity : 1.6;
+      if (m.emissive) m.emissiveIntensity = 0;
+      if (liveryShaderState) attachLivreaShaderHook(m, liveryShaderState);
+    } else if (mode === 'carbon') {
+      if (m.color) m.color.set(0x161a24);
+      if ('metalness' in m) m.metalness = 0.36;
+      if ('roughness' in m) m.roughness = 0.26;
+      if ('clearcoat' in m) m.clearcoat = 0.78;
+      if ('envMapIntensity' in m) m.envMapIntensity = 1.55;
+      if (m.emissive) m.emissiveIntensity = 0;
+    } else if (mode === 'accent') {
+      if (m.color) m.color.set(accentHex || '#38ecff');
+      if ('metalness' in m) m.metalness = 0.45;
+      if ('roughness' in m) m.roughness = 0.22;
+      if ('clearcoat' in m) m.clearcoat = 0.85;
+      if (m.emissive) {
+        m.emissive.set(accentHex || '#38ecff');
+        m.emissiveIntensity = 0.12;
+      }
+    } else if (mode === 'satin') {
+      if (m.color) m.color.set(0x14171f);
+      if ('metalness' in m) m.metalness = 0.22;
+      if ('roughness' in m) m.roughness = 0.58;
+      if ('clearcoat' in m) m.clearcoat = 0.12;
+      if (m.emissive) m.emissiveIntensity = 0;
+    } else if (mode === 'chrome') {
+      if (m.color) m.color.set(0xdbe4f0);
+      if ('metalness' in m) m.metalness = 0.95;
+      if ('roughness' in m) m.roughness = 0.10;
+      if ('clearcoat' in m) m.clearcoat = 0.95;
+      if ('envMapIntensity' in m) m.envMapIntensity = 2.1;
+      if (m.emissive) m.emissiveIntensity = 0;
+    } else {
+      if (m.color) m.color.set(customHex || '#1a1f2b');
+      if ('metalness' in m) m.metalness = 0.42;
+      if ('roughness' in m) m.roughness = 0.25;
+      if ('clearcoat' in m) m.clearcoat = 0.72;
+      if (m.emissive) m.emissiveIntensity = 0;
+    }
+    m.needsUpdate = true;
+  });
+}
+
+/**
+ * Builds a single sculpted, auto-fitted body part group centered around its own local anchor
+ * so position, rotation, and scale adjustments in 3D or via sliders pivot directly on the part.
+ */
+export function buildAutoFitBodyPartGroup(THREE, typeId, anchors = null, options = {}) {
+  const a = anchors || getDefaultAnchors();
+  const def = CUSTOM_BODY_PART_DEFS.find((d) => d.id === typeId) || CUSTOM_BODY_PART_DEFS[0];
+  const matMode = options.matMode || def.defaultMat || 'carbon';
+  const bodyHex = options.bodyHex || '#151c2e';
+  const accentHex = options.accentHex || '#38ecff';
+  const customHex = options.customHex || '#1a1f2b';
+  const finishSpec = options.finishSpec || CUSTOMS_FINISHES[0];
+
+  const grp = new THREE.Group();
+  const ownedGeometries = [];
+  const ownedMaterials = [];
+
+  const mats = createBodyPartMaterials(THREE, { bodyHex, finishSpec, accentHex, customHex, matMode });
+  const primaryMat = mats.primary.clone();
+  const accentMat = mats.accentMat.clone();
+  const darkInletMat = mats.satinMat.clone();
+  const rodMat = mats.chromeMat.clone();
+  ownedMaterials.push(primaryMat, accentMat, darkInletMat, rodMat);
+  mats.all.forEach((m) => m.dispose());
+
+  const roleId = def.role || 'body';
+  const addMesh = (geo, mat, { x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0, isAccent = false, isDark = false } = {}) => {
     ownedGeometries.push(geo);
     const mesh = new THREE.Mesh(geo, mat);
     mesh.position.set(x, y, z);
     if (rx) mesh.rotation.x = rx;
     if (ry) mesh.rotation.y = ry;
     if (rz) mesh.rotation.z = rz;
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    mesh.userData = {
+      noBatch: true,
+      isCustomBodyPartMesh: true,
+      bodyPartType: def.id,
+      bodyPartMaterialMode: matMode,
+      preserveCustomPartMaterial: matMode !== 'body',
+      vehicleRole: roleId,
+      isAccentSubpart: isAccent,
+      isDarkInletSubpart: isDark
+    };
     grp.add(mesh);
     return mesh;
   };
 
-  // 1. Front splitter blade + support struts (all aero kits)
-  const splitterW = bodyModId === 'wide_endurance' ? 2.04 : 1.94;
-  addBox(splitterW, 0.045, 0.36, carbonMat, 0, 0.16, -2.18);
-  addBox(splitterW + 0.02, 0.016, 0.04, trimMat, 0, 0.155, -2.35);
-  [-0.56, 0.56].forEach((sx) => {
-    addBox(0.022, 0.14, 0.022, carbonMat, sx, 0.24, -2.26, -0.18, 0, 0);
-  });
+  let anchorPos = { x: a.centerX, y: a.rockerY, z: a.centerZ };
 
-  // 2. Side aero rocker skirts
-  const skirtX = bodyModId === 'wide_endurance' ? 1.02 : 0.96;
-  [-1, 1].forEach((side) => {
-    addBox(0.11, 0.05, 2.15, carbonMat, side * skirtX, 0.16, 0.02);
-    addBox(0.02, 0.09, 0.28, bodyAeroMat, side * (skirtX + 0.05), 0.19, 0.95);
-  });
+  if (def.id === 'front_splitter') {
+    const w = a.width * 1.02;
+    const d = Math.min(0.42, a.length * 0.085);
+    anchorPos = { x: a.centerX, y: Math.max(0.09, a.rockerY - 0.01), z: a.frontZ + d * 0.25 };
 
-  if (bodyModId === 'street_lip') {
-    // Sleek trunk ducktail spoiler
-    addBox(1.56, 0.07, 0.22, bodyAeroMat, 0, 1.04, 2.06, 0.36, 0, 0);
-    addBox(1.54, 0.025, 0.05, trimMat, 0, 1.07, 2.16, 0.36, 0, 0);
-    return grp;
+    // Swept trapezoidal blade extruded vertically
+    const bladeShape = new THREE.Shape();
+    bladeShape.moveTo(-w * 0.48, -d * 0.52);
+    bladeShape.lineTo(w * 0.48, -d * 0.52);
+    bladeShape.lineTo(w * 0.51, d * 0.48);
+    bladeShape.lineTo(-w * 0.51, d * 0.48);
+    bladeShape.closePath();
+    const bladeGeo = new THREE.ExtrudeGeometry(bladeShape, {
+      depth: 0.028,
+      bevelEnabled: true,
+      bevelThickness: 0.008,
+      bevelSize: 0.012,
+      bevelSegments: 2
+    });
+    bladeGeo.rotateX(Math.PI / 2);
+    addMesh(bladeGeo, primaryMat, { y: 0.016 });
+
+    // Forward accent lip strip
+    addMesh(new THREE.BoxGeometry(w * 0.94, 0.014, 0.028), accentMat, { y: 0.006, z: -d * 0.52, isAccent: true });
+
+    // Side end-plates
+    [-1, 1].forEach((side) => {
+      addMesh(new THREE.BoxGeometry(0.022, 0.085, d * 0.72), primaryMat, { x: side * w * 0.505, y: 0.04, z: d * 0.06 });
+    });
+
+    // Twin metallic tie rods angled up into front grille
+    const strutGeo = new THREE.CylinderGeometry(0.009, 0.009, 0.16, 8);
+    [-w * 0.27, w * 0.27].forEach((sx) => {
+      addMesh(strutGeo.clone(), rodMat, { x: sx, y: 0.085, z: -d * 0.34, rx: -0.26, isDark: true });
+    });
+    strutGeo.dispose();
+  } else if (def.id === 'front_canards') {
+    const halfW = a.width * 0.505;
+    anchorPos = { x: a.centerX, y: a.bumperFrontY + 0.08, z: a.frontZ + a.length * 0.045 };
+    const shape = new THREE.Shape();
+    shape.moveTo(0, 0);
+    shape.lineTo(0.15, 0.02);
+    shape.lineTo(0.12, 0.22);
+    shape.lineTo(0, 0.18);
+    shape.closePath();
+
+    [-1, 1].forEach((side) => {
+      [0, 0.11].forEach((dy, idx) => {
+        const g = new THREE.ExtrudeGeometry(shape, { depth: 0.016, bevelEnabled: true, bevelThickness: 0.004, bevelSize: 0.004, bevelSegments: 1 });
+        g.rotateX(Math.PI / 2);
+        if (side < 0) g.scale(-1, 1, 1);
+        addMesh(g, primaryMat, {
+          x: side * (halfW - 0.02),
+          y: dy - idx * 0.01,
+          z: idx * 0.05,
+          rx: 0.14,
+          ry: side * 0.14,
+          rz: side * 0.22
+        });
+      });
+    });
+  } else if (def.id === 'side_skirts') {
+    const frontClear = a.wheelFrontZ + a.wheelRadius * 1.15;
+    const rearClear = a.wheelRearZ - a.wheelRadius * 1.15;
+    const spanZ = Math.max(1.1, rearClear - frontClear);
+    const midZ = (frontClear + rearClear) * 0.5;
+    const halfX = a.width * 0.51;
+    anchorPos = { x: a.centerX, y: Math.max(0.09, a.rockerY), z: midZ };
+
+    [-1, 1].forEach((side) => {
+      addMesh(new THREE.BoxGeometry(0.12, 0.038, spanZ), primaryMat, { x: side * halfX, y: 0, z: 0 });
+      addMesh(new THREE.BoxGeometry(0.02, 0.014, spanZ * 0.96), accentMat, { x: side * (halfX + 0.058), y: -0.004, z: 0, isAccent: true });
+      // Rear vertical side aero blade ahead of rear arch
+      addMesh(new THREE.BoxGeometry(0.024, 0.105, 0.26), primaryMat, { x: side * (halfX + 0.055), y: 0.045, z: spanZ * 0.5 - 0.14 });
+    });
+  } else if (def.id === 'fender_flares') {
+    const midZ = (a.wheelFrontZ + a.wheelRearZ) * 0.5;
+    const halfWheelbase = Math.max(0.8, (a.wheelRearZ - a.wheelFrontZ) * 0.5);
+    const halfX = Math.max(a.width * 0.49, a.wheelTrackHalfX);
+    const rIn = Math.max(0.28, a.wheelRadius * 1.07);
+    const rOut = rIn + 0.085;
+    anchorPos = { x: a.centerX, y: a.minY + a.wheelRadius, z: midZ };
+
+    // Build curved arch flare geometry around the wheel radius
+    const archShape = new THREE.Shape();
+    const startAng = Math.PI * 0.06;
+    const endAng = Math.PI * 0.94;
+    archShape.absarc(0, 0, rOut, startAng, endAng, false);
+    archShape.absarc(0, 0, rIn, endAng, startAng, true);
+    archShape.closePath();
+
+    const baseArchGeo = new THREE.ExtrudeGeometry(archShape, {
+      depth: 0.11,
+      bevelEnabled: true,
+      bevelThickness: 0.012,
+      bevelSize: 0.01,
+      bevelSegments: 2,
+      curveSegments: 18
+    });
+    // Orient arch plane perpendicular to X axis so it curves over Z/Y wheel opening
+    baseArchGeo.rotateY(Math.PI / 2);
+
+    [
+      [-1, -halfWheelbase],
+      [1, -halfWheelbase],
+      [-1, halfWheelbase],
+      [1, halfWheelbase]
+    ].forEach(([side, zOff]) => {
+      const g = baseArchGeo.clone();
+      addMesh(g, primaryMat, { x: side > 0 ? halfX - 0.03 : -halfX - 0.08, y: 0.02, z: zOff });
+    });
+    baseArchGeo.dispose();
+  } else if (def.id === 'rear_diffuser') {
+    const w = a.width * 0.78;
+    const d = Math.min(0.32, a.length * 0.075);
+    anchorPos = { x: a.centerX, y: Math.max(0.11, a.rockerY + 0.01), z: a.rearZ - d * 0.12 };
+
+    addMesh(new THREE.BoxGeometry(w, 0.042, d), primaryMat, { y: 0, rx: -0.08 });
+    [-0.36, -0.18, 0, 0.18, 0.36].forEach((fx) => {
+      addMesh(new THREE.BoxGeometry(0.024, 0.135, d * 1.04), primaryMat, { x: fx * w, y: 0.042, z: 0.02, rx: -0.14 });
+    });
+    addMesh(new THREE.BoxGeometry(w * 0.96, 0.014, 0.02), accentMat, { y: 0.015, z: d * 0.5, isAccent: true });
+  } else if (def.id === 'ducktail_spoiler') {
+    const w = a.width * 0.82;
+    anchorPos = { x: a.centerX, y: a.trunkY + 0.01, z: a.trunkZ };
+
+    const lipShape = new THREE.Shape();
+    lipShape.moveTo(-0.08, 0);
+    lipShape.lineTo(0.09, 0);
+    lipShape.lineTo(0.15, 0.09);
+    lipShape.lineTo(0.08, 0.10);
+    lipShape.lineTo(-0.06, 0.025);
+    lipShape.closePath();
+
+    const lipGeo = new THREE.ExtrudeGeometry(lipShape, {
+      depth: w,
+      bevelEnabled: true,
+      bevelThickness: 0.008,
+      bevelSize: 0.008,
+      bevelSegments: 2
+    });
+    lipGeo.center();
+    lipGeo.rotateY(-Math.PI / 2);
+    addMesh(lipGeo, primaryMat, { y: 0.04 });
+    addMesh(new THREE.BoxGeometry(w * 0.98, 0.016, 0.026), accentMat, { y: 0.088, z: 0.09, rx: 0.32, isAccent: true });
+  } else if (def.id === 'gt_wing') {
+    const w = a.width * 0.96;
+    const pylonH = Math.max(0.24, Math.min(0.38, a.height * 0.24));
+    anchorPos = { x: a.centerX, y: a.trunkY + 0.01, z: a.trunkZ };
+
+    // Sculpted airfoil wing profile
+    const foil = new THREE.Shape();
+    foil.moveTo(-0.14, 0.008);
+    foil.quadraticCurveTo(-0.03, 0.032, 0.14, 0.018);
+    foil.lineTo(0.145, 0.002);
+    foil.quadraticCurveTo(0, -0.006, -0.14, 0.008);
+    const wingGeo = new THREE.ExtrudeGeometry(foil, {
+      depth: w,
+      bevelEnabled: true,
+      bevelThickness: 0.005,
+      bevelSize: 0.005,
+      bevelSegments: 2
+    });
+    wingGeo.center();
+    wingGeo.rotateY(-Math.PI / 2);
+    addMesh(wingGeo, primaryMat, { y: pylonH, z: 0.06, rx: 0.12 });
+
+    // Uprights (swan-neck / angled blade pylons)
+    const pylonW = w * 0.25;
+    [-pylonW, pylonW].forEach((px) => {
+      addMesh(new THREE.BoxGeometry(0.028, pylonH, 0.13), primaryMat, { x: px, y: pylonH * 0.5, z: 0.01, rx: 0.22 });
+      addMesh(new THREE.BoxGeometry(0.075, 0.018, 0.16), darkInletMat, { x: px, y: 0.008, z: -0.02, isDark: true });
+    });
+
+    // Endplates + accent pinstripe
+    [-1, 1].forEach((side) => {
+      addMesh(new THREE.BoxGeometry(0.022, 0.20, 0.34), primaryMat, { x: side * (w * 0.5 + 0.012), y: pylonH - 0.01, z: 0.06 });
+      addMesh(new THREE.BoxGeometry(0.026, 0.026, 0.31), accentMat, { x: side * (w * 0.5 + 0.014), y: pylonH - 0.06, z: 0.06, isAccent: true });
+    });
+  } else if (def.id === 'hood_scoop') {
+    const scoopW = Math.min(0.68, a.width * 0.36);
+    const scoopL = Math.min(0.64, a.length * 0.15);
+    anchorPos = { x: a.centerX, y: a.hoodY + 0.015, z: a.hoodZ };
+
+    const cowlShape = new THREE.Shape();
+    cowlShape.moveTo(-scoopL * 0.5, 0);
+    cowlShape.lineTo(scoopL * 0.5, 0);
+    cowlShape.lineTo(scoopL * 0.42, 0.078);
+    cowlShape.lineTo(-scoopL * 0.32, 0.056);
+    cowlShape.closePath();
+
+    const cowlGeo = new THREE.ExtrudeGeometry(cowlShape, {
+      depth: scoopW,
+      bevelEnabled: true,
+      bevelThickness: 0.012,
+      bevelSize: 0.012,
+      bevelSegments: 2
+    });
+    cowlGeo.center();
+    cowlGeo.rotateY(-Math.PI / 2);
+    addMesh(cowlGeo, primaryMat, { y: 0.036 });
+    addMesh(new THREE.BoxGeometry(scoopW * 0.84, 0.044, 0.03), darkInletMat, { y: 0.035, z: -scoopL * 0.41, isDark: true });
+    addMesh(new THREE.BoxGeometry(scoopW * 0.86, 0.012, 0.018), accentMat, { y: 0.064, z: -scoopL * 0.41, isAccent: true });
+  } else if (def.id === 'roof_scoop') {
+    const scoopW = Math.min(0.46, a.width * 0.25);
+    const scoopL = Math.min(0.58, a.length * 0.13);
+    anchorPos = { x: a.centerX, y: a.roofY + 0.005, z: a.roofZ };
+
+    const rShape = new THREE.Shape();
+    rShape.moveTo(-scoopL * 0.5, 0);
+    rShape.lineTo(scoopL * 0.5, 0);
+    rShape.lineTo(scoopL * 0.18, 0.075);
+    rShape.lineTo(-scoopL * 0.42, 0.088);
+    rShape.closePath();
+
+    const rGeo = new THREE.ExtrudeGeometry(rShape, {
+      depth: scoopW,
+      bevelEnabled: true,
+      bevelThickness: 0.01,
+      bevelSize: 0.01,
+      bevelSegments: 2
+    });
+    rGeo.center();
+    rGeo.rotateY(-Math.PI / 2);
+    addMesh(rGeo, primaryMat, { y: 0.04 });
+    addMesh(new THREE.BoxGeometry(scoopW * 0.78, 0.052, 0.025), darkInletMat, { y: 0.045, z: -scoopL * 0.42, isDark: true });
+  } else if (def.id === 'quad_exhaust') {
+    anchorPos = { x: a.centerX, y: Math.max(0.16, a.rockerY + 0.045), z: a.rearZ + 0.01 };
+    const xOut = a.width * 0.29;
+    const xIn = a.width * 0.21;
+    const outerGeo = new THREE.CylinderGeometry(0.046, 0.046, 0.16, 16);
+    outerGeo.rotateX(Math.PI / 2);
+    const innerGeo = new THREE.CylinderGeometry(0.036, 0.036, 0.165, 16);
+    innerGeo.rotateX(Math.PI / 2);
+
+    [-xOut, -xIn, xIn, xOut].forEach((tx) => {
+      addMesh(outerGeo.clone(), primaryMat, { x: tx, y: 0, z: 0 });
+      addMesh(innerGeo.clone(), darkInletMat, { x: tx, y: 0, z: 0.008, isDark: true });
+    });
+    outerGeo.dispose();
+    innerGeo.dispose();
   }
 
-  // GT Wing & Wide Endurance share front canards + rear multi-fin diffuser
-  [-1, 1].forEach((side) => {
-    addBox(0.14, 0.025, 0.24, carbonMat, side * 0.95, 0.36, -2.06, 0.12, side * 0.14, side * 0.22);
-    addBox(0.12, 0.024, 0.20, carbonMat, side * 0.94, 0.48, -2.00, 0.14, side * 0.14, side * 0.24);
-  });
-  addBox(1.48, 0.055, 0.28, carbonMat, 0, 0.17, 2.14);
-  [-0.54, -0.27, 0, 0.27, 0.54].forEach((fx) => {
-    addBox(0.028, 0.14, 0.32, carbonMat, fx, 0.22, 2.16, -0.15, 0, 0);
-  });
+  grp.position.set(anchorPos.x, anchorPos.y, anchorPos.z);
+  grp.name = `${def.label} [ROLE:${roleId}]`;
+  grp.userData = {
+    isCustomBodyPart: true,
+    bodyPartId: `bp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+    bodyPartType: def.id,
+    bodyPartLabel: def.label,
+    bodyPartMaterialMode: matMode,
+    bodyPartCustomHex: customHex,
+    vehicleRole: roleId,
+    autoAnchorPos: { ...anchorPos },
+    autoAnchorRot: { x: 0, y: 0, z: 0 },
+    autoAnchorScale: { x: 1, y: 1, z: 1 },
+    ownedGeometries,
+    ownedMaterials
+  };
 
-  // High-mount GT Carbon Rear Wing
-  const wingW = bodyModId === 'wide_endurance' ? 1.98 : 1.82;
-  const wingY = bodyModId === 'wide_endurance' ? 1.38 : 1.32;
-  const wingZ = 2.12;
-  [-0.44, 0.44].forEach((px) => {
-    addBox(0.036, 0.34, 0.16, carbonMat, px, wingY - 0.17, wingZ - 0.06, 0.24, 0, 0);
-  });
-  addBox(wingW, 0.042, 0.28, carbonMat, 0, wingY, wingZ, 0.14, 0, 0);
-  if (bodyModId === 'wide_endurance') {
-    addBox(wingW - 0.04, 0.032, 0.16, carbonMat, 0, wingY + 0.08, wingZ + 0.12, 0.28, 0, 0);
-  }
-  [-1, 1].forEach((side) => {
-    addBox(0.032, bodyModId === 'wide_endurance' ? 0.28 : 0.22, 0.36, bodyAeroMat, side * (wingW * 0.5), wingY, wingZ + 0.02);
-    addBox(0.036, 0.04, 0.34, trimMat, side * (wingW * 0.5 + 0.005), wingY - 0.07, wingZ + 0.02);
-  });
-
-  if (bodyModId === 'wide_endurance') {
-    // 4 bolted widebody fender overfenders
-    const archPositions = [
-      [-0.98, 0.54, -1.32],
-      [0.98, 0.54, -1.32],
-      [-0.99, 0.56, 1.32],
-      [0.99, 0.56, 1.32]
-    ];
-    archPositions.forEach(([ax, ay, az]) => {
-      addBox(0.14, 0.12, 0.72, bodyAeroMat, ax, ay + 0.18, az);
-      addBox(0.13, 0.32, 0.14, bodyAeroMat, ax, ay - 0.02, az - 0.32, -0.35, 0, 0);
-      addBox(0.13, 0.32, 0.14, bodyAeroMat, ax, ay - 0.02, az + 0.32, 0.35, 0, 0);
+  if (options.liveryShaderState && matMode === 'body') {
+    applyBodyPartMaterialStyle(grp, matMode, {
+      bodyHex,
+      finishSpec,
+      accentHex,
+      customHex,
+      liveryShaderState: options.liveryShaderState
     });
   }
+
+  return grp;
+}
+
+export function buildCarBodyModsGroup(THREE, bodyModId = 'stock', bodyHex = '#12151e', finishSpec = null, accentHex = '#38ecff', anchors = null) {
+  if (!THREE || !bodyModId || bodyModId === 'stock') return null;
+
+  const partList = CUSTOM_BODY_KIT_PRESETS[bodyModId] || CUSTOM_BODY_KIT_PRESETS.gt_wing;
+  if (!partList || partList.length === 0) return null;
+
+  const grp = new THREE.Group();
+  grp.name = `__CORELITE_BODY_MODS_${bodyModId}`;
+  grp.userData.isBodyModGroup = true;
+  const ownedGeometries = [];
+  const ownedMaterials = [];
+  grp.userData.ownedGeometries = ownedGeometries;
+  grp.userData.ownedMaterials = ownedMaterials;
+
+  partList.forEach((partType) => {
+    const partGrp = buildAutoFitBodyPartGroup(THREE, partType, anchors, {
+      bodyHex,
+      finishSpec,
+      accentHex
+    });
+    if (partGrp) {
+      partGrp.userData.ownedGeometries?.forEach((g) => ownedGeometries.push(g));
+      partGrp.userData.ownedMaterials?.forEach((m) => ownedMaterials.push(m));
+      grp.add(partGrp);
+    }
+  });
 
   return grp;
 }

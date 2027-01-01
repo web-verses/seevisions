@@ -90,6 +90,11 @@
           <button type="button" id="btn-select-clear" class="vm-btn vm-btn-xs vm-btn-ghost">Clear</button>
         </div>
 
+        <div id="filtered-boxes-banner" class="vm-filtered-banner is-hidden">
+          <span id="filtered-boxes-text">0 collider/studio boxes hidden</span>
+          <button type="button" id="btn-restore-boxes" class="vm-btn vm-btn-xs vm-btn-ghost">Restore</button>
+        </div>
+
         <div id="parts-outliner-list" class="vm-outliner-list" role="listbox" aria-multiselectable="true"></div>
       </section>
 
@@ -142,6 +147,14 @@
         </div>
       </div>
 
+      <div id="vm-gizmo-hud" class="vm-gizmo-hud is-hidden">
+        <span class="vm-gizmo-label">3D Handle:</span>
+        <button type="button" class="vm-pill-btn is-active" data-gizmo-mode="translate">Move</button>
+        <button type="button" class="vm-pill-btn" data-gizmo-mode="rotate">Rotate</button>
+        <button type="button" class="vm-pill-btn" data-gizmo-mode="scale">Scale</button>
+        <button type="button" class="vm-pill-btn" data-gizmo-mode="off">Off</button>
+      </div>
+
       <div id="vm-drop-overlay" class="vm-drop-overlay is-hidden" aria-hidden="true">
         <div class="vm-drop-card">
           <strong>Drop Car Model (.GLB / .GLTF) or Livery Photo (.PNG / .JPG)</strong>
@@ -155,9 +168,10 @@
     <!-- Right Rail: Tabbed Studio Controls -->
     <aside class="vm-right-rail">
       <nav class="vm-tabs" role="tablist">
-        <button type="button" class="vm-tab is-active" data-tab="bmw" role="tab" aria-selected="true">BMW Features</button>
-        <button type="button" class="vm-tab" data-tab="livery" role="tab" aria-selected="false">Livery Maker</button>
-        <button type="button" class="vm-tab" data-tab="publish" role="tab" aria-selected="false">Publish &amp; Fleet</button>
+        <button type="button" class="vm-tab is-active" data-tab="bmw" role="tab" aria-selected="true">BMW Rig</button>
+        <button type="button" class="vm-tab" data-tab="bodyparts" role="tab" aria-selected="false">Body Parts</button>
+        <button type="button" class="vm-tab" data-tab="livery" role="tab" aria-selected="false">Livery</button>
+        <button type="button" class="vm-tab" data-tab="publish" role="tab" aria-selected="false">Publish</button>
       </nav>
 
       <!-- TAB 1: AUTO-BMW FEATURES & PAINT -->
@@ -213,7 +227,132 @@
         </section>
       </div>
 
-      <!-- TAB 2: 3-MODE LIVERY MAKER -->
+      <!-- TAB 2: AUTO BODY PARTS & TRANSFORM ADJUSTER -->
+      <div class="vm-tab-pane" id="tab-bodyparts">
+        <section class="vm-card">
+          <div class="vm-card-head">
+            <h3>Auto-Fit Body Kits</h3>
+            <button type="button" id="btn-refit-all-parts" class="vm-btn vm-btn-xs vm-btn-secondary" title="Re-snap all added parts to car bounds">Auto-Fit All</button>
+          </div>
+          <p class="vm-hint">
+            Automatically measures this car's bumpers, sills, trunk, hood, roof, and wheel arches, then lets you fine-tune every part.
+          </p>
+          <div class="vm-kit-presets-grid">
+            <button type="button" class="vm-btn vm-btn-xs vm-btn-ghost" data-kit-preset="stock">Stock (Clear)</button>
+            <button type="button" class="vm-btn vm-btn-xs vm-btn-secondary" data-kit-preset="street_lip">Street Lip</button>
+            <button type="button" class="vm-btn vm-btn-xs vm-btn-secondary" data-kit-preset="gt_wing">GT Track</button>
+            <button type="button" class="vm-btn vm-btn-xs vm-btn-secondary" data-kit-preset="wide_endurance">Widebody</button>
+            <button type="button" class="vm-btn vm-btn-xs vm-btn-secondary" data-kit-preset="rally_spec">Rally Spec</button>
+          </div>
+        </section>
+
+        <section class="vm-card">
+          <div class="vm-card-head">
+            <h3>+ Add Single Body Part</h3>
+          </div>
+          <div id="bodypart-add-grid" class="vm-kit-presets-grid"></div>
+        </section>
+
+        <section class="vm-card">
+          <div class="vm-card-head">
+            <h3>Added Body Parts</h3>
+            <span class="vm-badge" id="bodyparts-count-badge">0 added</span>
+          </div>
+          <div id="bodyparts-list" class="vm-layers-list"></div>
+
+          <div id="bodypart-inspector" class="vm-bodypart-inspector is-hidden">
+            <div class="vm-card-head">
+              <h3 id="bp-inspector-title">Adjust Part</h3>
+              <div class="vm-inline-row">
+                <button type="button" id="btn-bp-snap" class="vm-btn vm-btn-xs vm-btn-secondary">Re-Snap</button>
+                <button type="button" id="btn-bp-dup" class="vm-btn vm-btn-xs vm-btn-ghost">Clone</button>
+                <button type="button" id="btn-bp-delete" class="vm-btn vm-btn-xs vm-btn-danger">Delete</button>
+              </div>
+            </div>
+
+            <div class="vm-grid-2">
+              <div class="vm-field">
+                <label for="select-bp-material">Material / Paint</label>
+                <select id="select-bp-material" class="vm-select">
+                  <option value="carbon">Carbon Fiber</option>
+                  <option value="body">Match Body Paint + Livery</option>
+                  <option value="accent">Accent Color</option>
+                  <option value="satin">Stealth Satin Black</option>
+                  <option value="chrome">Chrome / Titanium</option>
+                  <option value="custom">Custom Color</option>
+                </select>
+              </div>
+              <div class="vm-field" id="bp-custom-color-wrap">
+                <label for="input-bp-color">Custom Color</label>
+                <input type="color" id="input-bp-color" class="vm-color" value="#1a1f2b">
+              </div>
+            </div>
+
+            <div class="vm-adjust-group">
+              <div class="vm-adjust-row">
+                <label for="range-bp-px">Move X (Side) <span id="val-bp-px">0.00m</span></label>
+                <div class="vm-nudge-row">
+                  <button type="button" class="vm-btn vm-btn-xs vm-btn-ghost" data-bp-nudge="px:-0.02">−</button>
+                  <input type="range" id="range-bp-px" min="-1.5" max="1.5" step="0.01" value="0">
+                  <button type="button" class="vm-btn vm-btn-xs vm-btn-ghost" data-bp-nudge="px:0.02">+</button>
+                </div>
+              </div>
+              <div class="vm-adjust-row">
+                <label for="range-bp-py">Move Y (Height) <span id="val-bp-py">0.00m</span></label>
+                <div class="vm-nudge-row">
+                  <button type="button" class="vm-btn vm-btn-xs vm-btn-ghost" data-bp-nudge="py:-0.02">−</button>
+                  <input type="range" id="range-bp-py" min="-0.6" max="2.4" step="0.01" value="0">
+                  <button type="button" class="vm-btn vm-btn-xs vm-btn-ghost" data-bp-nudge="py:0.02">+</button>
+                </div>
+              </div>
+              <div class="vm-adjust-row">
+                <label for="range-bp-pz">Move Z (Front/Back) <span id="val-bp-pz">0.00m</span></label>
+                <div class="vm-nudge-row">
+                  <button type="button" class="vm-btn vm-btn-xs vm-btn-ghost" data-bp-nudge="pz:-0.02">−</button>
+                  <input type="range" id="range-bp-pz" min="-3.0" max="3.0" step="0.01" value="0">
+                  <button type="button" class="vm-btn vm-btn-xs vm-btn-ghost" data-bp-nudge="pz:0.02">+</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="vm-grid-2">
+              <div class="vm-field">
+                <label for="range-bp-rx">Tilt Pitch (X) <span id="val-bp-rx">0°</span></label>
+                <input type="range" id="range-bp-rx" min="-60" max="60" step="1" value="0">
+              </div>
+              <div class="vm-field">
+                <label for="range-bp-ry">Turn Yaw (Y) <span id="val-bp-ry">0°</span></label>
+                <input type="range" id="range-bp-ry" min="-180" max="180" step="1" value="0">
+              </div>
+              <div class="vm-field">
+                <label for="range-bp-rz">Roll (Z) <span id="val-bp-rz">0°</span></label>
+                <input type="range" id="range-bp-rz" min="-45" max="45" step="1" value="0">
+              </div>
+              <div class="vm-field">
+                <label for="range-bp-scale">Overall Size <span id="val-bp-scale">1.00×</span></label>
+                <input type="range" id="range-bp-scale" min="0.35" max="2.2" step="0.02" value="1">
+              </div>
+              <div class="vm-field">
+                <label for="range-bp-sx">Width (X) <span id="val-bp-sx">1.00×</span></label>
+                <input type="range" id="range-bp-sx" min="0.4" max="2.2" step="0.02" value="1">
+              </div>
+              <div class="vm-field">
+                <label for="range-bp-sy">Height (Y) <span id="val-bp-sy">1.00×</span></label>
+                <input type="range" id="range-bp-sy" min="0.4" max="2.2" step="0.02" value="1">
+              </div>
+              <div class="vm-field">
+                <label for="range-bp-sz">Length (Z) <span id="val-bp-sz">1.00×</span></label>
+                <input type="range" id="range-bp-sz" min="0.4" max="2.2" step="0.02" value="1">
+              </div>
+              <div class="vm-inline-actions" style="align-self:end;">
+                <button type="button" id="btn-bp-vis" class="vm-btn vm-btn-xs vm-btn-ghost">Hide / Show</button>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <!-- TAB 3: 3-MODE LIVERY MAKER -->
       <div class="vm-tab-pane" id="tab-livery">
         <div class="vm-mode-switch">
           <button type="button" class="vm-mode-btn is-active" data-livery-mode="auto">Auto Livery</button>

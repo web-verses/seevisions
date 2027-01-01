@@ -13,6 +13,7 @@ import { CUSTOMS_FINISHES, attachLivreaShaderHook } from './DriveCustomsBuilder.
 import {
   DEALERSHIP_BRANDS,
   PERF_PRESETS,
+  sanitizeVehicleEnclosureBoxes,
   normalizeVehicleTransform,
   classifyVehicleMeshes,
   computeCarSpaceAttributes,
@@ -461,6 +462,7 @@ export class DriveDealershipsSystem {
       const gltf = await this.loader.loadAsync(vehicle.glbUrl);
       if (this.disposed) return;
       const model = gltf.scene;
+      sanitizeVehicleEnclosureBoxes(model, THREE);
       normalizeVehicleTransform(model, THREE, 4.15, vehicle.rotY || 0);
       const classified = classifyVehicleMeshes(model, THREE);
       computeCarSpaceAttributes(classified.bodyMeshes, model, THREE);
@@ -484,6 +486,7 @@ export class DriveDealershipsSystem {
       }
 
       classified.bodyMeshes.forEach((mesh) => {
+        if (mesh.userData?.preserveCustomPartMaterial) return;
         const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
         const cloned = mats.map((m) => {
           if (!m) return m;

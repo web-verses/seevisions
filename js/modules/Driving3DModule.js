@@ -135,6 +135,9 @@ import { DriveDealershipsSystem, BUILTIN_DEALER_FLEET } from './DriveDealerships
 import {
   DEALERSHIP_BRANDS,
   PERF_PRESETS,
+  sanitizeVehicleEnclosureBoxes,
+  computeCleanVehicleBounds,
+  computeVehicleAnchors,
   classifyVehicleMeshes,
   computeCarSpaceAttributes,
   synthesizeBmwAuxFeatures,
@@ -20011,7 +20014,14 @@ export class Driving3DModule {
     const wrapper = new THREE.Group();
     wrapper.add(root);
 
-    this._box3.setFromObject(root);
+    if (slot === 'car' || slot === 'traffic') {
+      sanitizeVehicleEnclosureBoxes(root, THREE);
+      this._box3.copy(computeCleanVehicleBounds(root, THREE));
+      if (this._box3.isEmpty()) this._box3.setFromObject(root);
+    } else {
+      this._box3.setFromObject(root);
+    }
+
     if (!this._box3.isEmpty()) {
       this._box3.getSize(this._size3);
 
@@ -20045,7 +20055,12 @@ export class Driving3DModule {
       }
 
       wrapper.updateMatrixWorld(true);
-      this._box3.setFromObject(root);
+      if (slot === 'car' || slot === 'traffic') {
+        this._box3.copy(computeCleanVehicleBounds(root, THREE));
+        if (this._box3.isEmpty()) this._box3.setFromObject(root);
+      } else {
+        this._box3.setFromObject(root);
+      }
       this._box3.getCenter(this._center3);
       this._box3.getSize(this._size3);
 
@@ -20273,6 +20288,9 @@ export class Driving3DModule {
         st.template.userData._batchedStatic = true;
         st.template.traverse((obj) => {
           if (!obj.isMesh || !obj.material) return;
+          if (obj.userData?.isCustomBodyPartMesh || obj.userData?.isFilteredBox || obj.userData?.isSyntheticPod) {
+            obj.userData.noBatch = true;
+          }
           const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
           const combo = `${obj.name || ''} ${mats.map((m) => m?.name || '').join(' ')}`;
           if (/livrea|wheel|tire|rim|disc|caliper|susp|bumper|hood|steer|volant|display|dial|mirror|headlight|head_light|taillight|tail_light|brake|retro|reverse|revers|posteriori|anteri|dettaglio_faro|fanali/i.test(combo)) {
@@ -33248,10 +33266,11 @@ export class Driving3DModule {
     // Attach synced Body Mods (Splitters / GT Wings / Widebody Canards & Diffuser)
     if (rp.bodyModId && rp.bodyModId !== 'stock') {
       const modBuilt = buildCarBodyModsGroup(THREE, rp.bodyModId, resolvedColor, finishSpec, accentSpec.hex);
-      if (modBuilt?.group) {
-        bodyGroup.add(modBuilt.group);
-        modBuilt.ownedGeometries.forEach((g) => rp.ownedGeometries.push(g));
-        modBuilt.ownedMaterials.forEach((m) => rp.ownedMaterials.push(m));
+      const modGrp = modBuilt?.group || modBuilt;
+      if (modGrp) {
+        bodyGroup.add(modGrp);
+        (modBuilt?.ownedGeometries || modGrp.userData?.ownedGeometries || []).forEach((g) => rp.ownedGeometries.push(g));
+        (modBuilt?.ownedMaterials || modGrp.userData?.ownedMaterials || []).forEach((m) => rp.ownedMaterials.push(m));
       }
     }
 
@@ -33879,7 +33898,7 @@ export class Driving3DModule {
     const seenReverse = new Set();
 
     st.template.traverse((obj) => {
-      if (!obj.isMesh || !obj.material) return;
+      if (!obj.isMesh || !obj.material || obj.userData?.isFilteredBox || obj.userData?.isSyntheticPod) return;
       const isArrayMat = Array.isArray(obj.material);
       const mats = isArrayMat ? obj.material : [obj.material];
       const meshName = obj.name || '';
@@ -33889,7 +33908,7 @@ export class Driving3DModule {
         if (!mat) return;
         const matName = mat.name || '';
         const combo = `${meshName} ${matName}`;
-        if (/livrea/i.test(matName) || /livrea/i.test(meshName)) {
+        if ((/livrea/i.test(matName) || /livrea/i.test(meshName)) && !obj.userData?.preserveCustomPartMaterial) {
           meshHasLivrea = true;
           if (!seenLivrea.has(mat)) {
             seenLivrea.add(mat);
@@ -33947,7 +33966,9 @@ export class Driving3DModule {
 
     // Auto-adapt ANY uploaded or renamed car with BMW role detection, synthetic LEDs, and exhaust tips
     const adaptedClassified = classifyVehicleMeshes(st.template, THREE);
+    this.heroVehicleAnchors = computeVehicleAnchors(st.template, adaptedClassified, this.carBodyGroup, THREE);
     adaptedClassified.bodyMeshes.forEach((mesh) => {
+      if (mesh.userData?.preserveCustomPartMaterial) return;
       if (!livreaMeshes.includes(mesh)) {
         mesh.userData.noBatch = true;
         livreaMeshes.push(mesh);
@@ -34136,16 +34157,18 @@ export class Driving3DModule {
     // 3. Apply Underbody Neon Underglow (preview inside garage or owned/applied outside)
     this.applyUnderglowConfig(cfg);
 
-    // 4. Apply Aero Body Mods (Splitters, GT Wings, Widebody Diffusers)
+    // 4. Apply Aero Body Mods (Splitters, GT Wings, Widebody Diffusers) auto-fitted to hero car
     this.disposeHeroBodyMods();
     const bodyModId = String(cfg.bodyModId || 'stock');
     if (bodyModId !== 'stock' && this.carBodyGroup) {
-      const modBuilt = buildCarBodyModsGroup(this.THREE, bodyModId, bodyCol.hex, finish, accent.hex);
-      if (modBuilt?.group) {
-        this.carBodyGroup.add(modBuilt.group);
-        this.heroBodyModGroup = modBuilt.group;
-        this.heroBodyModOwnedGeos = modBuilt.ownedGeometries || [];
-        this.heroBodyModOwnedMats = modBuilt.ownedMaterials || [];
+      const anchors = this.slots?.car?.isCustom ? this.heroVehicleAnchors : null;
+      const modBuilt = buildCarBodyModsGroup(this.THREE, bodyModId, bodyCol.hex, finish, accent.hex, anchors);
+      const grp = modBuilt?.group || modBuilt;
+      if (grp) {
+        this.carBodyGroup.add(grp);
+        this.heroBodyModGroup = grp;
+        this.heroBodyModOwnedGeos = modBuilt?.ownedGeometries || grp.userData?.ownedGeometries || [];
+        this.heroBodyModOwnedMats = modBuilt?.ownedMaterials || grp.userData?.ownedMaterials || [];
       }
     }
   }

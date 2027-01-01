@@ -316,17 +316,199 @@ export function inferRoleForMesh(mesh, carBounds, meshBounds, THREE) {
 }
 
 /**
+ * Computes axis-aligned bounding box of actual visible vehicle meshes,
+ * ignoring filtered collider/studio boxes and transient helpers.
+ */
+export function computeCleanVehicleBounds(rootObj, THREE, { includeCustomBodyParts = false } = {}) {
+  const box = new THREE.Box3();
+  if (!rootObj || !THREE) return box;
+  rootObj.updateMatrixWorld(true);
+  const meshBox = new THREE.Box3();
+  rootObj.traverse((obj) => {
+    if (!obj.isMesh || !obj.visible) return;
+    if (obj.userData?.isFilteredBox || obj.userData?.isSyntheticPod) return;
+    if (!includeCustomBodyParts && obj.userData?.isCustomBodyPartMesh) return;
+    if (!obj.geometry) return;
+    if (!obj.geometry.boundingBox) obj.geometry.computeBoundingBox();
+    if (!obj.geometry.boundingBox || obj.geometry.boundingBox.isEmpty()) return;
+    meshBox.copy(obj.geometry.boundingBox).applyMatrix4(obj.matrixWorld);
+    if (Number.isFinite(meshBox.min.x) && Number.isFinite(meshBox.max.x)) {
+      box.union(meshBox);
+    }
+  });
+  return box;
+}
+
+/**
+ * Checks whether a low-poly mesh is a simple axis-aligned box/enclosure/collider
+ * wrapping the rest of the vehicle rather than sculpted bodywork.
+ */
+function isLowPolyBoxEnclosure(mesh, meshBox, totalCarBox, otherCenters, THREE) {
+  const posAttr = mesh.geometry?.attributes?.position;
+  if (!posAttr || posAttr.count < 8 || posAttr.count > 120) return false;
+  const idxCount = mesh.geometry.index ? mesh.geometry.index.count : posAttr.count;
+  const triCount = idxCount / 3;
+  if (triCount > 64) return false;
+
+  if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+  const lBox = mesh.geometry.boundingBox;
+  if (!lBox || lBox.isEmpty()) return false;
+  const lSize = new THREE.Vector3();
+  lBox.getSize(lSize);
+  const epsX = Math.max(1e-4, lSize.x * 0.03);
+  const epsY = Math.max(1e-4, lSize.y * 0.03);
+  const epsZ = Math.max(1e-4, lSize.z * 0.03);
+
+  const v = new THREE.Vector3();
+  let boundaryCount = 0;
+  const step = Math.max(1, Math.floor(posAttr.count / 96));
+  let sampled = 0;
+  for (let i = 0; i < posAttr.count; i += step) {
+    v.fromBufferAttribute(posAttr, i);
+    sampled += 1;
+    const onX = Math.abs(v.x - lBox.min.x) <= epsX || Math.abs(v.x - lBox.max.x) <= epsX;
+    const onY = Math.abs(v.y - lBox.min.y) <= epsY || Math.abs(v.y - lBox.max.y) <= epsY;
+    const onZ = Math.abs(v.z - lBox.min.z) <= epsZ || Math.abs(v.z - lBox.max.z) <= epsZ;
+    if (onX || onY || onZ) boundaryCount += 1;
+  }
+  if (sampled === 0 || boundaryCount / sampled < 0.92) return false;
+
+  const ms = new THREE.Vector3();
+  const cs = new THREE.Vector3();
+  meshBox.getSize(ms);
+  totalCarBox.getSize(cs);
+  const meshVol = ms.x * ms.y * ms.z;
+  const totalVol = Math.max(1e-6, cs.x * cs.y * cs.z);
+
+  let enclosedCount = 0;
+  const padX = ms.x * 0.04;
+  const padY = ms.y * 0.04;
+  const padZ = ms.z * 0.04;
+  otherCenters.forEach((c) => {
+    if (
+      c.x >= meshBox.min.x - padX && c.x <= meshBox.max.x + padX
+      && c.y >= meshBox.min.y - padY && c.y <= meshBox.max.y + padY
+      && c.z >= meshBox.min.z - padZ && c.z <= meshBox.max.z + padZ
+    ) {
+      enclosedCount += 1;
+    }
+  });
+  const encloseRatio = otherCenters.length > 0 ? enclosedCount / otherCenters.length : 0;
+
+  if (encloseRatio >= 0.6 && meshVol / totalVol >= 0.38) return true;
+  if (ms.x >= cs.x * 0.82 && ms.z >= cs.z * 0.82 && ms.y >= cs.y * 0.52 && triCount <= 24) return true;
+  return false;
+}
+
+/**
+ * Automatically detects and hides non-vehicle collider, bounding-box, studio room,
+ * backdrop, or shadow-plane meshes embedded inside uploaded car .GLB/.GLTF files.
+ */
+export function sanitizeVehicleEnclosureBoxes(rootObj, THREE) {
+  const filtered = [];
+  if (!rootObj || !THREE) return filtered;
+  rootObj.updateMatrixWorld(true);
+
+  const entries = [];
+  const totalBox = new THREE.Box3();
+  rootObj.traverse((obj) => {
+    if (!obj.isMesh || !obj.geometry) return;
+    if (obj.userData?.isSyntheticPod || obj.userData?.isCustomBodyPartMesh) return;
+    if (obj.userData?.keepFilteredBox) return;
+    if (!obj.geometry.boundingBox) obj.geometry.computeBoundingBox();
+    const lBox = obj.geometry.boundingBox;
+    if (!lBox || lBox.isEmpty()) return;
+    const wBox = lBox.clone().applyMatrix4(obj.matrixWorld);
+    const center = new THREE.Vector3();
+    const size = new THREE.Vector3();
+    wBox.getCenter(center);
+    wBox.getSize(size);
+    const posCount = obj.geometry.attributes?.position?.count || 0;
+    const triCount = (obj.geometry.index ? obj.geometry.index.count : posCount) / 3;
+    entries.push({ mesh: obj, wBox, center, size, posCount, triCount });
+    totalBox.union(wBox);
+  });
+
+  if (entries.length < 2) return filtered;
+
+  const explicitBoxRe = /^(ucx_|ubx_|usp_|ucp_|collider|collision|hitbox|bbox|bounding|bounds|studio|backdrop|stage|room|skybox|env_?box|shadow_?box|shadow_?plane|floor_?plane|ground_?plane|cam_?box|dummy_?box|wire_?box)/i;
+  const comboBoxRe = /\b(collider|collision|hitbox|backdrop|skybox|studio_?box|bounding_?box|shadow_?plane|ground_?plane|floor_?plane|bounds_?box|cage)\b/i;
+
+  const totalSize = new THREE.Vector3();
+  totalBox.getSize(totalSize);
+
+  // Median footprint across meshes helps spot giant backdrop planes / stages
+  const footprints = entries.map((e) => e.size.x * e.size.z).sort((a, b) => a - b);
+  const medianFootprint = footprints[Math.floor(footprints.length * 0.5)] || 0;
+
+  entries.forEach((entry, idx) => {
+    const { mesh, wBox, size, posCount, triCount } = entry;
+    const name = mesh.name || '';
+    const parentName = mesh.parent?.name || '';
+    const matNames = Array.isArray(mesh.material)
+      ? mesh.material.map((m) => m?.name || '').join(' ')
+      : (mesh.material?.name || '');
+    const combo = `${name} ${parentName} ${matNames}`;
+
+    let isBadBox = false;
+    if (explicitBoxRe.test(name.trim()) || explicitBoxRe.test(parentName.trim()) || comboBoxRe.test(combo)) {
+      isBadBox = true;
+    } else if (entries.length >= 3) {
+      const otherCenters = entries.filter((_, i) => i !== idx).map((e) => e.center);
+      if (isLowPolyBoxEnclosure(mesh, wBox, totalBox, otherCenters, THREE)) {
+        isBadBox = true;
+      } else if (
+        posCount <= 96
+        && triCount <= 48
+        && size.y < Math.max(size.x, size.z) * 0.03
+        && size.x * size.z > Math.max(medianFootprint * 8, (totalSize.x * totalSize.z) * 0.9)
+      ) {
+        // Oversized flat floor / shadow catcher plane
+        isBadBox = true;
+      }
+    }
+
+    if (isBadBox) {
+      mesh.visible = false;
+      mesh.userData = mesh.userData || {};
+      mesh.userData.isFilteredBox = true;
+      filtered.push(mesh);
+    }
+  });
+
+  return filtered;
+}
+
+/**
+ * Aligns a child group directly to `frameRoot` world meters inside `rootObj`
+ * regardless of `rootObj`'s scale or rotation.
+ */
+export function alignChildGroupToFrameRoot(childGroup, rootObj, frameRoot, THREE) {
+  if (!childGroup || !rootObj || !frameRoot || !THREE) return;
+  frameRoot.updateMatrixWorld(true);
+  rootObj.updateMatrixWorld(true);
+  const localMat = new THREE.Matrix4().copy(rootObj.matrixWorld).invert().multiply(frameRoot.matrixWorld);
+  localMat.decompose(childGroup.position, childGroup.quaternion, childGroup.scale);
+  childGroup.updateMatrixWorld(true);
+}
+
+/**
  * Computes normalized bounding box scale/center for any uploaded vehicle so it rests at y=0
  * pointing toward -Z with BMW-comparable length (~4.46m).
  */
 export function normalizeVehicleTransform(rootObj, THREE, targetLength = 4.46, yawOffsetRad = 0) {
   if (!rootObj || !THREE) return null;
+  sanitizeVehicleEnclosureBoxes(rootObj, THREE);
+
   rootObj.position.set(0, 0, 0);
   rootObj.rotation.set(0, yawOffsetRad || 0, 0);
   rootObj.scale.set(1, 1, 1);
   rootObj.updateMatrixWorld(true);
 
-  const box = new THREE.Box3().setFromObject(rootObj);
+  let box = computeCleanVehicleBounds(rootObj, THREE);
+  if (box.isEmpty()) {
+    box = new THREE.Box3().setFromObject(rootObj);
+  }
   if (box.isEmpty()) return null;
 
   const size = new THREE.Vector3();
@@ -338,7 +520,8 @@ export function normalizeVehicleTransform(rootObj, THREE, targetLength = 4.46, y
   if (yawOffsetRad === 0 && size.x > size.z * 1.25) {
     rootObj.rotation.y = Math.PI / 2;
     rootObj.updateMatrixWorld(true);
-    box.setFromObject(rootObj);
+    box = computeCleanVehicleBounds(rootObj, THREE);
+    if (box.isEmpty()) box.setFromObject(rootObj);
     box.getSize(size);
     box.getCenter(center);
   }
@@ -348,14 +531,21 @@ export function normalizeVehicleTransform(rootObj, THREE, targetLength = 4.46, y
   rootObj.scale.setScalar(scaleFactor);
   rootObj.updateMatrixWorld(true);
 
-  box.setFromObject(rootObj);
+  box = computeCleanVehicleBounds(rootObj, THREE);
+  if (box.isEmpty()) box.setFromObject(rootObj);
   box.getCenter(center);
   box.getSize(size);
 
   rootObj.position.set(-center.x, -box.min.y + 0.004, -center.z);
   rootObj.updateMatrixWorld(true);
 
-  const finalBox = new THREE.Box3().setFromObject(rootObj);
+  if (rootObj.parent) {
+    const customKit = rootObj.getObjectByName('__CORELITE_CUSTOM_BODY_KIT');
+    if (customKit) alignChildGroupToFrameRoot(customKit, rootObj, rootObj.parent, THREE);
+  }
+
+  let finalBox = computeCleanVehicleBounds(rootObj, THREE);
+  if (finalBox.isEmpty()) finalBox = new THREE.Box3().setFromObject(rootObj);
   const finalSize = new THREE.Vector3();
   finalBox.getSize(finalSize);
   return { scaleFactor, bounds: finalBox, size: finalSize };
@@ -368,6 +558,7 @@ export function normalizeVehicleTransform(rootObj, THREE, targetLength = 4.46, y
 export function classifyVehicleMeshes(rootObj, THREE, { overwriteExisting = false } = {}) {
   const emptyResult = {
     allMeshes: [],
+    filteredBoxes: [],
     byRole: {},
     bodyMeshes: [],
     rimMeshes: [],
@@ -386,12 +577,18 @@ export function classifyVehicleMeshes(rootObj, THREE, { overwriteExisting = fals
   if (!rootObj || !THREE) return emptyResult;
 
   rootObj.updateMatrixWorld(true);
-  const carBounds = new THREE.Box3().setFromObject(rootObj);
+  let carBounds = computeCleanVehicleBounds(rootObj, THREE);
+  if (carBounds.isEmpty()) carBounds = new THREE.Box3().setFromObject(rootObj);
   emptyResult.bounds.copy(carBounds);
 
   const meshBounds = new THREE.Box3();
   rootObj.traverse((obj) => {
     if (!obj.isMesh) return;
+    if (obj.userData?.isFilteredBox) {
+      emptyResult.filteredBoxes.push(obj);
+      return;
+    }
+    if (obj.userData?.isSyntheticPod) return;
     emptyResult.allMeshes.push(obj);
     meshBounds.setFromObject(obj);
 
@@ -434,6 +631,7 @@ export function classifyVehicleMeshes(rootObj, THREE, { overwriteExisting = fals
     let largest = null;
     let largestVol = -1;
     emptyResult.allMeshes.forEach((m) => {
+      if (m.userData?.isCustomBodyPartMesh) return;
       const r = m.userData?.vehicleRole;
       if (r && (r.startsWith('wheel_') || r === 'glass' || r === 'headlight' || r === 'taillight')) return;
       meshBounds.setFromObject(m);
@@ -452,6 +650,165 @@ export function classifyVehicleMeshes(rootObj, THREE, { overwriteExisting = fals
   }
 
   return emptyResult;
+}
+
+/**
+ * Computes exact normalized car-space anchor coordinates (in `frameRoot` meters)
+ * for auto-fitting custom body parts (splitters, wings, skirts, fender flares, scoops).
+ */
+export function computeVehicleAnchors(rootObj, classified, frameRoot, THREE) {
+  const targetFrame = frameRoot || rootObj;
+  if (!rootObj || !THREE) {
+    return {
+      minX: -0.95, maxX: 0.95, width: 1.9,
+      minY: 0, maxY: 1.38, height: 1.38,
+      minZ: -2.23, maxZ: 2.23, length: 4.46,
+      centerX: 0, centerY: 0.69, centerZ: 0,
+      frontZ: -2.23, rearZ: 2.23,
+      rockerY: 0.14, bumperFrontY: 0.24, bumperRearY: 0.24,
+      trunkY: 0.98, trunkZ: 2.02,
+      hoodY: 0.84, hoodZ: -1.18,
+      roofY: 1.38, roofZ: 0.05,
+      wheelFrontZ: -1.34, wheelRearZ: 1.34,
+      wheelTrackHalfX: 0.92, wheelRadius: 0.34
+    };
+  }
+
+  targetFrame.updateMatrixWorld(true);
+  const invFrame = new THREE.Matrix4().copy(targetFrame.matrixWorld).invert();
+  const carBox = new THREE.Box3();
+  const toSpace = new THREE.Matrix4();
+  const v = new THREE.Vector3();
+
+  // Collect sampled vertices from non-filtered, non-synthetic, non-custom meshes
+  const samplePoints = [];
+  rootObj.traverse((o) => {
+    if (!o.isMesh || !o.visible) return;
+    if (o.userData?.isFilteredBox || o.userData?.isSyntheticPod || o.userData?.isCustomBodyPartMesh) return;
+    const pos = o.geometry?.attributes?.position;
+    if (!pos || pos.count === 0) return;
+    toSpace.multiplyMatrices(invFrame, o.matrixWorld);
+    const step = Math.max(1, Math.floor(pos.count / 96));
+    for (let i = 0; i < pos.count; i += step) {
+      v.fromBufferAttribute(pos, i).applyMatrix4(toSpace);
+      if (!Number.isFinite(v.x) || !Number.isFinite(v.y) || !Number.isFinite(v.z)) continue;
+      carBox.expandByPoint(v);
+      samplePoints.push(v.x, v.y, v.z);
+    }
+  });
+
+  if (carBox.isEmpty()) {
+    carBox.set(new THREE.Vector3(-0.95, 0, -2.23), new THREE.Vector3(0.95, 1.38, 2.23));
+  }
+
+  const size = new THREE.Vector3();
+  const center = new THREE.Vector3();
+  carBox.getSize(size);
+  carBox.getCenter(center);
+
+  const length = Math.max(1.2, size.z);
+  const width = Math.max(0.8, size.x);
+  const height = Math.max(0.6, size.y);
+  const frontZ = carBox.min.z;
+  const rearZ = carBox.max.z;
+
+  // Slice body heights across front/hood, roof/mid, and rear/trunk zones
+  let trunkMaxY = -Infinity;
+  let hoodMaxY = -Infinity;
+  let roofMaxY = -Infinity;
+  const hoodZMin = frontZ + length * 0.14;
+  const hoodZMax = frontZ + length * 0.38;
+  const roofZMin = frontZ + length * 0.38;
+  const roofZMax = rearZ - length * 0.24;
+  const trunkZMin = rearZ - length * 0.18;
+  const trunkZMax = rearZ - length * 0.02;
+
+  for (let i = 0; i < samplePoints.length; i += 3) {
+    const px = samplePoints[i];
+    const py = samplePoints[i + 1];
+    const pz = samplePoints[i + 2];
+    if (Math.abs(px - center.x) > width * 0.36) continue;
+    if (pz >= hoodZMin && pz <= hoodZMax && py > hoodMaxY) hoodMaxY = py;
+    if (pz >= roofZMin && pz <= roofZMax && py > roofMaxY) roofMaxY = py;
+    if (pz >= trunkZMin && pz <= trunkZMax && py > trunkMaxY) trunkMaxY = py;
+  }
+
+  const rockerY = carBox.min.y + Math.max(0.085, Math.min(0.22, height * 0.105));
+  const trunkY = Number.isFinite(trunkMaxY) ? Math.min(carBox.max.y - 0.04, trunkMaxY) : (carBox.min.y + height * 0.68);
+  const hoodY = Number.isFinite(hoodMaxY) ? Math.min(carBox.max.y - 0.08, hoodMaxY) : (carBox.min.y + height * 0.56);
+  const roofY = Number.isFinite(roofMaxY) ? roofMaxY : carBox.max.y;
+
+  // Measure actual front/rear wheel positions & radii when classified wheels exist
+  const measureWheelBucket = (list) => {
+    if (!Array.isArray(list) || list.length === 0) return null;
+    const wb = new THREE.Box3();
+    const tmp = new THREE.Box3();
+    list.forEach((m) => {
+      if (!m?.visible || !m.geometry) return;
+      if (!m.geometry.boundingBox) m.geometry.computeBoundingBox();
+      if (!m.geometry.boundingBox) return;
+      tmp.copy(m.geometry.boundingBox).applyMatrix4(m.matrixWorld).applyMatrix4(invFrame);
+      wb.union(tmp);
+    });
+    if (wb.isEmpty()) return null;
+    const wc = new THREE.Vector3();
+    const ws = new THREE.Vector3();
+    wb.getCenter(wc);
+    wb.getSize(ws);
+    return { center: wc, size: ws, radius: Math.max(0.22, Math.min(0.55, Math.max(ws.y, ws.z) * 0.5)) };
+  };
+
+  const wFL = measureWheelBucket(classified?.wheels?.FL);
+  const wFR = measureWheelBucket(classified?.wheels?.FR);
+  const wRL = measureWheelBucket(classified?.wheels?.RL);
+  const wRR = measureWheelBucket(classified?.wheels?.RR);
+
+  const frontWheels = [wFL, wFR].filter(Boolean);
+  const rearWheels = [wRL, wRR].filter(Boolean);
+  const allWheels = [...frontWheels, ...rearWheels];
+
+  const wheelFrontZ = frontWheels.length > 0
+    ? frontWheels.reduce((acc, w) => acc + w.center.z, 0) / frontWheels.length
+    : (frontZ + length * 0.21);
+  const wheelRearZ = rearWheels.length > 0
+    ? rearWheels.reduce((acc, w) => acc + w.center.z, 0) / rearWheels.length
+    : (rearZ - length * 0.21);
+  const wheelTrackHalfX = allWheels.length > 0
+    ? allWheels.reduce((acc, w) => acc + Math.abs(w.center.x - center.x) + w.size.x * 0.45, 0) / allWheels.length
+    : (width * 0.49);
+  const wheelRadius = allWheels.length > 0
+    ? allWheels.reduce((acc, w) => acc + w.radius, 0) / allWheels.length
+    : Math.max(0.28, height * 0.24);
+
+  return {
+    minX: carBox.min.x,
+    maxX: carBox.max.x,
+    width,
+    minY: carBox.min.y,
+    maxY: carBox.max.y,
+    height,
+    minZ: carBox.min.z,
+    maxZ: carBox.max.z,
+    length,
+    centerX: center.x,
+    centerY: center.y,
+    centerZ: center.z,
+    frontZ,
+    rearZ,
+    rockerY,
+    bumperFrontY: rockerY + height * 0.16,
+    bumperRearY: rockerY + height * 0.14,
+    trunkY,
+    trunkZ: rearZ - length * 0.06,
+    hoodY,
+    hoodZ: frontZ + length * 0.24,
+    roofY,
+    roofZ: (roofZMin + roofZMax) * 0.5,
+    wheelFrontZ,
+    wheelRearZ,
+    wheelTrackHalfX,
+    wheelRadius
+  };
 }
 
 /**
@@ -475,6 +832,7 @@ export function computeCarSpaceAttributes(meshes, frameRoot, THREE) {
   let maxZ = -Infinity;
 
   meshes.forEach((mesh) => {
+    if (!mesh.visible || mesh.userData?.isFilteredBox || mesh.userData?.isSyntheticPod) return;
     const posAttr = mesh.geometry?.attributes?.position;
     if (!posAttr) return;
     toSpace.multiplyMatrices(invFrame, mesh.matrixWorld);
@@ -489,6 +847,7 @@ export function computeCarSpaceAttributes(meshes, frameRoot, THREE) {
     }
   });
 
+  if (!Number.isFinite(minX)) return;
   const spanX = Math.max(0.01, maxX - minX);
   const spanY = Math.max(0.01, maxY - minY);
   const spanZ = Math.max(0.01, maxZ - minZ);
@@ -526,6 +885,7 @@ export function computeCarSpaceAttributes(meshes, frameRoot, THREE) {
 /**
  * Generates clean BMW-style synthetic LED pods & computes exact exhaust tips
  * on ANY uploaded car when explicit light/exhaust meshes aren't already present.
+ * Properly compensates for arbitrary rootObj scale so LEDs are always sleek meter-scale strips.
  */
 export function synthesizeBmwAuxFeatures({ rootObj, classified, frameRoot, THREE }) {
   if (!rootObj || !classified || !THREE) {
@@ -551,7 +911,9 @@ export function synthesizeBmwAuxFeatures({ rootObj, classified, frameRoot, THREE
   const carBox = new THREE.Box3();
   const v = new THREE.Vector3();
   rootObj.traverse((o) => {
-    if (!o.isMesh || !o.geometry?.attributes?.position) return;
+    if (!o.isMesh || !o.visible) return;
+    if (o.userData?.isFilteredBox || o.userData?.isSyntheticPod || o.userData?.isCustomBodyPartMesh) return;
+    if (!o.geometry?.attributes?.position) return;
     const pos = o.geometry.attributes.position;
     const mat = new THREE.Matrix4().multiplyMatrices(invFrame, o.matrixWorld);
     for (let i = 0; i < pos.count; i += Math.max(1, Math.floor(pos.count / 64))) {
@@ -568,10 +930,12 @@ export function synthesizeBmwAuxFeatures({ rootObj, classified, frameRoot, THREE
   carBox.getSize(size);
   carBox.getCenter(center);
 
+  // Align synthGroup 1:1 with frameRoot meters regardless of rootObj scale/rotation
   const synthGroup = new THREE.Group();
   synthGroup.name = '__CORELITE_SYNTHETIC_BMW_RIG';
   synthGroup.userData.isSyntheticBmwRig = true;
   rootObj.add(synthGroup);
+  alignChildGroupToFrameRoot(synthGroup, rootObj, frameRoot, THREE);
 
   const addedMaterials = { head: [], tail: [], brake: [], reverse: [] };
 
@@ -583,18 +947,13 @@ export function synthesizeBmwAuxFeatures({ rootObj, classified, frameRoot, THREE
     return mesh;
   };
 
-  // Convert local frameRoot position to rootObj local space (rootObj sits inside frameRoot)
-  const wPt = new THREE.Vector3();
-  const toRootLocal = (fx, fy, fz) => {
-    wPt.set(fx, fy, fz).applyMatrix4(frameRoot.matrixWorld);
-    rootObj.worldToLocal(wPt);
-    return wPt.clone();
-  };
-
-  const frontZ = carBox.min.z + 0.03;
-  const rearZ = carBox.max.z - 0.03;
-  const lightY = carBox.min.y + size.y * 0.44;
+  // Position in frameRoot space (identical to synthGroup local space) tucked neatly on body edges
+  const frontZ = carBox.min.z + 0.04;
+  const rearZ = carBox.max.z - 0.04;
+  const lightY = carBox.min.y + size.y * 0.43;
   const podOffsetX = size.x * 0.34;
+  const headW = Math.min(0.24, Math.max(0.14, size.x * 0.12));
+  const headH = Math.min(0.05, Math.max(0.028, size.y * 0.034));
 
   if (classified.headlights.length === 0) {
     const headMat = new THREE.MeshStandardMaterial({
@@ -605,10 +964,8 @@ export function synthesizeBmwAuxFeatures({ rootObj, classified, frameRoot, THREE
       roughness: 0.14
     });
     addedMaterials.head.push(headMat);
-    const pL = toRootLocal(center.x - podOffsetX, lightY, frontZ);
-    const pR = toRootLocal(center.x + podOffsetX, lightY, frontZ);
-    makePod(0.28, 0.09, 0.06, headMat, pL.x, pL.y, pL.z, 'headlight');
-    makePod(0.28, 0.09, 0.06, headMat, pR.x, pR.y, pR.z, 'headlight');
+    makePod(headW, headH, 0.024, headMat, center.x - podOffsetX, lightY, frontZ, 'headlight');
+    makePod(headW, headH, 0.024, headMat, center.x + podOffsetX, lightY, frontZ, 'headlight');
   }
 
   if (classified.taillights.length === 0 && classified.brakelights.length === 0) {
@@ -621,10 +978,8 @@ export function synthesizeBmwAuxFeatures({ rootObj, classified, frameRoot, THREE
     });
     addedMaterials.tail.push(tailMat);
     addedMaterials.brake.push(tailMat);
-    const pL = toRootLocal(center.x - podOffsetX, lightY + 0.06, rearZ);
-    const pR = toRootLocal(center.x + podOffsetX, lightY + 0.06, rearZ);
-    makePod(0.30, 0.09, 0.06, tailMat, pL.x, pL.y, pL.z, 'brakelight');
-    makePod(0.30, 0.09, 0.06, tailMat, pR.x, pR.y, pR.z, 'brakelight');
+    makePod(headW * 1.05, headH, 0.024, tailMat, center.x - podOffsetX, lightY + 0.05, rearZ, 'brakelight');
+    makePod(headW * 1.05, headH, 0.024, tailMat, center.x + podOffsetX, lightY + 0.05, rearZ, 'brakelight');
   }
 
   if (classified.reverselights.length === 0) {
@@ -636,10 +991,8 @@ export function synthesizeBmwAuxFeatures({ rootObj, classified, frameRoot, THREE
       roughness: 0.2
     });
     addedMaterials.reverse.push(revMat);
-    const pL = toRootLocal(center.x - podOffsetX * 0.56, lightY + 0.06, rearZ);
-    const pR = toRootLocal(center.x + podOffsetX * 0.56, lightY + 0.06, rearZ);
-    makePod(0.11, 0.065, 0.055, revMat, pL.x, pL.y, pL.z, 'reverselight');
-    makePod(0.11, 0.065, 0.055, revMat, pR.x, pR.y, pR.z, 'reverselight');
+    makePod(headW * 0.42, headH * 0.78, 0.022, revMat, center.x - podOffsetX * 0.56, lightY + 0.05, rearZ, 'reverselight');
+    makePod(headW * 0.42, headH * 0.78, 0.022, revMat, center.x + podOffsetX * 0.56, lightY + 0.05, rearZ, 'reverselight');
   }
 
   // Compute exact 4-tip or dual exhaust positions in carBodyGroup/frameRoot space
@@ -687,6 +1040,7 @@ export function buildAdaptationReport(classified) {
   const wheelCount = ['FL', 'FR', 'RL', 'RR'].filter((k) => classified.wheels[k]?.length > 0).length;
   return {
     totalMeshes: classified.allMeshes.length,
+    filteredBoxes: classified.filteredBoxes?.length || 0,
     bodyCount: classified.bodyMeshes.length,
     wheelCount,
     wheels: {
