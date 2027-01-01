@@ -6,12 +6,73 @@
    - Whole-Car .GLB + Baked Livery Publisher to 3D Drive Brand Dealerships
    ========================================================================== */
 
-import * as THREE from 'three';
-import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
-import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+const THREE_JSDELIVR_BASE = 'https://cdn.jsdelivr.net/npm/three@0.188.0';
+const THREE_ESMSH_BASE = 'https://esm.sh/three@0.188.0';
+const DRACO_CDN_PATH = `${THREE_JSDELIVR_BASE}/examples/jsm/libs/draco/gltf/`;
+
+let THREE = null;
+let OrbitControls = null;
+let GLTFLoader = null;
+let DRACOLoader = null;
+let GLTFExporter = null;
+let RoomEnvironment = null;
+let MeshoptDecoder = null;
+let USING_CDN_THREE = false;
+let _vehicleThreePromise = null;
+
+async function ensureVehicleThreeDeps() {
+  if (THREE && OrbitControls && GLTFLoader && DRACOLoader && GLTFExporter && RoomEnvironment) return;
+  if (_vehicleThreePromise) return _vehicleThreePromise;
+
+  _vehicleThreePromise = (async () => {
+    const loadFromBase = async (baseUrl, isJsdelivr) => {
+      const suffix = isJsdelivr ? '/+esm' : '';
+      const threeEntry = isJsdelivr ? `${baseUrl}/+esm` : baseUrl;
+      const [threeMod, orbitMod, gltfMod, dracoMod, exporterMod, roomMod, meshoptMod] = await Promise.all([
+        import(threeEntry),
+        import(`${baseUrl}/examples/jsm/controls/OrbitControls.js${suffix}`),
+        import(`${baseUrl}/examples/jsm/loaders/GLTFLoader.js${suffix}`),
+        import(`${baseUrl}/examples/jsm/loaders/DRACOLoader.js${suffix}`),
+        import(`${baseUrl}/examples/jsm/exporters/GLTFExporter.js${suffix}`),
+        import(`${baseUrl}/examples/jsm/environments/RoomEnvironment.js${suffix}`),
+        import(`${baseUrl}/examples/jsm/libs/meshopt_decoder.module.js${suffix}`).catch(() => ({ MeshoptDecoder: null }))
+      ]);
+      return { threeMod, orbitMod, gltfMod, dracoMod, exporterMod, roomMod, meshoptMod };
+    };
+
+    let mods = null;
+    try {
+      const [threeMod, orbitMod, gltfMod, dracoMod, exporterMod, roomMod, meshoptMod] = await Promise.all([
+        import('three'),
+        import('three/addons/controls/OrbitControls.js'),
+        import('three/addons/loaders/GLTFLoader.js'),
+        import('three/addons/loaders/DRACOLoader.js'),
+        import('three/addons/exporters/GLTFExporter.js'),
+        import('three/addons/environments/RoomEnvironment.js'),
+        import('three/addons/libs/meshopt_decoder.module.js').catch(() => ({ MeshoptDecoder: null }))
+      ]);
+      mods = { threeMod, orbitMod, gltfMod, dracoMod, exporterMod, roomMod, meshoptMod };
+      USING_CDN_THREE = false;
+    } catch (_localErr) {
+      USING_CDN_THREE = true;
+      try {
+        mods = await loadFromBase(THREE_JSDELIVR_BASE, true);
+      } catch (_jsdErr) {
+        mods = await loadFromBase(THREE_ESMSH_BASE, false);
+      }
+    }
+
+    THREE = mods.threeMod;
+    OrbitControls = mods.orbitMod.OrbitControls;
+    GLTFLoader = mods.gltfMod.GLTFLoader;
+    DRACOLoader = mods.dracoMod.DRACOLoader;
+    GLTFExporter = mods.exporterMod.GLTFExporter;
+    RoomEnvironment = mods.roomMod.RoomEnvironment;
+    MeshoptDecoder = mods.meshoptMod?.MeshoptDecoder || mods.meshoptMod?.default || null;
+  })();
+
+  return _vehicleThreePromise;
+}
 
 import { CUSTOMS_FINISHES, attachLivreaShaderHook } from '../modules/DriveCustomsBuilder.js';
 import {
@@ -45,13 +106,11 @@ class VehicleAssetManagerApp {
     this.renderer = null;
     this.controls = null;
     this.gltfLoader = null;
-    this.gltfExporter = new GLTFExporter();
+    this.gltfExporter = null;
 
-    this.carFrameRoot = new THREE.Group();
-    this.carFrameRoot.name = '__VM_CAR_FRAME';
+    this.carFrameRoot = null;
     this.carModelRoot = null;
-    this.selectionHelperGroup = new THREE.Group();
-    this.selectionHelperGroup.name = '__VM_SELECTION_HELPERS';
+    this.selectionHelperGroup = null;
 
     this.classified = null;
     this.synthResult = null;
@@ -84,17 +143,26 @@ class VehicleAssetManagerApp {
 
     this.underglowMesh = null;
     this.pointerDownPos = { x: 0, y: 0 };
-    this.raycaster = new THREE.Raycaster();
-    this.mouseNdc = new THREE.Vector2();
+    this.raycaster = null;
+    this.mouseNdc = null;
     this.toastTimer = null;
   }
 
   async init() {
     this.initStaticDropdowns();
+    this.accountService.init().catch(() => {});
+
+    try {
+      await ensureVehicleThreeDeps();
+    } catch (err) {
+      console.error('Failed to initialize 3D engine:', err);
+      this.showToast(`3D engine could not load: ${err?.message || 'Network error'}`, 6000);
+      return;
+    }
+
     this.initThreeStudio();
     this.bindUiEvents();
     this.bindDragDrop();
-    this.accountService.init().catch(() => {});
 
     this.startRenderLoop();
     await this.loadCarFromUrl('assets/ac_-_bmw_1m_free.glb', 'BMW 1M Coupe');
@@ -222,6 +290,14 @@ class VehicleAssetManagerApp {
     this.underglowMesh.position.y = 0.012;
     this.scene.add(this.underglowMesh);
 
+    this.gltfExporter = new GLTFExporter();
+    this.raycaster = new THREE.Raycaster();
+    this.mouseNdc = new THREE.Vector2();
+    this.carFrameRoot = new THREE.Group();
+    this.carFrameRoot.name = '__VM_CAR_FRAME';
+    this.selectionHelperGroup = new THREE.Group();
+    this.selectionHelperGroup.name = '__VM_SELECTION_HELPERS';
+
     this.scene.add(this.carFrameRoot);
     this.scene.add(this.selectionHelperGroup);
 
@@ -234,9 +310,14 @@ class VehicleAssetManagerApp {
     this.controls.maxDistance = 16;
 
     const draco = new DRACOLoader();
-    draco.setDecoderPath('./vendor/three/examples/jsm/libs/draco/gltf/');
+    draco.setDecoderPath(
+      USING_CDN_THREE ? DRACO_CDN_PATH : './vendor/three/examples/jsm/libs/draco/gltf/'
+    );
     this.gltfLoader = new GLTFLoader();
     this.gltfLoader.setDRACOLoader(draco);
+    if (MeshoptDecoder) {
+      this.gltfLoader.setMeshoptDecoder(MeshoptDecoder);
+    }
 
     window.addEventListener('resize', () => this.handleResize());
   }
@@ -1182,7 +1263,7 @@ class VehicleAssetManagerApp {
       this.syncSelectionUi();
 
       // 1. Upload .GLB binary
-      const glbRes = await fetch(`/api/vehicles/upload-glb?vehicleId=${encodeURIComponent(vehicleId)}`, {
+      const glbRes = await fetch(`api/vehicles/upload-glb?vehicleId=${encodeURIComponent(vehicleId)}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/octet-stream' },
         body: glbBuffer
@@ -1197,7 +1278,7 @@ class VehicleAssetManagerApp {
         renderLiveryDocToCanvas(this.liveryDoc, this.bakeCanvas, this.imageCache, null);
         const pngBlob = await new Promise((resolve) => this.bakeCanvas.toBlob(resolve, 'image/png'));
         if (pngBlob) {
-          const livRes = await fetch(`/api/vehicles/upload-livery?vehicleId=${encodeURIComponent(vehicleId)}`, {
+          const livRes = await fetch(`api/vehicles/upload-livery?vehicleId=${encodeURIComponent(vehicleId)}`, {
             method: 'POST',
             headers: { 'Content-Type': 'image/png' },
             body: pngBlob
@@ -1252,7 +1333,7 @@ class VehicleAssetManagerApp {
         createdAtMs: Date.now()
       };
 
-      const pubRes = await fetch('/api/vehicles/publish', {
+      const pubRes = await fetch('api/vehicles/publish', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
@@ -1302,7 +1383,7 @@ class VehicleAssetManagerApp {
       `;
       item.querySelector('[data-action="edit"]').addEventListener('click', () => this.loadPublishedIntoEditor(v));
       item.querySelector('[data-action="delete"]').addEventListener('click', async () => {
-        await fetch(`/api/vehicles/${encodeURIComponent(v.vehicleId)}`, { method: 'DELETE' }).catch(() => null);
+        await fetch(`api/vehicles/${encodeURIComponent(v.vehicleId)}`, { method: 'DELETE' }).catch(() => null);
         await this.accountService.deleteSharedVehicleRecord(v.vehicleId).catch(() => null);
         this.showToast(`Removed "${v.name}"`);
         this.refreshFleetList();

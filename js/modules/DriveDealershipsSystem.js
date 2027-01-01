@@ -6,8 +6,9 @@
    - Supports on-foot walk-up & drive-in [E] inspection, Test Drive & Purchase
    ========================================================================== */
 
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+const THREE_JSDELIVR_BASE = 'https://cdn.jsdelivr.net/npm/three@0.188.0';
+const THREE_ESMSH_BASE = 'https://esm.sh/three@0.188.0';
+const DRACO_CDN_PATH = `${THREE_JSDELIVR_BASE}/examples/jsm/libs/draco/gltf/`;
 import { CUSTOMS_FINISHES, attachLivreaShaderHook } from './DriveCustomsBuilder.js';
 import {
   DEALERSHIP_BRANDS,
@@ -194,16 +195,60 @@ export class DriveDealershipsSystem {
     }
   }
 
+  async ensureLoader() {
+    if (this.loader) return this.loader;
+    let GLTFLoaderCtor = null;
+    let DRACOLoaderCtor = null;
+    let usingCdn = Boolean(this.module?.usingCdnThree);
+
+    if (typeof this.module?.importThreeAddon === 'function') {
+      const [gltfMod, dracoMod] = await Promise.all([
+        this.module.importThreeAddon('loaders/GLTFLoader.js'),
+        this.module.importThreeAddon('loaders/DRACOLoader.js')
+      ]);
+      GLTFLoaderCtor = gltfMod.GLTFLoader;
+      DRACOLoaderCtor = dracoMod.DRACOLoader;
+      usingCdn = Boolean(this.module?.usingCdnThree);
+    } else {
+      try {
+        const [gltfMod, dracoMod] = await Promise.all([
+          import('three/addons/loaders/GLTFLoader.js'),
+          import('three/addons/loaders/DRACOLoader.js')
+        ]);
+        GLTFLoaderCtor = gltfMod.GLTFLoader;
+        DRACOLoaderCtor = dracoMod.DRACOLoader;
+      } catch (_localErr) {
+        usingCdn = true;
+        try {
+          const [gltfMod, dracoMod] = await Promise.all([
+            import(`${THREE_JSDELIVR_BASE}/examples/jsm/loaders/GLTFLoader.js/+esm`),
+            import(`${THREE_JSDELIVR_BASE}/examples/jsm/loaders/DRACOLoader.js/+esm`)
+          ]);
+          GLTFLoaderCtor = gltfMod.GLTFLoader;
+          DRACOLoaderCtor = dracoMod.DRACOLoader;
+        } catch (_jsdErr) {
+          const [gltfMod, dracoMod] = await Promise.all([
+            import(`${THREE_ESMSH_BASE}/examples/jsm/loaders/GLTFLoader.js`),
+            import(`${THREE_ESMSH_BASE}/examples/jsm/loaders/DRACOLoader.js`)
+          ]);
+          GLTFLoaderCtor = gltfMod.GLTFLoader;
+          DRACOLoaderCtor = dracoMod.DRACOLoader;
+        }
+      }
+    }
+
+    const draco = new DRACOLoaderCtor();
+    draco.setDecoderPath(usingCdn ? DRACO_CDN_PATH : './vendor/three/examples/jsm/libs/draco/gltf/');
+    this.loader = new GLTFLoaderCtor();
+    this.loader.setDRACOLoader(draco);
+    return this.loader;
+  }
+
   buildAllDealerships() {
     const THREE = this.module?.THREE;
     if (!THREE || !this.module?.scene) return;
     this.dispose();
     this.disposed = false;
-
-    const draco = new DRACOLoader();
-    draco.setDecoderPath('./vendor/three/examples/jsm/libs/draco/gltf/');
-    this.loader = new GLTFLoader();
-    this.loader.setDRACOLoader(draco);
 
     this.rootGroup = new THREE.Group();
     this.rootGroup.name = 'corelite-brand-dealerships';
@@ -379,6 +424,8 @@ export class DriveDealershipsSystem {
   async refreshAndPopulateCars() {
     if (this.disposed) return;
     try {
+      await this.ensureLoader();
+      if (this.disposed) return;
       const published = await fetchAllPublishedVehicles(AccountService);
       if (this.disposed) return;
 

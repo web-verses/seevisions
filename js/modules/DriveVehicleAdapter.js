@@ -1216,7 +1216,7 @@ export async function fetchAllPublishedVehicles(accountService = null) {
   const byId = new Map();
 
   try {
-    const res = await fetch('/api/vehicles/list', { cache: 'no-store' });
+    const res = await fetch('api/vehicles/list', { cache: 'no-store' });
     if (res.ok) {
       const payload = await res.json();
       const items = Array.isArray(payload?.vehicles) ? payload.vehicles : [];

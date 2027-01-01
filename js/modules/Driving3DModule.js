@@ -130,7 +130,7 @@ import {
 } from '../services/AccountService.js?v=35';
 import { DriveFirstPersonArms, DriveIrisPassenger } from './DriveFirstPersonArms.js?v=8';
 import { DriveWheelFFB } from './DriveWheelFFB.js?v=1';
-import { DriveDealershipsSystem, BUILTIN_DEALER_FLEET } from './DriveDealershipsSystem.js?v=1';
+import { DriveDealershipsSystem, BUILTIN_DEALER_FLEET } from './DriveDealershipsSystem.js?v=2';
 import {
   DEALERSHIP_BRANDS,
   PERF_PRESETS,
