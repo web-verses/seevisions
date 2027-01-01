@@ -69,3 +69,8 @@
 1. Public read (`allow get, list: if true;`) allows all players (including guests) to browse and play songs published for everyone on the Asset Manager and 3D Drive Car Radio; zero PII (`email`, etc.) is stored.
 2. Creating a shared song record requires `isVerifiedUser()`, `isValidId(songId)`, `incoming().uploadedByUid == request.auth.uid`, strict key allowlists (`hasAll`/`hasOnly`), bounded fields (`title <= 80`, `artist <= 60`, `stationId in ['community', 'hiphop']`, `songUrl <= 500`, `sizeBytes <= 52428800`), and server `request.time`.
 3. Updates/Deletes are strictly scoped to the creator (`existing().uploadedByUid == request.auth.uid`) or `isAdmin()`, keeping `songId`, `uploadedByUid`, and `createdAt` immutable.
+
+## 10. Shared Vehicle & Dealership Library Invariants (`/sharedVehicles/{vehicleId}`)
+1. Public read (`allow get, list: if true;`) allows all 3D Drive players (including guests) to inspect, test drive, and purchase community vehicles displayed in the multi-brand dealerships; zero PII (`email`, etc.) is stored.
+2. Creating a shared vehicle record requires `isVerifiedUser()`, `isValidId(vehicleId)`, `incoming().uploadedByUid == request.auth.uid`, strict key allowlists (`hasAll`/`hasOnly`), bounded fields (`name <= 80`, `brand <= 48`, `dealershipId in ['dealer_euro', 'dealer_jdm', 'dealer_exotic', 'dealer_custom']`, `price 0..50000000`, `sizeBytes <= 68157440`), and server `request.time`.
+3. Updates/Deletes are strictly scoped to the creator (`existing().uploadedByUid == request.auth.uid`) or `isAdmin()`, keeping `vehicleId`, `uploadedByUid`, and `createdAt` immutable.

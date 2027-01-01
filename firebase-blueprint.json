@@ -967,6 +967,105 @@
         "songId", "title", "artist", "stationId", "songUrl", "mimeType", "sizeBytes",
         "uploadedByUid", "uploadedByName", "createdAtMs", "createdAt", "updatedAt"
       ]
+    },
+    "SharedVehicle": {
+      "title": "SharedVehicle",
+      "description": "Published custom 3D Drive vehicle with auto-adapted BMW features and custom livery assigned to an in-person brand dealership (zero PII).",
+      "type": "object",
+      "properties": {
+        "vehicleId": {
+          "type": "string",
+          "description": "Vehicle document ID matching path wildcard.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "description": "Vehicle model name displayed at the dealership.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "brand": {
+          "type": "string",
+          "description": "Vehicle brand label.",
+          "minLength": 1,
+          "maxLength": 48
+        },
+        "dealershipId": {
+          "type": "string",
+          "enum": ["dealer_euro", "dealer_jdm", "dealer_exotic", "dealer_custom"],
+          "description": "Assigned in-person brand dealership in 3D Drive.",
+          "maxLength": 32
+        },
+        "price": {
+          "type": "integer",
+          "description": "In-game dealership price in USD."
+        },
+        "glbUrl": {
+          "type": "string",
+          "description": "Hosted or relative GLB model URL.",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "liveryUrl": {
+          "type": "string",
+          "description": "Hosted or relative baked PNG livery wrap URL.",
+          "maxLength": 500
+        },
+        "rotY": {
+          "type": "number",
+          "description": "Calibrated Y-axis heading offset in radians."
+        },
+        "scaleMul": {
+          "type": "number",
+          "description": "Calibrated scale multiplier."
+        },
+        "perfPreset": {
+          "type": "string",
+          "enum": ["bmw_spec", "drift_spec", "street_sport", "hyper_track"],
+          "description": "Driving dynamics preset.",
+          "maxLength": 24
+        },
+        "bodyColor": { "type": "string", "maxLength": 24 },
+        "accentColor": { "type": "string", "maxLength": 24 },
+        "finishId": { "type": "string", "maxLength": 24 },
+        "rimColorId": { "type": "string", "maxLength": 24 },
+        "underglowColorId": { "type": "string", "maxLength": 24 },
+        "bmwFeatures": {
+          "type": "object",
+          "description": "Enabled auto-adapted BMW features map."
+        },
+        "partRolesCount": {
+          "type": "integer",
+          "description": "Count of tagged vehicle parts."
+        },
+        "sizeBytes": {
+          "type": "integer",
+          "description": "GLB file size in bytes."
+        },
+        "uploadedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "uploadedByName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "createdAtMs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "vehicleId", "name", "brand", "dealershipId", "price",
+        "glbUrl", "liveryUrl", "rotY", "scaleMul",
+        "perfPreset", "bodyColor", "accentColor", "finishId", "rimColorId", "underglowColorId",
+        "bmwFeatures", "partRolesCount", "sizeBytes",
+        "uploadedByUid", "uploadedByName", "createdAtMs", "createdAt", "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -1021,6 +1120,10 @@
     "/sharedSongs/{songId}": {
       "schema": { "$ref": "#/entities/SharedSong" },
       "description": "Community songs uploaded via Asset Manager and published for everyone to play in 3D Drive."
+    },
+    "/sharedVehicles/{vehicleId}": {
+      "schema": { "$ref": "#/entities/SharedVehicle" },
+      "description": "Custom uploaded vehicles with auto-adapted BMW features and liveries showcased in 3D Drive brand dealerships."
     },
     "/studioItems/{itemId}": {
       "schema": { "$ref": "#/entities/StudioItem" },

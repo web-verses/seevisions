@@ -404,6 +404,58 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidSharedVehicle(data, vehicleId) {
+      return data.keys().hasAll([
+        'vehicleId', 'name', 'brand', 'dealershipId', 'price',
+        'glbUrl', 'liveryUrl', 'rotY', 'scaleMul',
+        'perfPreset', 'bodyColor', 'accentColor', 'finishId', 'rimColorId', 'underglowColorId',
+        'bmwFeatures', 'partRolesCount', 'sizeBytes',
+        'uploadedByUid', 'uploadedByName', 'createdAtMs', 'createdAt', 'updatedAt'
+      ])
+        && data.keys().hasOnly([
+          'vehicleId', 'name', 'brand', 'dealershipId', 'price',
+          'glbUrl', 'liveryUrl', 'rotY', 'scaleMul',
+          'perfPreset', 'bodyColor', 'accentColor', 'finishId', 'rimColorId', 'underglowColorId',
+          'bmwFeatures', 'partRolesCount', 'sizeBytes',
+          'uploadedByUid', 'uploadedByName', 'createdAtMs', 'createdAt', 'updatedAt'
+        ])
+        && data.vehicleId == vehicleId
+        && isValidId(data.vehicleId)
+        && isValidString(data.name, 1, 80)
+        && isValidString(data.brand, 1, 48)
+        && data.dealershipId is string
+        && data.dealershipId.size() <= 32
+        && data.dealershipId in ['dealer_euro', 'dealer_jdm', 'dealer_exotic', 'dealer_custom']
+        && data.price is int
+        && data.price >= 0
+        && data.price <= 50000000
+        && isValidString(data.glbUrl, 1, 500)
+        && isValidString(data.liveryUrl, 0, 500)
+        && isValidNumberInRange(data.rotY, -12.6, 12.6)
+        && isValidNumberInRange(data.scaleMul, 0.25, 4.0)
+        && data.perfPreset is string
+        && data.perfPreset.size() <= 24
+        && data.perfPreset in ['bmw_spec', 'drift_spec', 'street_sport', 'hyper_track']
+        && isValidString(data.bodyColor, 0, 24)
+        && isValidString(data.accentColor, 0, 24)
+        && isValidString(data.finishId, 0, 24)
+        && isValidString(data.rimColorId, 0, 24)
+        && isValidString(data.underglowColorId, 0, 24)
+        && data.bmwFeatures is map
+        && data.bmwFeatures.keys().size() <= 16
+        && data.partRolesCount is int
+        && data.partRolesCount >= 0
+        && data.partRolesCount <= 2000
+        && data.sizeBytes is int
+        && data.sizeBytes >= 0
+        && data.sizeBytes <= 68157440
+        && isValidId(data.uploadedByUid)
+        && isValidString(data.uploadedByName, 1, 60)
+        && isValidNumberInRange(data.createdAtMs, 0, 9999999999999)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     function isValidTransformTuple(tf) {
       return tf is map
         && tf.keys().hasAll(['pos', 'quat', 'scale'])
@@ -805,6 +857,34 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'artist', 'stationId', 'updatedAt']);
       allow delete: if isVerifiedUser()
         && isValidId(songId)
+        && (existing().uploadedByUid == request.auth.uid || isAdmin());
+    }
+
+    // Shared Published Custom Vehicles for 3D Drive Brand Dealerships (Zero PII)
+    match /sharedVehicles/{vehicleId} {
+      allow get: if isValidId(vehicleId);
+      allow list: if true;
+      allow create: if isVerifiedUser()
+        && isValidId(vehicleId)
+        && isValidSharedVehicle(incoming(), vehicleId)
+        && incoming().uploadedByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(vehicleId)
+        && isValidSharedVehicle(incoming(), vehicleId)
+        && (existing().uploadedByUid == request.auth.uid || isAdmin())
+        && incoming().vehicleId == existing().vehicleId
+        && incoming().uploadedByUid == existing().uploadedByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'brand', 'dealershipId', 'price', 'liveryUrl',
+          'rotY', 'scaleMul', 'perfPreset', 'bodyColor', 'accentColor',
+          'finishId', 'rimColorId', 'underglowColorId', 'bmwFeatures', 'updatedAt'
+        ]);
+      allow delete: if isVerifiedUser()
+        && isValidId(vehicleId)
         && (existing().uploadedByUid == request.auth.uid || isAdmin());
     }
 

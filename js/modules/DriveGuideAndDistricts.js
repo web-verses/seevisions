@@ -1024,6 +1024,38 @@ export const GUIDE_PLACES = [
     z: -98,
     color: '#38f2e8',
     desc: 'Cross Biscayne Bay via bridge, ferry, or Express Metro to explore Suncoast Yacht Club, Botanical Domes, Coral Sands Casino & Little Havana.'
+  },
+  {
+    name: 'Bavarian Euro Motors Dealership',
+    category: 'Brand Dealership · BMW & Euro',
+    x: -48,
+    z: -204,
+    color: '#38ecff',
+    desc: 'Walk or drive into the Bavarian Euro Motors showroom along North Ocean Drive to test drive & purchase BMW and European performance builds.'
+  },
+  {
+    name: 'Midnight JDM Imports Dealership',
+    category: 'Brand Dealership · Nissan & JDM',
+    x: -135,
+    z: -204,
+    color: '#ff4ad8',
+    desc: 'Visit Midnight JDM Imports along North Ocean Drive for Silvia S14 coupes, touge drift builds, and uploaded Japanese imports.'
+  },
+  {
+    name: 'Vice Exotic Auto Haus',
+    category: 'Brand Dealership · Exotic & Hyper',
+    x: 76,
+    z: 205,
+    color: '#ffba52',
+    desc: 'South Ocean Drive exotic showroom featuring track-bred supercars and hypercar builds.'
+  },
+  {
+    name: 'CoreLite Custom Gallery',
+    category: 'Brand Dealership · Custom Builds',
+    x: -68,
+    z: 205,
+    color: '#5ef2d6',
+    desc: 'Creator showroom featuring custom cars & liveries published from Vehicle Asset Manager.'
   }
 ];
 

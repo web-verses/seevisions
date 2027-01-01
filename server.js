@@ -13,6 +13,7 @@ const PORT = Number(process.env.PORT) || 3000;
 const HOST = '0.0.0.0';
 
 // Expose only the static site asset directories and HTML entry points.
+app.use('/api/vehicles/publish', express.json({ type: ['application/json', 'text/plain'], limit: '512kb' }));
 app.use(express.json({ type: ['application/json', 'text/plain'], limit: '32kb' }));
 app.use('/assets', express.static(path.join(__dirname, 'assets')));
 const ASSETS_GITHUB_REPO = (process.env.GITHUB_ASSET_REPO || 'web-verses/seevisions').trim();
@@ -104,6 +105,14 @@ app.get(['/asset-manager', '/asset-manager.html'], (req, res) => {
   }
   res.setHeader('Cache-Control', 'no-store');
   res.sendFile(path.join(__dirname, 'asset-manager.html'));
+});
+
+app.get(['/vehicle-manager', '/vehicle-manager.html'], (req, res) => {
+  if (req.path === '/vehicle-manager/') {
+    return res.redirect(302, '/vehicle-manager.html');
+  }
+  res.setHeader('Cache-Control', 'no-store');
+  res.sendFile(path.join(__dirname, 'vehicle-manager.html'));
 });
 
 app.get('/firebase-applet-config.json', (_req, res) => {
@@ -1059,6 +1068,308 @@ app.delete('/api/studio-items/:itemId', async (req, res) => {
     return res.json({ ok: true });
   } catch (err) {
     console.error('Failed deleting studio item:', err);
+    return res.status(500).json({ ok: false, error: 'Delete failed.' });
+  }
+});
+
+// ============================================================================
+// VEHICLE ASSET MANAGER -> 3D DRIVE DEALERSHIPS CATALOG
+// ============================================================================
+const VEHICLE_UPLOAD_DIR = path.join(__dirname, 'public', 'uploads', 'vehicles');
+const VEHICLE_CATALOG_PATH = path.join(VEHICLE_UPLOAD_DIR, 'catalog.json');
+const VALID_DEALERSHIP_IDS = new Set(['dealer_euro', 'dealer_jdm', 'dealer_exotic', 'dealer_custom']);
+const VALID_PERF_PRESETS = new Set(['bmw_spec', 'drift_spec', 'street_sport', 'hyper_track']);
+
+function sanitizeVehicleRecordServer(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const vehicleId = String(raw.vehicleId || raw.id || '').trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
+  const glbUrl = String(raw.glbUrl || '').trim().slice(0, 500);
+  if (!vehicleId || !glbUrl) return null;
+
+  const dealershipId = VALID_DEALERSHIP_IDS.has(raw.dealershipId) ? raw.dealershipId : 'dealer_custom';
+  const perfPreset = VALID_PERF_PRESETS.has(raw.perfPreset) ? raw.perfPreset : 'bmw_spec';
+  const priceNum = Number(raw.price);
+  const price = Number.isFinite(priceNum) ? Math.max(0, Math.min(50000000, Math.round(priceNum))) : 35000;
+  const rotYNum = Number(raw.rotY);
+  const rotY = Number.isFinite(rotYNum) ? Math.max(-12.6, Math.min(12.6, Number(rotYNum.toFixed(4)))) : 0;
+  const scaleNum = Number(raw.scaleMul);
+  const scaleMul = Number.isFinite(scaleNum) ? Math.max(0.25, Math.min(4.0, Number(scaleNum.toFixed(4)))) : 1;
+
+  const cleanPartRoles = {};
+  if (raw.partRoles && typeof raw.partRoles === 'object') {
+    const entries = Object.entries(raw.partRoles).slice(0, 1200);
+    for (const [k, v] of entries) {
+      const cleanKey = String(k || '').trim().slice(0, 120);
+      const cleanVal = String(v || '').trim().slice(0, 40);
+      if (cleanKey && cleanVal) cleanPartRoles[cleanKey] = cleanVal;
+    }
+  }
+
+  const cleanRenamedParts = {};
+  if (raw.renamedParts && typeof raw.renamedParts === 'object') {
+    const entries = Object.entries(raw.renamedParts).slice(0, 1200);
+    for (const [k, v] of entries) {
+      const cleanKey = String(k || '').trim().slice(0, 120);
+      const cleanVal = String(v || '').trim().slice(0, 120);
+      if (cleanKey && cleanVal) cleanRenamedParts[cleanKey] = cleanVal;
+    }
+  }
+
+  const feats = raw.bmwFeatures && typeof raw.bmwFeatures === 'object' ? raw.bmwFeatures : {};
+  const bmwFeatures = {
+    spinningWheels: feats.spinningWheels !== false,
+    ackermannSteer: feats.ackermannSteer !== false,
+    headlightsAndBeams: feats.headlightsAndBeams !== false,
+    brakeAndReverseLights: feats.brakeAndReverseLights !== false,
+    underglowRig: feats.underglowRig !== false,
+    exhaustBackfire: feats.exhaustBackfire !== false,
+    crashPhysics: feats.crashPhysics !== false,
+    carOsDash: feats.carOsDash !== false
+  };
+
+  const tips = Array.isArray(raw.exhaustTips)
+    ? raw.exhaustTips.slice(0, 4).map((t) => ({
+        x: Number(t?.x) || 0,
+        y: Number(t?.y) || 0.28,
+        z: Number(t?.z) || 2.15
+      }))
+    : null;
+
+  return {
+    vehicleId,
+    name: String(raw.name || 'Custom Vehicle').trim().slice(0, 80) || 'Custom Vehicle',
+    brand: String(raw.brand || 'Custom').trim().slice(0, 48) || 'Custom',
+    dealershipId,
+    price,
+    glbUrl,
+    liveryUrl: String(raw.liveryUrl || '').trim().slice(0, 500),
+    rotY,
+    scaleMul,
+    perfPreset,
+    bodyColor: String(raw.bodyColor || '#1b2f63').trim().slice(0, 24),
+    accentColor: String(raw.accentColor || '#52ecff').trim().slice(0, 24),
+    finishId: String(raw.finishId || 'metallic').trim().slice(0, 24),
+    rimColorId: String(raw.rimColorId || 'satin_black').trim().slice(0, 24),
+    underglowColorId: String(raw.underglowColorId || 'cyan').trim().slice(0, 24),
+    bmwFeatures,
+    partRoles: cleanPartRoles,
+    renamedParts: cleanRenamedParts,
+    partRolesCount: Object.keys(cleanPartRoles).length,
+    exhaustTips: tips,
+    wheelbase: Number.isFinite(Number(raw.wheelbase)) ? Number(Number(raw.wheelbase).toFixed(3)) : 2.68,
+    trackWidth: Number.isFinite(Number(raw.trackWidth)) ? Number(Number(raw.trackWidth).toFixed(3)) : 1.62,
+    sizeBytes: Math.max(0, Math.min(68157440, Math.floor(Number(raw.sizeBytes) || 0))),
+    uploadedByUid: String(raw.uploadedByUid || 'guest').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128) || 'guest',
+    uploadedByName: String(raw.uploadedByName || 'Creator').trim().slice(0, 60) || 'Creator',
+    createdAtMs: Number.isFinite(Number(raw.createdAtMs)) ? Math.floor(Number(raw.createdAtMs)) : Date.now()
+  };
+}
+
+async function readSharedVehiclesCatalog() {
+  try {
+    await fs.mkdir(VEHICLE_UPLOAD_DIR, { recursive: true });
+    const byId = new Map();
+
+    try {
+      const raw = await fs.readFile(VEHICLE_CATALOG_PATH, 'utf8');
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        for (const v of parsed) {
+          const clean = sanitizeVehicleRecordServer(v);
+          if (clean) byId.set(clean.vehicleId, clean);
+        }
+      }
+    } catch (_catErr) {}
+
+    try {
+      const files = await fs.readdir(VEHICLE_UPLOAD_DIR);
+      for (const f of files) {
+        if (!f.endsWith('.meta.json')) continue;
+        try {
+          const rawMeta = await fs.readFile(path.join(VEHICLE_UPLOAD_DIR, f), 'utf8');
+          const clean = sanitizeVehicleRecordServer(JSON.parse(rawMeta));
+          if (clean) byId.set(clean.vehicleId, clean);
+        } catch (_oneErr) {}
+      }
+    } catch (_dirErr) {}
+
+    const valid = [];
+    for (const v of byId.values()) {
+      if (v.glbUrl.startsWith('public/uploads/vehicles/')) {
+        const glbName = path.basename(v.glbUrl);
+        const glbPath = path.resolve(VEHICLE_UPLOAD_DIR, glbName);
+        if (!glbPath.startsWith(path.resolve(VEHICLE_UPLOAD_DIR) + path.sep)) continue;
+        try {
+          await fs.access(glbPath);
+        } catch (_miss) {
+          continue;
+        }
+      }
+      valid.push(v);
+    }
+
+    valid.sort((a, b) => (Number(b.createdAtMs) || 0) - (Number(a.createdAtMs) || 0));
+    return valid.slice(0, 160);
+  } catch (_err) {
+    return [];
+  }
+}
+
+async function writeSharedVehiclesCatalog(list) {
+  await fs.mkdir(VEHICLE_UPLOAD_DIR, { recursive: true });
+  const bounded = Array.isArray(list) ? list.slice(0, 160) : [];
+  const tmp = `${VEHICLE_CATALOG_PATH}.tmp_${Date.now()}`;
+  await fs.writeFile(tmp, JSON.stringify(bounded, null, 2), 'utf8');
+  await fs.rename(tmp, VEHICLE_CATALOG_PATH);
+  return bounded;
+}
+
+app.get('/api/vehicles/list', async (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    const vehicles = await readSharedVehiclesCatalog();
+    res.json({ ok: true, vehicles });
+  } catch (err) {
+    console.error('Failed reading vehicles catalog:', err);
+    res.status(500).json({ ok: false, vehicles: [] });
+  }
+});
+
+app.post(
+  '/api/vehicles/upload-glb',
+  express.raw({ type: ['model/gltf-binary', 'model/gltf+json', 'application/octet-stream', '*/*'], limit: '65mb' }),
+  async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      const buf = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+      if (!buf.length) {
+        return res.status(400).json({ ok: false, error: 'Empty vehicle 3D file.' });
+      }
+      if (buf.length > 65 * 1024 * 1024) {
+        return res.status(413).json({ ok: false, error: 'Vehicle model exceeds 65 MB limit.' });
+      }
+      const isGlbMagic = buf.length >= 12 && buf.toString('ascii', 0, 4) === 'glTF';
+      const rawName = decodeURIComponent(String(req.headers['x-vehicle-filename'] || 'vehicle.glb'));
+      const extRaw = path.extname(rawName).toLowerCase();
+      let ext = '.glb';
+      if (isGlbMagic || extRaw === '.glb') {
+        if (!isGlbMagic) {
+          return res.status(400).json({ ok: false, error: 'Invalid binary .GLB header.' });
+        }
+        ext = '.glb';
+      } else if (extRaw === '.gltf') {
+        ext = '.gltf';
+      } else {
+        return res.status(400).json({ ok: false, error: 'Only .glb or .gltf files are supported.' });
+      }
+
+      const rawId = String(req.headers['x-vehicle-id'] || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 100);
+      const vehicleId = rawId || `veh_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+      const safeFileName = `${vehicleId}${ext}`;
+
+      await fs.mkdir(VEHICLE_UPLOAD_DIR, { recursive: true });
+      const destPath = path.resolve(VEHICLE_UPLOAD_DIR, safeFileName);
+      if (!destPath.startsWith(path.resolve(VEHICLE_UPLOAD_DIR) + path.sep)) {
+        return res.status(400).json({ ok: false, error: 'Invalid destination path.' });
+      }
+      await fs.writeFile(destPath, buf);
+      return res.json({
+        ok: true,
+        vehicleId,
+        glbUrl: `public/uploads/vehicles/${safeFileName}`,
+        sizeBytes: buf.length
+      });
+    } catch (err) {
+      console.error('Failed uploading vehicle GLB:', err);
+      return res.status(500).json({ ok: false, error: 'Vehicle upload failed on server.' });
+    }
+  }
+);
+
+app.post(
+  '/api/vehicles/upload-livery',
+  express.raw({ type: ['image/png', 'image/webp', 'image/jpeg', 'application/octet-stream'], limit: '10mb' }),
+  async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      const buf = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+      if (!buf.length) {
+        return res.status(400).json({ ok: false, error: 'Empty livery texture.' });
+      }
+      if (buf.length > 10 * 1024 * 1024) {
+        return res.status(413).json({ ok: false, error: 'Livery image exceeds 10 MB limit.' });
+      }
+      const rawId = String(req.headers['x-vehicle-id'] || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 100);
+      const vehicleId = rawId || `veh_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+      const safeFileName = `${vehicleId}_livery.png`;
+
+      await fs.mkdir(VEHICLE_UPLOAD_DIR, { recursive: true });
+      const destPath = path.resolve(VEHICLE_UPLOAD_DIR, safeFileName);
+      if (!destPath.startsWith(path.resolve(VEHICLE_UPLOAD_DIR) + path.sep)) {
+        return res.status(400).json({ ok: false, error: 'Invalid livery path.' });
+      }
+      await fs.writeFile(destPath, buf);
+      return res.json({
+        ok: true,
+        vehicleId,
+        liveryUrl: `public/uploads/vehicles/${safeFileName}`
+      });
+    } catch (err) {
+      console.error('Failed uploading vehicle livery:', err);
+      return res.status(500).json({ ok: false, error: 'Livery upload failed on server.' });
+    }
+  }
+);
+
+app.post('/api/vehicles/publish', async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    const clean = sanitizeVehicleRecordServer(req.body);
+    if (!clean) {
+      return res.status(400).json({ ok: false, error: 'Invalid vehicle metadata (requires vehicleId & glbUrl).' });
+    }
+    await fs.mkdir(VEHICLE_UPLOAD_DIR, { recursive: true });
+    const metaPath = path.resolve(VEHICLE_UPLOAD_DIR, `${clean.vehicleId}.meta.json`);
+    if (!metaPath.startsWith(path.resolve(VEHICLE_UPLOAD_DIR) + path.sep)) {
+      return res.status(400).json({ ok: false, error: 'Invalid vehicle metadata path.' });
+    }
+    await fs.writeFile(metaPath, JSON.stringify(clean, null, 2), 'utf8');
+    const catalog = await readSharedVehiclesCatalog();
+    const next = [clean, ...catalog.filter((v) => v.vehicleId !== clean.vehicleId)];
+    await writeSharedVehiclesCatalog(next);
+    return res.json({ ok: true, vehicle: clean });
+  } catch (err) {
+    console.error('Failed publishing vehicle metadata:', err);
+    return res.status(500).json({ ok: false, error: 'Failed saving vehicle metadata.' });
+  }
+});
+
+app.delete('/api/vehicles/:vehicleId', async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const vehicleId = String(req.params.vehicleId || '').trim();
+  if (!/^[a-zA-Z0-9_-]{3,128}$/.test(vehicleId)) {
+    return res.status(400).json({ ok: false, error: 'Invalid vehicle ID.' });
+  }
+  try {
+    const catalog = await readSharedVehiclesCatalog();
+    const target = catalog.find((v) => v.vehicleId === vehicleId);
+    const next = catalog.filter((v) => v.vehicleId !== vehicleId);
+    await writeSharedVehiclesCatalog(next);
+
+    const unlinkSafe = async (fileName) => {
+      if (!fileName) return;
+      const p = path.resolve(VEHICLE_UPLOAD_DIR, path.basename(fileName));
+      if (p.startsWith(path.resolve(VEHICLE_UPLOAD_DIR) + path.sep)) {
+        await fs.unlink(p).catch(() => {});
+      }
+    };
+
+    await unlinkSafe(`${vehicleId}.meta.json`);
+    await unlinkSafe(target?.glbUrl && target.glbUrl.startsWith('public/uploads/vehicles/') ? target.glbUrl : `${vehicleId}.glb`);
+    await unlinkSafe(target?.liveryUrl && target.liveryUrl.startsWith('public/uploads/vehicles/') ? target.liveryUrl : `${vehicleId}_livery.png`);
+    return res.json({ ok: true });
+  } catch (err) {
+    console.error('Failed deleting vehicle:', err);
     return res.status(500).json({ ok: false, error: 'Delete failed.' });
   }
 });

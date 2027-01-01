@@ -130,6 +130,15 @@ import {
 } from '../services/AccountService.js?v=35';
 import { DriveFirstPersonArms, DriveIrisPassenger } from './DriveFirstPersonArms.js?v=8';
 import { DriveWheelFFB } from './DriveWheelFFB.js?v=1';
+import { DriveDealershipsSystem, BUILTIN_DEALER_FLEET } from './DriveDealershipsSystem.js?v=1';
+import {
+  DEALERSHIP_BRANDS,
+  PERF_PRESETS,
+  classifyVehicleMeshes,
+  computeCarSpaceAttributes,
+  synthesizeBmwAuxFeatures,
+  fetchAllPublishedVehicles
+} from './DriveVehicleAdapter.js?v=1';
 import {
   RACE_TRACK_CATALOG,
   loadRacePersonalBests,
@@ -757,6 +766,9 @@ export class Driving3DModule {
 
     this.weaponsSystem = null;
     this.interiorsController = null;
+    this.dealershipsSystem = null;
+    this.customHeroExhaustTips = null;
+    this.activePublishedVehicle = null;
     this.activeShopMode = null;
     this.boutiqueStandTarget = 'taleel';
     this.boutiquePreviewOutfitId = null;
@@ -2610,8 +2622,12 @@ export class Driving3DModule {
       const urlShop = String(urlParams?.get('openShop') || '').toLowerCase();
       const urlPlaySong = String(urlParams?.get('playSong') || '').trim();
       const urlPlayVideo = String(urlParams?.get('playVideo') || '').trim();
+      const urlSpawnVehicle = String(urlParams?.get('spawnVehicle') || '').trim();
       if (urlDiag) {
         this.openDiagnosticsModal();
+      } else if (urlSpawnVehicle && !this._consumedUrlVehicle) {
+        this._consumedUrlVehicle = true;
+        void this.spawnPublishedVehicleById(urlSpawnVehicle);
       } else if (urlPlaySong && !this._consumedUrlMedia) {
         this._consumedUrlMedia = true;
         void this.playSharedSongInDrive(urlPlaySong);
@@ -8287,6 +8303,8 @@ export class Driving3DModule {
     this.weaponsSystem.ensureLoaded({ onlyOwned: true });
     this.interiorsController = new DriveInteriorsController(this);
     this.motelRoomSystem = new DriveMotelRoomSystem(this);
+    this.dealershipsSystem = new DriveDealershipsSystem(this);
+    this.dealershipsSystem.buildAllDealerships();
     if (this.firstPersonArms) {
       this.firstPersonArms.setWeaponsSystem(this.weaponsSystem);
     }
@@ -18438,6 +18456,9 @@ export class Driving3DModule {
   }
 
   getHeroExhaustTips() {
+    if (Array.isArray(this.customHeroExhaustTips) && this.customHeroExhaustTips.length > 0) {
+      return this.customHeroExhaustTips;
+    }
     const st = this.slots?.car;
     if (st && st.isCustom && st.template) {
       const s = Number(st.scaleMul) || 1;
@@ -24887,6 +24908,115 @@ export class Driving3DModule {
     return true;
   }
 
+  async spawnPublishedVehicleById(vehicleId) {
+    if (!vehicleId || !this.isActive) return false;
+    const fleet = await fetchAllPublishedVehicles(AccountService);
+    const merged = [...fleet, ...BUILTIN_DEALER_FLEET];
+    const target = merged.find((v) => v.vehicleId === vehicleId);
+    if (!target) {
+      this.showPickupToast('Vehicle not found in published fleet.', 'warning');
+      return false;
+    }
+    return this.equipPublishedVehicleInDrive(target, { isTestDrive: false });
+  }
+
+  async equipPublishedVehicleInDrive(vehicle, { isTestDrive = false } = {}) {
+    if (!vehicle || !vehicle.glbUrl || !this.isActive) return false;
+    try {
+      this.showPickupToast(`Adapting BMW systems for ${vehicle.name}...`, 'info');
+      const loader = await this.ensureConfiguredGltfLoader();
+      const gltf = await loader.loadAsync(vehicle.glbUrl);
+      if (!this.isActive) return false;
+
+      this.activePublishedVehicle = vehicle;
+      this.applyParsedGltfToSlot('car', gltf.scene, {
+        name: vehicle.name || 'Custom Vehicle',
+        rotY: Number(vehicle.rotY) || 0,
+        scaleMul: Number(vehicle.scaleMul) || 1
+      });
+
+      const preset = PERF_PRESETS.find((p) => p.id === vehicle.perfPreset) || PERF_PRESETS[0];
+      const ugHex = vehicle.underglowHex || (vehicle.underglowColorId?.startsWith('#') ? vehicle.underglowColorId : null);
+      if (this.customsAppliedState) {
+        this.customsAppliedState.perf = { ...preset.perf };
+        if (ugHex) {
+          this.applyUnderglowConfig({ colorHex: ugHex, modeId: 'solid' });
+        }
+      }
+
+      const fin = CUSTOMS_FINISHES.find((f) => f.id === vehicle.finishId) || CUSTOMS_FINISHES[0];
+      const probeEnvMap = (this._effectiveGraphics?.carProbeEnabled && this.carCubeRt?.texture)
+        ? this.carCubeRt.texture
+        : null;
+      const bodyHex = vehicle.bodyColorHex || vehicle.bodyColor;
+      this.heroLivreaMats.forEach((mat) => {
+        if (!mat) return;
+        if (bodyHex && mat.color) mat.color.set(bodyHex);
+        if (typeof fin.metalness === 'number' && 'metalness' in mat) mat.metalness = fin.metalness;
+        if (typeof fin.roughness === 'number' && 'roughness' in mat) mat.roughness = fin.roughness;
+        if ('clearcoat' in mat) mat.clearcoat = fin.clearcoat ?? 0.85;
+        if ('clearcoatRoughness' in mat) mat.clearcoatRoughness = fin.clearcoatRoughness ?? 0.08;
+        if ('envMapIntensity' in mat) mat.envMapIntensity = fin.envMapIntensity ?? 1.6;
+        mat.envMap = probeEnvMap;
+        mat.needsUpdate = true;
+      });
+
+      const rimHex = vehicle.rimHex || (vehicle.rimColorId?.startsWith('#') ? vehicle.rimColorId : null);
+      if (rimHex) {
+        this.heroRimMats.forEach((mat) => {
+          if (mat?.color) mat.color.set(rimHex);
+        });
+      }
+
+      if (this.customsLiveryTexture) {
+        this.customsLiveryTexture.dispose();
+        this.customsLiveryTexture = null;
+      }
+      if (vehicle.liveryUrl) {
+        const tex = await new Promise((resolve) => {
+          new this.THREE.TextureLoader().load(vehicle.liveryUrl, resolve, undefined, () => resolve(null));
+        });
+        if (tex && this.isActive) {
+          tex.colorSpace = this.THREE.SRGBColorSpace;
+          tex.anisotropy = this.maxAnisotropy || 4;
+          tex.wrapS = this.THREE.ClampToEdgeWrapping;
+          tex.wrapT = this.THREE.ClampToEdgeWrapping;
+          this.customsLiveryTexture = tex;
+          this.livreaShaderState.uLiveryMap.value = tex;
+          this.livreaShaderState.uUseLivery.value = 1.0;
+        }
+      } else {
+        this.livreaShaderState.uLiveryMap.value = null;
+        this.livreaShaderState.uUseLivery.value = 0.0;
+      }
+
+      // If player was on foot in a dealership showroom, place car & player on forecourt ready to drive!
+      const dealer = DEALERSHIP_BRANDS.find((d) => d.id === vehicle.dealershipId);
+      if (this.isOnFoot && dealer) {
+        const dirZ = Math.cos(dealer.facingYaw || 0);
+        this.carX = dealer.x;
+        this.carZ = dealer.apronZ || (dealer.z + dirZ * 18);
+        this.carYaw = dirZ >= 0 ? Math.PI : 0; // Face away from showroom out onto Ocean Drive
+        this.carPitch = 0;
+        this.forwardSpeed = 0;
+        this.lateralSpeed = 0;
+        this.speed = 0;
+        this.isOnFoot = false;
+        this.syncFootModeUI();
+      }
+
+      this.showPickupToast(
+        `${isTestDrive ? 'Test Driving' : 'Equipped'}: ${vehicle.name} (All BMW systems active!)`,
+        'success'
+      );
+      return true;
+    } catch (err) {
+      console.error('Failed to equip vehicle:', err);
+      this.showPickupToast(`Could not load ${vehicle.name}`, 'warning');
+      return false;
+    }
+  }
+
   addHeatPoints(points = 100, reason = '') {
     if (!this.policeSystem) return 0;
     const stars = this.policeSystem.addHeatPoints(points, reason);
@@ -25580,7 +25710,15 @@ export class Driving3DModule {
         return;
       }
     }
-    const canEnterSpeed = this.isOnFoot || this.speed <= 2.6;
+    const canEnterSpeed = this.isOnFoot || this.speed <= 3.5;
+    if (canEnterSpeed && this.dealershipsSystem) {
+      const dealerHit = this.dealershipsSystem.getNearestInteractable?.({ x: px, y: this.playerY, z: pz });
+      if (dealerHit?.action) {
+        dealerHit.action();
+        this.updateFuelAndStatusUI();
+        return;
+      }
+    }
     if (this.nearbyZone && this.isMissionTargetZone(this.nearbyZone) && canEnterSpeed && this.mission) {
       this.mission = null;
       this.clearActiveMissionMarker?.();
@@ -28471,8 +28609,11 @@ export class Driving3DModule {
     const districtCfg = DISTRICT_INTERIOR_CONFIGS[this.nearbyZone?.kind];
     const parkedInDistrict = Boolean(districtCfg && stopOk);
     const parkedAtMissionTarget = Boolean(this.nearbyZone && this.isMissionTargetZone(this.nearbyZone) && stopOk);
+    const dealerInteract = (this.isOnFoot || this.speed <= 3.5)
+      ? this.dealershipsSystem?.getNearestInteractable?.({ x: px, y: this.playerY, z: pz })
+      : null;
 
-    const enterHidden = !rideSnap.canBoard && !busSnap?.isRiding && !busSnap?.canBoard && !busSnap?.atStop && !footInteractable && !parkedInMotel && !parkedInGasStore && !parkedInFoodShop && !parkedInDistrict && !parkedInPaddock;
+    const enterHidden = !rideSnap.canBoard && !busSnap?.isRiding && !busSnap?.canBoard && !busSnap?.atStop && !footInteractable && !dealerInteract && !parkedInMotel && !parkedInGasStore && !parkedInFoodShop && !parkedInDistrict && !parkedInPaddock;
     let enterText = 'Go Inside (E)';
     if (busSnap?.isRiding) {
       enterText = 'Change Bus Stop (E)';
@@ -28484,6 +28625,8 @@ export class Driving3DModule {
       enterText = `Board RideShare (E)`;
     } else if (footInteractable) {
       enterText = `${footInteractable.label} (E)`;
+    } else if (dealerInteract) {
+      enterText = `${dealerInteract.label} (E)`;
     } else if (parkedAtMissionTarget) {
       enterText = 'Go Inside Restaurant (E)';
     } else if (parkedInMotel) {
@@ -30340,6 +30483,7 @@ export class Driving3DModule {
       }
     }
     this.motelRoomSystem?.update(dt, { x: this.playerX, y: this.playerY, z: this.playerZ });
+    this.dealershipsSystem?.update(dt);
 
     if (this.weaponsSystem) {
       const wasReloading = (this.weaponsSystem.reloadTimer || 0) > 0;
@@ -32114,6 +32258,10 @@ export class Driving3DModule {
     this.underglowTubeMat = null;
     this.underglowLight = null;
     this.customsBay = null;
+    if (this.dealershipsSystem) {
+      this.dealershipsSystem.dispose();
+      this.dealershipsSystem = null;
+    }
     this.customsDoorOpenRatio = 0;
     this.isInCustomsGarage = false;
     this.waypointGroup = null;
@@ -33796,6 +33944,59 @@ export class Driving3DModule {
       }
     });
 
+    // Auto-adapt ANY uploaded or renamed car with BMW role detection, synthetic LEDs, and exhaust tips
+    const adaptedClassified = classifyVehicleMeshes(st.template, THREE);
+    adaptedClassified.bodyMeshes.forEach((mesh) => {
+      if (!livreaMeshes.includes(mesh)) {
+        mesh.userData.noBatch = true;
+        livreaMeshes.push(mesh);
+      }
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      mats.forEach((m) => {
+        if (m && !seenLivrea.has(m)) {
+          seenLivrea.add(m);
+          attachLivreaShaderHook(m, this.livreaShaderState);
+          this.heroLivreaMats.push(m);
+        }
+      });
+    });
+
+    const addRoleMats = (list, seenSet, outArr) => {
+      (list || []).forEach((mesh) => {
+        const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+        mats.forEach((m) => {
+          if (m && !seenSet.has(m)) {
+            seenSet.add(m);
+            outArr.push(m);
+          }
+        });
+      });
+    };
+    addRoleMats(adaptedClassified.rimMeshes, seenRim, this.heroRimMats);
+    addRoleMats(adaptedClassified.headlights, seenHead, this.heroHeadlightMats);
+    addRoleMats(adaptedClassified.taillights, seenTail, this.heroTaillightMats);
+    addRoleMats(adaptedClassified.brakelights, seenBrake, this.heroBrakeLightMats);
+    addRoleMats(adaptedClassified.reverselights, seenReverse, this.heroReverseLightMats);
+
+    const synthAux = synthesizeBmwAuxFeatures({
+      rootObj: st.template,
+      classified: adaptedClassified,
+      frameRoot: this.carBodyGroup,
+      THREE
+    });
+    this.customHeroExhaustTips = synthAux.exhaustTips;
+    synthAux.addedMaterials.head.forEach((m) => { if (!seenHead.has(m)) { seenHead.add(m); this.heroHeadlightMats.push(m); } });
+    synthAux.addedMaterials.tail.forEach((m) => { if (!seenTail.has(m)) { seenTail.add(m); this.heroTaillightMats.push(m); } });
+    synthAux.addedMaterials.brake.forEach((m) => { if (!seenBrake.has(m)) { seenBrake.add(m); this.heroBrakeLightMats.push(m); } });
+    synthAux.addedMaterials.reverse.forEach((m) => { if (!seenReverse.has(m)) { seenReverse.add(m); this.heroReverseLightMats.push(m); } });
+    if (!this.customSteerWheelObj && adaptedClassified.steeringWheels?.[0]) {
+      this.customSteerWheelObj = adaptedClassified.steeringWheels[0];
+      if (!this.customSteerWheelObj.userData._baseSteerQuat) {
+        this.customSteerWheelObj.userData._baseSteerQuat = this.customSteerWheelObj.quaternion.clone();
+      }
+      this._customCarHasInterior = true;
+    }
+
     this.syncHeroVehicleLights({ isBraking: false, isReversing: this.gearMode === 'R' });
 
     if (livreaMeshes.length === 0) return;
@@ -35164,6 +35365,9 @@ export class Driving3DModule {
     pushPoi('Everglades Airboat Dock', 'Swamp Trails · South Basin', -345, 345, '#47d98c');
     pushPoi('Pine Rockland Timber Bridge', 'Forest Trail Crossing', -392, -350, '#84d957');
     pushPoi('Everglades Mud Trailhead', 'Swamp Trail Entrance', -534, 224, '#47d98c');
+    DEALERSHIP_BRANDS.forEach((d) => {
+      pushPoi(d.name, `Brand Dealership · ${d.brandTag}`, d.x, d.apronZ || d.z, d.accentHex);
+    });
 
     const curX = this.isOnFoot ? this.playerX : this.carX;
     const curZ = this.isOnFoot ? this.playerZ : this.carZ;

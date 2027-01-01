@@ -2892,6 +2892,190 @@ class AccountServiceClass {
       this.handleFirestoreError(error, OperationType.DELETE, path);
     }
   }
+
+  _sanitizeSharedVehicleRecord(raw, fallbackUid = '', fallbackName = '') {
+    if (!raw || typeof raw !== 'object') return null;
+    const vehicleId = sanitizeId(raw.vehicleId || raw.id || '', '');
+    const glbUrl = String(raw.glbUrl || '').trim().slice(0, 500);
+    if (!vehicleId || !glbUrl) return null;
+
+    const validDealers = ['dealer_euro', 'dealer_jdm', 'dealer_exotic', 'dealer_custom'];
+    const dealershipId = validDealers.includes(raw.dealershipId) ? raw.dealershipId : 'dealer_custom';
+    const validPerfs = ['bmw_spec', 'drift_spec', 'street_sport', 'hyper_track'];
+    const perfPreset = validPerfs.includes(raw.perfPreset) ? raw.perfPreset : 'bmw_spec';
+    const priceRaw = Number(raw.price);
+    const price = Number.isFinite(priceRaw) ? Math.max(0, Math.min(50000000, Math.round(priceRaw))) : 35000;
+    const rotYRaw = Number(raw.rotY);
+    const rotY = Number.isFinite(rotYRaw) ? Math.max(-12.6, Math.min(12.6, Number(rotYRaw.toFixed(4)))) : 0;
+    const scaleRaw = Number(raw.scaleMul);
+    const scaleMul = Number.isFinite(scaleRaw) ? Math.max(0.25, Math.min(4.0, Number(scaleRaw.toFixed(4)))) : 1;
+
+    const feats = raw.bmwFeatures && typeof raw.bmwFeatures === 'object' ? raw.bmwFeatures : {};
+    const bmwFeatures = {
+      spinningWheels: feats.spinningWheels !== false,
+      ackermannSteer: feats.ackermannSteer !== false,
+      headlightsAndBeams: feats.headlightsAndBeams !== false,
+      brakeAndReverseLights: feats.brakeAndReverseLights !== false,
+      underglowRig: feats.underglowRig !== false,
+      exhaustBackfire: feats.exhaustBackfire !== false,
+      crashPhysics: feats.crashPhysics !== false,
+      carOsDash: feats.carOsDash !== false
+    };
+
+    const sizeRaw = Number(raw.sizeBytes);
+    const sizeBytes = Number.isFinite(sizeRaw) && sizeRaw >= 0
+      ? Math.min(68157440, Math.floor(sizeRaw))
+      : 0;
+    const roleRaw = Number(raw.partRolesCount);
+    const partRolesCount = Number.isFinite(roleRaw) && roleRaw >= 0
+      ? Math.min(2000, Math.floor(roleRaw))
+      : 0;
+    const createdRaw = Number(raw.createdAtMs);
+    const createdAtMs = Number.isFinite(createdRaw) && createdRaw > 0
+      ? Math.min(9999999999999, Math.floor(createdRaw))
+      : Date.now();
+
+    return {
+      vehicleId,
+      name: String(raw.name || 'Custom Vehicle').trim().slice(0, 80) || 'Custom Vehicle',
+      brand: String(raw.brand || 'Custom').trim().slice(0, 48) || 'Custom',
+      dealershipId,
+      price,
+      glbUrl,
+      liveryUrl: String(raw.liveryUrl || '').trim().slice(0, 500),
+      rotY,
+      scaleMul,
+      perfPreset,
+      bodyColor: String(raw.bodyColor || raw.bodyColorHex || '#1b2f63').trim().slice(0, 24),
+      accentColor: String(raw.accentColor || raw.accentHex || '#52ecff').trim().slice(0, 24),
+      finishId: String(raw.finishId || 'metallic').trim().slice(0, 24),
+      rimColorId: String(raw.rimColorId || raw.rimHex || 'satin_black').trim().slice(0, 24),
+      underglowColorId: String(raw.underglowColorId || raw.underglowHex || 'cyan').trim().slice(0, 24),
+      bmwFeatures,
+      partRolesCount,
+      sizeBytes,
+      uploadedByUid: sanitizeId(raw.uploadedByUid || fallbackUid || 'creator', 'creator'),
+      uploadedByName: String(raw.uploadedByName || fallbackName || 'Creator').trim().slice(0, 60) || 'Creator',
+      createdAtMs
+    };
+  }
+
+  async fetchSharedVehicles(maxCount = 80) {
+    try {
+      await Promise.race([
+        this.init(),
+        new Promise((_, reject) => setTimeout(() => reject(new Error('auth_init_timeout')), 4000))
+      ]);
+    } catch (_err) {
+      return [];
+    }
+    if (!this.db || !this.sdk) return [];
+    const { collection, query, limit, getDocs } = this.sdk.fsMod;
+    try {
+      const q = query(
+        collection(this.db, 'sharedVehicles'),
+        limit(Math.max(1, Math.min(120, maxCount)))
+      );
+      const snap = await getDocs(q);
+      const out = [];
+      snap.forEach((d) => {
+        const clean = this._sanitizeSharedVehicleRecord(d.data());
+        if (clean) out.push(clean);
+      });
+      out.sort((a, b) => (Number(b.createdAtMs) || 0) - (Number(a.createdAtMs) || 0));
+      return out;
+    } catch (error) {
+      console.warn('Could not load shared vehicles:', error?.code || error?.message || error);
+      return [];
+    }
+  }
+
+  subscribeSharedVehicles(callback, maxCount = 80) {
+    if (typeof callback !== 'function') return () => {};
+    let unsub = null;
+    let cancelled = false;
+    this.init().then(() => {
+      if (cancelled || !this.db || !this.sdk) return;
+      const { collection, query, limit, onSnapshot } = this.sdk.fsMod;
+      const q = query(
+        collection(this.db, 'sharedVehicles'),
+        limit(Math.max(1, Math.min(120, maxCount)))
+      );
+      unsub = onSnapshot(
+        q,
+        (snap) => {
+          const out = [];
+          snap.forEach((d) => {
+            const clean = this._sanitizeSharedVehicleRecord(d.data());
+            if (clean) out.push(clean);
+          });
+          out.sort((a, b) => (Number(b.createdAtMs) || 0) - (Number(a.createdAtMs) || 0));
+          callback(out);
+        },
+        (error) => {
+          console.warn('Shared vehicles listener paused:', error?.code || error?.message || error);
+        }
+      );
+    }).catch(() => {});
+    return () => {
+      cancelled = true;
+      if (typeof unsub === 'function') {
+        try { unsub(); } catch (_err) {}
+      }
+    };
+  }
+
+  async publishSharedVehicleRecord(meta) {
+    await this.init();
+    if (!this.user || !this.user.emailVerified || !this.db || !this.sdk) {
+      return { ok: false, reason: 'not_signed_in' };
+    }
+    const uid = sanitizeId(this.user.uid);
+    const uploadedByName = String(this.user.displayName || this.profile?.displayName || 'Creator')
+      .trim()
+      .slice(0, 60) || 'Creator';
+    const clean = this._sanitizeSharedVehicleRecord(
+      { ...meta, uploadedByUid: uid, uploadedByName },
+      uid,
+      uploadedByName
+    );
+    if (!clean) {
+      throw new Error('Invalid shared vehicle metadata.');
+    }
+    const { doc, setDoc, serverTimestamp } = this.sdk.fsMod;
+    const path = `sharedVehicles/${clean.vehicleId}`;
+    const ref = doc(this.db, 'sharedVehicles', clean.vehicleId);
+    try {
+      await setDoc(ref, {
+        ...clean,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp()
+      });
+      return { ok: true, vehicle: clean };
+    } catch (error) {
+      this.handleFirestoreError(error, OperationType.WRITE, path);
+    }
+  }
+
+  async deleteSharedVehicleRecord(vehicleId) {
+    await this.init();
+    const cleanId = sanitizeId(vehicleId || '', '');
+    if (!cleanId || !this.user || !this.user.emailVerified || !this.db || !this.sdk) {
+      return { ok: false };
+    }
+    const { doc, deleteDoc } = this.sdk.fsMod;
+    const path = `sharedVehicles/${cleanId}`;
+    try {
+      await deleteDoc(doc(this.db, 'sharedVehicles', cleanId));
+      return { ok: true };
+    } catch (error) {
+      const msg = String(error?.code || error?.message || '').toLowerCase();
+      if (msg.includes('permission') || msg.includes('not-found')) {
+        return { ok: false };
+      }
+      this.handleFirestoreError(error, OperationType.DELETE, path);
+    }
+  }
 }
 
 export const AccountService = new AccountServiceClass();

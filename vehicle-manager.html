@@ -1,0 +1,420 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="mobile-web-app-capable" content="yes">
+  <title>Vehicle Asset Manager &amp; Livery Studio — CORELITE</title>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+
+  <link rel="stylesheet" href="styles/variables.css?v=27">
+  <link rel="stylesheet" href="styles/vehicle-manager.css?v=1">
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./vendor/three/build/three.module.js",
+        "three/addons/": "./vendor/three/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body class="vm-body">
+  <header class="vm-topbar">
+    <div class="vm-topbar-left">
+      <a href="index.html" class="vm-nav-link" title="Return to Home">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <line x1="19" y1="12" x2="5" y2="12"></line>
+          <polyline points="12 19 5 12 12 5"></polyline>
+        </svg>
+        <span>Home</span>
+      </a>
+      <a href="asset-manager.html" class="vm-nav-link">Asset Manager</a>
+      <a href="outfit-studio.html" class="vm-nav-link">Outfit Studio</a>
+      <div class="vm-brand">
+        <span class="vm-brand-title">Vehicle Asset Manager</span>
+        <span class="vm-brand-sub">Auto-BMW Rigging, Part Multi-Select, 3-Mode Livery Maker &amp; Dealership Publisher</span>
+      </div>
+    </div>
+
+    <div class="vm-topbar-center">
+      <label class="vm-compact-field" for="select-template-car">
+        <span>Base Car</span>
+        <select id="select-template-car" class="vm-select">
+          <option value="assets/ac_-_bmw_1m_free.glb">BMW 1M Coupe (Reference)</option>
+          <option value="assets/nissan_silvia_s14.glb">Nissan Silvia S14 (JDM)</option>
+          <option value="assets/police car1.glb">City Cruiser Patrol</option>
+        </select>
+      </label>
+
+      <label class="vm-upload-pill" title="Upload your own car 3D model (.GLB / .GLTF)">
+        <input type="file" id="input-car-glb" accept=".glb,.gltf" hidden>
+        <span>+ Upload Car .GLB</span>
+      </label>
+
+      <button type="button" id="btn-rotate-car" class="vm-btn vm-btn-ghost" title="Rotate car 90 degrees so front faces -Z">
+        Rotate 90°
+      </button>
+      <button type="button" id="btn-auto-adapt" class="vm-btn vm-btn-ghost" title="Re-run Auto-BMW part & lighting adaptation">
+        Auto-BMW Adapt
+      </button>
+    </div>
+
+    <div class="vm-topbar-right">
+      <a href="player.html?story=room-114&amp;mode=free" id="btn-open-drive" class="vm-btn vm-btn-secondary">
+        Open 3D Drive
+      </a>
+      <button type="button" id="btn-publish-car" class="vm-btn vm-btn-accent" disabled>
+        Publish Whole Car to 3D Drive
+      </button>
+    </div>
+  </header>
+
+  <main class="vm-workspace">
+    <!-- Left Rail: Parts Outliner + Multi-Select + Rename + Role Assignment -->
+    <aside class="vm-left-rail">
+      <section class="vm-card">
+        <div class="vm-card-head">
+          <h2>Parts Outliner</h2>
+          <span class="vm-badge" id="outliner-count-badge">0 parts</span>
+        </div>
+        <p class="vm-hint">
+          Click a part in 3D or here. Hold <strong>Shift + Click</strong> to multi-select parts with glowing 3D boxes.
+        </p>
+
+        <div class="vm-outliner-toolbar">
+          <input type="search" id="input-part-search" class="vm-input" placeholder="Filter parts or roles...">
+          <button type="button" id="btn-select-clear" class="vm-btn vm-btn-xs vm-btn-ghost">Clear</button>
+        </div>
+
+        <div id="parts-outliner-list" class="vm-outliner-list" role="listbox" aria-multiselectable="true"></div>
+      </section>
+
+      <section class="vm-card" id="selection-inspector">
+        <div class="vm-card-head">
+          <h2>Selected Part(s)</h2>
+          <span class="vm-badge vm-badge-cyan" id="selected-count-badge">0 selected</span>
+        </div>
+
+        <div class="vm-field">
+          <label for="input-part-rename">Part Name (or Batch Prefix)</label>
+          <div class="vm-inline-row">
+            <input type="text" id="input-part-rename" class="vm-input" placeholder="Select part(s) first..." disabled>
+            <button type="button" id="btn-apply-rename" class="vm-btn vm-btn-primary vm-btn-xs" disabled>Rename</button>
+          </div>
+        </div>
+
+        <div class="vm-field">
+          <label for="select-part-role">BMW Feature Role</label>
+          <div class="vm-inline-row">
+            <select id="select-part-role" class="vm-select" disabled></select>
+            <button type="button" id="btn-apply-role" class="vm-btn vm-btn-secondary vm-btn-xs" disabled>Set Role</button>
+          </div>
+        </div>
+
+        <div class="vm-inline-actions">
+          <button type="button" id="btn-focus-selected" class="vm-btn vm-btn-xs vm-btn-ghost" disabled>Focus Camera</button>
+          <button type="button" id="btn-toggle-part-vis" class="vm-btn vm-btn-xs vm-btn-ghost" disabled>Hide / Show</button>
+        </div>
+      </section>
+    </aside>
+
+    <!-- Center 3D Viewport -->
+    <section class="vm-viewport-wrap" id="vm-dropzone">
+      <canvas id="vm-canvas" class="vm-canvas"></canvas>
+
+      <div class="vm-viewport-hud-top">
+        <div class="vm-cam-group">
+          <button type="button" class="vm-pill-btn" data-cam="iso">3/4 Hero</button>
+          <button type="button" class="vm-pill-btn" data-cam="front">Front</button>
+          <button type="button" class="vm-pill-btn" data-cam="side">Side</button>
+          <button type="button" class="vm-pill-btn" data-cam="top">Top</button>
+          <button type="button" class="vm-pill-btn" data-cam="rear">Rear</button>
+        </div>
+
+        <div class="vm-test-group">
+          <button type="button" id="btn-test-lights" class="vm-pill-btn is-active" aria-pressed="true">Lights: On</button>
+          <button type="button" id="btn-test-spin" class="vm-pill-btn" aria-pressed="false">Wheels &amp; Steer</button>
+          <button type="button" id="btn-test-underglow" class="vm-pill-btn is-active" aria-pressed="true">Underglow: On</button>
+        </div>
+      </div>
+
+      <div id="vm-drop-overlay" class="vm-drop-overlay is-hidden" aria-hidden="true">
+        <div class="vm-drop-card">
+          <strong>Drop Car Model (.GLB / .GLTF) or Livery Photo (.PNG / .JPG)</strong>
+          <span>Auto-adapts all BMW features and prepares dealership wrap</span>
+        </div>
+      </div>
+
+      <div id="vm-toast" class="vm-toast is-hidden" role="status"></div>
+    </section>
+
+    <!-- Right Rail: Tabbed Studio Controls -->
+    <aside class="vm-right-rail">
+      <nav class="vm-tabs" role="tablist">
+        <button type="button" class="vm-tab is-active" data-tab="bmw" role="tab" aria-selected="true">BMW Features</button>
+        <button type="button" class="vm-tab" data-tab="livery" role="tab" aria-selected="false">Livery Maker</button>
+        <button type="button" class="vm-tab" data-tab="publish" role="tab" aria-selected="false">Publish &amp; Fleet</button>
+      </nav>
+
+      <!-- TAB 1: AUTO-BMW FEATURES & PAINT -->
+      <div class="vm-tab-pane is-active" id="tab-bmw">
+        <section class="vm-card">
+          <div class="vm-card-head">
+            <h3>Auto-BMW Adaptation Status</h3>
+          </div>
+          <div id="bmw-report-grid" class="vm-report-grid"></div>
+        </section>
+
+        <section class="vm-card">
+          <div class="vm-card-head">
+            <h3>Paint, Finish &amp; Underglow</h3>
+          </div>
+          <div class="vm-grid-2">
+            <div class="vm-field">
+              <label for="input-body-color">Body Base Paint</label>
+              <input type="color" id="input-body-color" class="vm-color" value="#151c2e">
+            </div>
+            <div class="vm-field">
+              <label for="select-paint-finish">Paint Finish</label>
+              <select id="select-paint-finish" class="vm-select">
+                <option value="metallic">Metallic Clearcoat</option>
+                <option value="gloss">Deep Gloss</option>
+                <option value="satin_matte">Stealth Satin Matte</option>
+                <option value="chrome">Mirror Chrome</option>
+              </select>
+            </div>
+            <div class="vm-field">
+              <label for="input-rim-color">Wheel / Rim Tint</label>
+              <input type="color" id="input-rim-color" class="vm-color" value="#1a1f2b">
+            </div>
+            <div class="vm-field">
+              <label for="input-underglow-color">Underglow Color</label>
+              <input type="color" id="input-underglow-color" class="vm-color" value="#38ecff">
+            </div>
+          </div>
+        </section>
+
+        <section class="vm-card">
+          <div class="vm-card-head">
+            <h3>BMW Adapted Modules Included</h3>
+          </div>
+          <div class="vm-check-grid">
+            <label class="vm-check"><input type="checkbox" id="chk-feat-wheels" checked> 4-Wheel Ackermann Spin &amp; Steer</label>
+            <label class="vm-check"><input type="checkbox" id="chk-feat-lights" checked> Headlights, Brake &amp; Reverse Lights</label>
+            <label class="vm-check"><input type="checkbox" id="chk-feat-underglow" checked> Neon Underglow Kit</label>
+            <label class="vm-check"><input type="checkbox" id="chk-feat-backfire" checked> Exhaust Backfire Flames</label>
+            <label class="vm-check"><input type="checkbox" id="chk-feat-crash" checked> Suspension Squat/Roll &amp; Crash Physics</label>
+            <label class="vm-check"><input type="checkbox" id="chk-feat-dash" checked> Car OS Interior Screen Hook</label>
+          </div>
+        </section>
+      </div>
+
+      <!-- TAB 2: 3-MODE LIVERY MAKER -->
+      <div class="vm-tab-pane" id="tab-livery">
+        <div class="vm-mode-switch">
+          <button type="button" class="vm-mode-btn is-active" data-livery-mode="auto">Auto Livery</button>
+          <button type="button" class="vm-mode-btn" data-livery-mode="photo">Photo to Livery</button>
+          <button type="button" class="vm-mode-btn" data-livery-mode="manual">Manual Editor</button>
+        </div>
+
+        <!-- Auto Livery Controls -->
+        <section class="vm-card" id="livery-auto-panel">
+          <div class="vm-card-head">
+            <h3>Auto Livery Generator</h3>
+            <button type="button" id="btn-random-auto-livery" class="vm-btn vm-btn-xs vm-btn-secondary">Randomize</button>
+          </div>
+          <div class="vm-field">
+            <label for="select-auto-theme">Procedural Wrap Theme</label>
+            <select id="select-auto-theme" class="vm-select"></select>
+          </div>
+          <div class="vm-grid-2">
+            <div class="vm-field">
+              <label for="input-accent-color">Primary Accent</label>
+              <input type="color" id="input-accent-color" class="vm-color" value="#38ecff">
+            </div>
+            <div class="vm-field">
+              <label for="input-secondary-color">Secondary Accent</label>
+              <input type="color" id="input-secondary-color" class="vm-color" value="#ff4ad8">
+            </div>
+          </div>
+        </section>
+
+        <!-- Photo to Livery Controls -->
+        <section class="vm-card is-hidden" id="livery-photo-panel">
+          <div class="vm-card-head">
+            <h3>Photo-to-Livery Generator</h3>
+          </div>
+          <div class="vm-inline-actions">
+            <label class="vm-btn vm-btn-primary vm-btn-xs">
+              <input type="file" id="input-livery-photo" accept="image/png,image/jpeg,image/webp" hidden>
+              <span>Upload Photo / Art</span>
+            </label>
+            <button type="button" id="btn-photo-to-layer" class="vm-btn vm-btn-secondary vm-btn-xs" disabled>Edit as Layer</button>
+            <button type="button" id="btn-clear-photo-livery" class="vm-btn vm-btn-ghost vm-btn-xs">Clear</button>
+          </div>
+          <div class="vm-grid-2">
+            <div class="vm-field">
+              <label for="select-photo-fit">Wrap Fit Style</label>
+              <select id="select-photo-fit" class="vm-select">
+                <option value="side_wrap">Side Wrap</option>
+                <option value="full_wrap">Full Car Wrap (Top + Sides)</option>
+                <option value="hood_banner">Hood &amp; Nose Graphic</option>
+                <option value="roof_trunk">Roof &amp; Trunk Deck</option>
+                <option value="tile_mosaic">Tiled Pattern Wrap</option>
+              </select>
+            </div>
+            <div class="vm-field">
+              <label for="range-photo-scale">Scale <span id="val-photo-scale">1.00</span></label>
+              <input type="range" id="range-photo-scale" min="0.25" max="3.0" step="0.05" value="1.0">
+            </div>
+            <div class="vm-field">
+              <label for="range-photo-opacity">Opacity <span id="val-photo-opacity">92%</span></label>
+              <input type="range" id="range-photo-opacity" min="0.1" max="1" step="0.02" value="0.92">
+            </div>
+            <div class="vm-field">
+              <label for="range-photo-rot">Rotate° <span id="val-photo-rot">0°</span></label>
+              <input type="range" id="range-photo-rot" min="-180" max="180" step="1" value="0">
+            </div>
+            <div class="vm-field">
+              <label for="range-photo-x">Offset X <span id="val-photo-x">0%</span></label>
+              <input type="range" id="range-photo-x" min="-0.6" max="0.6" step="0.01" value="0">
+            </div>
+            <div class="vm-field">
+              <label for="range-photo-y">Offset Y <span id="val-photo-y">0%</span></label>
+              <input type="range" id="range-photo-y" min="-0.6" max="0.6" step="0.01" value="0">
+            </div>
+          </div>
+        </section>
+
+        <!-- Manual Wrap Editor + Layer Placement -->
+        <section class="vm-card">
+          <div class="vm-card-head">
+            <h3>Manual Placement &amp; 2D Wrap Canvas</h3>
+            <div class="vm-inline-row">
+              <button type="button" id="btn-brush-toggle" class="vm-btn vm-btn-xs vm-btn-ghost" aria-pressed="false">Brush: Off</button>
+              <button type="button" id="btn-clear-layers" class="vm-btn vm-btn-xs vm-btn-ghost">Reset Layers</button>
+            </div>
+          </div>
+
+          <div class="vm-wrap-canvas-frame">
+            <canvas id="livery-2d-canvas" width="512" height="512"></canvas>
+            <div class="vm-wrap-guide-top">TOP WRAP (Front &uarr; / Rear &darr;)</div>
+            <div class="vm-wrap-guide-side">SIDE WRAP (Rear &larr; / Front &rarr;)</div>
+          </div>
+          <p class="vm-hint">Drag directly on the 2D wrap above to position decals live on the 3D car, or toggle Brush to paint freely.</p>
+
+          <div class="vm-add-layer-bar">
+            <label class="vm-btn vm-btn-xs vm-btn-secondary">
+              <input type="file" id="input-decal-image" accept="image/png,image/jpeg,image/webp" hidden>
+              <span>+ Decal Photo</span>
+            </label>
+            <button type="button" id="btn-add-text-layer" class="vm-btn vm-btn-xs vm-btn-secondary">+ Text / #</button>
+            <button type="button" id="btn-add-stripe-layer" class="vm-btn vm-btn-xs vm-btn-secondary">+ Stripe</button>
+            <button type="button" id="btn-add-rect-layer" class="vm-btn vm-btn-xs vm-btn-secondary">+ Block</button>
+          </div>
+
+          <div id="livery-layers-list" class="vm-layers-list"></div>
+
+          <div id="layer-inspector" class="vm-layer-inspector is-hidden">
+            <div class="vm-grid-2">
+              <div class="vm-field">
+                <label for="select-layer-zone">Zone</label>
+                <select id="select-layer-zone" class="vm-select">
+                  <option value="side">Side Body</option>
+                  <option value="top">Top (Hood / Roof)</option>
+                  <option value="both">Both Top &amp; Side</option>
+                </select>
+              </div>
+              <div class="vm-field">
+                <label for="input-layer-color">Color</label>
+                <input type="color" id="input-layer-color" class="vm-color" value="#38ecff">
+              </div>
+              <div class="vm-field" id="layer-text-field">
+                <label for="input-layer-text">Text Content</label>
+                <input type="text" id="input-layer-text" class="vm-input" maxlength="24">
+              </div>
+              <div class="vm-field">
+                <label for="range-layer-opacity">Opacity <span id="val-layer-opacity">100%</span></label>
+                <input type="range" id="range-layer-opacity" min="0.05" max="1" step="0.05" value="1">
+              </div>
+              <div class="vm-field">
+                <label for="range-layer-x">X Pos <span id="val-layer-x">50%</span></label>
+                <input type="range" id="range-layer-x" min="0" max="1" step="0.01" value="0.5">
+              </div>
+              <div class="vm-field">
+                <label for="range-layer-y">Y Pos <span id="val-layer-y">50%</span></label>
+                <input type="range" id="range-layer-y" min="0" max="1" step="0.01" value="0.5">
+              </div>
+              <div class="vm-field">
+                <label for="range-layer-sx">Scale X <span id="val-layer-sx">1.00</span></label>
+                <input type="range" id="range-layer-sx" min="0.1" max="3.5" step="0.05" value="1">
+              </div>
+              <div class="vm-field">
+                <label for="range-layer-sy">Scale Y <span id="val-layer-sy">1.00</span></label>
+                <input type="range" id="range-layer-sy" min="0.1" max="3.5" step="0.05" value="1">
+              </div>
+              <div class="vm-field">
+                <label for="range-layer-rot">Rotate° <span id="val-layer-rot">0°</span></label>
+                <input type="range" id="range-layer-rot" min="-180" max="180" step="1" value="0">
+              </div>
+              <div class="vm-inline-actions">
+                <button type="button" id="btn-layer-flipx" class="vm-btn vm-btn-xs vm-btn-ghost">Flip H</button>
+                <button type="button" id="btn-layer-flipy" class="vm-btn vm-btn-xs vm-btn-ghost">Flip V</button>
+                <button type="button" id="btn-layer-delete" class="vm-btn vm-btn-xs vm-btn-danger">Delete</button>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <!-- TAB 3: PUBLISH WHOLE CAR & FLEET -->
+      <div class="vm-tab-pane" id="tab-publish">
+        <section class="vm-card">
+          <div class="vm-card-head">
+            <h3>Dealership &amp; 3D Drive Listing</h3>
+          </div>
+          <div class="vm-field">
+            <label for="input-car-name">Vehicle Name</label>
+            <input type="text" id="input-car-name" class="vm-input" placeholder="e.g. Custom Twin-Turbo Coupe" maxlength="80" value="Custom Street Coupe">
+          </div>
+          <div class="vm-grid-2">
+            <div class="vm-field">
+              <label for="input-car-brand">Brand Label</label>
+              <input type="text" id="input-car-brand" class="vm-input" placeholder="BMW / Nissan / Custom" maxlength="40" value="CoreLite Custom">
+            </div>
+            <div class="vm-field">
+              <label for="input-car-price">Showroom Price ($)</label>
+              <input type="number" id="input-car-price" class="vm-input" min="0" max="10000000" step="100" value="4500">
+            </div>
+          </div>
+          <div class="vm-field">
+            <label for="select-dealership">Target Brand Dealership</label>
+            <select id="select-dealership" class="vm-select"></select>
+          </div>
+          <div class="vm-field">
+            <label for="select-perf-preset">Driving &amp; Engine Spec</label>
+            <select id="select-perf-preset" class="vm-select"></select>
+          </div>
+          <button type="button" id="btn-publish-car-panel" class="vm-btn vm-btn-accent vm-btn-full">
+            Publish Car &amp; Livery to Dealership
+          </button>
+        </section>
+
+        <section class="vm-card">
+          <div class="vm-card-head">
+            <h3>Published Dealership Fleet</h3>
+            <button type="button" id="btn-refresh-fleet" class="vm-btn vm-btn-xs vm-btn-ghost">Refresh</button>
+          </div>
+          <div id="published-fleet-list" class="vm-fleet-list"></div>
+        </section>
+      </div>
+    </aside>
+  </main>
+
+  <script type="module" src="js/platform/vehicleManager.js?v=1"></script>
+</body>
+</html>
