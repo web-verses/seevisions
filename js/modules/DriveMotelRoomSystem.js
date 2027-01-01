@@ -9,7 +9,7 @@ import {
   saveLocalVideo,
   deleteLocalVideo,
   resolveMediaUrl
-} from '../services/LocalMediaStore.js?v=1';
+} from '../services/LocalMediaStore.js?v=3';
 import { getQualityProfile } from './DrivePerfOptimizer.js?v=2';
 
 export const ROOM114_BOUNDS = Object.freeze({
@@ -89,6 +89,18 @@ export class DriveMotelRoomSystem {
     this.videoObjectUrl = '';
     this.videoFileName = '';
     this.videoError = '';
+    this._videoCorsOk = true;
+    this._videoUserPaused = false;
+    this._videoRetryBlobTried = false;
+
+    // 3D Spatial TV Audio Nodes
+    this.tvAudioCtx = null;
+    this.tvFilter = null;
+    this.tvPanner = null;
+    this.tvMasterGain = null;
+    this.videoSourceNode = null;
+    this._spatialGain = 0;
+    this._lastListenerPos = { x: 0, y: 0, z: 0 };
 
     this.ownedGeos = [];
     this.ownedMats = [];
@@ -98,7 +110,8 @@ export class DriveMotelRoomSystem {
     this.tvOn = true;
     this.tvSource = 'channels'; // 'channels' | 'video' | 'ps5'
     this.channelIndex = 0;
-    this.tvVolume = 0.7;
+    this._userTunedChannel = false;
+    this.tvVolume = 0.72;
     this.tvMuted = false;
     this.tvCamActive = false;
     this.tvCamBlend = 0;
@@ -107,11 +120,15 @@ export class DriveMotelRoomSystem {
     // PS5 State
     this.ps5State = 'off'; // 'off' | 'booting' | 'home' | 'game'
     this.ps5BootTimer = 0;
+    this.ps5BootDuration = 2.8;
     this.ps5MenuIndex = 0;
+    this.ps5TopTab = 'games';
+    this.ps5ControlCenterOpen = false;
     this.ps5Game = {
       running: false,
       gameOver: false,
       playerLane: 1,
+      playerLaneVis: 1,
       score: 0,
       bestScore: this._loadPs5BestScore(),
       speed: 1.0,
@@ -134,6 +151,8 @@ export class DriveMotelRoomSystem {
     // Scratch vectors (zero per-frame allocations)
     this._camTargetPos = null;
     this._camTargetLook = null;
+    this._vecDir = null;
+    this._vecUp = null;
 
     // DOM refs
     this.stageEl = null;
@@ -725,10 +744,10 @@ export class DriveMotelRoomSystem {
     tvStandNeck.position.set(consoleX, ROOM114_BOUNDS.floorY + 0.72, tvZ);
     roomGrp.add(tvStandNeck);
 
-    // Canvas Texture (1024x576) + Video Element
+    // Canvas Texture (1280x720 HD) + Video Element
     const canvas = document.createElement('canvas');
-    canvas.width = 1024;
-    canvas.height = 576;
+    canvas.width = 1280;
+    canvas.height = 720;
     this.tvCanvas = canvas;
     this.tvCtx = canvas.getContext('2d');
     const cTex = new THREE.CanvasTexture(canvas);
@@ -1087,13 +1106,16 @@ export class DriveMotelRoomSystem {
 
     const dPs5 = Math.hypot(x - ROOM114_BOUNDS.ps5Pos.x, z - ROOM114_BOUNDS.ps5Pos.z);
     const dTv = Math.hypot(x - ROOM114_BOUNDS.tvPos.x, z - (ROOM114_BOUNDS.tvPos.z - 0.6));
-    if (dPs5 <= 2.15 && dPs5 < dTv) {
+    if (dPs5 <= 2.25 && dPs5 < dTv) {
       return {
         kind: 'motel_ps5',
         label: this.ps5State === 'off' ? 'Turn On PS5 & Watch TV' : 'PS5 & TV Controls',
         action: () => {
+          this.unlockAudio();
           if (this.ps5State === 'off') {
             this.togglePs5Power(true);
+          } else {
+            this.setTvSource('ps5');
           }
           this.openTvDock();
           this.toggleTvCamera(true);
@@ -1101,11 +1123,12 @@ export class DriveMotelRoomSystem {
       };
     }
 
-    if (dTv <= 3.6) {
+    if (dTv <= 4.35) {
       return {
         kind: 'motel_tv',
         label: 'Watch TV & Controls',
         action: () => {
+          this.unlockAudio();
           this.openTvDock();
           this.toggleTvCamera(true);
         }
@@ -1282,10 +1305,47 @@ export class DriveMotelRoomSystem {
     return next;
   }
 
+  getEffectiveChannels() {
+    const base = TV_CHANNELS.map((c) => ({ ...c, isUploadedVideo: false, video: null }));
+    const uploads = Array.isArray(this.sharedVideos) ? this.sharedVideos : [];
+    uploads.forEach((v, idx) => {
+      if (!v || !v.videoId || !v.videoUrl) return;
+      const chNum = String(base.length + idx + 1).padStart(2, '0');
+      const title = String(v.title || 'Community Video').trim() || 'Community Video';
+      const by = String(v.uploadedByName || 'Player').trim() || 'Player';
+      base.push({
+        id: `video:${v.videoId}`,
+        num: chNum,
+        name: title.toUpperCase(),
+        sub: `Uploaded by ${by}`,
+        isUploadedVideo: true,
+        video: v
+      });
+    });
+    return base;
+  }
+
+  getActiveChannelSpec() {
+    const list = this.getEffectiveChannels();
+    if (!list.length) return TV_CHANNELS[0];
+    const idx = ((this.channelIndex % list.length) + list.length) % list.length;
+    return list[idx] || list[0];
+  }
+
+  _isActiveChannelVideo() {
+    if (this.tvSource === 'video') return true;
+    if (this.tvSource !== 'channels') return false;
+    return Boolean(this.getActiveChannelSpec()?.isUploadedVideo);
+  }
+
   toggleTvPower(force) {
+    this.unlockAudio();
     this.tvOn = typeof force === 'boolean' ? force : !this.tvOn;
     if (!this.tvOn && this.videoEl && !this.videoEl.paused) {
       this.videoEl.pause();
+    } else if (this.tvOn && this._isActiveChannelVideo() && this.videoEl?.src) {
+      this._videoUserPaused = false;
+      this.videoEl.play().catch(() => {});
     }
     this._syncScreenTextureBinding();
     this._redrawTvCanvas(this._tvAnimClock);
@@ -1295,53 +1355,136 @@ export class DriveMotelRoomSystem {
 
   setTvSource(src) {
     if (!['channels', 'video', 'ps5'].includes(src)) return;
+    this.unlockAudio();
     this.tvOn = true;
     this.tvSource = src;
-    if (src === 'ps5' && this.ps5State === 'off') {
-      this.togglePs5Power(true);
-    }
-    if (src === 'video' && this.videoEl && (this.videoObjectUrl || this.videoEl.src)) {
-      this.videoEl.play().catch(() => {});
-    } else if (src !== 'video' && this.videoEl && !this.videoEl.paused) {
-      this.videoEl.pause();
+    if (src === 'ps5') {
+      if (this.ps5State === 'off') {
+        this.togglePs5Power(true);
+      }
+      if (this.videoEl && !this.videoEl.paused) {
+        this.videoEl.pause();
+      }
+    } else if (src === 'video') {
+      this._videoUserPaused = false;
+      if (this.videoEl && (this.videoObjectUrl || this.videoEl.src)) {
+        this.videoEl.play().catch(() => {});
+      } else if (this.sharedVideos.length > 0) {
+        const firstVid = this.sharedVideos[0];
+        this.activeSharedVideoId = firstVid.videoId;
+        this.loadVideoFile(firstVid.videoUrl, firstVid.title, { targetSource: 'video', videoId: firstVid.videoId });
+      }
+    } else if (src === 'channels') {
+      this._tuneActiveChannel();
     }
     this._syncScreenTextureBinding();
     this._redrawTvCanvas(this._tvAnimClock);
     this._syncDockUi();
+  }
+
+  _tuneActiveChannel() {
+    const list = this.getEffectiveChannels();
+    if (!list.length) return;
+    this.channelIndex = ((this.channelIndex % list.length) + list.length) % list.length;
+    const ch = list[this.channelIndex];
+    if (ch?.isUploadedVideo && ch.video) {
+      this.activeSharedVideoId = ch.video.videoId;
+      this._videoUserPaused = false;
+      this.loadVideoFile(ch.video.videoUrl, ch.video.title, {
+        targetSource: 'channels',
+        videoId: ch.video.videoId
+      });
+    } else {
+      if (this.videoEl && !this.videoEl.paused) {
+        this.videoEl.pause();
+      }
+      this._syncScreenTextureBinding();
+      this._redrawTvCanvas(this._tvAnimClock);
+    }
   }
 
   stepChannel(delta) {
+    this.unlockAudio();
+    this._userTunedChannel = true;
     this.tvOn = true;
     this.tvSource = 'channels';
-    const len = TV_CHANNELS.length;
+    const list = this.getEffectiveChannels();
+    const len = Math.max(1, list.length);
     this.channelIndex = ((this.channelIndex + delta) % len + len) % len;
-    this._syncScreenTextureBinding();
-    this._redrawTvCanvas(this._tvAnimClock);
+    this._tuneActiveChannel();
     this._syncDockUi();
-    this._playTone(440 + this.channelIndex * 90, 0.06, 0.035, 'square');
+    this._playTone(440 + (this.channelIndex % 8) * 65, 0.06, 0.035, 'square');
   }
 
   toggleMute() {
+    this.unlockAudio();
     this.tvMuted = !this.tvMuted;
-    if (this.videoEl) {
-      this.videoEl.muted = this.tvMuted;
-    }
+    this._updateTvSpatialAudio();
     this._syncDockUi();
   }
 
-  async loadVideoFile(fileOrUrl, label = '') {
+  adjustTvVolume(delta) {
+    this.unlockAudio();
+    this.tvVolume = clamp(Math.round((this.tvVolume + delta) * 20) / 20, 0.05, 1.0);
+    if (this.tvMuted && delta > 0) this.tvMuted = false;
+    this._updateTvSpatialAudio();
+    this._syncDockUi();
+    this._playTone(520 + this.tvVolume * 220, 0.05, 0.03, 'sine');
+  }
+
+  async loadVideoFile(fileOrUrl, label = '', opts = {}) {
     if (!fileOrUrl) return;
+    const {
+      targetSource = 'video',
+      videoId = ''
+    } = opts;
     this.videoError = '';
+    this._videoUserPaused = false;
+    this._videoRetryBlobTried = false;
+
     if (!this.videoEl && typeof document !== 'undefined') {
       const vid = document.createElement('video');
       vid.loop = true;
       vid.playsInline = true;
       vid.crossOrigin = 'anonymous';
       vid.preload = 'auto';
-      vid.volume = this.tvVolume;
+      vid.volume = 1.0;
       vid.muted = this.tvMuted;
-      vid.addEventListener('error', () => {
-        this.videoError = 'Unsupported video codec';
+      vid.addEventListener('loadeddata', () => {
+        this._syncScreenTextureBinding();
+        this._syncDockUi();
+      });
+      vid.addEventListener('canplay', () => {
+        this._syncScreenTextureBinding();
+      });
+      vid.addEventListener('playing', () => {
+        this._syncScreenTextureBinding();
+        this._syncDockUi();
+      });
+      vid.addEventListener('ended', () => {
+        if (this.tvOn && this.tvSource === 'channels' && this.sharedVideos.length > 1) {
+          const baseLen = TV_CHANNELS.length;
+          const vidIdx = this.channelIndex - baseLen;
+          if (vidIdx >= 0) {
+            const nextVidIdx = (vidIdx + 1) % this.sharedVideos.length;
+            this.channelIndex = baseLen + nextVidIdx;
+            this._tuneActiveChannel();
+            this._syncDockUi();
+          }
+        }
+      });
+      vid.addEventListener('error', async () => {
+        if (!this._videoRetryBlobTried && this.activeSharedVideoId) {
+          this._videoRetryBlobTried = true;
+          const idbFallback = await resolveMediaUrl(`idb://${this.activeSharedVideoId}`).catch(() => '');
+          if (idbFallback && idbFallback !== vid.src) {
+            vid.src = idbFallback;
+            vid.play().catch(() => {});
+            return;
+          }
+        }
+        this.videoError = 'Video stream unavailable';
+        this._syncScreenTextureBinding();
         this._syncDockUi();
       });
       this.videoEl = vid;
@@ -1362,8 +1505,12 @@ export class DriveMotelRoomSystem {
         srcUrl = fileOrUrl;
         this.videoFileName = label || fileOrUrl.split('/').pop() || 'Video Stream';
       }
+      if (!srcUrl && videoId) {
+        srcUrl = await resolveMediaUrl(`idb://${videoId}`).catch(() => '');
+      }
       if (!srcUrl) {
         this.videoError = 'Saved video unavailable';
+        this._syncScreenTextureBinding();
         this._syncDockUi();
         return;
       }
@@ -1373,9 +1520,11 @@ export class DriveMotelRoomSystem {
       this.videoFileName = fileOrUrl.name || 'Local Video';
     }
 
+    // Only loop single-video mode or when only 1 uploaded video exists on TV channels
+    this.videoEl.loop = (targetSource !== 'channels' || this.sharedVideos.length <= 1);
     this.videoEl.src = srcUrl;
-    this.videoEl.muted = this.tvMuted;
-    this.videoEl.volume = this.tvVolume;
+    this._ensureTvAudioGraph();
+    this._updateTvSpatialAudio();
 
     if (this.THREE && !this.videoTex) {
       const vt = new this.THREE.VideoTexture(this.videoEl);
@@ -1387,9 +1536,10 @@ export class DriveMotelRoomSystem {
     }
 
     this.tvOn = true;
-    this.tvSource = 'video';
+    this.tvSource = targetSource === 'channels' ? 'channels' : 'video';
     this.videoEl.play().catch(() => {});
     this._syncScreenTextureBinding();
+    this._redrawTvCanvas(this._tvAnimClock);
     this._syncDockUi();
   }
 
@@ -1397,9 +1547,12 @@ export class DriveMotelRoomSystem {
     try {
       const resp = await fetch('api/videos/list', { cache: 'no-store' });
       if (resp.ok) {
-        const data = await resp.json();
-        if (Array.isArray(data?.videos)) {
-          this.serverVideos = data.videos;
+        const ct = String(resp.headers.get('content-type') || '').toLowerCase();
+        if (ct.includes('json')) {
+          const data = await resp.json();
+          if (Array.isArray(data?.videos)) {
+            this.serverVideos = data.videos;
+          }
         }
       }
     } catch (_err) {}
@@ -1416,12 +1569,31 @@ export class DriveMotelRoomSystem {
     const map = new Map();
     [...this.cloudVideos, ...this.serverVideos, ...getLocalVideos()].forEach((v) => {
       if (!v || !v.videoId || !v.videoUrl) return;
-      if (!map.has(v.videoId)) map.set(v.videoId, v);
+      const prev = map.get(v.videoId);
+      if (!prev) {
+        map.set(v.videoId, v);
+      } else if (prev.videoUrl?.startsWith('public/') && (v.videoUrl?.startsWith('idb://') || v.videoUrl?.startsWith('https://'))) {
+        map.set(v.videoId, { ...prev, ...v });
+      }
     });
     this.sharedVideos = Array.from(map.values()).sort(
       (a, b) => (Number(b.createdAtMs) || 0) - (Number(a.createdAtMs) || 0)
     );
     this._renderSharedVideosList();
+
+    // Auto-tune to the newest uploaded video channel on initial load if user hasn't picked a channel
+    if (!this._userTunedChannel && this.tvOn && this.tvSource === 'channels' && this.sharedVideos.length > 0) {
+      this.channelIndex = TV_CHANNELS.length;
+      this._tuneActiveChannel();
+      this._syncDockUi();
+    } else if (this.tvSource === 'channels') {
+      const channels = this.getEffectiveChannels();
+      if (this.channelIndex >= channels.length) {
+        this.channelIndex = 0;
+        this._tuneActiveChannel();
+        this._syncDockUi();
+      }
+    }
   }
 
   _escapeHtml(str) {
@@ -1441,8 +1613,9 @@ export class DriveMotelRoomSystem {
     }
     const curUid = AccountService.user?.uid || '';
     const isAdmin = AccountService.isWorldBuilderAdmin();
-    listEl.innerHTML = this.sharedVideos.map((v) => {
-      const isPlaying = this.activeSharedVideoId === v.videoId && this.tvSource === 'video';
+    listEl.innerHTML = this.sharedVideos.map((v, idx) => {
+      const chNum = String(TV_CHANNELS.length + idx + 1).padStart(2, '0');
+      const isPlaying = this.activeSharedVideoId === v.videoId && (this.tvSource === 'video' || this._isActiveChannelVideo());
       const canDelete = Boolean(
         isAdmin ||
         (curUid && v.uploadedByUid === curUid) ||
@@ -1453,11 +1626,11 @@ export class DriveMotelRoomSystem {
       return `
         <div class="motel-tv-library-item${isPlaying ? ' is-playing' : ''}">
           <div class="motel-tv-library-meta">
-            <span class="motel-tv-library-name" title="${safeTitle}">${safeTitle}</span>
+            <span class="motel-tv-library-name" title="${safeTitle}">CH ${chNum} · ${safeTitle}</span>
             <span class="motel-tv-library-by">by ${safeBy}</span>
           </div>
           <div class="motel-tv-library-acts">
-            <button type="button" class="driving-btn driving-btn-sm" data-play-shared-id="${this._escapeHtml(v.videoId)}">${isPlaying ? 'Playing' : 'Play'}</button>
+            <button type="button" class="driving-btn driving-btn-sm" data-play-shared-id="${this._escapeHtml(v.videoId)}">${isPlaying ? 'Playing' : 'Tune'}</button>
             ${canDelete ? `<button type="button" class="driving-btn driving-btn-sm" data-del-shared-id="${this._escapeHtml(v.videoId)}" title="Remove video">&times;</button>` : ''}
           </div>
         </div>
@@ -1466,10 +1639,15 @@ export class DriveMotelRoomSystem {
 
     listEl.querySelectorAll('[data-play-shared-id]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const vid = this.sharedVideos.find((x) => x.videoId === btn.dataset.playSharedId);
-        if (!vid) return;
+        const idx = this.sharedVideos.findIndex((x) => x.videoId === btn.dataset.playSharedId);
+        if (idx < 0) return;
+        const vid = this.sharedVideos[idx];
+        this._userTunedChannel = true;
+        this.tvOn = true;
+        this.tvSource = 'channels';
+        this.channelIndex = TV_CHANNELS.length + idx;
         this.activeSharedVideoId = vid.videoId;
-        this.loadVideoFile(vid.videoUrl, vid.title);
+        this.loadVideoFile(vid.videoUrl, vid.title, { targetSource: 'channels', videoId: vid.videoId });
         this._renderSharedVideosList();
       });
     });
@@ -1574,10 +1752,18 @@ export class DriveMotelRoomSystem {
       }
 
       if (this.tvTitleInputEl) this.tvTitleInputEl.value = '';
+      this._userTunedChannel = true;
       this.activeSharedVideoId = uploaded.videoId;
-      this.loadVideoFile(uploaded.videoUrl, uploaded.title);
       await this.refreshSharedVideos();
-      this.host?.showPickupToast?.(`Published "${uploaded.title}" to Saved for Everyone!`, 'info');
+      const chIdx = this.sharedVideos.findIndex((x) => x.videoId === uploaded.videoId);
+      if (chIdx >= 0) {
+        this.channelIndex = TV_CHANNELS.length + chIdx;
+      }
+      this.loadVideoFile(uploaded.videoUrl, uploaded.title, {
+        targetSource: 'channels',
+        videoId: uploaded.videoId
+      });
+      this.host?.showPickupToast?.(`Published "${uploaded.title}" on Room 114 TV Channels!`, 'info');
     } catch (err) {
       console.warn('Video upload/publish failed:', err);
       this.host?.showPickupToast?.(err?.message || 'Could not upload video.', 'warning');
@@ -1610,15 +1796,26 @@ export class DriveMotelRoomSystem {
   }
 
   toggleVideoPlayback() {
+    this.unlockAudio();
     if (!this.videoEl || !this.videoEl.src) {
+      if (this.sharedVideos.length > 0) {
+        this._userTunedChannel = true;
+        this.channelIndex = TV_CHANNELS.length;
+        this._tuneActiveChannel();
+        return;
+      }
       this.tvVideoInputEl?.click();
       return;
     }
     this.tvOn = true;
-    this.tvSource = 'video';
+    if (this.tvSource !== 'channels' && this.tvSource !== 'video') {
+      this.tvSource = 'video';
+    }
     if (this.videoEl.paused) {
+      this._videoUserPaused = false;
       this.videoEl.play().catch(() => {});
     } else {
+      this._videoUserPaused = true;
       this.videoEl.pause();
     }
     this._syncScreenTextureBinding();
@@ -1627,7 +1824,9 @@ export class DriveMotelRoomSystem {
 
   _syncScreenTextureBinding() {
     if (!this.screenMat) return;
-    const useVideo = Boolean(this.tvOn && this.tvSource === 'video' && this.videoTex && this.videoEl?.src);
+    const isVideoMode = Boolean(this.tvOn && this._isActiveChannelVideo());
+    const videoHasFrames = Boolean(this.videoEl && this.videoEl.src && this.videoEl.readyState >= 2 && !this.videoError);
+    const useVideo = Boolean(isVideoMode && this.videoTex && videoHasFrames);
     const targetTex = useVideo ? this.videoTex : this.tvCanvasTex;
     if (this.screenMat.map !== targetTex) {
       this.screenMat.map = targetTex;
@@ -1639,13 +1838,184 @@ export class DriveMotelRoomSystem {
   }
 
   // =========================================================================
+  // 3D SPATIAL TV & PS5 AUDIO (HRTF PANNER + ROOM OCCLUSION + SILENCE FAR)
+  // =========================================================================
+
+  _getAudioContext() {
+    return this.host?.driveAudio?.ctx || this.host?.driveRadio?.ctx || null;
+  }
+
+  _ensureTvAudioGraph() {
+    const ctx = this._getAudioContext();
+    if (!ctx) return false;
+    if (this.tvAudioCtx && this.tvAudioCtx !== ctx) {
+      this.tvFilter = null;
+      this.tvPanner = null;
+      this.tvMasterGain = null;
+      this.videoSourceNode = null;
+    }
+    this.tvAudioCtx = ctx;
+
+    if (!this.tvMasterGain) {
+      try {
+        const filter = ctx.createBiquadFilter();
+        filter.type = 'lowpass';
+        filter.frequency.value = 18000;
+        filter.Q.value = 0.7;
+
+        const panner = ctx.createPanner();
+        panner.panningModel = 'HRTF';
+        panner.distanceModel = 'inverse';
+        panner.refDistance = 2.4;
+        panner.maxDistance = 17.5;
+        panner.rolloffFactor = 2.35;
+        panner.coneInnerAngle = 360;
+        panner.coneOuterAngle = 360;
+        panner.coneOuterGain = 0.85;
+        const tvPos = ROOM114_BOUNDS.tvPos;
+        if (panner.positionX) {
+          panner.positionX.setValueAtTime(tvPos.x, ctx.currentTime);
+          panner.positionY.setValueAtTime(tvPos.y, ctx.currentTime);
+          panner.positionZ.setValueAtTime(tvPos.z, ctx.currentTime);
+        } else if (typeof panner.setPosition === 'function') {
+          panner.setPosition(tvPos.x, tvPos.y, tvPos.z);
+        }
+
+        const masterGain = ctx.createGain();
+        masterGain.gain.value = 0.0;
+
+        filter.connect(panner);
+        panner.connect(masterGain);
+        masterGain.connect(ctx.destination);
+
+        this.tvFilter = filter;
+        this.tvPanner = panner;
+        this.tvMasterGain = masterGain;
+      } catch (_err) {
+        return false;
+      }
+    }
+
+    if (this.videoEl && !this.videoSourceNode && this.tvFilter && this._videoCorsOk) {
+      try {
+        const srcNode = ctx.createMediaElementSource(this.videoEl);
+        srcNode.connect(this.tvFilter);
+        this.videoSourceNode = srcNode;
+      } catch (_err) {
+        // Element already bound or CORS-restricted; HTML5 volume attenuation handles distance falloff
+      }
+    }
+    return Boolean(this.tvMasterGain);
+  }
+
+  unlockAudio() {
+    const ctx = this._getAudioContext();
+    if (ctx && ctx.state === 'suspended' && typeof ctx.resume === 'function') {
+      ctx.resume().catch(() => {});
+    }
+    this._ensureTvAudioGraph();
+    this._updateTvSpatialAudio();
+    if (this.tvOn && this._isActiveChannelVideo() && this.videoEl?.src && this.videoEl.paused && !this._videoUserPaused) {
+      this.videoEl.play().catch(() => {});
+    }
+  }
+
+  _updateTvSpatialAudio(playerPos = null) {
+    const cam = this.host?.camera;
+    const lx = cam ? cam.position.x : (playerPos?.x ?? (this.host?.isOnFoot ? this.host.playerX : this.host?.carX) ?? 0);
+    const ly = cam ? cam.position.y : ((playerPos?.y ?? (this.host?.isOnFoot ? this.host.playerY : this.host?.carY) ?? 0) + 1.5);
+    const lz = cam ? cam.position.z : (playerPos?.z ?? (this.host?.isOnFoot ? this.host.playerZ : this.host?.carZ) ?? 0);
+
+    this._lastListenerPos.x = lx;
+    this._lastListenerPos.y = ly;
+    this._lastListenerPos.z = lz;
+
+    const tvPos = ROOM114_BOUNDS.tvPos;
+    const dist = Math.hypot(lx - tvPos.x, ly - tvPos.y, lz - tvPos.z);
+
+    // Distance attenuation: full inside ~3m, smooth falloff to complete silence by 17m
+    let distGain = 0;
+    if (this.tvCamActive) {
+      distGain = 1.0;
+    } else if (dist <= 3.0) {
+      distGain = 1.0;
+    } else if (dist < 17.0) {
+      const t = 1 - (dist - 3.0) / 14.0;
+      distGain = Math.pow(clamp(t, 0, 1), 2.15);
+    }
+
+    const insideRoom = this.tvCamActive || this.isPointInsideRoom(lx, lz, (ly || 1.6) - 1.2);
+    const wallMul = insideRoom ? 1.0 : 0.34;
+    const cutoffHz = insideRoom ? 18500 : 720;
+
+    this._spatialGain = distGain * wallMul;
+
+    const soundOk = this.host?.isSoundEnabled ? this.host.isSoundEnabled() : true;
+    const uiBlocking = Boolean(this.host?.pauseMenuOpen || this.host?.settingsPanelOpen || this.host?.fullMapOpen);
+    const effectiveGain = (!this.tvOn || this.tvMuted || !soundOk || uiBlocking)
+      ? 0
+      : clamp(this.tvVolume * this._spatialGain, 0, 1);
+
+    const ctx = this._getAudioContext();
+    if (ctx && ctx.state === 'running') {
+      this._ensureTvAudioGraph();
+      const now = ctx.currentTime;
+      if (this.tvMasterGain) {
+        this.tvMasterGain.gain.setTargetAtTime(effectiveGain, now, 0.04);
+      }
+      if (this.tvFilter) {
+        this.tvFilter.frequency.setTargetAtTime(cutoffHz, now, 0.05);
+      }
+      // Keep AudioListener synced even if car radio is turned off
+      if (cam && this.THREE && ctx.listener && (!this.host?.driveRadio?.enabled || !soundOk)) {
+        if (!this._vecDir) this._vecDir = new this.THREE.Vector3();
+        if (!this._vecUp) this._vecUp = new this.THREE.Vector3();
+        cam.updateMatrixWorld?.();
+        cam.getWorldDirection(this._vecDir);
+        this._vecUp.setFromMatrixColumn(cam.matrixWorld, 1).normalize();
+        const listener = ctx.listener;
+        if (listener.positionX) {
+          listener.positionX.setTargetAtTime(lx, now, 0.025);
+          listener.positionY.setTargetAtTime(ly, now, 0.025);
+          listener.positionZ.setTargetAtTime(lz, now, 0.025);
+          listener.forwardX.setTargetAtTime(this._vecDir.x, now, 0.025);
+          listener.forwardY.setTargetAtTime(this._vecDir.y, now, 0.025);
+          listener.forwardZ.setTargetAtTime(this._vecDir.z, now, 0.025);
+          listener.upX.setTargetAtTime(this._vecUp.x, now, 0.025);
+          listener.upY.setTargetAtTime(this._vecUp.y, now, 0.025);
+          listener.upZ.setTargetAtTime(this._vecUp.z, now, 0.025);
+        } else if (typeof listener.setPosition === 'function') {
+          listener.setPosition(lx, ly, lz);
+          listener.setOrientation(
+            this._vecDir.x, this._vecDir.y, this._vecDir.z,
+            this._vecUp.x, this._vecUp.y, this._vecUp.z
+          );
+        }
+      }
+    }
+
+    if (this.videoEl) {
+      const shouldSilence = Boolean(this.tvMuted || !soundOk || uiBlocking || !this.tvOn || dist >= 17.0);
+      if (this.videoSourceNode && ctx && ctx.state === 'running') {
+        this.videoEl.volume = 1.0;
+        this.videoEl.muted = shouldSilence;
+      } else {
+        this.videoEl.volume = effectiveGain;
+        this.videoEl.muted = shouldSilence || effectiveGain <= 0.0005;
+      }
+    }
+  }
+
+  // =========================================================================
   // PS5 CONSOLE (BOOT SEQUENCE, HOME DASHBOARD, NEON BLVD RACER MINI-GAME)
   // =========================================================================
 
   togglePs5Power(forceOn) {
+    this.unlockAudio();
     const turnOn = typeof forceOn === 'boolean' ? forceOn : this.ps5State === 'off';
     if (!turnOn) {
       this.ps5State = 'off';
+      this.ps5ControlCenterOpen = false;
       this.ps5Game.running = false;
       this.syncConsoleVisualLeds();
       this._redrawTvCanvas(this._tvAnimClock);
@@ -1655,35 +2025,83 @@ export class DriveMotelRoomSystem {
     }
 
     this.ps5State = 'booting';
-    this.ps5BootTimer = 2.0;
+    this.ps5BootTimer = this.ps5BootDuration;
+    this.ps5ControlCenterOpen = false;
     this.tvOn = true;
     this.tvSource = 'ps5';
     if (this.videoEl && !this.videoEl.paused) this.videoEl.pause();
     this._syncScreenTextureBinding();
     this.syncConsoleVisualLeds();
     this._syncDockUi();
-    // Dual-tone PlayStation-style boot chime
-    this._playTone(329.63, 0.45, 0.06, 'sine');
-    setTimeout(() => this._playTone(493.88, 0.65, 0.055, 'sine'), 160);
+    // PlayStation-style warm harmonic chime
+    this._playTone(329.63, 0.55, 0.06, 'sine');
+    setTimeout(() => this._playTone(493.88, 0.72, 0.055, 'sine'), 170);
+    setTimeout(() => this._playTone(659.25, 0.85, 0.04, 'triangle'), 360);
   }
 
   handlePs5Action(action) {
+    this.unlockAudio();
     if (this.ps5State === 'off') {
       if (action === 'cross') this.togglePs5Power(true);
       return;
     }
-    if (this.ps5State === 'booting') return;
+    if (this.ps5State === 'booting') {
+      if (action === 'cross' && this.ps5BootTimer < this.ps5BootDuration - 0.5) {
+        this.ps5BootTimer = 0;
+        this.ps5State = 'home';
+        this.syncConsoleVisualLeds();
+        this._redrawTvCanvas(this._tvAnimClock);
+        this._syncDockUi();
+      }
+      return;
+    }
 
     if (this.ps5State === 'home') {
+      const tileCount = 5;
       if (action === 'left') {
-        this.ps5MenuIndex = (this.ps5MenuIndex + 2) % 3;
+        this.ps5MenuIndex = (this.ps5MenuIndex - 1 + tileCount) % tileCount;
+        this.ps5TopTab = (this.ps5MenuIndex === 1 || this.ps5MenuIndex === 2) ? 'media' : 'games';
+        this._playTone(680, 0.04, 0.025, 'sine');
       } else if (action === 'right') {
-        this.ps5MenuIndex = (this.ps5MenuIndex + 1) % 3;
+        this.ps5MenuIndex = (this.ps5MenuIndex + 1) % tileCount;
+        this.ps5TopTab = (this.ps5MenuIndex === 1 || this.ps5MenuIndex === 2) ? 'media' : 'games';
+        this._playTone(720, 0.04, 0.025, 'sine');
+      } else if (action === 'up') {
+        if (this.ps5ControlCenterOpen) {
+          this.ps5ControlCenterOpen = false;
+        } else {
+          this.ps5TopTab = this.ps5TopTab === 'games' ? 'media' : 'games';
+          this.ps5MenuIndex = this.ps5TopTab === 'media' ? 1 : 0;
+        }
+        this._playTone(640, 0.04, 0.025, 'sine');
+      } else if (action === 'down') {
+        this.ps5ControlCenterOpen = !this.ps5ControlCenterOpen;
+        this._playTone(580, 0.04, 0.025, 'sine');
+      } else if (action === 'circle') {
+        if (this.ps5ControlCenterOpen) {
+          this.ps5ControlCenterOpen = false;
+          this._playTone(480, 0.05, 0.025, 'sine');
+        } else if (this.tvCamActive) {
+          this.toggleTvCamera(false);
+        }
       } else if (action === 'cross') {
+        this._playTone(880, 0.07, 0.035, 'triangle');
         if (this.ps5MenuIndex === 0) {
           this.startPs5NeonRacer();
         } else if (this.ps5MenuIndex === 1) {
+          this._userTunedChannel = true;
+          this.channelIndex = 0;
           this.setTvSource('channels');
+        } else if (this.ps5MenuIndex === 2) {
+          if (this.sharedVideos.length > 0) {
+            this._userTunedChannel = true;
+            this.channelIndex = TV_CHANNELS.length;
+            this.setTvSource('channels');
+          } else {
+            this.setTvSource('video');
+          }
+        } else if (this.ps5MenuIndex === 3) {
+          this.toggleMute();
         } else {
           this.togglePs5Power(false);
         }
@@ -1692,6 +2110,7 @@ export class DriveMotelRoomSystem {
       if (action === 'circle') {
         this.ps5Game.running = false;
         this.ps5State = 'home';
+        this._playTone(440, 0.08, 0.03, 'sine');
       } else if (action === 'left') {
         this.ps5Game.playerLane = Math.max(0, this.ps5Game.playerLane - 1);
       } else if (action === 'right') {
@@ -1701,6 +2120,7 @@ export class DriveMotelRoomSystem {
           this.startPs5NeonRacer();
         } else {
           this.ps5Game.boostTimer = 0.85;
+          this._playTone(740, 0.1, 0.03, 'triangle');
         }
       }
     }
@@ -1711,9 +2131,11 @@ export class DriveMotelRoomSystem {
 
   startPs5NeonRacer() {
     this.ps5State = 'game';
+    this.ps5ControlCenterOpen = false;
     this.ps5Game.running = true;
     this.ps5Game.gameOver = false;
     this.ps5Game.playerLane = 1;
+    this.ps5Game.playerLaneVis = 1;
     this.ps5Game.score = 0;
     this.ps5Game.speed = 1.0;
     this.ps5Game.distance = 0;
@@ -1734,9 +2156,12 @@ export class DriveMotelRoomSystem {
       }
       return;
     }
-    if (this.ps5State !== 'game' || !this.ps5Game.running || this.ps5Game.gameOver) return;
-
+    if (this.ps5State !== 'game') return;
     const g = this.ps5Game;
+    const curVis = Number.isFinite(g.playerLaneVis) ? g.playerLaneVis : g.playerLane;
+    g.playerLaneVis = curVis + (g.playerLane - curVis) * (1 - Math.exp(-18 * dt));
+    if (!g.running || g.gameOver) return;
+
     const boostMul = g.boostTimer > 0 ? 1.65 : 1.0;
     if (g.boostTimer > 0) g.boostTimer = Math.max(0, g.boostTimer - dt);
 
@@ -1786,22 +2211,27 @@ export class DriveMotelRoomSystem {
   }
 
   _playTone(freq, duration = 0.14, gainAmt = 0.05, type = 'sine') {
-    if (this.tvMuted) return;
+    if (this.tvMuted || this._spatialGain <= 0.002) return;
     const sndOn = this.host?.isSoundEnabled ? this.host.isSoundEnabled() : true;
     if (!sndOn) return;
-    const ctx = this.host?.driveAudio?.ctx || this.host?.driveRadio?.ctx;
+    const ctx = this._getAudioContext();
     if (!ctx || ctx.state !== 'running') return;
     try {
+      this._ensureTvAudioGraph();
       const now = ctx.currentTime;
       const osc = ctx.createOscillator();
       const g = ctx.createGain();
       osc.type = type;
       osc.frequency.setValueAtTime(freq, now);
       g.gain.setValueAtTime(0.0001, now);
-      g.gain.exponentialRampToValueAtTime(Math.max(0.001, gainAmt * this.tvVolume), now + 0.015);
+      g.gain.exponentialRampToValueAtTime(Math.max(0.001, gainAmt), now + 0.015);
       g.gain.exponentialRampToValueAtTime(0.0001, now + duration);
       osc.connect(g);
-      g.connect(ctx.destination);
+      if (this.tvFilter) {
+        g.connect(this.tvFilter);
+      } else {
+        g.connect(ctx.destination);
+      }
       osc.start(now);
       osc.stop(now + duration + 0.02);
     } catch (_err) {}
@@ -1810,6 +2240,21 @@ export class DriveMotelRoomSystem {
   // =========================================================================
   // 2D CANVAS RENDERING FOR SMART TV SCREEN (CHANNELS / PS5)
   // =========================================================================
+
+  _drawRoundedRect(ctx, x, y, w, h, r) {
+    const rad = Math.min(r, w * 0.5, h * 0.5);
+    ctx.beginPath();
+    ctx.moveTo(x + rad, y);
+    ctx.lineTo(x + w - rad, y);
+    ctx.quadraticCurveTo(x + w, y, x + w, y + rad);
+    ctx.lineTo(x + w, y + h - rad);
+    ctx.quadraticCurveTo(x + w, y + h, x + w - rad, y + h);
+    ctx.lineTo(x + rad, y + h);
+    ctx.quadraticCurveTo(x, y + h, x, y + h - rad);
+    ctx.lineTo(x, y + rad);
+    ctx.quadraticCurveTo(x, y, x + rad, y);
+    ctx.closePath();
+  }
 
   _redrawTvCanvas(t) {
     const ctx = this.tvCtx;
@@ -1822,7 +2267,7 @@ export class DriveMotelRoomSystem {
       ctx.fillStyle = '#05070c';
       ctx.fillRect(0, 0, w, h);
       ctx.fillStyle = 'rgba(255,255,255,0.18)';
-      ctx.font = '600 22px Inter, sans-serif';
+      ctx.font = '600 26px Inter, sans-serif';
       ctx.textAlign = 'center';
       ctx.fillText('TV STANDBY · PRESS POWER', w * 0.5, h * 0.5);
       if (this.tvCanvasTex) this.tvCanvasTex.needsUpdate = true;
@@ -1843,35 +2288,84 @@ export class DriveMotelRoomSystem {
   }
 
   _drawVideoFallbackScreen(ctx, w, h, t) {
-    ctx.fillStyle = '#0b1020';
+    const bg = ctx.createLinearGradient(0, 0, w, h);
+    bg.addColorStop(0, '#090e1d');
+    bg.addColorStop(1, '#121d38');
+    ctx.fillStyle = bg;
     ctx.fillRect(0, 0, w, h);
-    ctx.fillStyle = '#52ecff';
-    ctx.font = '700 32px Inter, sans-serif';
+
     ctx.textAlign = 'center';
     if (this.videoError) {
       ctx.fillStyle = '#ff6b7b';
+      ctx.font = '700 34px Inter, sans-serif';
       ctx.fillText(this.videoError, w * 0.5, h * 0.46);
-    } else if (this.videoFileName) {
-      ctx.fillText(this.videoFileName, w * 0.5, h * 0.46);
-      ctx.fillStyle = '#cbd9f5';
-      ctx.font = '500 20px Inter, sans-serif';
-      ctx.fillText(this.videoEl?.paused ? 'PAUSED' : 'PLAYING VIDEO...', w * 0.5, h * 0.54);
-    } else {
-      ctx.fillText('LOCAL VIDEO INPUT READY', w * 0.5, h * 0.45);
-      ctx.fillStyle = 'rgba(216, 232, 255, 0.78)';
+      ctx.fillStyle = 'rgba(235, 242, 255, 0.7)';
       ctx.font = '500 22px Inter, sans-serif';
-      ctx.fillText('Click "Load Video File" in TV Controls to play MP4 / WebM', w * 0.5, h * 0.54);
+      ctx.fillText('Press CH- / CH+ or L1 / R1 to switch channels', w * 0.5, h * 0.54);
+    } else if (this.videoFileName) {
+      ctx.fillStyle = '#52ecff';
+      ctx.font = '700 38px Inter, sans-serif';
+      ctx.fillText(this.videoFileName, w * 0.5, h * 0.45);
+      ctx.fillStyle = '#cbd9f5';
+      ctx.font = '500 24px Inter, sans-serif';
+      const statusText = this.videoEl?.paused
+        ? 'PAUSED · PRESS PLAY / ✕'
+        : 'BUFFERING VIDEO STREAM...';
+      ctx.fillText(statusText, w * 0.5, h * 0.54);
+    } else {
+      ctx.fillStyle = '#52ecff';
+      ctx.font = '700 38px Inter, sans-serif';
+      ctx.fillText('VIDEO INPUT READY', w * 0.5, h * 0.45);
+      ctx.fillStyle = 'rgba(216, 232, 255, 0.78)';
+      ctx.font = '500 24px Inter, sans-serif';
+      ctx.fillText('Upload or load an MP4 / WebM file in TV Controls', w * 0.5, h * 0.54);
       const pulse = 0.5 + 0.5 * Math.sin(t * 3.0);
       ctx.strokeStyle = `rgba(82, 236, 255, ${0.3 + pulse * 0.5})`;
       ctx.lineWidth = 4;
-      ctx.strokeRect(44, 44, w - 88, h - 88);
+      this._drawRoundedRect(ctx, 56, 56, w - 112, h - 112, 18);
+      ctx.stroke();
     }
   }
 
   _drawTvChannelScreen(ctx, w, h, t) {
-    const ch = TV_CHANNELS[this.channelIndex] || TV_CHANNELS[0];
+    const ch = this.getActiveChannelSpec();
 
-    if (ch.id === 'nightwave') {
+    if (ch.isVideo) {
+      const grad = ctx.createLinearGradient(0, 0, w, h);
+      grad.addColorStop(0, '#091122');
+      grad.addColorStop(0.55, '#132446');
+      grad.addColorStop(1, '#070b16');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, w, h);
+
+      ctx.strokeStyle = 'rgba(82, 236, 255, 0.25)';
+      ctx.lineWidth = 3;
+      this._drawRoundedRect(ctx, 48, 48, w - 96, h - 96, 18);
+      ctx.stroke();
+
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#52ecff';
+      ctx.font = '700 24px Inter, sans-serif';
+      ctx.fillText(`CH ${ch.num} · UPLOADED BROADCAST`, w * 0.5, h * 0.36);
+
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '800 44px Inter, sans-serif';
+      ctx.fillText(ch.name, w * 0.5, h * 0.47);
+
+      ctx.fillStyle = this.videoError ? '#ff7086' : 'rgba(218, 234, 255, 0.85)';
+      ctx.font = '600 24px Inter, sans-serif';
+      const subMsg = this.videoError
+        ? this.videoError
+        : (this.videoEl?.paused && this._videoUserPaused
+          ? 'PAUSED · Press ✕ or Play to resume'
+          : 'Loading video stream...');
+      ctx.fillText(subMsg, w * 0.5, h * 0.56);
+
+      const total = this.getEffectiveChannels().length;
+      ctx.fillStyle = 'rgba(146, 216, 255, 0.72)';
+      ctx.font = '500 20px Inter, sans-serif';
+      ctx.fillText(`Uploaded by ${ch.uploadedByName || 'Community'} · ${total} Channels Available (L1 / R1)`, w * 0.5, h - 84);
+    } else if (ch.id === 'nightwave') {
       const grad = ctx.createLinearGradient(0, 0, 0, h);
       grad.addColorStop(0, '#130829');
       grad.addColorStop(0.55, '#3b105c');
@@ -1880,20 +2374,20 @@ export class DriveMotelRoomSystem {
       ctx.fillRect(0, 0, w, h);
 
       // Synthwave sun
-      const sunGrad = ctx.createLinearGradient(0, 90, 0, 310);
+      const sunGrad = ctx.createLinearGradient(0, 110, 0, 390);
       sunGrad.addColorStop(0, '#ffe066');
       sunGrad.addColorStop(0.55, '#ff52a8');
       sunGrad.addColorStop(1, '#9820d0');
       ctx.fillStyle = sunGrad;
       ctx.beginPath();
-      ctx.arc(w * 0.5, 220, 118, 0, Math.PI * 2);
+      ctx.arc(w * 0.5, 275, 148, 0, Math.PI * 2);
       ctx.fill();
 
       // Perspective neon grid
       ctx.strokeStyle = 'rgba(82, 236, 255, 0.42)';
       ctx.lineWidth = 2;
       for (let i = 0; i < 8; i += 1) {
-        const y = 330 + Math.pow(i / 7, 1.55) * 240;
+        const y = 415 + Math.pow(i / 7, 1.55) * 300;
         ctx.beginPath();
         ctx.moveTo(0, y);
         ctx.lineTo(w, y);
@@ -1901,17 +2395,17 @@ export class DriveMotelRoomSystem {
       }
       for (let k = -8; k <= 8; k += 1) {
         ctx.beginPath();
-        ctx.moveTo(w * 0.5 + k * 24, 330);
-        ctx.lineTo(w * 0.5 + k * 115, h);
+        ctx.moveTo(w * 0.5 + k * 30, 415);
+        ctx.lineTo(w * 0.5 + k * 145, h);
         ctx.stroke();
       }
 
       // Live visualizer bars
-      const bars = 28;
+      const bars = 32;
       for (let b = 0; b < bars; b += 1) {
-        const bh = 28 + Math.abs(Math.sin(t * 4.2 + b * 0.45)) * 125;
+        const bh = 36 + Math.abs(Math.sin(t * 4.2 + b * 0.45)) * 165;
         ctx.fillStyle = b % 2 === 0 ? '#52ecff' : '#ff6be0';
-        ctx.fillRect(88 + b * 31, 470 - bh, 18, bh);
+        ctx.fillRect(88 + b * 35, 590 - bh, 22, bh);
       }
     } else if (ch.id === 'vice_news') {
       const grad = ctx.createLinearGradient(0, 0, w, h);
@@ -1924,223 +2418,683 @@ export class DriveMotelRoomSystem {
       ctx.strokeStyle = 'rgba(82, 236, 255, 0.35)';
       ctx.lineWidth = 3;
       ctx.beginPath();
-      ctx.arc(w * 0.72, h * 0.44, 130, 0, Math.PI * 2);
+      ctx.arc(w * 0.74, h * 0.44, 162, 0, Math.PI * 2);
       ctx.stroke();
       ctx.beginPath();
-      ctx.moveTo(w * 0.72, h * 0.44);
-      ctx.lineTo(w * 0.72 + Math.cos(t * 2.2) * 128, h * 0.44 + Math.sin(t * 2.2) * 128);
+      ctx.moveTo(w * 0.74, h * 0.44);
+      ctx.lineTo(w * 0.74 + Math.cos(t * 2.2) * 160, h * 0.44 + Math.sin(t * 2.2) * 160);
       ctx.stroke();
 
       ctx.fillStyle = '#e53953';
-      ctx.fillRect(52, 72, 220, 44);
+      ctx.fillRect(68, 98, 250, 50);
       ctx.fillStyle = '#ffffff';
-      ctx.font = '700 24px Inter, sans-serif';
+      ctx.font = '700 26px Inter, sans-serif';
       ctx.textAlign = 'left';
-      ctx.fillText('LIVE · BREAKING', 70, 102);
+      ctx.fillText('LIVE · BREAKING', 88, 132);
 
       const gameClock = formatTimeHoursHHMM(this.host?.timeOfDayHours ?? 22);
       ctx.fillStyle = '#f2f7ff';
-      ctx.font = '700 42px Inter, sans-serif';
-      ctx.fillText('GRAND OCEAN BLVD', 52, 195);
+      ctx.font = '700 52px Inter, sans-serif';
+      ctx.fillText('GRAND OCEAN BLVD', 68, 245);
       ctx.fillStyle = '#52ecff';
-      ctx.font = '600 28px Inter, sans-serif';
-      ctx.fillText(`LOCAL TIME ${gameClock} · CLEAR NIGHT`, 52, 250);
+      ctx.font = '600 32px Inter, sans-serif';
+      ctx.fillText(`LOCAL TIME ${gameClock} · CLEAR NIGHT`, 68, 308);
 
       // Scrolling news ticker
       ctx.fillStyle = '#090e1b';
-      ctx.fillRect(0, h - 78, w, 78);
+      ctx.fillRect(0, h - 92, w, 92);
       const tickerMsg = 'MOONLIGHT MOTEL VACANCY OPEN · SILVER RING CIRCUIT TIME TRIALS LIVE TONIGHT · CORELITE CUSTOMS OPEN 24/7';
-      const offset = (t * 95) % 1300;
+      const offset = (t * 118) % 1600;
       ctx.fillStyle = '#ffdf70';
-      ctx.font = '600 24px Inter, sans-serif';
-      ctx.fillText(tickerMsg, w - offset, h - 30);
+      ctx.font = '600 28px Inter, sans-serif';
+      ctx.fillText(tickerMsg, w - offset, h - 36);
     } else {
       ctx.fillStyle = '#0a0f18';
       ctx.fillRect(0, 0, w, h);
-      const laneW = 140;
+      const laneW = 180;
       const roadLeft = w * 0.5 - laneW * 1.5;
       ctx.fillStyle = '#1b2232';
       ctx.fillRect(roadLeft, 0, laneW * 3, h);
-      const dashY = (t * 320) % 80;
+      const dashY = (t * 390) % 96;
       ctx.fillStyle = '#ffd562';
-      for (let y = dashY - 80; y < h; y += 80) {
-        ctx.fillRect(roadLeft + laneW - 4, y, 8, 42);
-        ctx.fillRect(roadLeft + laneW * 2 - 4, y, 8, 42);
+      for (let y = dashY - 96; y < h; y += 96) {
+        ctx.fillRect(roadLeft + laneW - 5, y, 10, 52);
+        ctx.fillRect(roadLeft + laneW * 2 - 5, y, 10, 52);
       }
-      const carX = w * 0.5 + Math.sin(t * 1.6) * 110;
+      const carX = w * 0.5 + Math.sin(t * 1.6) * 140;
       ctx.fillStyle = '#52ecff';
-      ctx.fillRect(carX - 28, h * 0.66, 56, 98);
+      ctx.fillRect(carX - 36, h * 0.66, 72, 126);
       ctx.fillStyle = '#ff3366';
-      ctx.fillRect(carX - 24, h * 0.66 + 88, 16, 10);
-      ctx.fillRect(carX + 8, h * 0.66 + 88, 16, 10);
+      ctx.fillRect(carX - 30, h * 0.66 + 114, 20, 12);
+      ctx.fillRect(carX + 10, h * 0.66 + 114, 20, 12);
     }
 
-    // Channel watermark
-    ctx.fillStyle = 'rgba(8, 12, 22, 0.72)';
-    ctx.fillRect(34, 24, 340, 42);
+    // Channel watermark OSD
+    ctx.fillStyle = 'rgba(8, 12, 22, 0.78)';
+    this._drawRoundedRect(ctx, 42, 32, 460, 50, 10);
+    ctx.fill();
     ctx.fillStyle = '#52ecff';
-    ctx.font = '700 20px Inter, sans-serif';
+    ctx.font = '700 24px Inter, sans-serif';
     ctx.textAlign = 'left';
-    ctx.fillText(`CH ${ch.num} · ${ch.name}`, 48, 52);
+    ctx.fillText(`CH ${ch.num} · ${ch.name}`, 62, 65);
+  }
+
+  _drawPsSymbols(ctx, cx, cy, size, strokeCol, alpha = 1) {
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.strokeStyle = strokeCol;
+    ctx.lineWidth = Math.max(2.2, size * 0.14);
+    const gap = size * 1.75;
+    const x0 = cx - gap * 1.5;
+
+    // Triangle
+    const tx = x0;
+    ctx.beginPath();
+    ctx.moveTo(tx, cy - size * 0.55);
+    ctx.lineTo(tx + size * 0.55, cy + size * 0.45);
+    ctx.lineTo(tx - size * 0.55, cy + size * 0.45);
+    ctx.closePath();
+    ctx.stroke();
+
+    // Circle
+    const ox = x0 + gap;
+    ctx.beginPath();
+    ctx.arc(ox, cy, size * 0.5, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Cross
+    const xx = x0 + gap * 2;
+    const hr = size * 0.45;
+    ctx.beginPath();
+    ctx.moveTo(xx - hr, cy - hr);
+    ctx.lineTo(xx + hr, cy + hr);
+    ctx.moveTo(xx + hr, cy - hr);
+    ctx.lineTo(xx - hr, cy + hr);
+    ctx.stroke();
+
+    // Square
+    const sx = x0 + gap * 3;
+    ctx.strokeRect(sx - size * 0.46, cy - size * 0.46, size * 0.92, size * 0.92);
+    ctx.restore();
+  }
+
+  _drawPsEmblemLogo(ctx, cx, cy, scale, alpha = 1) {
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.scale(scale, scale);
+    ctx.globalAlpha = alpha;
+
+    // Vertical PlayStation 'P' stem + top loop
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.moveTo(-22, 46);
+    ctx.lineTo(-22, -52);
+    ctx.lineTo(14, -40);
+    ctx.quadraticCurveTo(42, -28, 36, 4);
+    ctx.quadraticCurveTo(30, 28, 4, 24);
+    ctx.lineTo(-6, 20);
+    ctx.lineTo(-6, -24);
+    ctx.lineTo(8, -19);
+    ctx.quadraticCurveTo(22, -14, 19, 1);
+    ctx.quadraticCurveTo(17, 11, 4, 9);
+    ctx.lineTo(-6, 6);
+    ctx.lineTo(-6, 52);
+    ctx.closePath();
+    ctx.fill();
+
+    // Sweeping perspective 'S' ground ribbon behind the stem
+    ctx.fillStyle = 'rgba(218, 234, 255, 0.9)';
+    ctx.beginPath();
+    ctx.moveTo(-58, 46);
+    ctx.quadraticCurveTo(-34, 34, -8, 44);
+    ctx.lineTo(44, 25);
+    ctx.quadraticCurveTo(64, 18, 56, 32);
+    ctx.quadraticCurveTo(44, 42, 20, 48);
+    ctx.lineTo(-24, 62);
+    ctx.quadraticCurveTo(-50, 66, -58, 46);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
+  _drawPs5Stardust(ctx, w, h, t, intensity = 1) {
+    ctx.save();
+    for (let i = 0; i < 42; i += 1) {
+      const prog = ((i / 42) + t * 0.045) % 1;
+      const sx = prog * (w + 180) - 90;
+      const baseWave = h * 0.68 - prog * h * 0.44 + Math.sin(prog * 6.5 + t * 0.9 + i * 0.35) * 48;
+      const spread = (Math.sin(i * 19.3) * 0.5 + Math.cos(i * 7.1) * 0.5) * 78;
+      const sy = baseWave + spread;
+      const r = 1.2 + (i % 4) * 0.85;
+      const a = (0.24 + 0.55 * Math.sin(t * 2.1 + i)) * intensity;
+      ctx.fillStyle = i % 3 === 0
+        ? `rgba(255, 224, 148, ${clamp(a, 0.05, 0.85)})`
+        : `rgba(148, 212, 255, ${clamp(a * 0.72, 0.04, 0.7)})`;
+      ctx.beginPath();
+      ctx.arc(sx, sy, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
   }
 
   _drawPs5Screen(ctx, w, h, t) {
     if (this.ps5State === 'off') {
-      ctx.fillStyle = '#050810';
+      ctx.fillStyle = '#04060c';
       ctx.fillRect(0, 0, w, h);
-      ctx.fillStyle = 'rgba(130, 180, 255, 0.65)';
-      ctx.font = '700 30px Inter, sans-serif';
+      ctx.fillStyle = 'rgba(130, 180, 255, 0.72)';
+      ctx.font = '700 34px Inter, sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText('HDMI 1 · PS5 POWERED OFF', w * 0.5, h * 0.46);
+      ctx.fillText('HDMI 1 · PS5 REST MODE', w * 0.5, h * 0.46);
       ctx.fillStyle = 'rgba(220, 232, 255, 0.55)';
-      ctx.font = '500 21px Inter, sans-serif';
-      ctx.fillText('Click "Turn PS5 On" in Controls to boot console', w * 0.5, h * 0.54);
+      ctx.font = '500 22px Inter, sans-serif';
+      ctx.fillText('Press ✕ on Controller or "Turn PS5 On" to wake console', w * 0.5, h * 0.54);
       return;
     }
 
     if (this.ps5State === 'booting') {
-      const grad = ctx.createRadialGradient(w * 0.5, h * 0.5, 20, w * 0.5, h * 0.5, 480);
-      grad.addColorStop(0, '#123e8a');
-      grad.addColorStop(0.65, '#07142e');
-      grad.addColorStop(1, '#02050d');
+      const elapsed = clamp(this.ps5BootDuration - this.ps5BootTimer, 0, this.ps5BootDuration);
+      const grad = ctx.createRadialGradient(w * 0.5, h * 0.46, 30, w * 0.5, h * 0.5, 680);
+      grad.addColorStop(0, '#0e2859');
+      grad.addColorStop(0.5, '#050d20');
+      grad.addColorStop(1, '#010207');
       ctx.fillStyle = grad;
       ctx.fillRect(0, 0, w, h);
 
-      ctx.strokeStyle = 'rgba(98, 214, 255, 0.5)';
-      ctx.lineWidth = 4;
-      for (let r = 0; r < 3; r += 1) {
-        const rad = 60 + ((t * 90 + r * 45) % 150);
-        ctx.beginPath();
-        ctx.arc(w * 0.5, h * 0.46, rad, 0, Math.PI * 2);
+      if (elapsed < 1.35) {
+        // Phase 1: Iconic PlayStation emblem + drifting face symbols
+        const fade = elapsed < 0.25 ? elapsed / 0.25 : (elapsed > 1.05 ? clamp((1.35 - elapsed) / 0.3, 0, 1) : 1);
+        const aura = ctx.createRadialGradient(w * 0.5, h * 0.45, 10, w * 0.5, h * 0.45, 220);
+        aura.addColorStop(0, `rgba(74, 158, 255, ${0.42 * fade})`);
+        aura.addColorStop(1, 'rgba(74, 158, 255, 0)');
+        ctx.fillStyle = aura;
+        ctx.fillRect(0, 0, w, h);
+
+        this._drawPsEmblemLogo(ctx, w * 0.5, h * 0.43, 1.35, fade);
+        this._drawPsSymbols(ctx, w * 0.5, h * 0.61, 20, '#8cc8ff', fade * 0.68);
+      } else {
+        // Phase 2: Golden stardust ribbon + PS5 Welcome profile sign-in card
+        const p2 = clamp((elapsed - 1.35) / 1.45, 0, 1);
+        this._drawPs5Stardust(ctx, w, h, t, clamp(p2 * 1.4, 0.2, 1));
+
+        const cardAlpha = clamp(p2 * 1.8, 0, 1);
+        ctx.save();
+        ctx.globalAlpha = cardAlpha;
+        ctx.fillStyle = 'rgba(13, 24, 52, 0.78)';
+        this._drawRoundedRect(ctx, w * 0.5 - 230, h * 0.5 - 125, 460, 235, 24);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.24)';
+        ctx.lineWidth = 2;
         ctx.stroke();
+
+        // User avatar ring
+        ctx.fillStyle = '#1b5eff';
+        ctx.beginPath();
+        ctx.arc(w * 0.5, h * 0.5 - 42, 42, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 3;
+        ctx.stroke();
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '800 34px Inter, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('T', w * 0.5, h * 0.5 - 30);
+
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '700 30px Inter, sans-serif';
+        ctx.fillText('Welcome Back, TALEEL_PRO', w * 0.5, h * 0.5 + 36);
+        ctx.fillStyle = '#9dd4ff';
+        ctx.font = '500 18px Inter, sans-serif';
+        ctx.fillText('Signing in to PlayStation Network · Press ✕ to continue', w * 0.5, h * 0.5 + 76);
+        ctx.restore();
       }
-      ctx.fillStyle = '#ffffff';
-      ctx.font = '800 54px Inter, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText('PS5', w * 0.5, h * 0.48);
-      ctx.fillStyle = '#9cd8ff';
-      ctx.font = '500 20px Inter, sans-serif';
-      ctx.fillText('Booting System Software...', w * 0.5, h * 0.58);
       return;
     }
 
     if (this.ps5State === 'home') {
-      const grad = ctx.createLinearGradient(0, 0, w, h);
-      grad.addColorStop(0, '#09152b');
-      grad.addColorStop(0.5, '#132a4f');
-      grad.addColorStop(1, '#060c1a');
-      ctx.fillStyle = grad;
+      const videoCount = this.sharedVideos.length;
+      const gpConnected = Boolean(this.host?.gamepad?.connected);
+      const tiles = [
+        {
+          id: 'racer',
+          badge: 'PS5',
+          shortLabel: 'RACER',
+          title: 'NEON BLVD RACER',
+          sub: 'Playable Arcade · 3-Lane Neon Night Highway',
+          cta: 'Play',
+          accent: '#52ecff',
+          heroTop: '#0b1838',
+          heroMid: '#23134a',
+          heroBot: '#060a16'
+        },
+        {
+          id: 'tv',
+          badge: 'LIVE',
+          shortLabel: 'LIVE TV',
+          title: 'LIVE TV CHANNELS',
+          sub: `${this.getEffectiveChannels().length} Broadcast & Community Video Channels`,
+          cta: 'Watch TV',
+          accent: '#ff66c4',
+          heroTop: '#111638',
+          heroMid: '#2a164c',
+          heroBot: '#070a14'
+        },
+        {
+          id: 'media',
+          badge: '4K',
+          shortLabel: 'GALLERY',
+          title: 'MEDIA GALLERY',
+          sub: videoCount > 0 ? `${videoCount} Shared Video${videoCount === 1 ? '' : 's'} Ready to Stream` : 'Load or Upload Local Video Files',
+          cta: videoCount > 0 ? 'Play Videos' : 'Open Video',
+          accent: '#ffbe55',
+          heroTop: '#161b2f',
+          heroMid: '#312319',
+          heroBot: '#070910'
+        },
+        {
+          id: 'sound',
+          badge: '3D',
+          shortLabel: 'AUDIO',
+          title: 'SOUND & DUALSENSE',
+          sub: `${this.tvMuted ? 'Muted' : `Volume ${Math.round(this.tvVolume * 100)}%`} · 3D Room Spatial Audio Active`,
+          cta: this.tvMuted ? 'Unmute TV' : 'Mute TV',
+          accent: '#7caeff',
+          heroTop: '#0c1836',
+          heroMid: '#183264',
+          heroBot: '#060b18'
+        },
+        {
+          id: 'power',
+          badge: 'SYS',
+          shortLabel: 'POWER',
+          title: 'POWER · REST MODE',
+          sub: 'Put PS5 Console into Low-Power Rest Mode',
+          cta: 'Enter Rest Mode',
+          accent: '#b6c7e8',
+          heroTop: '#0a1224',
+          heroMid: '#17243d',
+          heroBot: '#04070e'
+        }
+      ];
+
+      const activeTile = tiles[this.ps5MenuIndex] || tiles[0];
+
+      // 1. Dynamic Full-Bleed Hero Backdrop
+      const bgGrad = ctx.createLinearGradient(0, 0, w, h);
+      bgGrad.addColorStop(0, activeTile.heroTop);
+      bgGrad.addColorStop(0.55, activeTile.heroMid);
+      bgGrad.addColorStop(1, activeTile.heroBot);
+      ctx.fillStyle = bgGrad;
       ctx.fillRect(0, 0, w, h);
 
-      // Sparkling wave particles
-      ctx.fillStyle = 'rgba(255,215,120,0.45)';
-      for (let p = 0; p < 18; p += 1) {
-        const px = ((p * 117 + t * 36) % w);
-        const py = 120 + Math.sin(t + p) * 60 + (p % 4) * 75;
+      // Right-side bespoke dynamic illustration matching selected tile
+      ctx.save();
+      if (activeTile.id === 'racer') {
+        const sunG = ctx.createRadialGradient(w * 0.78, h * 0.36, 12, w * 0.78, h * 0.36, 210);
+        sunG.addColorStop(0, 'rgba(255, 200, 96, 0.55)');
+        sunG.addColorStop(0.5, 'rgba(255, 72, 165, 0.32)');
+        sunG.addColorStop(1, 'rgba(18, 20, 56, 0)');
+        ctx.fillStyle = sunG;
+        ctx.fillRect(w * 0.4, 0, w * 0.6, h);
+
+        // Perspective skyline silhouette
+        ctx.fillStyle = 'rgba(10, 14, 34, 0.68)';
+        const towers = [72, 118, 86, 152, 98, 134, 88, 112];
+        towers.forEach((th, idx) => {
+          ctx.fillRect(620 + idx * 78, h * 0.56 - th, 56, th + 120);
+        });
+        ctx.strokeStyle = 'rgba(82, 236, 255, 0.25)';
+        ctx.lineWidth = 2;
+        for (let g = 0; g < 6; g += 1) {
+          const gy = h * 0.56 + g * 46;
+          ctx.beginPath();
+          ctx.moveTo(460, gy);
+          ctx.lineTo(w, gy);
+          ctx.stroke();
+        }
+      } else if (activeTile.id === 'tv') {
+        for (let ring = 0; ring < 4; ring += 1) {
+          ctx.strokeStyle = `rgba(255, 102, 196, ${0.28 - ring * 0.05})`;
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.arc(w * 0.78, h * 0.42, 90 + ring * 55 + Math.sin(t * 2 + ring) * 8, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+      } else if (activeTile.id === 'media') {
+        ctx.strokeStyle = 'rgba(255, 190, 85, 0.24)';
+        ctx.lineWidth = 3;
         ctx.beginPath();
-        ctx.arc(px, py, 3, 0, Math.PI * 2);
+        ctx.arc(w * 0.78, h * 0.42, 132, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.fillStyle = 'rgba(255, 190, 85, 0.35)';
+        ctx.beginPath();
+        ctx.moveTo(w * 0.76, h * 0.42 - 44);
+        ctx.lineTo(w * 0.76 + 76, h * 0.42);
+        ctx.lineTo(w * 0.76, h * 0.42 + 44);
+        ctx.closePath();
         ctx.fill();
       }
+      ctx.restore();
 
-      ctx.fillStyle = '#ffffff';
-      ctx.font = '700 26px Inter, sans-serif';
+      // Subtle PS5 Stardust Particle Ribbon
+      this._drawPs5Stardust(ctx, w, h, t, 0.75);
+
+      // Left-side readability scrim for crisp white typography
+      const scrim = ctx.createLinearGradient(0, 0, w * 0.72, 0);
+      scrim.addColorStop(0, 'rgba(4, 8, 18, 0.84)');
+      scrim.addColorStop(0.6, 'rgba(6, 12, 26, 0.48)');
+      scrim.addColorStop(1, 'rgba(6, 12, 26, 0.08)');
+      ctx.fillStyle = scrim;
+      ctx.fillRect(0, 0, w, h);
+
+      // 2. Top Navigation Bar (Games | Media ... Profile & Clock)
       ctx.textAlign = 'left';
-      ctx.fillText('PS5 HOME · TALEEL_PRO', 56, 62);
+      const gamesActive = this.ps5TopTab === 'games';
+      ctx.fillStyle = gamesActive ? '#ffffff' : 'rgba(210, 224, 248, 0.52)';
+      ctx.font = gamesActive ? '700 28px Inter, sans-serif' : '500 26px Inter, sans-serif';
+      ctx.fillText('Games', 64, 58);
+
+      ctx.fillStyle = !gamesActive ? '#ffffff' : 'rgba(210, 224, 248, 0.52)';
+      ctx.font = !gamesActive ? '700 28px Inter, sans-serif' : '500 26px Inter, sans-serif';
+      ctx.fillText('Media', 186, 58);
+
+      // Active tab underline pill
+      ctx.fillStyle = '#ffffff';
+      this._drawRoundedRect(ctx, gamesActive ? 64 : 186, 67, gamesActive ? 92 : 80, 3, 2);
+      ctx.fill();
+
+      // Top-right status cluster: DualSense indicator, Avatar + Name, Clock
+      const gameClock = formatTimeHoursHHMM(this.host?.timeOfDayHours ?? 22);
       ctx.textAlign = 'right';
-      ctx.fillStyle = '#92d8ff';
-      ctx.fillText(`BEST RACER: ${this.ps5Game.bestScore}`, w - 56, 62);
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '600 26px Inter, sans-serif';
+      ctx.fillText(gameClock, w - 58, 58);
 
-      const cards = [
-        { title: 'NEON BLVD RACER', sub: 'Playable Arcade Game', accent: '#52ecff' },
-        { title: 'MEDIA / TV', sub: 'Back to Cable Channels', accent: '#ff70cc' },
-        { title: 'REST MODE', sub: 'Power Off PS5', accent: '#a8b7d4' }
-      ];
-      cards.forEach((c, idx) => {
-        const active = idx === this.ps5MenuIndex;
-        const cx = 78 + idx * 298;
-        const cy = 165;
-        ctx.fillStyle = active ? 'rgba(26, 60, 108, 0.96)' : 'rgba(13, 24, 46, 0.85)';
-        ctx.fillRect(cx, cy, 266, 230);
-        ctx.strokeStyle = active ? c.accent : 'rgba(255,255,255,0.22)';
-        ctx.lineWidth = active ? 5 : 2;
-        ctx.strokeRect(cx, cy, 266, 230);
+      ctx.fillStyle = '#d8e6ff';
+      ctx.font = '600 19px Inter, sans-serif';
+      ctx.fillText('TALEEL_PRO', w - 156, 56);
 
-        ctx.fillStyle = c.accent;
-        ctx.font = '800 24px Inter, sans-serif';
-        ctx.textAlign = 'left';
-        ctx.fillText(c.title, cx + 20, cy + 125);
-        ctx.fillStyle = '#dbe8ff';
-        ctx.font = '500 18px Inter, sans-serif';
-        ctx.fillText(c.sub, cx + 20, cy + 162);
+      ctx.fillStyle = '#1b5eff';
+      ctx.beginPath();
+      ctx.arc(w - 292, 49, 17, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '800 16px Inter, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('T', w - 292, 55);
+
+      // DualSense icon pill
+      ctx.fillStyle = gpConnected ? 'rgba(82, 236, 255, 0.22)' : 'rgba(255, 255, 255, 0.1)';
+      this._drawRoundedRect(ctx, w - 455, 32, 134, 34, 17);
+      ctx.fill();
+      ctx.fillStyle = gpConnected ? '#6ef2ff' : 'rgba(220, 232, 255, 0.72)';
+      ctx.font = '600 15px Inter, sans-serif';
+      ctx.fillText(gpConnected ? 'DualSense ON' : 'Pad / Keys', w - 388, 54);
+
+      // 3. Upper-Left Rounded PS5 Tile Carousel
+      let cursorX = 64;
+      const baseTileY = 104;
+      tiles.forEach((tile, idx) => {
+        const isFocus = idx === this.ps5MenuIndex;
+        const size = isFocus ? 124 : 96;
+        const ty = isFocus ? baseTileY : baseTileY + 14;
+
+        ctx.save();
+        this._drawRoundedRect(ctx, cursorX, ty, size, size, 18);
+        const tileBg = ctx.createLinearGradient(cursorX, ty, cursorX, ty + size);
+        tileBg.addColorStop(0, isFocus ? 'rgba(32, 58, 108, 0.96)' : 'rgba(18, 28, 52, 0.88)');
+        tileBg.addColorStop(1, 'rgba(10, 15, 30, 0.94)');
+        ctx.fillStyle = tileBg;
+        ctx.fill();
+
+        if (isFocus) {
+          ctx.shadowColor = 'rgba(255, 255, 255, 0.45)';
+          ctx.shadowBlur = 16;
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 3.5;
+          ctx.stroke();
+        } else {
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+        }
+        ctx.restore();
+
+        // Tile emblem & label
+        ctx.textAlign = 'center';
+        ctx.fillStyle = tile.accent;
+        ctx.font = isFocus ? '800 30px Inter, sans-serif' : '800 22px Inter, sans-serif';
+        ctx.fillText(tile.badge, cursorX + size * 0.5, ty + size * 0.52);
+
+        ctx.fillStyle = isFocus ? '#ffffff' : 'rgba(220, 232, 255, 0.72)';
+        ctx.font = isFocus ? '700 15px Inter, sans-serif' : '600 12px Inter, sans-serif';
+        ctx.fillText(tile.shortLabel, cursorX + size * 0.5, ty + size - 16);
+
+        cursorX += size + 16;
       });
 
-      ctx.fillStyle = '#d2e4ff';
+      // Focused tile caption directly under the active row (authentic PS5 position)
+      ctx.textAlign = 'left';
+      ctx.fillStyle = 'rgba(218, 232, 255, 0.84)';
+      ctx.font = '600 20px Inter, sans-serif';
+      ctx.fillText(`${activeTile.title}  ·  ${activeTile.badge}`, 64, 260);
+
+      // 4. Lower-Left Game Hero Title + White Play CTA
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '800 54px Inter, sans-serif';
+      ctx.fillText(activeTile.title, 64, 424);
+
+      ctx.fillStyle = 'rgba(222, 236, 255, 0.82)';
+      ctx.font = '500 23px Inter, sans-serif';
+      ctx.fillText(activeTile.sub, 64, 466);
+
+      // Pure White PlayStation CTA Pill
+      ctx.fillStyle = '#ffffff';
+      this._drawRoundedRect(ctx, 64, 502, 240, 60, 30);
+      ctx.fill();
+      ctx.fillStyle = '#090e1a';
+      ctx.font = '800 23px Inter, sans-serif';
       ctx.textAlign = 'center';
-      ctx.font = '600 21px Inter, sans-serif';
-      ctx.fillText('A / D Select  ·  SPACE / ✕ Launch', w * 0.5, h - 54);
+      ctx.fillText(activeTile.cta, 184, 540);
+
+      // Secondary '...' options pill beside Play CTA
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
+      this._drawRoundedRect(ctx, 322, 502, 60, 60, 30);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '800 24px Inter, sans-serif';
+      ctx.fillText('•••', 352, 540);
+
+      // 5. Lower-Right Trophy / Live Activity Glass Card
+      const cardX = 835;
+      const cardY = 416;
+      const cardW = 380;
+      const cardH = 152;
+      ctx.fillStyle = 'rgba(12, 20, 40, 0.72)';
+      this._drawRoundedRect(ctx, cardX, cardY, cardW, cardH, 20);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.18)';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#9dd4ff';
+      ctx.font = '700 15px Inter, sans-serif';
+      if (activeTile.id === 'racer') {
+        ctx.fillText('TROPHIES & BEST RUN', cardX + 24, cardY + 34);
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '800 32px Inter, sans-serif';
+        ctx.fillText(`BEST: ${this.ps5Game.bestScore} PTS`, cardX + 24, cardY + 78);
+        const pct = clamp(this.ps5Game.bestScore / 1500, 0.08, 1);
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
+        this._drawRoundedRect(ctx, cardX + 24, cardY + 104, cardW - 48, 10, 5);
+        ctx.fill();
+        ctx.fillStyle = '#52ecff';
+        this._drawRoundedRect(ctx, cardX + 24, cardY + 104, (cardW - 48) * pct, 10, 5);
+        ctx.fill();
+      } else if (activeTile.id === 'tv' || activeTile.id === 'media') {
+        const curCh = this.getActiveChannelSpec();
+        ctx.fillText('ROOM 114 BROADCAST FEED', cardX + 24, cardY + 34);
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '700 26px Inter, sans-serif';
+        ctx.fillText(`CH ${curCh.num} · ${curCh.name}`, cardX + 24, cardY + 78);
+        ctx.fillStyle = '#d4e6ff';
+        ctx.font = '500 18px Inter, sans-serif';
+        ctx.fillText(`${videoCount} Community Videos Loaded`, cardX + 24, cardY + 114);
+      } else {
+        ctx.fillText('DUALSENSE & 3D ROOM AUDIO', cardX + 24, cardY + 34);
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '700 26px Inter, sans-serif';
+        ctx.fillText(this.tvMuted ? 'Audio Muted' : `TV Vol ${Math.round(this.tvVolume * 100)}%`, cardX + 24, cardY + 78);
+        ctx.fillStyle = '#d4e6ff';
+        ctx.font = '500 18px Inter, sans-serif';
+        ctx.fillText(gpConnected ? 'DualSense Connected · LS + ✕ + ○' : 'Keyboard or Connect DualSense', cardX + 24, cardY + 114);
+      }
+
+      // 6. Optional PS5 Bottom Control Center Overlay
+      if (this.ps5ControlCenterOpen) {
+        ctx.fillStyle = 'rgba(10, 17, 36, 0.92)';
+        this._drawRoundedRect(ctx, 140, 578, w - 280, 76, 22);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(138, 204, 255, 0.45)';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        const ccItems = [
+          `Switcher: ${activeTile.shortLabel}`,
+          `Sound: ${this.tvMuted ? 'MUTED' : `${Math.round(this.tvVolume * 100)}%`}`,
+          gpConnected ? 'DualSense: Active' : 'Controller: Keys',
+          'Power: Rest (○ Close)'
+        ];
+        ccItems.forEach((lbl, idx) => {
+          const ix = 166 + idx * 244;
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.1)';
+          this._drawRoundedRect(ctx, ix, 592, 228, 48, 12);
+          ctx.fill();
+          ctx.fillStyle = '#ffffff';
+          ctx.font = '600 16px Inter, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillText(lbl, ix + 114, 622);
+        });
+      }
+
+      // 7. Bottom PlayStation Button Legend
+      ctx.textAlign = 'center';
+      ctx.fillStyle = 'rgba(218, 232, 255, 0.78)';
+      ctx.font = '600 19px Inter, sans-serif';
+      ctx.fillText('LS / D-Pad Select   ·   ✕ Open   ·   ○ Exit TV   ·   △ Switch Input   ·   ↓ Control Center', w * 0.5, h - 26);
       return;
     }
 
-    // Playable NEON BLVD RACER mini-game
-    ctx.fillStyle = '#070a18';
+    // Playable NEON BLVD RACER mini-game (1280x720)
+    const sky = ctx.createLinearGradient(0, 0, 0, h);
+    sky.addColorStop(0, '#070a1c');
+    sky.addColorStop(0.5, '#111634');
+    sky.addColorStop(1, '#060914');
+    ctx.fillStyle = sky;
     ctx.fillRect(0, 0, w, h);
 
-    const roadX = w * 0.5 - 240;
-    const roadW = 480;
-    ctx.fillStyle = '#141c2f';
+    const roadW = 570;
+    const roadX = w * 0.5 - roadW * 0.5;
+    ctx.fillStyle = '#141c30';
     ctx.fillRect(roadX, 0, roadW, h);
     ctx.strokeStyle = '#52ecff';
-    ctx.lineWidth = 5;
+    ctx.lineWidth = 6;
     ctx.strokeRect(roadX, -10, roadW, h + 20);
 
     const laneW = roadW / 3;
-    const dashOffset = (this.ps5Game.distance * 14) % 90;
-    ctx.fillStyle = 'rgba(255,255,255,0.45)';
-    for (let y = dashOffset - 90; y < h; y += 90) {
-      ctx.fillRect(roadX + laneW - 3, y, 6, 48);
-      ctx.fillRect(roadX + laneW * 2 - 3, y, 6, 48);
+    const dashOffset = (this.ps5Game.distance * 16) % 108;
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.45)';
+    for (let y = dashOffset - 108; y < h; y += 108) {
+      ctx.fillRect(roadX + laneW - 4, y, 8, 56);
+      ctx.fillRect(roadX + laneW * 2 - 4, y, 8, 56);
     }
 
-    // Obstacles
+    // Traffic Cars
     this.ps5Game.obstacles.forEach((ob) => {
       const ox = roadX + laneW * (ob.lane + 0.5);
       const oy = ob.y * h;
       ctx.fillStyle = ob.hue || '#ff46a6';
-      ctx.fillRect(ox - 34, oy - 48, 68, 96);
-      ctx.fillStyle = '#111624';
-      ctx.fillRect(ox - 24, oy - 24, 48, 32);
+      this._drawRoundedRect(ctx, ox - 40, oy - 56, 80, 112, 16);
+      ctx.fill();
+      ctx.fillStyle = '#0e1424';
+      this._drawRoundedRect(ctx, ox - 28, oy - 26, 56, 38, 8);
+      ctx.fill();
+      // Taillights
+      ctx.fillStyle = '#ffe599';
+      ctx.fillRect(ox - 32, oy + 42, 18, 8);
+      ctx.fillRect(ox + 14, oy + 42, 18, 8);
     });
 
-    // Player Car
-    const px = roadX + laneW * (this.ps5Game.playerLane + 0.5);
+    // Player Car (smooth lane interpolation!)
+    const laneVis = Number.isFinite(this.ps5Game.playerLaneVis) ? this.ps5Game.playerLaneVis : this.ps5Game.playerLane;
+    const px = roadX + laneW * (laneVis + 0.5);
     const py = h * 0.8;
-    ctx.fillStyle = this.ps5Game.boostTimer > 0 ? '#ffe066' : '#52ecff';
-    ctx.fillRect(px - 34, py - 48, 68, 96);
-    ctx.fillStyle = '#091124';
-    ctx.fillRect(px - 24, py - 24, 48, 28);
 
-    // HUD
+    // Headlight cones
+    const beam = ctx.createLinearGradient(px, py - 56, px, py - 240);
+    beam.addColorStop(0, 'rgba(138, 240, 255, 0.36)');
+    beam.addColorStop(1, 'rgba(138, 240, 255, 0)');
+    ctx.fillStyle = beam;
+    ctx.beginPath();
+    ctx.moveTo(px - 28, py - 56);
+    ctx.lineTo(px - 68, py - 240);
+    ctx.lineTo(px + 68, py - 240);
+    ctx.lineTo(px + 28, py - 56);
+    ctx.closePath();
+    ctx.fill();
+
+    // Nitro exhaust glow
+    if (this.ps5Game.boostTimer > 0) {
+      ctx.fillStyle = '#ffae38';
+      ctx.beginPath();
+      ctx.arc(px - 18, py + 62, 10 + Math.sin(t * 45) * 4, 0, Math.PI * 2);
+      ctx.arc(px + 18, py + 62, 10 + Math.cos(t * 45) * 4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.fillStyle = this.ps5Game.boostTimer > 0 ? '#ffe066' : '#52ecff';
+    this._drawRoundedRect(ctx, px - 40, py - 56, 80, 112, 18);
+    ctx.fill();
+    ctx.fillStyle = '#091124';
+    this._drawRoundedRect(ctx, px - 28, py - 26, 56, 36, 8);
+    ctx.fill();
+    ctx.fillStyle = '#ff3366';
+    ctx.fillRect(px - 32, py + 44, 18, 9);
+    ctx.fillRect(px + 14, py + 44, 18, 9);
+
+    // PS5 Game HUD Card
+    ctx.fillStyle = 'rgba(10, 18, 36, 0.78)';
+    this._drawRoundedRect(ctx, 36, 32, 260, 128, 16);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(82, 236, 255, 0.32)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
     ctx.fillStyle = '#ffffff';
-    ctx.font = '800 28px Inter, sans-serif';
+    ctx.font = '800 34px Inter, sans-serif';
     ctx.textAlign = 'left';
-    ctx.fillText(`SCORE ${this.ps5Game.score}`, 36, 56);
+    ctx.fillText(`SCORE ${this.ps5Game.score}`, 58, 78);
     ctx.fillStyle = '#92d8ff';
-    ctx.font = '600 20px Inter, sans-serif';
-    ctx.fillText(`BEST ${this.ps5Game.bestScore}`, 36, 90);
+    ctx.font = '600 22px Inter, sans-serif';
+    ctx.fillText(`BEST ${this.ps5Game.bestScore}`, 58, 114);
+    ctx.fillStyle = 'rgba(218, 232, 255, 0.72)';
+    ctx.font = '500 17px Inter, sans-serif';
+    ctx.fillText('LS Steer · ✕ Nitro · ○ Home', 58, 144);
 
     if (this.ps5Game.gameOver) {
-      ctx.fillStyle = 'rgba(6, 10, 20, 0.84)';
-      ctx.fillRect(w * 0.5 - 240, h * 0.5 - 110, 480, 220);
+      ctx.fillStyle = 'rgba(6, 10, 20, 0.88)';
+      this._drawRoundedRect(ctx, w * 0.5 - 300, h * 0.5 - 125, 600, 250, 24);
+      ctx.fill();
       ctx.strokeStyle = '#ff4b7a';
       ctx.lineWidth = 4;
-      ctx.strokeRect(w * 0.5 - 240, h * 0.5 - 110, 480, 220);
+      ctx.stroke();
       ctx.fillStyle = '#ff6b90';
-      ctx.font = '800 42px Inter, sans-serif';
+      ctx.font = '800 50px Inter, sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText('WIPEOUT!', w * 0.5, h * 0.5 - 24);
+      ctx.fillText('WIPEOUT!', w * 0.5, h * 0.5 - 28);
       ctx.fillStyle = '#ffffff';
-      ctx.font = '600 22px Inter, sans-serif';
-      ctx.fillText('Press SPACE / ✕ to Race Again · Backspace/○ Home', w * 0.5, h * 0.5 + 38);
+      ctx.font = '600 24px Inter, sans-serif';
+      ctx.fillText('Press ✕ / SPACE to Race Again · ○ / Backspace Home', w * 0.5, h * 0.5 + 42);
     }
   }
 
@@ -2154,7 +3108,7 @@ export class DriveMotelRoomSystem {
       } else if (this.tvSource === 'video') {
         this.tvStatusChipEl.textContent = `VIDEO · ${this.videoFileName || 'READY'}`;
       } else {
-        const ch = TV_CHANNELS[this.channelIndex] || TV_CHANNELS[0];
+        const ch = this.getActiveChannelSpec();
         this.tvStatusChipEl.textContent = `TV ON · CH ${ch.num} ${ch.name}`;
       }
     }
@@ -2173,7 +3127,9 @@ export class DriveMotelRoomSystem {
     if (camBtn) camBtn.textContent = this.tvCamActive ? 'Exit TV Cam (C)' : 'TV Close Cam (C)';
 
     const videoRow = this.tvDockEl.querySelector('#motel-tv-video-row');
-    if (videoRow) videoRow.classList.toggle('is-hidden', this.tvSource !== 'video' && !this.uploadingVideo);
+    if (videoRow) {
+      videoRow.classList.toggle('is-hidden', !this._isActiveChannelVideo() && !this.uploadingVideo);
+    }
     if (this.tvVideoMetaEl) {
       this.tvVideoMetaEl.textContent = this.uploadStatusMsg || this.videoError || this.videoFileName || 'No video selected yet';
     }
@@ -2225,6 +3181,7 @@ export class DriveMotelRoomSystem {
     }
 
     if (this.tvCamActive) {
+      this.unlockAudio();
       if (e.code === 'Escape') {
         e.preventDefault();
         this.toggleTvCamera(false);
@@ -2241,6 +3198,16 @@ export class DriveMotelRoomSystem {
           this.handlePs5Action('right');
           return true;
         }
+        if ((e.code === 'ArrowUp' || e.code === 'KeyW') && !e.repeat) {
+          e.preventDefault();
+          this.handlePs5Action('up');
+          return true;
+        }
+        if ((e.code === 'ArrowDown' || e.code === 'KeyS') && !e.repeat) {
+          e.preventDefault();
+          this.handlePs5Action('down');
+          return true;
+        }
         if ((e.code === 'Space' || e.code === 'Enter') && !e.repeat) {
           e.preventDefault();
           this.handlePs5Action('cross');
@@ -2249,6 +3216,27 @@ export class DriveMotelRoomSystem {
         if (e.code === 'Backspace' && !e.repeat) {
           e.preventDefault();
           this.handlePs5Action('circle');
+          return true;
+        }
+      } else if (this.tvOn) {
+        if ((e.code === 'ArrowLeft' || e.code === 'KeyA') && !e.repeat) {
+          e.preventDefault();
+          this.stepChannel(-1);
+          return true;
+        }
+        if ((e.code === 'ArrowRight' || e.code === 'KeyD') && !e.repeat) {
+          e.preventDefault();
+          this.stepChannel(1);
+          return true;
+        }
+        if (e.code === 'Space' && !e.repeat && this._isActiveChannelVideo()) {
+          e.preventDefault();
+          this.toggleVideoPlayback();
+          return true;
+        }
+        if (e.code === 'KeyM' && !e.repeat) {
+          e.preventDefault();
+          this.toggleMute();
           return true;
         }
       }
@@ -2271,6 +3259,9 @@ export class DriveMotelRoomSystem {
     if (!inside && this.tvDockOpen) {
       this.closeTvDock();
     }
+
+    // Update true 3D spatial TV & PS5 audio gain/panning/wall-muffling every frame
+    this._updateTvSpatialAudio(playerPos || { x: px, y: py, z: pz });
 
     if (this.tvCamHudBtnEl) {
       const showBtn = Boolean(
@@ -2303,11 +3294,23 @@ export class DriveMotelRoomSystem {
       this.stepPs5Simulation(dt);
     }
 
-    if (this.tvOn && this.tvSource === 'video' && this.videoTex && this.videoEl && !this.videoEl.paused) {
+    this._syncScreenTextureBinding();
+
+    const playingVideoTex = Boolean(
+      this.tvOn &&
+      this._isActiveChannelVideo() &&
+      this.videoTex &&
+      this.videoEl &&
+      this.videoEl.readyState >= 2 &&
+      !this.videoEl.paused &&
+      !this.videoError
+    );
+
+    if (playingVideoTex) {
       this.videoTex.needsUpdate = true;
     } else if (distRoom <= 26 || this.tvCamActive || this.tvDockOpen) {
       const nowMs = performance.now();
-      const redrawEvery = this.tvSource === 'ps5' && this.ps5State === 'game' ? 28 : 55;
+      const redrawEvery = this.tvSource === 'ps5' && this.ps5State === 'game' ? 24 : 55;
       if (nowMs - this._lastCanvasRedrawMs >= redrawEvery) {
         this._lastCanvasRedrawMs = nowMs;
         this._redrawTvCanvas(this._tvAnimClock);
@@ -2370,6 +3373,24 @@ export class DriveMotelRoomSystem {
   }
 
   dispose() {
+    if (this.videoSourceNode) {
+      try { this.videoSourceNode.disconnect(); } catch (_err) {}
+      this.videoSourceNode = null;
+    }
+    if (this.tvFilter) {
+      try { this.tvFilter.disconnect(); } catch (_err) {}
+      this.tvFilter = null;
+    }
+    if (this.tvPanner) {
+      try { this.tvPanner.disconnect(); } catch (_err) {}
+      this.tvPanner = null;
+    }
+    if (this.tvMasterGain) {
+      try { this.tvMasterGain.disconnect(); } catch (_err) {}
+      this.tvMasterGain = null;
+    }
+    this.tvAudioCtx = null;
+
     if (this.videoEl) {
       try {
         this.videoEl.pause();

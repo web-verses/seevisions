@@ -24185,6 +24185,7 @@ export class Driving3DModule {
     this.driveAudio?.unlock?.();
     this.driveRadio?.unlock?.();
     this.policeSystem?.unlock?.();
+    this.motelRoomSystem?.unlockAudio?.();
     const ctx = this._getSharedVoiceAudioContext(true);
     if (ctx && ctx.state === 'suspended' && typeof ctx.resume === 'function') {
       ctx.resume().catch(() => {});
@@ -24935,8 +24936,16 @@ export class Driving3DModule {
     this.syncInteriorCameraVisuals(false);
     this.syncFootModeUI();
 
+    const chIdx = (this.motelRoomSystem.sharedVideos || []).findIndex((v) => v.videoId === vid.videoId);
+    if (chIdx >= 0) {
+      this.motelRoomSystem._userTunedChannel = true;
+      this.motelRoomSystem.channelIndex = 3 + chIdx;
+    }
     this.motelRoomSystem.activeSharedVideoId = vid.videoId;
-    this.motelRoomSystem.loadVideoFile(vid.videoUrl, vid.title);
+    this.motelRoomSystem.loadVideoFile(vid.videoUrl, vid.title, {
+      targetSource: chIdx >= 0 ? 'channels' : 'video',
+      videoId: vid.videoId
+    });
     this.motelRoomSystem.openTvDock();
     this.motelRoomSystem.toggleTvCamera(true);
     this.showPickupToast(`Now playing on Room 114 TV: ${vid.title}`, 'info');
@@ -26921,6 +26930,115 @@ export class Driving3DModule {
         if (justPressed(9)) {
           this.togglePauseMenu(true);
         }
+      }
+    } else if (this.motelRoomSystem?.sleepModalOpen) {
+      zeroMovementInputs();
+      const mrs = this.motelRoomSystem;
+      const sx = axes[0] || 0;
+      const zoneX = sx < -0.45 ? -1 : (sx > 0.45 ? 1 : 0);
+      this._tvStickRepeatX = Math.max(0, (this._tvStickRepeatX || 0) - dt);
+      const stepLeft = justPressed(14) || (zoneX === -1 && (this._tvStickZoneX !== -1 || this._tvStickRepeatX <= 0));
+      const stepRight = justPressed(15) || (zoneX === 1 && (this._tvStickZoneX !== 1 || this._tvStickRepeatX <= 0));
+      this._tvStickZoneX = zoneX;
+      if (stepLeft) {
+        mrs.setSelectedWakeHours((mrs.selectedWakeHours || 8) - 0.5);
+        this._tvStickRepeatX = 0.18;
+      } else if (stepRight) {
+        mrs.setSelectedWakeHours((mrs.selectedWakeHours || 8) + 0.5);
+        this._tvStickRepeatX = 0.18;
+      }
+      if (justPressed(0)) {
+        mrs.confirmSleepSkip();
+      } else if (justPressed(1) || justPressed(9)) {
+        mrs.closeSleepModal();
+      }
+    } else if (this.motelRoomSystem?.tvCamActive) {
+      // Room 114 Smart TV & PS5 DualSense Controller Mode (Left Stick, D-Pad, X, O)
+      zeroMovementInputs();
+      const mrs = this.motelRoomSystem;
+      mrs.unlockAudio?.();
+
+      const sx = axes[0] || 0;
+      const sy = axes[1] || 0;
+      const zoneX = sx < -0.42 ? -1 : (sx > 0.42 ? 1 : 0);
+      const zoneY = sy < -0.48 ? -1 : (sy > 0.48 ? 1 : 0);
+      this._tvStickRepeatX = Math.max(0, (this._tvStickRepeatX || 0) - dt);
+      this._tvStickRepeatY = Math.max(0, (this._tvStickRepeatY || 0) - dt);
+
+      const moveLeft = justPressed(14) || (zoneX === -1 && (this._tvStickZoneX !== -1 || this._tvStickRepeatX <= 0));
+      const moveRight = justPressed(15) || (zoneX === 1 && (this._tvStickZoneX !== 1 || this._tvStickRepeatX <= 0));
+      const moveUp = justPressed(12) || (zoneY === -1 && (this._tvStickZoneY !== -1 || this._tvStickRepeatY <= 0));
+      const moveDown = justPressed(13) || (zoneY === 1 && (this._tvStickZoneY !== 1 || this._tvStickRepeatY <= 0));
+
+      this._tvStickZoneX = zoneX;
+      this._tvStickZoneY = zoneY;
+
+      if (mrs.tvSource === 'ps5' && mrs.ps5State !== 'off') {
+        if (moveLeft) {
+          mrs.handlePs5Action('left');
+          this._tvStickRepeatX = mrs.ps5State === 'game' ? 0.16 : 0.22;
+        } else if (moveRight) {
+          mrs.handlePs5Action('right');
+          this._tvStickRepeatX = mrs.ps5State === 'game' ? 0.16 : 0.22;
+        }
+        if (moveUp) {
+          mrs.handlePs5Action('up');
+          this._tvStickRepeatY = 0.24;
+        } else if (moveDown) {
+          mrs.handlePs5Action('down');
+          this._tvStickRepeatY = 0.24;
+        }
+
+        if (justPressed(4)) {
+          mrs.handlePs5Action('left');
+        } else if (justPressed(5)) {
+          mrs.handlePs5Action('right');
+        }
+
+        if (justPressed(0)) {
+          mrs.handlePs5Action('cross');
+        } else if (justPressed(1)) {
+          mrs.handlePs5Action('circle');
+        } else if (justPressed(2)) {
+          mrs.toggleMute();
+        } else if (justPressed(3)) {
+          mrs.setTvSource('channels');
+        }
+      } else {
+        if (moveLeft || justPressed(4)) {
+          mrs.stepChannel(-1);
+          this._tvStickRepeatX = 0.24;
+        } else if (moveRight || justPressed(5)) {
+          mrs.stepChannel(1);
+          this._tvStickRepeatX = 0.24;
+        }
+        if (moveUp) {
+          mrs.adjustTvVolume(0.08);
+          this._tvStickRepeatY = 0.18;
+        } else if (moveDown) {
+          mrs.adjustTvVolume(-0.08);
+          this._tvStickRepeatY = 0.18;
+        }
+
+        if (justPressed(0)) {
+          if (mrs.tvOn && mrs._isActiveChannelVideo()) {
+            mrs.toggleVideoPlayback();
+          } else {
+            if (mrs.ps5State === 'off') mrs.togglePs5Power(true);
+            else mrs.setTvSource('ps5');
+          }
+        } else if (justPressed(1)) {
+          mrs.toggleTvCamera(false);
+        } else if (justPressed(2)) {
+          mrs.toggleMute();
+        } else if (justPressed(3)) {
+          if (mrs.ps5State === 'off') mrs.togglePs5Power(true);
+          else mrs.setTvSource('ps5');
+        }
+      }
+
+      if (justPressed(9)) {
+        this.togglePauseMenu(true);
       }
     } else if (this.isOnFoot) {
       // First-Person / Third-Person On-Foot PS5 DualSense Controls:
