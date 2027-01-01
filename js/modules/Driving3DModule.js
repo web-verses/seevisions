@@ -158,6 +158,12 @@ import {
   getPoliceTrafficSpawnSpecs,
   buildPoliceCruiserGroup
 } from './DrivePoliceSystem.js?v=4';
+import {
+  CITY_DISTRICT_ZONES,
+  findDistrictAt,
+  buildHowToPlayPaneHtml,
+  buildPlacesAndServicesPaneHtml
+} from './DriveGuideAndDistricts.js?v=1';
 import { DrivePedestrianSpawner } from './DrivePedestrians.js?v=3';
 import { DriveRideShareController } from './DriveRideShare.js?v=1';
 import { DriveBusController } from './DriveBusSystem.js?v=1';
@@ -866,6 +872,19 @@ export class Driving3DModule {
     this.fullMapOpen = false;
     this._fullMapTransform = null;
     this._fullMapFocusIdx = 0;
+    this.fullMapZoom = 1.0;
+    this.fullMapPanX = -90;
+    this.fullMapPanZ = 0;
+    this.fullMapCursorX = 0;
+    this.fullMapCursorZ = 0;
+    this._fullMapCursorMode = 'stick';
+    this._fullMapHoverPoi = null;
+    this._fullMapDrag = null;
+    this._fullMapSuppressClick = false;
+    this._currentDistrictId = null;
+    this._districtBannerTimer = 0;
+    this._districtLastCheckAt = 0;
+    this._howtoMode = 'driving';
     this._settingsMenuAudio = null;
     this._settingsMenuAudioFadeRaf = null;
     this.mirrorRtLeft = null;
@@ -2114,6 +2133,19 @@ export class Driving3DModule {
     this.settingsActiveTab = 'sky';
     this.settingsTopMode = 'settings';
     this.fullMapOpen = false;
+    this.fullMapZoom = 1.0;
+    this.fullMapPanX = -90;
+    this.fullMapPanZ = 0;
+    this.fullMapCursorX = 3.5;
+    this.fullMapCursorZ = 34;
+    this._fullMapCursorMode = 'stick';
+    this._fullMapHoverPoi = null;
+    this._fullMapDrag = null;
+    this._fullMapSuppressClick = false;
+    this._currentDistrictId = null;
+    this._districtBannerTimer = 0;
+    this._districtLastCheckAt = 0;
+    this._howtoMode = 'driving';
     this.uiHidden = false;
     this.osCamActive = false;
     this.osCamBlend = 0;
@@ -3197,6 +3229,11 @@ export class Driving3DModule {
     this.stopSettingsMenuMusic(true);
     this.fullMapOpen = false;
     this.settingsPanelOpen = false;
+    this._fullMapDrag = null;
+    this._districtBannerTimer = 0;
+    this._currentDistrictId = null;
+    this.districtBannerEl?.classList.add('is-hidden');
+    this.districtBannerEl?.classList.remove('is-visible');
     this.cinematicDirector?.stopScene?.({ immediate: true });
     this.restoreGameplayControl({ instant: true });
     this.cinematicUI?.dispose?.();
@@ -3440,6 +3477,10 @@ export class Driving3DModule {
         </div>
       </div>
       <div class="driving-heart-popups" id="driving-heart-popups" aria-hidden="true"></div>
+      <div class="driving-district-banner is-hidden" id="driving-district-banner" aria-live="polite">
+        <span class="district-banner-name" id="driving-district-name"></span>
+        <span class="district-banner-sub" id="driving-district-sub"></span>
+      </div>
       <div class="driving-subtitle-hud is-hidden" id="driving-subtitle-hud" aria-live="polite"></div>
       <div class="driving-partner-heart-hud is-hidden" id="driving-partner-heart-hud" role="region" aria-label="Partner Heart Action">
         <button type="button" class="driving-partner-heart-btn" id="btn-drive-partner-heart">
@@ -3758,13 +3799,15 @@ export class Driving3DModule {
         </div>
       </section>
 
-      <section class="driving-settings-panel is-hidden" id="driving-settings-panel" role="dialog" aria-modal="true" aria-label="Full Screen Map and Settings">
+      <section class="driving-settings-panel is-hidden" id="driving-settings-panel" role="dialog" aria-modal="true" aria-label="Full Screen Map, Settings, How to Play and City Guide">
         <div class="settings-top-switcher">
-          <div class="settings-top-tabs" role="tablist" aria-label="Full Screen Map or Settings">
+          <div class="settings-top-tabs" role="tablist" aria-label="Main Menu Tabs">
             <button type="button" class="settings-top-tab" id="btn-top-tab-map" data-settings-top="map">Full Screen Map</button>
             <button type="button" class="settings-top-tab is-active" id="btn-top-tab-settings" data-settings-top="settings">Settings</button>
+            <button type="button" class="settings-top-tab" id="btn-top-tab-howtoplay" data-settings-top="howtoplay">How to Play</button>
+            <button type="button" class="settings-top-tab" id="btn-top-tab-guide" data-settings-top="guide">Places &amp; Services</button>
           </div>
-          <span class="settings-l1r1-hint">PS5 L1 / R1 Switch Map &harr; Settings</span>
+          <span class="settings-l1r1-hint">PS5 L1 / R1 Switch Tabs</span>
         </div>
 
         <div class="settings-panel-header">
@@ -3980,7 +4023,13 @@ export class Driving3DModule {
               <div class="fullmap-layout">
                 <div class="fullmap-canvas-wrap" id="driving-fullmap-canvas-wrap">
                   <canvas class="fullmap-canvas" id="driving-fullmap-canvas" width="1280" height="720"></canvas>
-                  <span class="fullmap-canvas-hint">Click anywhere on map to drop custom GPS pin &middot; Syncs to HUD &amp; Car OS</span>
+                  <div class="fullmap-zoom-controls" aria-label="Map Zoom Controls">
+                    <button type="button" class="fullmap-zoom-btn" id="btn-fullmap-zoom-in" title="Zoom In (Scroll Up / PS5 R2)">+</button>
+                    <span class="fullmap-zoom-readout" id="fullmap-zoom-readout">1.0x</span>
+                    <button type="button" class="fullmap-zoom-btn" id="btn-fullmap-zoom-out" title="Zoom Out (Scroll Down / PS5 L2)">&minus;</button>
+                    <button type="button" class="fullmap-zoom-btn is-reset" id="btn-fullmap-zoom-reset" title="Reset Map Zoom &amp; Center">Reset</button>
+                  </div>
+                  <span class="fullmap-canvas-hint">Click / ✕ Place GPS Pin &middot; Scroll / L2-R2 Zoom &middot; Drag / L-Stick Move &middot; △ Clear Pin</span>
                 </div>
                 <aside class="fullmap-legend-panel" aria-label="Map Legend">
                   <div class="fullmap-legend-head">
@@ -3999,6 +4048,14 @@ export class Driving3DModule {
                 </aside>
               </div>
             </div>
+          </div>
+
+          <div class="driving-settings-pane is-hidden" id="settings-pane-howtoplay">
+            ${buildHowToPlayPaneHtml()}
+          </div>
+
+          <div class="driving-settings-pane is-hidden" id="settings-pane-guide">
+            ${buildPlacesAndServicesPaneHtml()}
           </div>
         </div>
       </section>
@@ -4645,12 +4702,18 @@ export class Driving3DModule {
     this.settingsHeaderTitleEl = document.getElementById('settings-header-title');
     this.settingsHeaderKickerEl = document.getElementById('settings-header-kicker');
     this.settingsMapPaneEl = document.getElementById('settings-pane-map');
+    this.settingsHowToPaneEl = document.getElementById('settings-pane-howtoplay');
+    this.settingsGuidePaneEl = document.getElementById('settings-pane-guide');
     this.fullMapClearBtnEl = document.getElementById('btn-fullmap-clear-pin');
     this.mapSharedRootEl = document.getElementById('driving-map-shared-root');
     this.fullMapCanvas = document.getElementById('driving-fullmap-canvas');
     this.fullMapCtx = this.fullMapCanvas ? this.fullMapCanvas.getContext('2d') : null;
     this.fullMapPinChipEl = document.getElementById('fullmap-pin-chip');
     this.fullMapLegendListEl = document.getElementById('driving-fullmap-legend-list');
+    this.fullMapZoomReadoutEl = document.getElementById('fullmap-zoom-readout');
+    this.districtBannerEl = document.getElementById('driving-district-banner');
+    this.districtBannerNameEl = document.getElementById('driving-district-name');
+    this.districtBannerSubEl = document.getElementById('driving-district-sub');
     this.crosshairEl = document.getElementById('driving-fp-crosshair');
     this.crosshairHitEl = document.getElementById('driving-hitmarker');
     this.weaponHudEl = document.getElementById('driving-weapon-hud');
@@ -4805,6 +4868,55 @@ export class Driving3DModule {
         tab.blur();
       });
     });
+
+    this.stageEl.querySelectorAll('[data-howto-mode]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.setHowToPlayMode(btn.dataset.howtoMode);
+        btn.blur();
+      });
+    });
+
+    this.stageEl.querySelectorAll('[data-guide-pin-x]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const px = Number(btn.dataset.guidePinX);
+        const pz = Number(btn.dataset.guidePinZ);
+        const label = btn.dataset.guidePinLabel || 'Destination';
+        const category = btn.dataset.guidePinCat || 'City Place';
+        if (Number.isFinite(px) && Number.isFinite(pz)) {
+          this.setPlayerWaypoint({ x: px, z: pz, label, category });
+          this.fullMapCursorX = px;
+          this.fullMapCursorZ = pz;
+          this.fullMapPanX = px;
+          this.fullMapPanZ = pz;
+          this.fullMapZoom = Math.max(this.fullMapZoom || 1, 2.2);
+          this._clampFullMapPan();
+          this.selectSettingsTopMode('map');
+          this.updateDashDisplayCanvas(true);
+          this.playInteractionAudio?.('tap');
+          this.showPickupToast(`Waypoint set: ${label}`, 'info');
+        }
+        btn.blur();
+      });
+    });
+
+    document.getElementById('btn-fullmap-zoom-in')?.addEventListener('click', (e) => {
+      this.setFullMapZoom((this.fullMapZoom || 1) * 1.35, this.fullMapCursorX, this.fullMapCursorZ);
+      this.renderFullScreenMap(false);
+      e.currentTarget.blur();
+    });
+    document.getElementById('btn-fullmap-zoom-out')?.addEventListener('click', (e) => {
+      this.setFullMapZoom((this.fullMapZoom || 1) / 1.35, this.fullMapCursorX, this.fullMapCursorZ);
+      this.renderFullScreenMap(false);
+      e.currentTarget.blur();
+    });
+    document.getElementById('btn-fullmap-zoom-reset')?.addEventListener('click', (e) => {
+      this.fullMapZoom = 1.0;
+      this.fullMapPanX = -90;
+      this.fullMapPanZ = 0;
+      this.renderFullScreenMap(false);
+      e.currentTarget.blur();
+    });
+
     [
       document.getElementById('btn-fullmap-clear-pin'),
       document.getElementById('btn-sharedmap-clear-pin')
@@ -4817,9 +4929,75 @@ export class Driving3DModule {
       });
     });
     if (this.fullMapCanvas) {
-      this.fullMapCanvas.addEventListener('click', (e) => {
-        this.handleFullMapCanvasClick(e);
+      this.fullMapCanvas.addEventListener('wheel', (e) => {
+        e.preventDefault();
+        const worldPos = this._fullMapClientToWorld(e.clientX, e.clientY);
+        const factor = e.deltaY < 0 ? 1.18 : 1 / 1.18;
+        this.setFullMapZoom((this.fullMapZoom || 1) * factor, worldPos?.x ?? null, worldPos?.z ?? null);
+        if (worldPos) {
+          this.fullMapCursorX = worldPos.x;
+          this.fullMapCursorZ = worldPos.z;
+          this._fullMapCursorMode = 'stick';
+        }
+        this.renderFullScreenMap(false);
+      }, { passive: false });
+
+      this.fullMapCanvas.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0 && e.pointerType === 'mouse') return;
+        this._fullMapDrag = {
+          pointerId: e.pointerId,
+          startX: e.clientX,
+          startY: e.clientY,
+          startPanX: this.fullMapPanX ?? -90,
+          startPanZ: this.fullMapPanZ ?? 0,
+          moved: false
+        };
+        try {
+          this.fullMapCanvas.setPointerCapture?.(e.pointerId);
+        } catch (_err) {}
       });
+
+      this.fullMapCanvas.addEventListener('pointermove', (e) => {
+        const tf = this._fullMapTransform;
+        const rect = this.fullMapCanvas.getBoundingClientRect();
+        if (this._fullMapDrag && this._fullMapDrag.pointerId === e.pointerId && tf && rect.width > 0) {
+          const dx = e.clientX - this._fullMapDrag.startX;
+          const dy = e.clientY - this._fullMapDrag.startY;
+          if (!this._fullMapDrag.moved && (Math.abs(dx) > 5 || Math.abs(dy) > 5)) {
+            this._fullMapDrag.moved = true;
+          }
+          if (this._fullMapDrag.moved) {
+            const scaleX = this.fullMapCanvas.width / rect.width;
+            const scaleY = this.fullMapCanvas.height / rect.height;
+            this.fullMapPanX = this._fullMapDrag.startPanX - (dx * scaleX) / tf.scale;
+            this.fullMapPanZ = this._fullMapDrag.startPanZ - (dy * scaleY) / tf.scale;
+            this._clampFullMapPan();
+            this.renderFullScreenMap(false);
+            return;
+          }
+        }
+        const worldPos = this._fullMapClientToWorld(e.clientX, e.clientY);
+        if (worldPos) {
+          this.fullMapCursorX = worldPos.x;
+          this.fullMapCursorZ = worldPos.z;
+          this._fullMapCursorMode = 'stick';
+          this.renderFullScreenMap(false);
+        }
+      });
+
+      const endMapPointer = (e) => {
+        if (!this._fullMapDrag || this._fullMapDrag.pointerId !== e.pointerId) return;
+        const wasMoved = this._fullMapDrag.moved;
+        this._fullMapDrag = null;
+        try {
+          this.fullMapCanvas.releasePointerCapture?.(e.pointerId);
+        } catch (_err) {}
+        if (!wasMoved && e.type === 'pointerup') {
+          this.handleFullMapCanvasClick(e);
+        }
+      };
+      this.fullMapCanvas.addEventListener('pointerup', endMapPointer);
+      this.fullMapCanvas.addEventListener('pointercancel', endMapPointer);
     }
 
     [this.enterPlaceBtnEl, this.collapsedEnterBtnEl].forEach((btn) => {
@@ -6070,9 +6248,10 @@ export class Driving3DModule {
 
   toggleSettingsPanel(forceState, tabId = null, topMode = null) {
     const next = typeof forceState === 'boolean' ? forceState : !this.settingsPanelOpen;
+    const validTopModes = ['map', 'settings', 'howtoplay', 'guide'];
     if (next) {
       if (tabId) this.settingsActiveTab = tabId;
-      if (topMode === 'map' || topMode === 'settings') {
+      if (validTopModes.includes(topMode)) {
         this.settingsTopMode = topMode;
       } else {
         this.settingsTopMode = 'settings';
@@ -6092,6 +6271,11 @@ export class Driving3DModule {
       this.resetInputs?.();
       this.settingsPanelOpen = true;
       this.fullMapOpen = this.settingsTopMode === 'map';
+      if (this.settingsTopMode === 'map') {
+        this.fullMapCursorX = this.isOnFoot ? this.playerX : this.carX;
+        this.fullMapCursorZ = this.isOnFoot ? this.playerZ : this.carZ;
+        this._fullMapCursorMode = 'stick';
+      }
       this.settingsPanelEl?.classList.remove('is-hidden');
       this.selectSettingsTab(this.settingsActiveTab || 'sky');
       this.selectSettingsTopMode(this.settingsTopMode);
@@ -6100,6 +6284,7 @@ export class Driving3DModule {
     } else {
       this.settingsPanelOpen = false;
       this.fullMapOpen = false;
+      this._fullMapDrag = null;
       this.settingsPanelEl?.classList.add('is-hidden');
       this.settingsPanelEl?.classList.remove('is-map-mode');
       this.syncPauseMenuMusic();
@@ -6107,35 +6292,76 @@ export class Driving3DModule {
     this.syncTouchControlsVisibility();
   }
 
+  setHowToPlayMode(mode) {
+    const next = mode === 'foot' ? 'foot' : 'driving';
+    this._howtoMode = next;
+    this.stageEl?.querySelectorAll('[data-howto-mode]').forEach((btn) => {
+      btn.classList.toggle('is-active', btn.dataset.howtoMode === next);
+    });
+    const drvEl = document.getElementById('howto-mode-driving');
+    const footEl = document.getElementById('howto-mode-foot');
+    if (drvEl) drvEl.classList.toggle('is-hidden', next !== 'driving');
+    if (footEl) footEl.classList.toggle('is-hidden', next !== 'foot');
+  }
+
   selectSettingsTopMode(mode) {
-    const nextMode = mode === 'map' ? 'map' : 'settings';
+    const validTopModes = ['map', 'settings', 'howtoplay', 'guide'];
+    const nextMode = validTopModes.includes(mode) ? mode : 'settings';
+    const prevMode = this.settingsTopMode;
     this.settingsTopMode = nextMode;
     this.stageEl?.querySelectorAll('[data-settings-top]').forEach((btn) => {
       btn.classList.toggle('is-active', btn.dataset.settingsTop === nextMode);
     });
     const isMap = nextMode === 'map';
+    const isSettings = nextMode === 'settings';
+    const isHowTo = nextMode === 'howtoplay';
+    const isGuide = nextMode === 'guide';
+
     this.fullMapOpen = Boolean(this.settingsPanelOpen && isMap);
     this.settingsPanelEl?.classList.toggle('is-map-mode', isMap);
-    this.settingsTabsBarEl?.classList.toggle('is-hidden', isMap);
+    this.settingsTabsBarEl?.classList.toggle('is-hidden', !isSettings);
     this.fullMapPinChipEl?.classList.toggle('is-hidden', !isMap);
     this.fullMapClearBtnEl?.classList.toggle('is-hidden', !isMap);
+
     if (this.settingsHeaderTitleEl) {
-      this.settingsHeaderTitleEl.textContent = isMap ? 'City Map & Legend' : 'Settings';
+      if (isMap) this.settingsHeaderTitleEl.textContent = 'City Map & Legend';
+      else if (isHowTo) this.settingsHeaderTitleEl.textContent = 'How to Play';
+      else if (isGuide) this.settingsHeaderTitleEl.textContent = 'Places & Services';
+      else this.settingsHeaderTitleEl.textContent = 'Settings';
     }
     if (this.settingsHeaderKickerEl) {
-      this.settingsHeaderKickerEl.textContent = isMap
-        ? 'Click anywhere to drop GPS Pin · Pick from All Places'
-        : 'Environment · Performance · Controls';
+      if (isMap) {
+        this.settingsHeaderKickerEl.textContent = 'Zoom (Scroll / L2-R2) · Move Cursor (L-Stick) · Pin Waypoint (Click / ✕)';
+      } else if (isHowTo) {
+        this.settingsHeaderKickerEl.textContent = 'PS5 DualSense Controller & Keyboard / Mouse Diagrams';
+      } else if (isGuide) {
+        this.settingsHeaderKickerEl.textContent = 'What to Do · City Districts · Services & Destinations';
+      } else {
+        this.settingsHeaderKickerEl.textContent = 'Environment · Performance · Controls';
+      }
     }
 
     const settingPanes = ['sky', 'world', 'controls', 'reading'];
     settingPanes.forEach((id) => {
       const pane = document.getElementById(`settings-pane-${id}`);
-      if (pane) pane.classList.toggle('is-hidden', isMap || id !== this.settingsActiveTab);
+      if (pane) pane.classList.toggle('is-hidden', !isSettings || id !== this.settingsActiveTab);
     });
+    this.settingsHowToPaneEl?.classList.toggle('is-hidden', !isHowTo);
+    this.settingsGuidePaneEl?.classList.toggle('is-hidden', !isGuide);
+
+    if (isHowTo) {
+      this.setHowToPlayMode(this.isOnFoot ? 'foot' : 'driving');
+    }
+
     if (this.settingsMapPaneEl) {
       this.settingsMapPaneEl.classList.toggle('is-hidden', !isMap);
       if (isMap) {
+        if (prevMode !== 'map') {
+          this.fullMapCursorX = this.isOnFoot ? this.playerX : this.carX;
+          this.fullMapCursorZ = this.isOnFoot ? this.playerZ : this.carZ;
+          this._fullMapCursorMode = 'stick';
+        }
+        this._clampFullMapPan();
         this.renderFullScreenMap(true);
         this.renderFullMapLegend();
       }
@@ -6149,7 +6375,7 @@ export class Driving3DModule {
     this.stageEl?.querySelectorAll('[data-settings-tab]').forEach((tab) => {
       tab.classList.toggle('is-active', tab.dataset.settingsTab === this.settingsActiveTab);
     });
-    if (this.settingsTopMode !== 'map') {
+    if (this.settingsTopMode === 'settings') {
       validTabs.forEach((id) => {
         const pane = document.getElementById(`settings-pane-${id}`);
         if (pane) pane.classList.toggle('is-hidden', id !== this.settingsActiveTab);
@@ -6190,32 +6416,114 @@ export class Driving3DModule {
     this.playInteractionAudio?.('tap');
   }
 
-  handleFullMapCanvasClick(e) {
-    if (!this.fullMapCanvas || !this._fullMapTransform) return;
+  _clampFullMapPan() {
+    const zoom = Math.max(1.0, Math.min(6.0, this.fullMapZoom || 1.0));
+    this.fullMapZoom = zoom;
+    if (zoom <= 1.02) {
+      this.fullMapPanX = -90;
+      this.fullMapPanZ = 0;
+      return;
+    }
+    this.fullMapPanX = Math.max(-1080, Math.min(900, Number.isFinite(this.fullMapPanX) ? this.fullMapPanX : -90));
+    this.fullMapPanZ = Math.max(-465, Math.min(465, Number.isFinite(this.fullMapPanZ) ? this.fullMapPanZ : 0));
+  }
+
+  setFullMapZoom(nextZoom, anchorWorldX = null, anchorWorldZ = null) {
+    const clampedZoom = Math.max(1.0, Math.min(6.0, nextZoom || 1.0));
+    const prevZoom = Math.max(1.0, Math.min(6.0, this.fullMapZoom || 1.0));
+    if (Math.abs(clampedZoom - prevZoom) < 0.0001) return;
+
+    if (anchorWorldX !== null && anchorWorldZ !== null && this._fullMapTransform) {
+      const tf = this._fullMapTransform;
+      const ratio = prevZoom / clampedZoom;
+      const curPanX = Number.isFinite(this.fullMapPanX) ? this.fullMapPanX : -90;
+      const curPanZ = Number.isFinite(this.fullMapPanZ) ? this.fullMapPanZ : 0;
+      const offsetX = curPanX - anchorWorldX;
+      const offsetZ = curPanZ - anchorWorldZ;
+      this.fullMapPanX = anchorWorldX + offsetX * ratio;
+      this.fullMapPanZ = anchorWorldZ + offsetZ * ratio;
+      if (clampedZoom < 1.35) {
+        const centerBlend = Math.max(0, Math.min(1, (1.35 - clampedZoom) / 0.35));
+        this.fullMapPanX = this.fullMapPanX * (1 - centerBlend) + (-90) * centerBlend;
+        this.fullMapPanZ = this.fullMapPanZ * (1 - centerBlend);
+      }
+      void tf;
+    }
+    this.fullMapZoom = clampedZoom;
+    this._clampFullMapPan();
+  }
+
+  _fullMapClientToWorld(clientX, clientY) {
+    if (!this.fullMapCanvas || !this._fullMapTransform) return null;
     const rect = this.fullMapCanvas.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) return;
+    if (rect.width <= 0 || rect.height <= 0) return null;
     const scaleX = this.fullMapCanvas.width / rect.width;
     const scaleY = this.fullMapCanvas.height / rect.height;
-    const px = (e.clientX - rect.left) * scaleX;
-    const py = (e.clientY - rect.top) * scaleY;
-
+    const px = (clientX - rect.left) * scaleX;
+    const py = (clientY - rect.top) * scaleY;
     const tf = this._fullMapTransform;
     const worldX = (px - tf.centerX) / tf.scale;
     const worldZ = (py - tf.centerY) / tf.scale;
+    return {
+      x: Math.max(-1085, Math.min(905, worldX)),
+      z: Math.max(-465, Math.min(465, worldZ))
+    };
+  }
+
+  _findClosestPoiNear(worldX, worldZ, maxDist = 18) {
+    const pois = this.getMapsPoiList();
+    let best = null;
+    let bestD = maxDist;
+    for (let i = 0; i < pois.length; i += 1) {
+      const p = pois[i];
+      const d = Math.hypot((p.x || 0) - worldX, (p.z || 0) - worldZ);
+      if (d <= bestD) {
+        bestD = d;
+        best = p;
+      }
+    }
+    return best;
+  }
+
+  placeFullMapWaypointAt(worldX, worldZ, poiOverride = null) {
     const clampedX = Math.max(-1080, Math.min(900, worldX));
     const clampedZ = Math.max(-465, Math.min(465, worldZ));
-
-    this.setPlayerWaypoint({
-      x: clampedX,
-      z: clampedZ,
-      label: 'Custom Pin',
-      category: 'Custom Waypoint'
-    });
+    const snapRadius = Math.max(11, 22 / Math.max(1, this.fullMapZoom || 1));
+    const snapPoi = poiOverride || this._findClosestPoiNear(clampedX, clampedZ, snapRadius);
+    if (snapPoi) {
+      this.setPlayerWaypoint({
+        x: snapPoi.x,
+        z: snapPoi.z,
+        label: snapPoi.label,
+        category: snapPoi.category || 'City Place'
+      });
+      this.fullMapCursorX = snapPoi.x;
+      this.fullMapCursorZ = snapPoi.z;
+      this.showPickupToast(`Waypoint set: ${snapPoi.label}`, 'info');
+    } else {
+      const zone = findDistrictAt(clampedX, clampedZ);
+      const pinLabel = zone ? `Pin · ${zone.name}` : 'Custom Pin';
+      this.setPlayerWaypoint({
+        x: clampedX,
+        z: clampedZ,
+        label: pinLabel,
+        category: 'Custom Waypoint'
+      });
+      this.showPickupToast(`GPS Waypoint set (${pinLabel})`, 'info');
+    }
     this.renderFullScreenMap(true);
     this.renderFullMapLegend();
     this.updateDashDisplayCanvas(true);
     this.playInteractionAudio?.('tap');
-    this.showPickupToast('Custom GPS Waypoint set on map', 'info');
+  }
+
+  handleFullMapCanvasClick(e) {
+    const worldPos = this._fullMapClientToWorld(e.clientX, e.clientY);
+    if (!worldPos) return;
+    this.fullMapCursorX = worldPos.x;
+    this.fullMapCursorZ = worldPos.z;
+    this._fullMapCursorMode = 'stick';
+    this.placeFullMapWaypointAt(worldPos.x, worldPos.z);
   }
 
   renderFullMapLegend() {
@@ -6258,17 +6566,10 @@ export class Driving3DModule {
       `;
       btn.addEventListener('click', () => {
         this._fullMapFocusIdx = idx;
-        this.setPlayerWaypoint({
-          x: poi.x,
-          z: poi.z,
-          label: poi.label,
-          category: poi.category
-        });
-        this.renderFullScreenMap(true);
-        this.renderFullMapLegend();
-        this.updateDashDisplayCanvas(true);
-        this.playInteractionAudio?.('tap');
-        this.showPickupToast(`Waypoint set: ${poi.label}`, 'info');
+        this._fullMapCursorMode = 'legend';
+        this.fullMapCursorX = poi.x;
+        this.fullMapCursorZ = poi.z;
+        this.placeFullMapWaypointAt(poi.x, poi.z, poi);
       });
       listEl.appendChild(btn);
     });
@@ -6292,10 +6593,18 @@ export class Driving3DModule {
     const H = canvas.height;
     const ox = this.minimapMapOriginX || 1090;
     const oz = this.minimapMapOriginZ || 470;
-    const scale = Math.min((W - 28) / 1960, (H - 28) / 920);
-    const centerX = W * 0.5 + 90 * scale;
-    const centerY = H * 0.5;
-    this._fullMapTransform = { scale, centerX, centerY, ox, oz };
+    const zoom = Math.max(1.0, Math.min(6.0, this.fullMapZoom || 1.0));
+    const panX = Number.isFinite(this.fullMapPanX) ? this.fullMapPanX : -90;
+    const panZ = Number.isFinite(this.fullMapPanZ) ? this.fullMapPanZ : 0;
+    const baseScale = Math.min((W - 28) / 1960, (H - 28) / 920);
+    const scale = baseScale * zoom;
+    const centerX = W * 0.5 - panX * scale;
+    const centerY = H * 0.5 - panZ * scale;
+    this._fullMapTransform = { scale, baseScale, zoom, panX, panZ, centerX, centerY, ox, oz };
+
+    if (this.fullMapZoomReadoutEl) {
+      this.fullMapZoomReadoutEl.textContent = `${zoom.toFixed(1)}x`;
+    }
 
     ctx.fillStyle = '#070b14';
     ctx.fillRect(0, 0, W, H);
@@ -6305,24 +6614,73 @@ export class Driving3DModule {
     ctx.scale(scale, scale);
     ctx.drawImage(this.minimapStaticCanvas, -ox, -oz, 2000, 940);
 
-    // Draw all Legend POI markers with subtle labels
+    const invZoom = 1 / Math.sqrt(zoom);
+    const cursorX = Number.isFinite(this.fullMapCursorX) ? this.fullMapCursorX : 0;
+    const cursorZ = Number.isFinite(this.fullMapCursorZ) ? this.fullMapCursorZ : 0;
+    const activeX = this.isOnFoot ? this.playerX : this.carX;
+    const activeZ = this.isOnFoot ? this.playerZ : this.carZ;
+    const activeYaw = this.isOnFoot ? this.playerYaw : this.carYaw;
+    const cursorDistrict = findDistrictAt(cursorX, cursorZ);
+
+    // Draw District Zone boundaries & crisp labels
+    CITY_DISTRICT_ZONES.forEach((zone) => {
+      const isCursorHere = cursorDistrict && cursorDistrict.id === zone.id;
+      const zw = zone.maxX - zone.minX;
+      const zh = zone.maxZ - zone.minZ;
+      if (isCursorHere) {
+        ctx.fillStyle = zone.fill || 'rgba(82, 236, 255, 0.08)';
+        ctx.fillRect(zone.minX, zone.minZ, zw, zh);
+      }
+      ctx.save();
+      ctx.strokeStyle = isCursorHere ? 'rgba(255, 255, 255, 0.62)' : (zone.stroke || 'rgba(255, 255, 255, 0.2)');
+      ctx.lineWidth = (isCursorHere ? 3.2 : 1.6) * invZoom;
+      ctx.setLineDash(isCursorHere ? [] : [8 * invZoom, 6 * invZoom]);
+      ctx.strokeRect(zone.minX, zone.minZ, zw, zh);
+      ctx.restore();
+
+      const fontSize = Math.max(9, Math.min(20, (zw > 220 ? 19 : 13.5) * invZoom));
+      ctx.font = `800 ${fontSize.toFixed(1)}px system-ui, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = 'rgba(5, 8, 16, 0.85)';
+      ctx.fillText(zone.name, zone.labelX + 1.5 * invZoom, zone.labelZ + 1.5 * invZoom);
+      ctx.fillStyle = isCursorHere ? '#ffffff' : (zone.labelColor || 'rgba(235, 244, 255, 0.72)');
+      ctx.fillText(zone.name, zone.labelX, zone.labelZ);
+    });
+
+    // Draw all Legend POI markers with subtle zoom-scaled labels
     const pois = this.getMapsPoiList();
+    const snapRadius = Math.max(11, 22 / zoom);
+    let hoverPoi = null;
+    let bestHoverDist = snapRadius;
     pois.forEach((poi) => {
+      const d = Math.hypot((poi.x || 0) - cursorX, (poi.z || 0) - cursorZ);
+      if (d <= bestHoverDist) {
+        bestHoverDist = d;
+        hoverPoi = poi;
+      }
+    });
+    this._fullMapHoverPoi = hoverPoi;
+
+    const poiRadius = 11 * invZoom;
+    const poiFont = Math.max(10, 16.5 * invZoom);
+    pois.forEach((poi) => {
+      const isHovered = hoverPoi === poi;
       ctx.fillStyle = poi.color || '#52ecff';
-      ctx.strokeStyle = '#070b14';
-      ctx.lineWidth = 4;
+      ctx.strokeStyle = isHovered ? '#ffffff' : '#070b14';
+      ctx.lineWidth = (isHovered ? 4.5 : 3.5) * invZoom;
       ctx.beginPath();
-      ctx.arc(poi.x, poi.z, 11, 0, Math.PI * 2);
+      ctx.arc(poi.x, poi.z, isHovered ? poiRadius * 1.28 : poiRadius, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
 
-      ctx.font = '700 17px system-ui, sans-serif';
+      ctx.font = `700 ${poiFont.toFixed(1)}px system-ui, sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'bottom';
-      ctx.fillStyle = 'rgba(7, 11, 20, 0.85)';
-      ctx.fillText(poi.label, poi.x + 1.5, poi.z - 13);
-      ctx.fillStyle = '#eef5ff';
-      ctx.fillText(poi.label, poi.x, poi.z - 14.5);
+      ctx.fillStyle = 'rgba(7, 11, 20, 0.88)';
+      ctx.fillText(poi.label, poi.x + 1.4 * invZoom, poi.z - (poiRadius + 3 * invZoom));
+      ctx.fillStyle = isHovered ? '#ffffff' : '#eef5ff';
+      ctx.fillText(poi.label, poi.x, poi.z - (poiRadius + 4.2 * invZoom));
     });
 
     // Mission GPS route
@@ -6333,12 +6691,12 @@ export class Driving3DModule {
         ctx.lineTo(this.gpsRoute[i].x, this.gpsRoute[i].z);
       }
       ctx.strokeStyle = 'rgba(255, 62, 207, 0.42)';
-      ctx.lineWidth = 14;
+      ctx.lineWidth = 14 * invZoom;
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
       ctx.stroke();
       ctx.strokeStyle = '#ff6ae2';
-      ctx.lineWidth = 6.5;
+      ctx.lineWidth = 6.5 * invZoom;
       ctx.stroke();
     }
 
@@ -6350,12 +6708,12 @@ export class Driving3DModule {
         ctx.lineTo(this.playerGpsRoute[i].x, this.playerGpsRoute[i].z);
       }
       ctx.strokeStyle = 'rgba(62, 166, 255, 0.45)';
-      ctx.lineWidth = 14;
+      ctx.lineWidth = 14 * invZoom;
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
       ctx.stroke();
       ctx.strokeStyle = '#3ea6ff';
-      ctx.lineWidth = 6.5;
+      ctx.lineWidth = 6.5 * invZoom;
       ctx.stroke();
     }
 
@@ -6363,9 +6721,9 @@ export class Driving3DModule {
     if (this.waypoint) {
       ctx.fillStyle = '#ff3ecf';
       ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 4.5;
+      ctx.lineWidth = 4.2 * invZoom;
       ctx.beginPath();
-      ctx.arc(this.waypoint.x, this.waypoint.z, 15, 0, Math.PI * 2);
+      ctx.arc(this.waypoint.x, this.waypoint.z, 14.5 * invZoom, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
     }
@@ -6374,25 +6732,22 @@ export class Driving3DModule {
     if (this.playerWaypoint) {
       ctx.fillStyle = '#3ea6ff';
       ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 4.5;
+      ctx.lineWidth = 4.2 * invZoom;
       ctx.beginPath();
-      ctx.arc(this.playerWaypoint.x, this.playerWaypoint.z, 16, 0, Math.PI * 2);
+      ctx.arc(this.playerWaypoint.x, this.playerWaypoint.z, 15.5 * invZoom, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
     }
 
-    const activeX = this.isOnFoot ? this.playerX : this.carX;
-    const activeZ = this.isOnFoot ? this.playerZ : this.carZ;
-    const activeYaw = this.isOnFoot ? this.playerYaw : this.carYaw;
-
     if (this.isOnFoot) {
-      this.drawMinimapCarIcon(ctx, this.carX, this.carZ, this.carYaw, '#f2b950', '#07101d', 2.2, false);
+      this.drawMinimapCarIcon(ctx, this.carX, this.carZ, this.carYaw, '#f2b950', '#07101d', 2.2 * invZoom, false);
     }
 
     // Player Arrow
     ctx.save();
     ctx.translate(activeX, activeZ);
     ctx.rotate(-activeYaw);
+    ctx.scale(invZoom, invZoom);
     ctx.beginPath();
     ctx.moveTo(0, -24);
     ctx.lineTo(17, 19);
@@ -6404,6 +6759,65 @@ export class Driving3DModule {
     ctx.lineWidth = 4;
     ctx.fill();
     ctx.stroke();
+    ctx.restore();
+
+    // Interactive Big Map Cursor Reticle (Mouse & PS5 Left Stick)
+    const drawX = hoverPoi ? hoverPoi.x : cursorX;
+    const drawZ = hoverPoi ? hoverPoi.z : cursorZ;
+    const pulse = 1 + Math.sin(performance.now() * 0.008) * 0.12;
+    const reticleR = 20 * invZoom * pulse;
+
+    ctx.save();
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 3 * invZoom;
+    ctx.beginPath();
+    ctx.arc(drawX, drawZ, reticleR, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.strokeStyle = '#52ecff';
+    ctx.lineWidth = 2.4 * invZoom;
+    const arm = 12 * invZoom;
+    const gap = 7 * invZoom;
+    ctx.beginPath();
+    ctx.moveTo(drawX - gap - arm, drawZ);
+    ctx.lineTo(drawX - gap, drawZ);
+    ctx.moveTo(drawX + gap, drawZ);
+    ctx.lineTo(drawX + gap + arm, drawZ);
+    ctx.moveTo(drawX, drawZ - gap - arm);
+    ctx.lineTo(drawX, drawZ - gap);
+    ctx.moveTo(drawX, drawZ + gap);
+    ctx.lineTo(drawX, drawZ + gap + arm);
+    ctx.stroke();
+
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(drawX, drawZ, 3.5 * invZoom, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Floating cursor info pill
+    const cursorDist = Math.round(Math.hypot(drawX - activeX, drawZ - activeZ));
+    const cursorText = hoverPoi
+      ? `${hoverPoi.label} · ${cursorDist}m (✕ / Click to Pin)`
+      : `${cursorDistrict ? cursorDistrict.name : 'City Map'} · ${cursorDist}m`;
+    const badgeFont = 15 * invZoom;
+    ctx.font = `700 ${badgeFont.toFixed(1)}px system-ui, sans-serif`;
+    const tw = ctx.measureText(cursorText).width;
+    const bw = tw + 18 * invZoom;
+    const bh = 28 * invZoom;
+    const bx = Math.max(-1070, Math.min(900 - bw, drawX - bw * 0.5));
+    const by = drawZ + reticleR + 10 * invZoom > 430 ? drawZ - reticleR - bh - 10 * invZoom : drawZ + reticleR + 10 * invZoom;
+    ctx.fillStyle = 'rgba(7, 12, 24, 0.92)';
+    ctx.strokeStyle = hoverPoi ? '#52ecff' : 'rgba(255, 255, 255, 0.48)';
+    ctx.lineWidth = 2 * invZoom;
+    ctx.beginPath();
+    ctx.roundRect?.(bx, by, bw, bh, 7 * invZoom);
+    if (!ctx.roundRect) ctx.rect(bx, by, bw, bh);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(cursorText, bx + bw * 0.5, by + bh * 0.52);
     ctx.restore();
 
     ctx.restore();
@@ -25243,27 +25657,90 @@ export class Driving3DModule {
       }
     };
 
-    const navigateLegendList = () => {
+    const handleBigMapGamepad = () => {
       const pois = this.getMapsPoiList();
-      if (!pois.length) return;
-      const stickY = axes[1] || 0;
-      const moveUp = justPressed(12) || (pressed(12) && this._gpMenuCooldown <= 0) || (stickY < -0.58 && this._gpMenuCooldown <= 0);
-      const moveDown = justPressed(13) || (pressed(13) && this._gpMenuCooldown <= 0) || (stickY > 0.58 && this._gpMenuCooldown <= 0);
-      if (moveUp || moveDown) {
-        this._fullMapFocusIdx = ((this._fullMapFocusIdx || 0) + (moveDown ? 1 : -1) + pois.length) % pois.length;
-        this._gpMenuCooldown = (justPressed(12) || justPressed(13)) ? 0.2 : 0.14;
-        this.renderFullMapLegend();
-        const focusedEl = this.fullMapLegendListEl?.querySelector(`[data-poi-index="${this._fullMapFocusIdx}"]`);
-        focusedEl?.scrollIntoView?.({ block: 'nearest' });
-      } else if (justPressed(0)) {
-        const poi = pois[Math.max(0, Math.min(pois.length - 1, this._fullMapFocusIdx || 0))];
-        if (poi) {
-          this.setPlayerWaypoint({ x: poi.x, z: poi.z, label: poi.label, category: poi.category });
-          this.renderFullScreenMap(true);
+      const l2 = btnVal(6);
+      const r2 = btnVal(7);
+      const zoomAxis = (r2 > 0.08 ? r2 : 0) - (l2 > 0.08 ? l2 : 0);
+      if (Math.abs(zoomAxis) > 0.04) {
+        const zCur = Math.max(1.0, this.fullMapZoom || 1.0);
+        const factor = 1 + zoomAxis * dt * 1.9;
+        this.setFullMapZoom(zCur * factor, this.fullMapCursorX, this.fullMapCursorZ);
+      }
+
+      // Left Stick moves map cursor cleanly across the map
+      const lxRaw = axes[0] || 0;
+      const lyRaw = axes[1] || 0;
+      const lx = Math.abs(lxRaw) > 0.16 ? ((Math.abs(lxRaw) - 0.16) / 0.84) * Math.sign(lxRaw) : 0;
+      const ly = Math.abs(lyRaw) > 0.16 ? ((Math.abs(lyRaw) - 0.16) / 0.84) * Math.sign(lyRaw) : 0;
+      if (lx !== 0 || ly !== 0) {
+        const speed = 640 / Math.max(1, this.fullMapZoom || 1);
+        this.fullMapCursorX = Math.max(-1085, Math.min(905, (this.fullMapCursorX || 0) + lx * Math.abs(lx) * speed * dt + lx * speed * 0.35 * dt));
+        this.fullMapCursorZ = Math.max(-465, Math.min(465, (this.fullMapCursorZ || 0) + ly * Math.abs(ly) * speed * dt + ly * speed * 0.35 * dt));
+        this._fullMapCursorMode = 'stick';
+
+        // Smoothly pan camera when cursor reaches viewport edges while zoomed in
+        const tf = this._fullMapTransform;
+        if (tf && tf.zoom > 1.04 && this.fullMapCanvas) {
+          const halfVisX = (this.fullMapCanvas.width * 0.36) / tf.scale;
+          const halfVisZ = (this.fullMapCanvas.height * 0.36) / tf.scale;
+          if (this.fullMapCursorX > this.fullMapPanX + halfVisX) {
+            this.fullMapPanX += this.fullMapCursorX - (this.fullMapPanX + halfVisX);
+          } else if (this.fullMapCursorX < this.fullMapPanX - halfVisX) {
+            this.fullMapPanX += this.fullMapCursorX - (this.fullMapPanX - halfVisX);
+          }
+          if (this.fullMapCursorZ > this.fullMapPanZ + halfVisZ) {
+            this.fullMapPanZ += this.fullMapCursorZ - (this.fullMapPanZ + halfVisZ);
+          } else if (this.fullMapCursorZ < this.fullMapPanZ - halfVisZ) {
+            this.fullMapPanZ += this.fullMapCursorZ - (this.fullMapPanZ - halfVisZ);
+          }
+          this._clampFullMapPan();
+        }
+      }
+
+      // Right Stick pans the zoomed map independently
+      const rxRaw = axes[2] || 0;
+      const ryRaw = axes[3] || 0;
+      const rx = Math.abs(rxRaw) > 0.18 ? rxRaw : 0;
+      const ry = Math.abs(ryRaw) > 0.18 ? ryRaw : 0;
+      if ((rx !== 0 || ry !== 0) && (this.fullMapZoom || 1) > 1.04) {
+        const panSpeed = 560 / Math.max(1, this.fullMapZoom || 1);
+        this.fullMapPanX = (this.fullMapPanX ?? -90) + rx * panSpeed * dt;
+        this.fullMapPanZ = (this.fullMapPanZ ?? 0) + ry * panSpeed * dt;
+        this._clampFullMapPan();
+      }
+
+      // D-Pad Up/Down cycles All Places Legend & centers cursor on item
+      if (pois.length) {
+        const moveUp = justPressed(12) || (pressed(12) && this._gpMenuCooldown <= 0);
+        const moveDown = justPressed(13) || (pressed(13) && this._gpMenuCooldown <= 0);
+        if (moveUp || moveDown) {
+          this._fullMapFocusIdx = ((this._fullMapFocusIdx || 0) + (moveDown ? 1 : -1) + pois.length) % pois.length;
+          this._gpMenuCooldown = (justPressed(12) || justPressed(13)) ? 0.2 : 0.14;
+          const poi = pois[this._fullMapFocusIdx];
+          if (poi) {
+            this.fullMapCursorX = poi.x;
+            this.fullMapCursorZ = poi.z;
+            this._fullMapCursorMode = 'legend';
+            if ((this.fullMapZoom || 1) > 1.05) {
+              this.fullMapPanX = poi.x;
+              this.fullMapPanZ = poi.z;
+              this._clampFullMapPan();
+            }
+          }
           this.renderFullMapLegend();
-          this.updateDashDisplayCanvas(true);
-          this.playInteractionAudio?.('tap');
-          this.showPickupToast(`Waypoint set: ${poi.label}`, 'info');
+          const focusedEl = this.fullMapLegendListEl?.querySelector(`[data-poi-index="${this._fullMapFocusIdx}"]`);
+          focusedEl?.scrollIntoView?.({ block: 'nearest' });
+        }
+      }
+
+      // Cross (X / 0) places waypoint at cursor or focused Legend POI
+      if (justPressed(0)) {
+        if (this._fullMapCursorMode === 'legend' && pois.length) {
+          const poi = pois[Math.max(0, Math.min(pois.length - 1, this._fullMapFocusIdx || 0))];
+          if (poi) this.placeFullMapWaypointAt(poi.x, poi.z, poi);
+        } else {
+          this.placeFullMapWaypointAt(this.fullMapCursorX || 0, this.fullMapCursorZ || 0, this._fullMapHoverPoi || null);
         }
       } else if (justPressed(3)) {
         this.clearPlayerWaypoint();
@@ -25276,13 +25753,20 @@ export class Driving3DModule {
     // PS5 DualSense / Standard Gamepad context actions
     if (this.settingsPanelOpen || this.fullMapOpen) {
       zeroMovementInputs();
-      // L1 (4) and R1 (5) swap between Full Screen Map and Settings screens cleanly
+      // L1 (4) and R1 (5) cycle between Map, Settings, How to Play, and Places & Services
+      const topModesOrder = ['map', 'settings', 'howtoplay', 'guide'];
       if (justPressed(4) || justPressed(5)) {
-        this.selectSettingsTopMode(this.settingsTopMode === 'map' ? 'settings' : 'map');
+        const curIdx = Math.max(0, topModesOrder.indexOf(this.settingsTopMode));
+        const nextIdx = (curIdx + (justPressed(5) ? 1 : -1) + topModesOrder.length) % topModesOrder.length;
+        this.selectSettingsTopMode(topModesOrder[nextIdx]);
       }
       if (this.settingsTopMode === 'map') {
-        navigateLegendList();
-      } else {
+        handleBigMapGamepad();
+      } else if (this.settingsTopMode === 'howtoplay') {
+        if (justPressed(2)) {
+          this.setHowToPlayMode(this._howtoMode === 'foot' ? 'driving' : 'foot');
+        }
+      } else if (this.settingsTopMode === 'settings') {
         const settingsTabs = ['sky', 'world', 'controls', 'reading'];
         if (justPressed(2)) {
           const cur = settingsTabs.indexOf(this.settingsActiveTab);
@@ -26307,7 +26791,7 @@ export class Driving3DModule {
     }
 
     if (this.fullMapOpen || (this.settingsPanelOpen && this.settingsTopMode === 'map')) {
-      if (nowFrontMs - (this._lastFullMapDrawMs || 0) >= 120) {
+      if (nowFrontMs - (this._lastFullMapDrawMs || 0) >= 16) {
         this._lastFullMapDrawMs = nowFrontMs;
         this.renderFullScreenMap(false);
       }
@@ -29032,6 +29516,7 @@ export class Driving3DModule {
       }
     }
     this.updateMissionAndGpsUI(false);
+    this.updateDistrictBanner(dt);
     if (!this.minimapCollapsed && !this.isInCustomsGarage) {
       const nowMinimapMs = performance.now();
       const constrained = Boolean(this._qualityProfile?.constrained);
@@ -36533,6 +37018,22 @@ export class Driving3DModule {
     ctx.fillRect(ox - 61, oz + 135, 18, 16);
     ctx.strokeRect(ox - 61, oz + 135, 18, 16);
 
+    // Subtle District Zone Tints & Boundaries on Static Map Layer
+    CITY_DISTRICT_ZONES.forEach((zone) => {
+      const zw = zone.maxX - zone.minX;
+      const zh = zone.maxZ - zone.minZ;
+      if (zone.fill) {
+        ctx.fillStyle = zone.fill;
+        ctx.fillRect(ox + zone.minX, oz + zone.minZ, zw, zh);
+      }
+      ctx.save();
+      ctx.strokeStyle = zone.stroke || 'rgba(255, 255, 255, 0.16)';
+      ctx.lineWidth = 1.2;
+      ctx.setLineDash([4, 4]);
+      ctx.strokeRect(ox + zone.minX, oz + zone.minZ, zw, zh);
+      ctx.restore();
+    });
+
     // Road network base
     ctx.strokeStyle = '#2a3352';
     ctx.lineCap = 'round';
@@ -36771,6 +37272,60 @@ export class Driving3DModule {
     this.worldBuilder?.drawMinimapCustomizations(ctx, ox, oz);
 
     this.minimapStaticCanvas = c;
+  }
+
+  updateDistrictBanner(dt) {
+    if (!this.districtBannerEl || !this.districtBannerNameEl) return;
+    if (this._districtBannerTimer > 0) {
+      this._districtBannerTimer = Math.max(0, this._districtBannerTimer - dt);
+      if (this._districtBannerTimer <= 0) {
+        this.districtBannerEl.classList.remove('is-visible');
+        this.districtBannerEl.classList.add('is-hidden');
+      }
+    }
+
+    const blocked = (
+      !this.isActive ||
+      this.uiHidden ||
+      this.isInCustomsGarage ||
+      this.isInsideBuilding ||
+      this.activeShopMode ||
+      this.raceState === 'lobby' ||
+      this.pauseMenuOpen ||
+      this.settingsPanelOpen ||
+      this.fullMapOpen ||
+      this.isGameplayControlLocked?.()
+    );
+    if (blocked) {
+      if (this.uiHidden || this.isInCustomsGarage || this.isInsideBuilding || this.activeShopMode) {
+        this._districtBannerTimer = 0;
+        this.districtBannerEl.classList.remove('is-visible');
+        this.districtBannerEl.classList.add('is-hidden');
+      }
+      return;
+    }
+
+    const nowMs = performance.now();
+    if (nowMs - (this._driveLaunchAt || 0) < 1600) return;
+    if (nowMs - (this._districtLastCheckAt || 0) < 150) return;
+    this._districtLastCheckAt = nowMs;
+
+    const activeX = this.isOnFoot ? this.playerX : this.carX;
+    const activeZ = this.isOnFoot ? this.playerZ : this.carZ;
+    const zone = findDistrictAt(activeX, activeZ);
+    if (!zone || zone.id === this._currentDistrictId) return;
+
+    this._currentDistrictId = zone.id;
+    this.districtBannerNameEl.textContent = zone.name;
+    if (this.districtBannerSubEl) {
+      this.districtBannerSubEl.textContent = zone.subtitle || '';
+    }
+    this.districtBannerEl.classList.remove('is-hidden');
+    // Restart smooth fade animation
+    this.districtBannerEl.classList.remove('is-visible');
+    void this.districtBannerEl.offsetWidth;
+    this.districtBannerEl.classList.add('is-visible');
+    this._districtBannerTimer = 3.2;
   }
 
   updateMissionAndGpsUI(forceSolve = false) {
