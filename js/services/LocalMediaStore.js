@@ -9,6 +9,7 @@ const STORE_NAME = 'blobs';
 const SONGS_KEY = 'corelite_local_songs_v1';
 const VIDEOS_KEY = 'corelite_local_videos_v1';
 const VEHICLES_KEY = 'corelite_local_vehicles_v1';
+const BUILDINGS_KEY = 'corelite_local_buildings_v1';
 const DEALER_OVERRIDES_KEY = 'corelite_dealer_overrides_v1';
 
 const objectUrlCache = new Map();
@@ -111,6 +112,10 @@ export function getLocalVideos() {
 
 export function getLocalVehicles() {
   return readCatalog(VEHICLES_KEY).filter((v) => v && v.vehicleId && v.glbUrl);
+}
+
+export function getLocalBuildings() {
+  return readCatalog(BUILDINGS_KEY).filter((b) => b && b.id && b.glbUrl);
 }
 
 export async function saveLocalSong(meta, fileOrBlob) {
@@ -305,6 +310,55 @@ export async function deleteLocalVehicle(vehicleId) {
   return okGlb;
 }
 
+export async function saveLocalBuilding(meta, glbFileOrBlob) {
+  const id = String(meta?.id || `bld_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`).trim();
+  const glbKey = `building:${id}`;
+  const glbBlob = glbFileOrBlob instanceof Blob
+    ? glbFileOrBlob
+    : new Blob([glbFileOrBlob], { type: 'model/gltf-binary' });
+  const okGlb = await putBlobRecord(glbKey, glbBlob);
+  if (!okGlb) {
+    throw new Error('Browser storage could not save this 3D building model.');
+  }
+
+  try {
+    objectUrlCache.set(glbKey, URL.createObjectURL(glbBlob));
+  } catch (_err) {}
+
+  const kind = meta?.kind === 'prop' ? 'prop' : 'building';
+  const entry = {
+    id,
+    label: String(meta?.label || meta?.name || 'Custom Build').trim().slice(0, 72) || 'Custom Build',
+    desc: String(meta?.desc || meta?.description || 'Published from Buildings & Props Studio').trim().slice(0, 160),
+    kind,
+    category: kind === 'prop' ? 'props' : 'buildings',
+    glbUrl: String(meta?.glbUrl && !String(meta.glbUrl).startsWith('cloud://') ? meta.glbUrl : `idb://${id}`),
+    w: Number(meta?.w) || (kind === 'prop' ? 4 : 16),
+    l: Number(meta?.l) || (kind === 'prop' ? 4 : 16),
+    h: Number(meta?.h) || (kind === 'prop' ? 4 : 14),
+    floors: Math.max(1, Math.round(Number(meta?.floors) || 1)),
+    partsCount: Math.max(1, Math.round(Number(meta?.partsCount) || 1)),
+    color: String(meta?.color || '#f2b950').slice(0, 16),
+    sizeBytes: Number(glbBlob.size || meta?.sizeBytes || 0),
+    chunkCount: Number(meta?.chunkCount) || 0,
+    isCustomBuild: true,
+    isLocal: true,
+    createdAtMs: Number(meta?.createdAtMs) || Date.now()
+  };
+
+  const existing = getLocalBuildings().filter((b) => b.id !== id);
+  writeCatalog(BUILDINGS_KEY, [entry, ...existing]);
+  return entry;
+}
+
+export async function deleteLocalBuilding(buildId) {
+  const id = String(buildId || '').trim();
+  if (!id) return false;
+  const next = getLocalBuildings().filter((b) => b.id !== id);
+  writeCatalog(BUILDINGS_KEY, next);
+  return deleteBlobRecord(`building:${id}`);
+}
+
 export async function resolveMediaUrl(rawUrl) {
   const url = String(rawUrl || '').trim();
   if (!url) return '';
@@ -319,10 +373,12 @@ export async function resolveMediaUrl(rawUrl) {
     candidates = [`vehicle_livery:${id.slice(7)}`];
   } else if (id.startsWith('veh_')) {
     candidates = [`vehicle:${id}`];
+  } else if (id.startsWith('bld_')) {
+    candidates = [`building:${id}`];
   } else if (id.startsWith('vid_')) {
-    candidates = [`video:${id}`, `song:${id}`, `vehicle:${id}`];
+    candidates = [`video:${id}`, `song:${id}`, `vehicle:${id}`, `building:${id}`];
   } else {
-    candidates = [`song:${id}`, `video:${id}`, `vehicle:${id}`];
+    candidates = [`song:${id}`, `video:${id}`, `vehicle:${id}`, `building:${id}`];
   }
 
   for (const key of candidates) {

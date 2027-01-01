@@ -13,6 +13,10 @@ import {
   createEmptyWorldLayout,
   normalizeWorldLayout
 } from '../services/AccountService.js?v=35';
+import {
+  getLocalBuildings,
+  resolveMediaUrl
+} from '../services/LocalMediaStore.js?v=3';
 
 const WORLD_SURFACE_STYLE_PREFIX = '__surf:';
 import {
@@ -842,113 +846,177 @@ export class DriveWorldBuilder {
   async refreshDiscoveredAssets({ silent = false, syncGitHub = false } = {}) {
     try {
       const qs = syncGitHub ? `sync=github&t=${Date.now()}` : `t=${Date.now()}`;
-      let res = await fetch(`api/world-builder/assets?${qs}`, { cache: 'no-store' }).catch(() => null);
-      if (!res || !res.ok) {
-        res = await fetch(`/api/world-builder/assets?${qs}`, { cache: 'no-store' }).catch(() => null);
-      }
+      const [assetsRes, buildsRes, cloudBuilds] = await Promise.all([
+        (async () => {
+          let r = await fetch(`api/world-builder/assets?${qs}`, { cache: 'no-store' }).catch(() => null);
+          if (!r || !r.ok) {
+            r = await fetch(`/api/world-builder/assets?${qs}`, { cache: 'no-store' }).catch(() => null);
+          }
+          return r;
+        })(),
+        (async () => {
+          let r = await fetch(`api/buildings/list?t=${Date.now()}`, { cache: 'no-store' }).catch(() => null);
+          if (!r || !r.ok) {
+            r = await fetch(`/api/buildings/list?t=${Date.now()}`, { cache: 'no-store' }).catch(() => null);
+          }
+          return r;
+        })(),
+        AccountService.fetchSharedBuildings().catch(() => [])
+      ]);
 
       let payload = null;
-      if (res && res.ok) {
-        try {
-          payload = await res.json();
-        } catch (_parseErr) {
-          payload = null;
+      if (assetsRes && assetsRes.ok) {
+        const ct = String(assetsRes.headers.get('content-type') || '').toLowerCase();
+        if (ct.includes('json')) {
+          try {
+            payload = await assetsRes.json();
+          } catch (_parseErr) {
+            payload = null;
+          }
         }
       }
 
-      if (!res || !res.ok || !payload || !Array.isArray(payload.assets)) {
-        // Direct GitHub fallback when local /api asset server is unreachable, blocked, or returned non-JSON
-        try {
-          const directAssets = await this.fetchAssetsDirectFromGitHub();
-          const seenUrls = new Set(directAssets.map((a) => a.glbUrl));
-          KNOWN_REPO_WORLD_ASSETS.forEach((seed) => {
-            if (!seenUrls.has(seed.glbUrl)) {
-              seenUrls.add(seed.glbUrl);
-              directAssets.push({ ...seed });
-            }
+      const loadedFromApi = Boolean(payload && Array.isArray(payload.assets));
+      let customDiscovered = [];
+      let usedGitHubFallback = false;
+      let ghFallbackErr = null;
+
+      if (loadedFromApi) {
+        payload.assets.forEach((asset) => {
+          if (!asset?.url || asset.builtinKey) return;
+          const isProp = asset.kind === 'prop' || asset.category === 'props';
+          const isCustomBuild = Boolean(asset.isCustomBuild);
+          customDiscovered.push({
+            id: asset.id,
+            buildId: asset.buildId || (isCustomBuild ? String(asset.id).replace(/^bld_/, '') : undefined),
+            kind: isProp ? 'prop' : 'building',
+            category: asset.category === 'props' ? 'props' : asset.category === 'roads' ? 'roads' : 'buildings',
+            isCustomBuild,
+            label: isCustomBuild ? asset.label : `${asset.label} (.glb)`,
+            desc: isCustomBuild
+              ? (asset.desc || `Studio ${isProp ? 'Prop' : 'Building'} (${Math.round(asset.w || 16)}×${Math.round(asset.l || 16)}×${Math.round(asset.h || 18)}m)`)
+              : `GitHub: ${asset.relPath || asset.fileName}`,
+            glbUrl: asset.url,
+            isAutoAsset: true,
+            w: Number(asset.w) > 0 ? Number(asset.w) : (isProp ? 4 : 18),
+            l: Number(asset.l) > 0 ? Number(asset.l) : (isProp ? 4 : 18),
+            h: Number(asset.h) > 0 ? Number(asset.h) : (isProp ? 4.5 : 22),
+            color: asset.color || (isCustomBuild ? '#f2b950' : '#7ef3ff')
           });
-          this.discoveredAssets = directAssets;
-          if (this.overlayEl && !this.overlayEl.classList.contains('is-hidden')) {
-            this.refreshPalette();
-          }
-          if (!silent) {
-            this.setStatus(
-              `Synced directly from GitHub — ${directAssets.length} extra .glb/.gltf model${directAssets.length === 1 ? '' : 's'} ready in Toolbox!`
-            );
-          }
-          return directAssets;
+        });
+      } else {
+        usedGitHubFallback = true;
+        try {
+          customDiscovered = await this.fetchAssetsDirectFromGitHub();
         } catch (ghErr) {
-          if (!silent) {
-            const serverErr = res ? `HTTP ${res.status}` : 'offline';
-            this.setStatus(
-              `Rescan offline (${serverErr} / ${ghErr?.message || 'GitHub unreachable'}) — showing ${this.discoveredAssets.length} cached models.`
-            );
-          }
-          return this.discoveredAssets;
+          ghFallbackErr = ghErr;
+          customDiscovered = this.discoveredAssets.filter((a) => !a.isCustomBuild);
         }
       }
 
-      const rawAssets = payload.assets;
+      // Collect custom Studio builds from Express (/api/buildings/list), Firestore (sharedBuildings), and IndexedDB
+      let serverBuilds = [];
+      if (buildsRes && buildsRes.ok) {
+        const ct = String(buildsRes.headers.get('content-type') || '').toLowerCase();
+        if (ct.includes('json')) {
+          const bData = await buildsRes.json().catch(() => null);
+          if (Array.isArray(bData?.buildings)) {
+            serverBuilds = bData.buildings;
+          }
+        }
+      }
+      let localBuilds = [];
+      try {
+        localBuilds = getLocalBuildings();
+      } catch (_localErr) {
+        localBuilds = [];
+      }
 
-      const customDiscovered = [];
-      const seenUrls = new Set();
-      rawAssets.forEach((asset) => {
-        if (!asset?.url || asset.builtinKey) return;
-        const isProp = asset.kind === 'prop' || asset.category === 'props';
-        const isCustomBuild = Boolean(asset.isCustomBuild);
-        seenUrls.add(asset.url);
-        customDiscovered.push({
-          id: asset.id,
-          buildId: asset.buildId || (isCustomBuild ? String(asset.id).replace(/^bld_/, '') : undefined),
+      const customBuildsById = new Map();
+      const upsertCustomBuild = (raw, source) => {
+        if (!raw) return;
+        const rawId = String(raw.buildId || raw.id || '').trim();
+        const normId = rawId.startsWith('bld_') ? rawId : (rawId ? `bld_${rawId}` : '');
+        if (!normId && !raw.glbUrl) return;
+        const key = normId || String(raw.glbUrl);
+        const prev = customBuildsById.get(key) || {};
+        const prevUrl = String(prev.glbUrl || '');
+        const nextUrl = String(raw.glbUrl || '');
+        let chosenUrl = nextUrl || prevUrl;
+        if (!loadedFromApi) {
+          // On static hosting (no Express), prefer idb://, firebasestorage, or cloud:// over unreachable public/uploads/...
+          const isStaticReachable = (u) => u && (
+            u.startsWith('idb://')
+            || u.startsWith('cloud://')
+            || /^https?:\/\//i.test(u)
+          );
+          if (isStaticReachable(nextUrl)) {
+            chosenUrl = nextUrl;
+          } else if (isStaticReachable(prevUrl)) {
+            chosenUrl = prevUrl;
+          } else if (source === 'cloud' && normId) {
+            chosenUrl = `cloud://${normId}`;
+          }
+        } else if (source === 'local' && prevUrl && !prevUrl.startsWith('idb://')) {
+          chosenUrl = prevUrl;
+        }
+        customBuildsById.set(key, {
+          ...prev,
+          ...raw,
+          id: normId || raw.id,
+          buildId: normId || raw.buildId || raw.id,
+          glbUrl: chosenUrl,
+          chunkCount: Math.max(Number(prev.chunkCount) || 0, Number(raw.chunkCount) || 0)
+        });
+      };
+
+      localBuilds.forEach((b) => upsertCustomBuild(b, 'local'));
+      (Array.isArray(cloudBuilds) ? cloudBuilds : []).forEach((b) => upsertCustomBuild(b, 'cloud'));
+      serverBuilds.forEach((b) => upsertCustomBuild(b, 'server'));
+
+      const seenUrls = new Set(customDiscovered.map((a) => a.glbUrl).filter(Boolean));
+      const seenBuildIds = new Set(
+        customDiscovered
+          .filter((a) => a.isCustomBuild)
+          .map((a) => String(a.buildId || a.id || '').trim())
+          .filter(Boolean)
+      );
+
+      const studioEntries = Array.from(customBuildsById.values());
+      studioEntries.sort((a, b) => (Number(a.createdAtMs) || 0) - (Number(b.createdAtMs) || 0));
+      studioEntries.forEach((b) => {
+        if (!b?.glbUrl) return;
+        const bId = String(b.buildId || b.id || '').trim();
+        if (seenUrls.has(b.glbUrl) || (bId && seenBuildIds.has(bId))) {
+          // Enrich existing entry with chunkCount if present from Firestore
+          if (bId && Number(b.chunkCount) > 0) {
+            const existing = customDiscovered.find((a) => a.glbUrl === b.glbUrl || a.buildId === bId || a.id === bId);
+            if (existing) existing.chunkCount = Math.max(Number(existing.chunkCount) || 0, Number(b.chunkCount) || 0);
+          }
+          return;
+        }
+        seenUrls.add(b.glbUrl);
+        if (bId) seenBuildIds.add(bId);
+        const isProp = b.kind === 'prop' || b.category === 'props';
+        customDiscovered.unshift({
+          id: b.paletteId || b.id || bId,
+          buildId: bId || b.id,
           kind: isProp ? 'prop' : 'building',
-          category: asset.category === 'props' ? 'props' : asset.category === 'roads' ? 'roads' : 'buildings',
-          isCustomBuild,
-          label: isCustomBuild ? asset.label : `${asset.label} (.glb)`,
-          desc: isCustomBuild
-            ? (asset.desc || `Studio ${isProp ? 'Prop' : 'Building'} (${Math.round(asset.w || 16)}×${Math.round(asset.l || 16)}×${Math.round(asset.h || 18)}m)`)
-            : `GitHub: ${asset.relPath || asset.fileName}`,
-          glbUrl: asset.url,
+          category: isProp ? 'props' : 'buildings',
+          isCustomBuild: true,
+          label: b.label || b.name || 'Custom Build',
+          desc: b.desc || b.description || `Studio ${isProp ? 'Prop' : 'Building'} (${Math.round(b.w || 14)}×${Math.round(b.l || 14)}×${Math.round(b.h || 14)}m)`,
+          glbUrl: b.glbUrl,
+          chunkCount: Number(b.chunkCount) || 0,
           isAutoAsset: true,
-          w: Number(asset.w) > 0 ? Number(asset.w) : (isProp ? 4 : 18),
-          l: Number(asset.l) > 0 ? Number(asset.l) : (isProp ? 4 : 18),
-          h: Number(asset.h) > 0 ? Number(asset.h) : (isProp ? 4.5 : 22),
-          color: asset.color || (isCustomBuild ? '#f2b950' : '#7ef3ff')
+          w: Number(b.w) > 0 ? Number(b.w) : (isProp ? 4 : 16),
+          l: Number(b.l) > 0 ? Number(b.l) : (isProp ? 4 : 16),
+          h: Number(b.h) > 0 ? Number(b.h) : (isProp ? 4 : 18),
+          color: b.color || '#f2b950'
         });
       });
 
-      // Also merge /api/buildings/list directly so newly published Building Studio assets appear immediately
-      try {
-        const bRes = await fetch(`api/buildings/list?t=${Date.now()}`, { cache: 'no-store' }).catch(() => null);
-        if (bRes && bRes.ok) {
-          const bData = await bRes.json().catch(() => null);
-          const builds = Array.isArray(bData?.buildings) ? bData.buildings : [];
-          for (let i = builds.length - 1; i >= 0; i -= 1) {
-            const b = builds[i];
-            if (!b?.glbUrl || seenUrls.has(b.glbUrl)) continue;
-            seenUrls.add(b.glbUrl);
-            const isProp = b.kind === 'prop' || b.category === 'props';
-            customDiscovered.unshift({
-              id: b.paletteId || b.id || `bld_${b.id}`,
-              buildId: b.id,
-              kind: isProp ? 'prop' : 'building',
-              category: isProp ? 'props' : 'buildings',
-              isCustomBuild: true,
-              label: b.label || b.name || 'Custom Build',
-              desc: b.desc || b.description || `Studio ${isProp ? 'Prop' : 'Building'} (${Math.round(b.w || 14)}×${Math.round(b.l || 14)}×${Math.round(b.h || 14)}m)`,
-              glbUrl: b.glbUrl,
-              isAutoAsset: true,
-              w: Number(b.w) > 0 ? Number(b.w) : (isProp ? 4 : 16),
-              l: Number(b.l) > 0 ? Number(b.l) : (isProp ? 4 : 16),
-              h: Number(b.h) > 0 ? Number(b.h) : (isProp ? 4 : 18),
-              color: b.color || '#f2b950'
-            });
-          }
-        }
-      } catch (_bErr) {
-        // Ignore optional studio builds fetch errors
-      }
-
-      // Preserve any known repo assets if server returned empty/partial list
+      // Preserve any known repo assets if server/GitHub returned empty/partial list
       KNOWN_REPO_WORLD_ASSETS.forEach((seed) => {
         if (!seenUrls.has(seed.glbUrl)) {
           seenUrls.add(seed.glbUrl);
@@ -961,24 +1029,35 @@ export class DriveWorldBuilder {
         this.refreshPalette();
       }
       if (!silent) {
-        const downloaded = Array.isArray(payload?.sync?.downloaded) ? payload.sync.downloaded : [];
-        const syncErr = payload?.sync?.error;
-        if (downloaded.length > 0) {
-          const names = downloaded.map((p) => p.split('/').pop()).slice(0, 3).join(', ');
-          const extra = downloaded.length > 3 ? ` +${downloaded.length - 3} more` : '';
+        if (usedGitHubFallback && ghFallbackErr && studioEntries.length === 0) {
+          const serverErr = assetsRes ? `HTTP ${assetsRes.status}` : 'offline';
           this.setStatus(
-            `Pulled ${downloaded.length} new GitHub model${downloaded.length === 1 ? '' : 's'} (${names}${extra}) into assets/ — ${customDiscovered.length} extra asset${customDiscovered.length === 1 ? '' : 's'} ready!`
+            `Rescan offline (${serverErr} / ${ghFallbackErr?.message || 'GitHub unreachable'}) — showing ${customDiscovered.length} cached models.`
           );
-        } else if (syncErr) {
+        } else if (usedGitHubFallback) {
           this.setStatus(
-            `GitHub sync note (${syncErr}) — showing ${customDiscovered.length} extra asset${customDiscovered.length === 1 ? '' : 's'}.`
+            `Synced directly from cloud & GitHub — ${customDiscovered.length} .glb/.gltf & studio asset${customDiscovered.length === 1 ? '' : 's'} ready in Toolbox!`
           );
         } else {
-          this.setStatus(
-            customDiscovered.length > 0
-              ? `Up to date — ${customDiscovered.length} .glb/.gltf & studio asset${customDiscovered.length === 1 ? '' : 's'} in Toolbox!`
-              : 'Synced — publish builds from Building Studio or add .glb files to assets/.'
-          );
+          const downloaded = Array.isArray(payload?.sync?.downloaded) ? payload.sync.downloaded : [];
+          const syncErr = payload?.sync?.error;
+          if (downloaded.length > 0) {
+            const names = downloaded.map((p) => p.split('/').pop()).slice(0, 3).join(', ');
+            const extra = downloaded.length > 3 ? ` +${downloaded.length - 3} more` : '';
+            this.setStatus(
+              `Pulled ${downloaded.length} new GitHub model${downloaded.length === 1 ? '' : 's'} (${names}${extra}) into assets/ — ${customDiscovered.length} extra asset${customDiscovered.length === 1 ? '' : 's'} ready!`
+            );
+          } else if (syncErr) {
+            this.setStatus(
+              `GitHub sync note (${syncErr}) — showing ${customDiscovered.length} extra asset${customDiscovered.length === 1 ? '' : 's'}.`
+            );
+          } else {
+            this.setStatus(
+              customDiscovered.length > 0
+                ? `Up to date — ${customDiscovered.length} .glb/.gltf & studio asset${customDiscovered.length === 1 ? '' : 's'} in Toolbox!`
+                : 'Synced — publish builds from Building Studio or add .glb files to assets/.'
+            );
+          }
         }
       }
       return customDiscovered;
@@ -6982,6 +7061,80 @@ export class DriveWorldBuilder {
     });
   }
 
+  async _resolveBuildingGlbLoadUrl(rawUrl) {
+    const url = String(rawUrl || '').trim();
+    if (!url) return '';
+    if (!this._cloudGlbBlobCache) {
+      this._cloudGlbBlobCache = new Map();
+    }
+    if (this._cloudGlbBlobCache.has(url)) {
+      return this._cloudGlbBlobCache.get(url);
+    }
+
+    if (url.startsWith('idb://')) {
+      const localUrl = await resolveMediaUrl(url).catch(() => '');
+      if (localUrl) return localUrl;
+      const buildId = url.slice(6).trim();
+      const buf = buildId ? await AccountService.fetchSharedBuildingGlbBuffer(buildId).catch(() => null) : null;
+      if (buf && buf.byteLength) {
+        const blobUrl = URL.createObjectURL(new Blob([buf], { type: 'model/gltf-binary' }));
+        this._cloudGlbBlobCache.set(url, blobUrl);
+        return blobUrl;
+      }
+      return '';
+    }
+
+    if (url.startsWith('cloud://')) {
+      const buildId = url.slice(8).trim();
+      if (buildId) {
+        const localUrl = await resolveMediaUrl(`idb://${buildId}`).catch(() => '');
+        if (localUrl) return localUrl;
+        const buf = await AccountService.fetchSharedBuildingGlbBuffer(buildId).catch(() => null);
+        if (buf && buf.byteLength) {
+          const blobUrl = URL.createObjectURL(new Blob([buf], { type: 'model/gltf-binary' }));
+          this._cloudGlbBlobCache.set(url, blobUrl);
+          return blobUrl;
+        }
+      }
+      return '';
+    }
+
+    return url;
+  }
+
+  async _resolveFallbackCustomGlbUrl(rawUrl) {
+    const url = String(rawUrl || '').trim();
+    if (!url) return '';
+    if (!this._cloudGlbBlobCache) {
+      this._cloudGlbBlobCache = new Map();
+    }
+    if (this._cloudGlbBlobCache.has(url)) {
+      return this._cloudGlbBlobCache.get(url);
+    }
+    let buildId = '';
+    const matchAsset = this.discoveredAssets.find((a) => a.glbUrl === url && a.isCustomBuild);
+    if (matchAsset) {
+      buildId = String(matchAsset.buildId || matchAsset.id || '').trim();
+    }
+    if (!buildId) {
+      const m = url.match(/public\/uploads\/buildings\/([^/?#]+?)\.glb(?:$|[?#])/i);
+      if (m && m[1]) buildId = m[1];
+    }
+    if (!buildId) return '';
+    const localUrl = await resolveMediaUrl(`idb://${buildId}`).catch(() => '');
+    if (localUrl) {
+      this._cloudGlbBlobCache.set(url, localUrl);
+      return localUrl;
+    }
+    const buf = await AccountService.fetchSharedBuildingGlbBuffer(buildId).catch(() => null);
+    if (buf && buf.byteLength) {
+      const blobUrl = URL.createObjectURL(new Blob([buf], { type: 'model/gltf-binary' }));
+      this._cloudGlbBlobCache.set(url, blobUrl);
+      return blobUrl;
+    }
+    return '';
+  }
+
   async ensureGlbTemplateLoaded(glbUrl, itemKind = 'building') {
     if (!glbUrl) return null;
     if (this.glbResolvedTemplates.has(glbUrl)) {
@@ -6999,14 +7152,30 @@ export class DriveWorldBuilder {
 
       const executeLoad = async () => {
         const loader = await host.ensureConfiguredGltfLoader();
-        const gltf = await loadGltfCached(THREE, loader, glbUrl, {
+        const loadOpts = {
           clone: true,
           maxTexSize: qp.secondaryBuildingTexSize || qp.maxTexSize,
           dataTexSize: qp.dataTexSize,
           maxAnisotropy: qp.maxAnisotropy,
           label: `WorldBuilder ${itemKind}`
-        });
-        return gltf;
+        };
+        const resolvedUrl = await this._resolveBuildingGlbLoadUrl(glbUrl);
+        if (resolvedUrl) {
+          try {
+            return await loadGltfCached(THREE, loader, resolvedUrl, loadOpts);
+          } catch (primaryErr) {
+            const fallbackBlobUrl = await this._resolveFallbackCustomGlbUrl(glbUrl);
+            if (fallbackBlobUrl && fallbackBlobUrl !== resolvedUrl) {
+              return await loadGltfCached(THREE, loader, fallbackBlobUrl, loadOpts);
+            }
+            throw primaryErr;
+          }
+        }
+        const fallbackBlobUrl = await this._resolveFallbackCustomGlbUrl(glbUrl);
+        if (fallbackBlobUrl) {
+          return await loadGltfCached(THREE, loader, fallbackBlobUrl, loadOpts);
+        }
+        throw new Error(`Could not resolve GLB URL: ${glbUrl}`);
       };
 
       try {

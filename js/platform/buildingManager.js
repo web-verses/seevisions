@@ -7,10 +7,70 @@
    - Direct .GLB bake & publish into 3D Drive World Builder Toolbox
    ========================================================================== */
 
-import * as THREE from 'three';
-import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { TransformControls } from 'three/addons/controls/TransformControls.js';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+const THREE_JSDELIVR_BASE = 'https://cdn.jsdelivr.net/npm/three@0.188.0';
+const THREE_ESMSH_BASE = 'https://esm.sh/three@0.188.0';
+const DRACO_CDN_PATH = `${THREE_JSDELIVR_BASE}/examples/jsm/libs/draco/gltf/`;
+
+let THREE = null;
+let OrbitControls = null;
+let TransformControls = null;
+let GLTFLoader = null;
+let DRACOLoader = null;
+let MeshoptDecoder = null;
+let USING_CDN_THREE = false;
+let _buildingThreePromise = null;
+
+async function ensureBuildingThreeDeps() {
+  if (THREE && OrbitControls && TransformControls && GLTFLoader && DRACOLoader) return;
+  if (_buildingThreePromise) return _buildingThreePromise;
+
+  _buildingThreePromise = (async () => {
+    const loadFromBase = async (baseUrl, isJsdelivr) => {
+      const suffix = isJsdelivr ? '/+esm' : '';
+      const threeEntry = isJsdelivr ? `${baseUrl}/+esm` : baseUrl;
+      const [threeMod, orbitMod, transformMod, gltfMod, dracoMod, meshoptMod] = await Promise.all([
+        import(threeEntry),
+        import(`${baseUrl}/examples/jsm/controls/OrbitControls.js${suffix}`),
+        import(`${baseUrl}/examples/jsm/controls/TransformControls.js${suffix}`),
+        import(`${baseUrl}/examples/jsm/loaders/GLTFLoader.js${suffix}`),
+        import(`${baseUrl}/examples/jsm/loaders/DRACOLoader.js${suffix}`),
+        import(`${baseUrl}/examples/jsm/libs/meshopt_decoder.module.js${suffix}`).catch(() => ({ MeshoptDecoder: null }))
+      ]);
+      return { threeMod, orbitMod, transformMod, gltfMod, dracoMod, meshoptMod };
+    };
+
+    let mods = null;
+    try {
+      const [threeMod, orbitMod, transformMod, gltfMod, dracoMod, meshoptMod] = await Promise.all([
+        import('three'),
+        import('three/addons/controls/OrbitControls.js'),
+        import('three/addons/controls/TransformControls.js'),
+        import('three/addons/loaders/GLTFLoader.js'),
+        import('three/addons/loaders/DRACOLoader.js'),
+        import('three/addons/libs/meshopt_decoder.module.js').catch(() => ({ MeshoptDecoder: null }))
+      ]);
+      mods = { threeMod, orbitMod, transformMod, gltfMod, dracoMod, meshoptMod };
+      USING_CDN_THREE = false;
+    } catch (_localErr) {
+      USING_CDN_THREE = true;
+      try {
+        mods = await loadFromBase(THREE_JSDELIVR_BASE, true);
+      } catch (_jsdErr) {
+        mods = await loadFromBase(THREE_ESMSH_BASE, false);
+      }
+    }
+
+    THREE = mods.threeMod;
+    OrbitControls = mods.orbitMod.OrbitControls;
+    TransformControls = mods.transformMod.TransformControls;
+    GLTFLoader = mods.gltfMod.GLTFLoader;
+    DRACOLoader = mods.dracoMod.DRACOLoader;
+    MeshoptDecoder = mods.meshoptMod?.MeshoptDecoder || mods.meshoptMod?.default || null;
+  })();
+
+  return _buildingThreePromise;
+}
+
 import {
   BUILDER_CUSTOM_ASSETS_PALETTE,
   BUILDER_MATERIAL_PRESETS,
@@ -41,6 +101,13 @@ import {
   serializeObjectToGlbBuffer,
   exportObjectAsGlb
 } from '../studio/StudioExporter.js?v=1';
+import { AccountService } from '../services/AccountService.js?v=35';
+import {
+  getLocalBuildings,
+  saveLocalBuilding,
+  deleteLocalBuilding,
+  resolveMediaUrl
+} from '../services/LocalMediaStore.js?v=3';
 
 function $(id) {
   return document.getElementById(id);
@@ -113,10 +180,20 @@ class BuildingStudioApp {
     this.faceHandlesGroup = new THREE.Group();
 
     this.gltfLoader = new GLTFLoader();
+    if (DRACOLoader) {
+      const dracoLoader = new DRACOLoader();
+      dracoLoader.setDecoderPath(USING_CDN_THREE ? DRACO_CDN_PATH : './vendor/three/examples/jsm/libs/draco/gltf/');
+      this.gltfLoader.setDRACOLoader(dracoLoader);
+    }
+    if (MeshoptDecoder) {
+      this.gltfLoader.setMeshoptDecoder(MeshoptDecoder);
+    }
     this.glbCache = new Map();
+    this.resolvedBlobUrlCache = new Map();
     this.uploadedGlbs = []; // { id, label, url, category }
     this.repoGlbAssets = [];
     this.publishedBuilds = [];
+    this.accountService = AccountService;
 
     this.selectedNodes = [];
     this.showFaceHandles = true;
@@ -140,9 +217,52 @@ class BuildingStudioApp {
 
     this.initScene();
     this.bindUI();
+    this.initAuthUI();
     this.initCatalogData();
     this.runDefaultAssembly();
     this.animate();
+  }
+
+  initAuthUI() {
+    this.accountService?.init?.().catch(() => {});
+    const updateAuthLabels = (state) => {
+      const topBtn = $('btn-bm-account');
+      const sideBtn = $('btn-bm-signin');
+      const sideLbl = $('bm-cloud-auth-label');
+      const signedIn = Boolean(state?.signedIn && state?.user);
+      const email = state?.user?.email || state?.user?.displayName || 'Account';
+      if (topBtn) {
+        topBtn.textContent = signedIn ? (state?.user?.displayName || 'Cloud On') : 'Sign In';
+        topBtn.classList.toggle('is-active', signedIn);
+      }
+      if (sideLbl) {
+        sideLbl.textContent = signedIn
+          ? `Cloud Sync Active (${email})`
+          : 'Sign in with Google to sync builds across live site & devices';
+      }
+      if (sideBtn) {
+        sideBtn.textContent = signedIn ? 'Sign Out' : 'Sign In';
+      }
+    };
+
+    const handleAuthClick = async () => {
+      try {
+        if (this.accountService?.user) {
+          await this.accountService.signOut();
+          this.setStatus('Signed out of Cloud Sync (local storage remains active).');
+        } else {
+          await this.accountService.signInWithGoogle();
+          await this.refreshServerAssets();
+          this.setStatus('Signed in — Cloud Sync enabled for Buildings & Props!');
+        }
+      } catch (err) {
+        this.setStatus(`Auth error: ${err?.message || 'Sign-in cancelled'}`);
+      }
+    };
+
+    $('btn-bm-account')?.addEventListener('click', handleAuthClick);
+    $('btn-bm-signin')?.addEventListener('click', handleAuthClick);
+    this.accountService?.onChange?.((st) => updateAuthLabels(st));
   }
 
   initScene() {
@@ -399,33 +519,127 @@ class BuildingStudioApp {
     await this.refreshServerAssets();
   }
 
+  async fetchRepoGlbsFromGitHub() {
+    const repo = 'web-verses/seevisions';
+    const branch = 'main';
+    const skip = new Set([
+      'ac_-_bmw_1m_free.glb', 'nissan_silvia_s14.glb', 'police car1.glb',
+      'character___rigged.glb', 'fashioncharacter___rigged.glb',
+      'ntaleel.glb', 'niris.glb', 'rigged_arms.glb',
+      'taleelhawaian.glb', 'irishawaian.glb', 'taleeldress.glb', 'irisdress.glb', 'zack.glb'
+    ]);
+    const res = await fetch(`https://api.github.com/repos/${repo}/git/trees/${branch}?recursive=1`, { cache: 'no-store' });
+    if (!res.ok) return [];
+    const data = await res.json().catch(() => null);
+    const entries = Array.isArray(data?.tree) ? data.tree : [];
+    const out = [];
+    for (const e of entries) {
+      if (!e || e.type !== 'blob' || typeof e.path !== 'string') continue;
+      if (!/\.(glb|gltf)$/i.test(e.path)) continue;
+      if (!e.path.startsWith('assets/') && !e.path.startsWith('public/assets/')) continue;
+      if (e.path.startsWith('public/assets/aistudio/')) continue;
+      const fn = e.path.split('/').pop() || e.path;
+      if (skip.has(fn)) continue;
+      const isProp = e.path.toLowerCase().includes('/props/') ||
+        /(?:^|[_\-\s.])(?:lamp|pole|light|palm|tree|fir|spruce|pine|bench|sign|hydrant|barrier|tire|fence|bush|rock|crate|trash|bollard|pump|prop|cone|cones|shack|rooftop)(?:$|[_\-\s.\d])/i.test(fn);
+      const label = fn.replace(/\.(glb|gltf)$/i, '').replace(/[_-]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+      out.push({
+        id: `gh_${e.path.replace(/[^a-zA-Z0-9_-]/g, '_').toLowerCase()}`,
+        label,
+        category: isProp ? 'prop' : 'glb',
+        url: e.path.split('/').map((s) => encodeURIComponent(s)).join('/'),
+        desc: e.path
+      });
+    }
+    return out;
+  }
+
+  mergePublishedBuilds(...lists) {
+    const byId = new Map();
+    lists.forEach((list) => {
+      if (!Array.isArray(list)) return;
+      list.forEach((b) => {
+        if (!b || typeof b !== 'object' || !b.id) return;
+        const id = String(b.id).trim();
+        if (!id) return;
+        const prev = byId.get(id);
+        if (!prev) {
+          byId.set(id, { ...b, id });
+          return;
+        }
+        const isDirect = (u) => Boolean(u && !String(u).startsWith('cloud://') && !String(u).startsWith('idb://'));
+        const glbUrl = isDirect(b.glbUrl)
+          ? b.glbUrl
+          : isDirect(prev.glbUrl)
+            ? prev.glbUrl
+            : (b.glbUrl || prev.glbUrl);
+        byId.set(id, {
+          ...prev,
+          ...b,
+          id,
+          glbUrl,
+          chunkCount: Math.max(Number(prev.chunkCount) || 0, Number(b.chunkCount) || 0)
+        });
+      });
+    });
+    const out = Array.from(byId.values());
+    out.sort((a, b) => (Number(b.createdAtMs) || 0) - (Number(a.createdAtMs) || 0));
+    return out;
+  }
+
   async refreshServerAssets() {
+    let serverBuilds = [];
+    let cloudBuilds = [];
+    let localBuilds = [];
+    let loadedRepoFromApi = false;
+
     try {
-      const [assetsRes, buildsRes] = await Promise.all([
+      const [assetsRes, buildsRes, fsBuilds] = await Promise.all([
         fetch(`api/world-builder/assets?t=${Date.now()}`, { cache: 'no-store' }).catch(() => null),
-        fetch(`api/buildings/list?t=${Date.now()}`, { cache: 'no-store' }).catch(() => null)
+        fetch(`api/buildings/list?t=${Date.now()}`, { cache: 'no-store' }).catch(() => null),
+        this.accountService?.fetchSharedBuildings?.().catch(() => []) || Promise.resolve([])
       ]);
       if (assetsRes && assetsRes.ok) {
-        const data = await assetsRes.json().catch(() => null);
-        const raw = Array.isArray(data?.assets) ? data.assets : [];
-        this.repoGlbAssets = raw
-          .filter((a) => a?.url && !a.builtinKey && !a.isCustomBuild)
-          .map((a) => ({
-            id: a.id,
-            label: a.label || a.fileName || 'Model.glb',
-            category: a.category === 'props' ? 'prop' : 'glb',
-            url: a.url,
-            desc: a.relPath || a.fileName || a.url
-          }));
+        const ct = String(assetsRes.headers.get('content-type') || '').toLowerCase();
+        if (ct.includes('json')) {
+          const data = await assetsRes.json().catch(() => null);
+          const raw = Array.isArray(data?.assets) ? data.assets : null;
+          if (raw) {
+            loadedRepoFromApi = true;
+            this.repoGlbAssets = raw
+              .filter((a) => a?.url && !a.builtinKey && !a.isCustomBuild)
+              .map((a) => ({
+                id: a.id,
+                label: a.label || a.fileName || 'Model.glb',
+                category: a.category === 'props' ? 'prop' : 'glb',
+                url: a.url,
+                desc: a.relPath || a.fileName || a.url
+              }));
+          }
+        }
+      }
+      if (!loadedRepoFromApi) {
+        this.repoGlbAssets = await this.fetchRepoGlbsFromGitHub().catch(() => []);
       }
       if (buildsRes && buildsRes.ok) {
-        const bData = await buildsRes.json().catch(() => null);
-        this.publishedBuilds = Array.isArray(bData?.buildings) ? bData.buildings : [];
+        const ct = String(buildsRes.headers.get('content-type') || '').toLowerCase();
+        if (ct.includes('json')) {
+          const bData = await buildsRes.json().catch(() => null);
+          if (Array.isArray(bData?.buildings)) serverBuilds = bData.buildings;
+        }
       }
+      cloudBuilds = Array.isArray(fsBuilds) ? fsBuilds : [];
     } catch (err) {
       console.warn('Building Studio asset fetch error:', err);
     }
 
+    try {
+      localBuilds = getLocalBuildings();
+    } catch (_e) {
+      localBuilds = [];
+    }
+
+    this.publishedBuilds = this.mergePublishedBuilds(serverBuilds, cloudBuilds, localBuilds);
     this.populateGlbStackSelectors();
     this.renderLibraryList();
     this.renderPublishedList();
@@ -606,7 +820,7 @@ class BuildingStudioApp {
         this.clearSceneNodes({ skipUndo: true });
         $('inp-build-name').value = bLabel;
         this.setBuildKind(b.kind === 'prop' ? 'prop' : 'building');
-        await this.addGlbUrlToScene(b.glbUrl, bLabel);
+        await this.addGlbUrlToScene(b.glbUrl, bLabel, { buildRecord: b });
         this.frameCameraToAssembly();
         this.setStatus(`Loaded "${bLabel}" into Building Studio.`);
       });
@@ -615,13 +829,13 @@ class BuildingStudioApp {
     el.querySelectorAll('[data-pub-del]').forEach((btn) => {
       btn.addEventListener('click', async () => {
         const id = btn.dataset.pubDel;
-        try {
-          const res = await fetch(`api/buildings/${encodeURIComponent(id)}`, { method: 'DELETE' });
-          if (res.ok) {
-            await this.refreshServerAssets();
-            this.setStatus('Deleted published build.');
-          }
-        } catch (_e) {}
+        await Promise.all([
+          fetch(`api/buildings/${encodeURIComponent(id)}`, { method: 'DELETE' }).catch(() => null),
+          this.accountService?.deleteSharedBuildingRecord?.(id).catch(() => null),
+          deleteLocalBuilding(id).catch(() => null)
+        ]);
+        await this.refreshServerAssets();
+        this.setStatus('Deleted published build.');
       });
     });
   }
@@ -630,11 +844,69 @@ class BuildingStudioApp {
   // GLB LOADER & SPAWNING
   // --------------------------------------------------------------------------
 
-  async loadGlbTemplate(url) {
+  async resolveBuildingUrl(url, buildRecord = null) {
+    const raw = String(url || '').trim();
+    if (!raw) return '';
+    if (this.resolvedBlobUrlCache.has(raw)) {
+      return this.resolvedBlobUrlCache.get(raw);
+    }
+
+    if (raw.startsWith('idb://')) {
+      const localObj = await resolveMediaUrl(raw);
+      if (localObj) {
+        this.resolvedBlobUrlCache.set(raw, localObj);
+        return localObj;
+      }
+    }
+
+    const buildId = buildRecord?.id || (raw.startsWith('cloud://') ? raw.slice(8).trim() : '');
+    if (raw.startsWith('cloud://') && buildId && this.accountService?.fetchSharedBuildingGlbBuffer) {
+      const buf = await this.accountService.fetchSharedBuildingGlbBuffer(buildId, buildRecord?.chunkCount || 0).catch(() => null);
+      if (buf) {
+        const blobUrl = URL.createObjectURL(new Blob([buf], { type: 'model/gltf-binary' }));
+        this.resolvedBlobUrlCache.set(raw, blobUrl);
+        return blobUrl;
+      }
+    }
+
+    // If relative Express upload path fails on static direct site, try Firestore chunk fallback by buildId
+    if (!raw.startsWith('http') && !raw.startsWith('blob:') && !raw.startsWith('data:')) {
+      try {
+        const headRes = await fetch(encodeURI(raw), { method: 'HEAD', cache: 'no-store' }).catch(() => null);
+        if (!headRes || !headRes.ok) {
+          const fallbackId = buildId || (raw.match(/\/(bld_[a-zA-Z0-9_-]+)\.glb$/i)?.[1] || '');
+          if (fallbackId) {
+            const localTry = await resolveMediaUrl(`idb://${fallbackId}`).catch(() => '');
+            if (localTry) {
+              this.resolvedBlobUrlCache.set(raw, localTry);
+              return localTry;
+            }
+            if (this.accountService?.fetchSharedBuildingGlbBuffer) {
+              const cloudBuf = await this.accountService.fetchSharedBuildingGlbBuffer(fallbackId, buildRecord?.chunkCount || 0).catch(() => null);
+              if (cloudBuf) {
+                const blobUrl = URL.createObjectURL(new Blob([cloudBuf], { type: 'model/gltf-binary' }));
+                this.resolvedBlobUrlCache.set(raw, blobUrl);
+                return blobUrl;
+              }
+            }
+          }
+          if (/^assets\//i.test(raw)) {
+            return `https://raw.githubusercontent.com/web-verses/seevisions/main/${raw.split('/').map((s) => encodeURIComponent(s)).join('/')}`;
+          }
+        }
+      } catch (_e) {}
+    }
+
+    return raw;
+  }
+
+  async loadGlbTemplate(url, buildRecord = null) {
     if (!url) return null;
+    const resolvedUrl = await this.resolveBuildingUrl(url, buildRecord);
+    if (!resolvedUrl) return null;
     const raw = await new Promise((resolve, reject) => {
       this.gltfLoader.load(
-        url,
+        resolvedUrl,
         (gltf) => resolve(gltf?.scene || gltf?.scenes?.[0] || null),
         undefined,
         (err) => reject(err)
@@ -651,10 +923,10 @@ class BuildingStudioApp {
     return raw;
   }
 
-  async addGlbUrlToScene(url, label = 'GLB_Model', { snapTop = false, targetWidth = null } = {}) {
+  async addGlbUrlToScene(url, label = 'GLB_Model', { snapTop = false, targetWidth = null, buildRecord = null } = {}) {
     try {
       this.setStatus(`Loading ${label}...`);
-      const raw = await this.loadGlbTemplate(url);
+      const raw = await this.loadGlbTemplate(url, buildRecord);
       if (!raw) throw new Error('Empty GLB scene');
       const wrapped = normalizeGlbForAssembly(THREE, raw, { targetWidth });
       wrapped.name = label.replace(/\s+/g, '_');
@@ -678,7 +950,10 @@ class BuildingStudioApp {
   async buildLibraryNode(item) {
     if (!item) return null;
     if (item.url) {
-      const raw = await this.loadGlbTemplate(item.url);
+      const buildRecord = item.source === 'published'
+        ? this.publishedBuilds.find((b) => b.id === item.buildId) || null
+        : null;
+      const raw = await this.loadGlbTemplate(item.url, buildRecord);
       if (!raw) return null;
       const wrapped = normalizeGlbForAssembly(THREE, raw);
       wrapped.name = (item.label || 'GLB_Part').replace(/\s+/g, '_');
@@ -1687,7 +1962,10 @@ class BuildingStudioApp {
       this.setStatus('Baking .GLB and publishing to 3D Drive Toolbox...');
       const glbBuffer = await serializeObjectToGlbBuffer(THREE, exportGroup);
 
+      const buildId = `bld_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
       const meta = {
+        id: buildId,
+        replaceId: buildId,
         label: name,
         name,
         kind: this.buildKind,
@@ -1697,38 +1975,109 @@ class BuildingStudioApp {
         l: Math.round(sz.z * 100) / 100,
         h: Math.round(sz.y * 100) / 100,
         partsCount: this.assemblyRoot.children.length,
-        color
+        color,
+        createdAtMs: Date.now()
       };
 
-      const res = await fetch('api/buildings/publish', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/octet-stream',
-          'x-build-meta': encodeURIComponent(JSON.stringify(meta))
-        },
-        body: glbBuffer
-      });
-      const payload = await res.json();
-      if (!res.ok || !payload?.ok) {
-        throw new Error(payload?.error || `HTTP ${res.status}`);
+      let publishedViaServer = false;
+      let shouldFallbackClient = false;
+      let publishedRecord = null;
+      let cloudSynced = false;
+
+      // 1. Try Express server publish (when running on Express dev/node host)
+      try {
+        const res = await fetch('api/buildings/publish', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/octet-stream',
+            'x-build-meta': encodeURIComponent(JSON.stringify(meta))
+          },
+          body: glbBuffer
+        });
+        const ct = String(res.headers.get('content-type') || '').toLowerCase();
+        const payload = ct.includes('json') ? await res.json().catch(() => null) : null;
+        if (!res.ok || !payload?.ok) {
+          const err = new Error(payload?.error || `HTTP ${res.status}`);
+          err.noServerApi = res.status === 404 || res.status === 405 || !payload;
+          throw err;
+        }
+        publishedRecord = payload.building;
+        publishedViaServer = true;
+      } catch (serverErr) {
+        if (serverErr?.noServerApi || serverErr instanceof TypeError) {
+          shouldFallbackClient = true;
+        } else {
+          throw serverErr;
+        }
+      }
+
+      // 2. Always mirror to IndexedDB local cache + Firebase Firestore when signed in
+      //    so buildings appear both on AI Studio and on the direct static site!
+      const glbBlob = new Blob([glbBuffer], { type: 'model/gltf-binary' });
+      try {
+        await this.accountService?.waitForInitialSync?.(1500);
+      } catch (_e) {}
+
+      if (this.accountService?.user?.emailVerified) {
+        try {
+          const cloudUpload = await this.accountService
+            .uploadSharedMediaToCloudStorage(
+              new File([glbBlob], `${buildId}.glb`, { type: 'model/gltf-binary' }),
+              'building',
+              buildId
+            )
+            .catch(() => null);
+          const cloudPayload = {
+            ...meta,
+            glbUrl: cloudUpload?.url || publishedRecord?.glbUrl || `cloud://${buildId}`
+          };
+          const fsRes = await this.accountService.publishSharedBuildingRecord(cloudPayload, glbBuffer);
+          if (fsRes?.ok && fsRes.building) {
+            cloudSynced = true;
+            if (!publishedRecord) {
+              publishedRecord = fsRes.building;
+            } else {
+              publishedRecord = { ...fsRes.building, glbUrl: publishedRecord.glbUrl };
+            }
+          }
+        } catch (cloudErr) {
+          console.warn('Cloud building sync skipped:', cloudErr?.message || cloudErr);
+        }
+      }
+
+      const localRec = await saveLocalBuilding(publishedRecord || meta, glbBlob).catch(() => null);
+      if (!publishedRecord && localRec) {
+        publishedRecord = localRec;
+      }
+      if (!publishedRecord) {
+        throw new Error(
+          shouldFallbackClient
+            ? 'Could not publish to server or local storage.'
+            : 'Publish failed.'
+        );
       }
 
       await this.refreshServerAssets();
-      const rec = payload.building;
+      const rec = publishedRecord;
       const recLabel = rec.label || rec.name || name;
       const spawnUrl = `player.html?story=room-114&mode=free&openBuilder=1&spawnBuild=${encodeURIComponent(rec.id)}`;
       const openBtn = $('btn-open-builder');
       if (openBtn) openBtn.href = spawnUrl;
+
+      let scopeLabel = 'browser storage';
+      if (publishedViaServer && cloudSynced) scopeLabel = 'server + cloud sync';
+      else if (publishedViaServer) scopeLabel = 'server (sign in for cross-site cloud sync)';
+      else if (cloudSynced) scopeLabel = 'Firebase cloud sync';
 
       const resBox = $('publish-result-box');
       const resTxt = $('publish-result-text');
       const resLink = $('link-spawn-drive');
       if (resBox && resTxt && resLink) {
         resBox.classList.remove('is-hidden');
-        resTxt.textContent = `Published "${recLabel}" (${Math.round((glbBuffer.byteLength || 0) / 1024)} KB) — ready in 3D Drive "My Builds" tab!`;
+        resTxt.textContent = `Published "${recLabel}" (${Math.round((glbBuffer.byteLength || 0) / 1024)} KB) via ${scopeLabel} — ready in 3D Drive "My Builds"!`;
         resLink.href = spawnUrl;
       }
-      this.setStatus(`Published "${recLabel}" to 3D Drive! Grab it in Toolbox → My Builds.`);
+      this.setStatus(`Published "${recLabel}" (${scopeLabel})! Grab it in Toolbox → My Builds.`);
     } catch (err) {
       this.setStatus(`Publish failed: ${err?.message || 'error'}`);
     } finally {
@@ -2088,6 +2437,13 @@ class BuildingStudioApp {
   }
 }
 
-window.addEventListener('DOMContentLoaded', () => {
-  window._buildingStudioApp = new BuildingStudioApp();
+window.addEventListener('DOMContentLoaded', async () => {
+  try {
+    await ensureBuildingThreeDeps();
+    window._buildingStudioApp = new BuildingStudioApp();
+  } catch (err) {
+    console.error('Failed to boot Buildings & Props Studio:', err);
+    const st = $('bm-status-text');
+    if (st) st.textContent = `Studio failed to load 3D engine: ${err?.message || 'error'}`;
+  }
 });

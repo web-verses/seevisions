@@ -25,7 +25,7 @@ service cloud.firestore {
     }
 
     function isAdmin() {
-      return isVerifiedUser() && request.auth.token.email in ['jamesboom9o1@gmail.com', 'speakerboom166@gmail.com'];
+      return isVerifiedUser() && request.auth.token.email in ['jamesboom9o1@gmail.com', 'speakerboom166@gmail.com', 'mgradyshawn@gmail.com'];
     }
 
     function isOwner(userId) {
@@ -67,6 +67,15 @@ service cloud.firestore {
     function isStudioItemOwnerOrAdmin(itemId) {
       return hasParentStudioItem(itemId)
         && (get(/databases/$(database)/documents/studioItems/$(itemId)).data.uploadedByUid == request.auth.uid || isAdmin());
+    }
+
+    function hasParentSharedBuilding(buildId) {
+      return exists(/databases/$(database)/documents/sharedBuildings/$(buildId));
+    }
+
+    function isSharedBuildingOwnerOrAdmin(buildId) {
+      return hasParentSharedBuilding(buildId)
+        && (get(/databases/$(database)/documents/sharedBuildings/$(buildId)).data.uploadedByUid == request.auth.uid || isAdmin());
     }
 
     // Validation blueprints
@@ -526,6 +535,55 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidSharedBuilding(data, buildId) {
+      return data.keys().hasAll([
+        'id', 'label', 'desc', 'kind', 'category', 'glbUrl',
+        'w', 'l', 'h', 'floors', 'partsCount', 'color',
+        'sizeBytes', 'chunkCount', 'uploadedByUid', 'uploadedByName',
+        'createdAtMs', 'createdAt', 'updatedAt'
+      ])
+        && data.keys().hasOnly([
+          'id', 'label', 'desc', 'kind', 'category', 'glbUrl',
+          'w', 'l', 'h', 'floors', 'partsCount', 'color',
+          'sizeBytes', 'chunkCount', 'uploadedByUid', 'uploadedByName',
+          'createdAtMs', 'createdAt', 'updatedAt'
+        ])
+        && data.id == buildId
+        && isValidId(data.id)
+        && isValidString(data.label, 1, 72)
+        && isValidString(data.desc, 0, 160)
+        && data.kind is string && data.kind.size() <= 16 && data.kind in ['building', 'prop']
+        && data.category is string && data.category.size() <= 16 && data.category in ['buildings', 'props']
+        && isValidString(data.glbUrl, 1, 500)
+        && isValidNumberInRange(data.w, 0.5, 220)
+        && isValidNumberInRange(data.l, 0.5, 220)
+        && isValidNumberInRange(data.h, 0.5, 260)
+        && data.floors is int && data.floors >= 1 && data.floors <= 64
+        && data.partsCount is int && data.partsCount >= 1 && data.partsCount <= 2000
+        && isValidString(data.color, 0, 16)
+        && data.sizeBytes is int && data.sizeBytes >= 1 && data.sizeBytes <= 36700160
+        && data.chunkCount is int && data.chunkCount >= 0 && data.chunkCount <= 100
+        && isValidId(data.uploadedByUid)
+        && isValidString(data.uploadedByName, 1, 60)
+        && isValidNumberInRange(data.createdAtMs, 0, 9999999999999)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSharedBuildingChunk(data, buildId, chunkId) {
+      return data.keys().hasAll(['chunkId', 'buildId', 'index', 'total', 'data', 'createdAt'])
+        && data.keys().hasOnly(['chunkId', 'buildId', 'index', 'total', 'data', 'createdAt'])
+        && data.chunkId == chunkId
+        && isValidId(data.chunkId)
+        && data.chunkId.size() <= 64
+        && data.buildId == buildId
+        && isValidId(data.buildId)
+        && data.index is int && data.index >= 0 && data.index < 100
+        && data.total is int && data.total >= 1 && data.total <= 100
+        && isValidString(data.data, 1, 750000)
+        && data.createdAt is timestamp;
+    }
+
     // User profile documents (PII excluded)
     match /users/{userId} {
       allow get: if isValidId(userId) && isOwner(userId);
@@ -927,6 +985,49 @@ service cloud.firestore {
           && isValidId(itemId)
           && isValidId(chunkId)
           && isStudioItemOwnerOrAdmin(itemId);
+      }
+    }
+
+    // Published Buildings & Props Studio Creations (Zero PII)
+    match /sharedBuildings/{buildId} {
+      allow get: if isValidId(buildId);
+      allow list: if true;
+      allow create: if isVerifiedUser()
+        && isValidId(buildId)
+        && isValidSharedBuilding(incoming(), buildId)
+        && incoming().uploadedByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(buildId)
+        && isValidSharedBuilding(incoming(), buildId)
+        && (existing().uploadedByUid == request.auth.uid || isAdmin())
+        && incoming().id == existing().id
+        && incoming().uploadedByUid == existing().uploadedByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'label', 'desc', 'kind', 'category', 'glbUrl', 'w', 'l', 'h',
+          'floors', 'partsCount', 'color', 'sizeBytes', 'chunkCount', 'updatedAt'
+        ]);
+      allow delete: if isVerifiedUser()
+        && isValidId(buildId)
+        && (existing().uploadedByUid == request.auth.uid || isAdmin());
+
+      match /chunks/{chunkId} {
+        allow get: if isValidId(buildId) && isValidId(chunkId) && hasParentSharedBuilding(buildId);
+        allow list: if resource.data.buildId == buildId;
+        allow create: if isVerifiedUser()
+          && isValidId(buildId)
+          && isValidId(chunkId)
+          && isValidSharedBuildingChunk(incoming(), buildId, chunkId)
+          && isSharedBuildingOwnerOrAdmin(buildId)
+          && incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if isVerifiedUser()
+          && isValidId(buildId)
+          && isValidId(chunkId)
+          && isSharedBuildingOwnerOrAdmin(buildId);
       }
     }
   }

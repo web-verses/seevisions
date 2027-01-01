@@ -74,3 +74,9 @@
 1. Public read (`allow get, list: if true;`) allows all 3D Drive players (including guests) to inspect, test drive, and purchase community vehicles displayed in the multi-brand dealerships; zero PII (`email`, etc.) is stored.
 2. Creating a shared vehicle record requires `isVerifiedUser()`, `isValidId(vehicleId)`, `incoming().uploadedByUid == request.auth.uid`, strict key allowlists (`hasAll`/`hasOnly`), bounded fields (`name <= 80`, `brand <= 48`, `dealershipId in ['dealer_euro', 'dealer_jdm', 'dealer_exotic', 'dealer_custom']`, `price 0..50000000`, `sizeBytes <= 68157440`), and server `request.time`.
 3. Updates/Deletes are strictly scoped to the creator (`existing().uploadedByUid == request.auth.uid`) or `isAdmin()`, keeping `vehicleId`, `uploadedByUid`, and `createdAt` immutable.
+
+## 11. Shared Buildings & Props Library Invariants (`/sharedBuildings/{buildId}` and `/chunks/{chunkId}`)
+1. Public read (`allow get, list: if true;` / `resource.data.buildId == buildId`) allows all 3D Drive players (including guests on static hosting) to load published custom buildings and props in World Builder; zero PII (`email`, etc.) is stored.
+2. Creating a `/sharedBuildings/{buildId}` document requires `isVerifiedUser()`, `isValidId(buildId)`, `incoming().uploadedByUid == request.auth.uid`, strict key allowlists (`hasAll`/`hasOnly`), bounded fields (`label <= 72`, `desc <= 160`, `kind in ['building', 'prop']`, `category in ['buildings', 'props']`, `sizeBytes 1..36700160`, `chunkCount 0..100`), and server `request.time`.
+3. Subcollection `/sharedBuildings/{buildId}/chunks/{chunkId}` stores base64-encoded binary GLB slices (`<= 750000` chars per doc, immutable `allow update: if false`), gated on Master Gate `hasParentSharedBuilding(buildId)` and creator/admin ownership (`isSharedBuildingOwnerOrAdmin(buildId)`) for `create` and `delete`.
+

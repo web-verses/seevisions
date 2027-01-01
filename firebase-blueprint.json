@@ -1066,6 +1066,101 @@
         "bmwFeatures", "partRolesCount", "sizeBytes",
         "uploadedByUid", "uploadedByName", "createdAtMs", "createdAt", "updatedAt"
       ]
+    },
+    "SharedBuilding": {
+      "title": "SharedBuilding",
+      "description": "Published custom 3D building or prop sculpted/assembled in Buildings & Props Studio and synced across static and Express deployments (zero PII).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Building identifier matching document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "label": {
+          "type": "string",
+          "description": "Display name shown in 3D Drive World Builder Toolbox.",
+          "minLength": 1,
+          "maxLength": 72
+        },
+        "desc": {
+          "type": "string",
+          "description": "Short summary or dimensions label.",
+          "maxLength": 160
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["building", "prop"],
+          "description": "Structure type.",
+          "maxLength": 16
+        },
+        "category": {
+          "type": "string",
+          "enum": ["buildings", "props"],
+          "description": "Toolbox category.",
+          "maxLength": 16
+        },
+        "glbUrl": {
+          "type": "string",
+          "description": "Static/Storage GLB URL or cloud:// fallback identifier.",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "w": { "type": "number", "description": "Width in meters." },
+        "l": { "type": "number", "description": "Depth in meters." },
+        "h": { "type": "number", "description": "Height in meters." },
+        "floors": { "type": "integer", "description": "Approximate story count." },
+        "partsCount": { "type": "integer", "description": "Sub-assembly parts count." },
+        "color": { "type": "string", "description": "Accent badge hex color.", "maxLength": 16 },
+        "sizeBytes": { "type": "integer", "description": "Total binary GLB byte length." },
+        "chunkCount": { "type": "integer", "description": "Number of binary payload chunks in /chunks subcollection." },
+        "uploadedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "uploadedByName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "createdAtMs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "label", "desc", "kind", "category", "glbUrl",
+        "w", "l", "h", "floors", "partsCount", "color",
+        "sizeBytes", "chunkCount", "uploadedByUid", "uploadedByName",
+        "createdAtMs", "createdAt", "updatedAt"
+      ]
+    },
+    "SharedBuildingChunk": {
+      "title": "SharedBuildingChunk",
+      "description": "Immutable base64-encoded binary GLB slice stored under a published SharedBuilding.",
+      "type": "object",
+      "properties": {
+        "chunkId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "buildId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "index": { "type": "integer" },
+        "total": { "type": "integer" },
+        "data": { "type": "string", "minLength": 1, "maxLength": 750000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["chunkId", "buildId", "index", "total", "data", "createdAt"]
     }
   },
   "firestore": {
@@ -1132,6 +1227,14 @@
     "/studioItems/{itemId}/chunks/{chunkId}": {
       "schema": { "$ref": "#/entities/StudioItemChunk" },
       "description": "Chunked binary GLB payload slices for each published StudioItem."
+    },
+    "/sharedBuildings/{buildId}": {
+      "schema": { "$ref": "#/entities/SharedBuilding" },
+      "description": "Published custom buildings and props from Buildings & Props Studio available in 3D Drive World Builder."
+    },
+    "/sharedBuildings/{buildId}/chunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/SharedBuildingChunk" },
+      "description": "Chunked binary GLB payload slices for each published SharedBuilding."
     }
   }
 }

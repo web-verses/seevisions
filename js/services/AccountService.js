@@ -18,7 +18,7 @@ export const JOINT_SAVINGS_FIRST_GOAL = 10000;
 const WALLET_MIRROR_STORY_ID = 'corelite_wallet';
 
 export const WORLD_BUILDER_ADMIN_EMAIL = 'jamesboom9o1@gmail.com';
-export const WORLD_BUILDER_ADMIN_EMAILS = ['jamesboom9o1@gmail.com', 'speakerboom166@gmail.com'];
+export const WORLD_BUILDER_ADMIN_EMAILS = ['jamesboom9o1@gmail.com', 'speakerboom166@gmail.com', 'mgradyshawn@gmail.com'];
 export const WORLD_LAYOUT_LOCAL_KEY = 'corelite_world_layout_draft_v1';
 export const WORLD_LAYOUT_CACHE_KEY = 'corelite_world_layout_published_v1';
 export const WORLD_ROAD_STYLE_KEY = '__global_road_asphalt';
@@ -119,10 +119,12 @@ function sanitizeMatEdit(rawMat) {
 }
 
 function sanitizeGlbUrl(rawUrl) {
-  const s = String(rawUrl || '').trim().slice(0, 260).replace(/^\/+(?=(?:assets|public\/assets|public\/uploads\/models)\/)/i, '');
+  const s = String(rawUrl || '').trim().slice(0, 500).replace(/^\/+(?=(?:assets|public\/assets|public\/uploads\/models|public\/uploads\/buildings)\/)/i, '');
   if (
-    /^(?:assets|public\/assets|public\/uploads\/models)\/[a-zA-Z0-9_./%+\-(), ]+\.(?:glb|gltf)$/i.test(s) ||
-    /^https:\/\/raw\.githubusercontent\.com\/web-verses\/seevisions\/[a-zA-Z0-9_./%+\-(),]+\.(?:glb|gltf)$/i.test(s)
+    /^(?:assets|public\/assets|public\/uploads\/models|public\/uploads\/buildings)\/[a-zA-Z0-9_./%+\-(), ]+\.(?:glb|gltf)$/i.test(s) ||
+    /^https:\/\/raw\.githubusercontent\.com\/web-verses\/seevisions\/[a-zA-Z0-9_./%+\-(),]+\.(?:glb|gltf)$/i.test(s) ||
+    /^https:\/\/firebasestorage\.googleapis\.com\/v0\/b\/[a-zA-Z0-9_.\-]+\/o\/[a-zA-Z0-9_.%+\-/?=&]+$/i.test(s) ||
+    /^(?:cloud|idb):\/\/[a-zA-Z0-9_\-]+$/i.test(s)
   ) {
     return s;
   }
@@ -2328,6 +2330,11 @@ class AccountServiceClass {
         defaultName = 'livery.png';
         defaultContentType = 'image/png';
         defaultPrefix = 'veh';
+      } else if (kind === 'building') {
+        safeKind = 'buildings';
+        defaultName = 'building.glb';
+        defaultContentType = 'model/gltf-binary';
+        defaultPrefix = 'bld';
       }
       const safeId = sanitizeId(mediaId || `${defaultPrefix}_${Date.now().toString(36)}`, '');
       const cleanName = String(file.name || defaultName)
@@ -3197,6 +3204,250 @@ class AccountServiceClass {
     const path = `sharedVehicles/${cleanId}`;
     try {
       await deleteDoc(doc(this.db, 'sharedVehicles', cleanId));
+      return { ok: true };
+    } catch (error) {
+      const msg = String(error?.code || error?.message || '').toLowerCase();
+      if (msg.includes('permission') || msg.includes('not-found')) {
+        return { ok: false };
+      }
+      this.handleFirestoreError(error, OperationType.DELETE, path);
+    }
+  }
+
+  _sanitizeSharedBuildingRecord(raw, fallbackUid = '', fallbackName = '') {
+    if (!raw || typeof raw !== 'object') return null;
+    const id = sanitizeId(raw.id || raw.buildId || '', '');
+    if (!id) return null;
+    const kind = raw.kind === 'prop' ? 'prop' : 'building';
+    const category = kind === 'prop' ? 'props' : 'buildings';
+    const label = String(raw.label || raw.name || 'Custom Build').trim().slice(0, 72) || 'Custom Build';
+    const desc = String(raw.desc || raw.description || 'Published from Buildings & Props Studio').trim().slice(0, 160);
+    const glbUrl = String(raw.glbUrl || `cloud://${id}`).trim().slice(0, 500) || `cloud://${id}`;
+    const w = clampFinite(raw.w, 0.5, 220, kind === 'prop' ? 4 : 16);
+    const l = clampFinite(raw.l, 0.5, 220, kind === 'prop' ? 4 : 16);
+    const h = clampFinite(raw.h, 0.5, 260, kind === 'prop' ? 4 : 14);
+    const floors = Math.max(1, Math.min(64, Math.round(Number(raw.floors) || 1)));
+    const partsCount = Math.max(1, Math.min(2000, Math.round(Number(raw.partsCount) || 1)));
+    const color = /^#[0-9a-fA-F]{6}$/.test(String(raw.color || '').trim())
+      ? String(raw.color).trim()
+      : '#f2b950';
+    const sizeRaw = Number(raw.sizeBytes);
+    const sizeBytes = Number.isFinite(sizeRaw) && sizeRaw >= 1
+      ? Math.min(36700160, Math.floor(sizeRaw))
+      : 1;
+    const chunkRaw = Number(raw.chunkCount);
+    const chunkCount = Number.isFinite(chunkRaw) && chunkRaw >= 0
+      ? Math.min(100, Math.floor(chunkRaw))
+      : 0;
+    const uploadedByUid = sanitizeId(raw.uploadedByUid || fallbackUid || 'creator', 'creator');
+    const uploadedByName = String(raw.uploadedByName || fallbackName || 'Creator').trim().slice(0, 60) || 'Creator';
+    const createdRaw = Number(raw.createdAtMs);
+    const createdAtMs = Number.isFinite(createdRaw) && createdRaw > 0
+      ? Math.min(9999999999999, Math.floor(createdRaw))
+      : Date.now();
+
+    return {
+      id,
+      label,
+      desc,
+      kind,
+      category,
+      glbUrl,
+      w,
+      l,
+      h,
+      floors,
+      partsCount,
+      color,
+      sizeBytes,
+      chunkCount,
+      uploadedByUid,
+      uploadedByName,
+      createdAtMs
+    };
+  }
+
+  async fetchSharedBuildings(maxCount = 80) {
+    try {
+      await Promise.race([
+        this.init(),
+        new Promise((_, reject) => setTimeout(() => reject(new Error('auth_init_timeout')), 4000))
+      ]);
+    } catch (_err) {
+      return [];
+    }
+    if (!this.db || !this.sdk) return [];
+    const { collection, query, limit, getDocs } = this.sdk.fsMod;
+    try {
+      const q = query(
+        collection(this.db, 'sharedBuildings'),
+        limit(Math.max(1, Math.min(120, maxCount)))
+      );
+      const snap = await getDocs(q);
+      const out = [];
+      snap.forEach((d) => {
+        const clean = this._sanitizeSharedBuildingRecord(d.data());
+        if (clean) out.push({ ...clean, isCustomBuild: true });
+      });
+      out.sort((a, b) => (Number(b.createdAtMs) || 0) - (Number(a.createdAtMs) || 0));
+      return out;
+    } catch (error) {
+      console.warn('Could not load shared buildings:', error?.code || error?.message || error);
+      return [];
+    }
+  }
+
+  async fetchSharedBuildingGlbBuffer(buildId, expectedChunks = 0) {
+    const cleanId = sanitizeId(buildId || '', '');
+    if (!cleanId) return null;
+    try {
+      await Promise.race([
+        this.init(),
+        new Promise((_, reject) => setTimeout(() => reject(new Error('auth_init_timeout')), 4000))
+      ]);
+    } catch (_err) {
+      return null;
+    }
+    if (!this.db || !this.sdk) return null;
+    const { collection, query, limit, getDocs } = this.sdk.fsMod;
+    const path = `sharedBuildings/${cleanId}/chunks`;
+    try {
+      const q = query(collection(this.db, 'sharedBuildings', cleanId, 'chunks'), limit(100));
+      const snap = await getDocs(q);
+      const chunks = [];
+      snap.forEach((d) => {
+        const data = d.data();
+        if (data && typeof data.data === 'string' && Number.isInteger(data.index)) {
+          chunks.push(data);
+        }
+      });
+      if (chunks.length === 0) return null;
+      chunks.sort((a, b) => a.index - b.index);
+      const total = Number(chunks[0]?.total) || Number(expectedChunks) || chunks.length;
+      if (chunks.length < total) return null;
+
+      const decoded = [];
+      let totalBytes = 0;
+      for (let i = 0; i < total; i += 1) {
+        const c = chunks[i];
+        if (!c || c.index !== i) return null;
+        const u8 = this._base64ToUint8Array(c.data);
+        decoded.push(u8);
+        totalBytes += u8.byteLength;
+      }
+      const merged = new Uint8Array(totalBytes);
+      let offset = 0;
+      for (let i = 0; i < decoded.length; i += 1) {
+        merged.set(decoded[i], offset);
+        offset += decoded[i].byteLength;
+      }
+      return merged.buffer;
+    } catch (error) {
+      this.handleFirestoreError(error, OperationType.LIST, path);
+      return null;
+    }
+  }
+
+  async publishSharedBuildingRecord(meta, glbArrayBuffer) {
+    await this.init();
+    if (!this.user || !this.user.emailVerified || !this.db || !this.sdk) {
+      return { ok: false, reason: 'not_signed_in' };
+    }
+    const bytes = glbArrayBuffer instanceof Uint8Array
+      ? glbArrayBuffer
+      : new Uint8Array(glbArrayBuffer || new ArrayBuffer(0));
+    if (!bytes.byteLength) {
+      throw new Error('Empty building GLB payload.');
+    }
+
+    const totalChunks = Math.ceil(bytes.byteLength / STUDIO_GLB_CHUNK_BYTES);
+    if (totalChunks > 100 || bytes.byteLength > 36700160) {
+      throw new Error('Building GLB exceeds the 35 MB cloud sync limit.');
+    }
+
+    const uid = sanitizeId(this.user.uid);
+    const uploadedByName = String(this.user.displayName || this.profile?.displayName || 'Creator')
+      .trim()
+      .slice(0, 60) || 'Creator';
+    const buildId = sanitizeId(
+      meta?.id || `bld_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+      ''
+    );
+
+    const cleanMeta = this._sanitizeSharedBuildingRecord(
+      {
+        ...meta,
+        id: buildId,
+        glbUrl: meta?.glbUrl || `cloud://${buildId}`,
+        sizeBytes: bytes.byteLength,
+        chunkCount: totalChunks,
+        uploadedByUid: uid,
+        uploadedByName
+      },
+      uid,
+      uploadedByName
+    );
+    if (!cleanMeta) {
+      throw new Error('Invalid building metadata.');
+    }
+
+    const { doc, setDoc, serverTimestamp } = this.sdk.fsMod;
+    const itemPath = `sharedBuildings/${cleanMeta.id}`;
+    const itemRef = doc(this.db, 'sharedBuildings', cleanMeta.id);
+
+    try {
+      await setDoc(itemRef, {
+        ...cleanMeta,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp()
+      });
+
+      const batchSize = 4;
+      for (let start = 0; start < totalChunks; start += batchSize) {
+        const jobs = [];
+        for (let idx = start; idx < Math.min(totalChunks, start + batchSize); idx += 1) {
+          const slice = bytes.subarray(idx * STUDIO_GLB_CHUNK_BYTES, (idx + 1) * STUDIO_GLB_CHUNK_BYTES);
+          const b64 = this._arrayBufferToBase64(slice);
+          const chunkId = `chunk_${String(idx).padStart(4, '0')}`;
+          const chunkRef = doc(this.db, 'sharedBuildings', cleanMeta.id, 'chunks', chunkId);
+          jobs.push(
+            setDoc(chunkRef, {
+              chunkId,
+              buildId: cleanMeta.id,
+              index: idx,
+              total: totalChunks,
+              data: b64,
+              createdAt: serverTimestamp()
+            })
+          );
+        }
+        await Promise.all(jobs);
+      }
+
+      return { ok: true, building: { ...cleanMeta, isCustomBuild: true } };
+    } catch (error) {
+      await this.deleteSharedBuildingRecord(cleanMeta.id).catch(() => {});
+      this.handleFirestoreError(error, OperationType.WRITE, itemPath);
+    }
+  }
+
+  async deleteSharedBuildingRecord(buildId) {
+    await this.init();
+    const cleanId = sanitizeId(buildId || '', '');
+    if (!cleanId || !this.user || !this.user.emailVerified || !this.db || !this.sdk) {
+      return { ok: false };
+    }
+    const { collection, doc, query, limit, getDocs, deleteDoc } = this.sdk.fsMod;
+    const path = `sharedBuildings/${cleanId}`;
+    try {
+      const q = query(collection(this.db, 'sharedBuildings', cleanId, 'chunks'), limit(100));
+      const snap = await getDocs(q);
+      const deletions = [];
+      snap.forEach((d) => deletions.push(deleteDoc(d.ref)));
+      if (deletions.length > 0) {
+        await Promise.all(deletions);
+      }
+      await deleteDoc(doc(this.db, 'sharedBuildings', cleanId));
       return { ok: true };
     } catch (error) {
       const msg = String(error?.code || error?.message || '').toLowerCase();
