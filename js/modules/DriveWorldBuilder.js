@@ -620,6 +620,8 @@ export class DriveWorldBuilder {
     this._builderRoadMats = null;
     this._boundAccountUnsub = null;
     this._publishedUnsub = null;
+    this._boundFocusRefresh = null;
+    this.worldPaused = true;
     this._gizmoSnapshotBeforeDrag = null;
     this._matUndoSnapshot = null;
     this._roadUndoSnapshot = null;
@@ -893,21 +895,58 @@ export class DriveWorldBuilder {
       rawAssets.forEach((asset) => {
         if (!asset?.url || asset.builtinKey) return;
         const isProp = asset.kind === 'prop' || asset.category === 'props';
+        const isCustomBuild = Boolean(asset.isCustomBuild);
         seenUrls.add(asset.url);
         customDiscovered.push({
           id: asset.id,
+          buildId: asset.buildId || (isCustomBuild ? String(asset.id).replace(/^bld_/, '') : undefined),
           kind: isProp ? 'prop' : 'building',
           category: asset.category === 'props' ? 'props' : asset.category === 'roads' ? 'roads' : 'buildings',
-          label: `${asset.label} (.glb)`,
-          desc: `GitHub: ${asset.relPath || asset.fileName}`,
+          isCustomBuild,
+          label: isCustomBuild ? asset.label : `${asset.label} (.glb)`,
+          desc: isCustomBuild
+            ? (asset.desc || `Studio ${isProp ? 'Prop' : 'Building'} (${Math.round(asset.w || 16)}×${Math.round(asset.l || 16)}×${Math.round(asset.h || 18)}m)`)
+            : `GitHub: ${asset.relPath || asset.fileName}`,
           glbUrl: asset.url,
           isAutoAsset: true,
-          w: isProp ? 4 : 18,
-          l: isProp ? 4 : 18,
-          h: isProp ? 4.5 : 22,
-          color: '#7ef3ff'
+          w: Number(asset.w) > 0 ? Number(asset.w) : (isProp ? 4 : 18),
+          l: Number(asset.l) > 0 ? Number(asset.l) : (isProp ? 4 : 18),
+          h: Number(asset.h) > 0 ? Number(asset.h) : (isProp ? 4.5 : 22),
+          color: asset.color || (isCustomBuild ? '#f2b950' : '#7ef3ff')
         });
       });
+
+      // Also merge /api/buildings/list directly so newly published Building Studio assets appear immediately
+      try {
+        const bRes = await fetch(`api/buildings/list?t=${Date.now()}`, { cache: 'no-store' }).catch(() => null);
+        if (bRes && bRes.ok) {
+          const bData = await bRes.json().catch(() => null);
+          const builds = Array.isArray(bData?.buildings) ? bData.buildings : [];
+          for (let i = builds.length - 1; i >= 0; i -= 1) {
+            const b = builds[i];
+            if (!b?.glbUrl || seenUrls.has(b.glbUrl)) continue;
+            seenUrls.add(b.glbUrl);
+            const isProp = b.kind === 'prop' || b.category === 'props';
+            customDiscovered.unshift({
+              id: b.paletteId || b.id || `bld_${b.id}`,
+              buildId: b.id,
+              kind: isProp ? 'prop' : 'building',
+              category: isProp ? 'props' : 'buildings',
+              isCustomBuild: true,
+              label: b.label || b.name || 'Custom Build',
+              desc: b.desc || b.description || `Studio ${isProp ? 'Prop' : 'Building'} (${Math.round(b.w || 14)}×${Math.round(b.l || 14)}×${Math.round(b.h || 14)}m)`,
+              glbUrl: b.glbUrl,
+              isAutoAsset: true,
+              w: Number(b.w) > 0 ? Number(b.w) : (isProp ? 4 : 16),
+              l: Number(b.l) > 0 ? Number(b.l) : (isProp ? 4 : 16),
+              h: Number(b.h) > 0 ? Number(b.h) : (isProp ? 4 : 18),
+              color: b.color || '#f2b950'
+            });
+          }
+        }
+      } catch (_bErr) {
+        // Ignore optional studio builds fetch errors
+      }
 
       // Preserve any known repo assets if server returned empty/partial list
       KNOWN_REPO_WORLD_ASSETS.forEach((seed) => {
@@ -937,8 +976,8 @@ export class DriveWorldBuilder {
         } else {
           this.setStatus(
             customDiscovered.length > 0
-              ? `Up to date with GitHub — ${customDiscovered.length} extra .glb/.gltf asset${customDiscovered.length === 1 ? '' : 's'} in Toolbox!`
-              : 'Synced with GitHub — add .glb files to assets/ on GitHub and click Rescan to pull them.'
+              ? `Up to date — ${customDiscovered.length} .glb/.gltf & studio asset${customDiscovered.length === 1 ? '' : 's'} in Toolbox!`
+              : 'Synced — publish builds from Building Studio or add .glb files to assets/.'
           );
         }
       }
@@ -1740,7 +1779,16 @@ export class DriveWorldBuilder {
         if (this.isActive) this.syncAuthAndPublishUI();
       });
     }
+    if (!this._boundFocusRefresh) {
+      this._boundFocusRefresh = () => {
+        if (this.isActive) {
+          this.refreshDiscoveredAssets({ silent: true, syncGitHub: false });
+        }
+      };
+      window.addEventListener('focus', this._boundFocusRefresh);
+    }
 
+    this.setWorldPaused(this.worldPaused, { silent: true });
     this.refreshPalette();
     this.refreshDiscoveredAssets({ silent: true });
     this.refreshExplorer();
@@ -1748,12 +1796,41 @@ export class DriveWorldBuilder {
     this.syncAuthAndPublishUI();
     this.syncBrushUI();
     this.setPrecisionActive(false);
-    this.setStatus('Studio Builder Ready — Drag items directly across the ground, hold Shift for 0.1m precision, or build with Kit parts.');
+    this.setStatus(
+      this.worldPaused
+        ? 'Studio Builder Ready (World Paused — press P to toggle live traffic/NPCs). Drag items or open Building Studio ↗.'
+        : 'Studio Builder Ready (World Live — press P to pause traffic/NPCs).'
+    );
+  }
+
+  setWorldPaused(paused, { silent = false } = {}) {
+    this.worldPaused = Boolean(paused);
+    const btn = this.overlayEl?.querySelector('#btn-builder-pause-world');
+    if (btn) {
+      btn.classList.toggle('is-paused', this.worldPaused);
+      btn.textContent = this.worldPaused ? '⏸ World Paused' : '▶ World Live';
+      btn.title = this.worldPaused
+        ? 'World simulation paused (traffic, NPCs, trains, time frozen). Click or press P to resume live world.'
+        : 'World simulation running live. Click or press P to pause traffic, NPCs & time.';
+    }
+    this.host?.syncPausedWorldAudio?.(this.worldPaused);
+    if (!silent) {
+      this.setStatus(
+        this.worldPaused
+          ? 'World Paused — traffic, NPCs, police, trains & weather frozen for calm building (press P to resume).'
+          : 'World Live — city traffic, pedestrians & weather resumed (press P to pause).'
+      );
+    }
+  }
+
+  toggleWorldPaused() {
+    this.setWorldPaused(!this.worldPaused, { silent: false });
   }
 
   exit() {
     if (!this.isActive) return;
     this.isActive = false;
+    this.host?.syncPausedWorldAudio?.(false);
     this.stampPresetId = null;
     this.clearStampGhost();
     this.hideGroundTarget();
@@ -1827,6 +1904,10 @@ export class DriveWorldBuilder {
     if (typeof this._publishedUnsub === 'function') {
       this._publishedUnsub();
       this._publishedUnsub = null;
+    }
+    if (this._boundFocusRefresh) {
+      window.removeEventListener('focus', this._boundFocusRefresh);
+      this._boundFocusRefresh = null;
     }
     if (this.gizmo) {
       try {
@@ -1920,6 +2001,9 @@ export class DriveWorldBuilder {
         </div>
 
         <div class="builder-topbar-right">
+          <button type="button" class="builder-act-btn builder-act-pause${this.worldPaused ? ' is-paused' : ''}" id="btn-builder-pause-world" title="Freeze / Resume world traffic, NPCs, trains &amp; weather (P)">${this.worldPaused ? '⏸ World Paused' : '▶ World Live'}</button>
+          <a href="building-manager.html" class="builder-act-btn builder-act-studio" id="btn-builder-open-studio" title="Open standalone Buildings &amp; Props Studio to auto-assemble GLBs, sculpt balconies/ledges &amp; edit textures">🏛 Studio ↗</a>
+          <span class="builder-divider"></span>
           <button type="button" class="builder-act-btn" id="btn-builder-undo" title="Undo (Ctrl+Z)">Undo</button>
           <button type="button" class="builder-act-btn" id="btn-builder-redo" title="Redo (Ctrl+Y)">Redo</button>
           <button type="button" class="builder-act-btn" id="btn-builder-dup" title="Duplicate Selected (Ctrl+D)">Dup</button>
@@ -1943,14 +2027,15 @@ export class DriveWorldBuilder {
           <span class="builder-panel-title">Toolbox</span>
           <div class="builder-panel-head-right">
             <span class="builder-panel-sub" id="builder-stamp-status">Drag Picture · Stamp · Drop</span>
-            <button type="button" class="builder-pal-rescan" id="btn-builder-rescan" title="Pull newly pushed GitHub .glb/.gltf files into assets/ and refresh Toolbox">Rescan</button>
+            <button type="button" class="builder-pal-rescan" id="btn-builder-rescan" title="Refresh Studio builds and pull GitHub .glb/.gltf files">Rescan</button>
           </div>
         </div>
         <div class="builder-search-row">
-          <input type="search" id="input-builder-search" class="builder-search-input" placeholder="Search buildings, kit walls, props..." autocomplete="off" />
+          <input type="search" id="input-builder-search" class="builder-search-input" placeholder="Search buildings, studio builds, kit walls, props..." autocomplete="off" />
         </div>
         <div class="builder-cat-tabs" id="builder-cat-tabs">
           <button type="button" class="builder-cat-btn is-active" data-bcat="all">All</button>
+          <button type="button" class="builder-cat-btn" data-bcat="custom" title="Buildings &amp; props published from Buildings &amp; Props Studio">My Builds</button>
           <button type="button" class="builder-cat-btn" data-bcat="builder" title="Build custom multi-story walk-in buildings with plug-in slots">Build</button>
           <button type="button" class="builder-cat-btn" data-bcat="buildings">Buildings</button>
           <button type="button" class="builder-cat-btn" data-bcat="kit">Build Kit</button>
@@ -2000,7 +2085,7 @@ export class DriveWorldBuilder {
 
       <footer class="builder-footer-bar">
         <span class="builder-status-text" id="builder-status-text">Studio Builder Active</span>
-        <span class="builder-hotkeys-hint">LMB Drag Object: Place on Ground · RMB Drag: Look · Shift: Precision (0.1m/1°) · R: Rotate · G: Parts · Ctrl+D: Clone</span>
+        <span class="builder-hotkeys-hint">P: Pause/Live World · LMB Drag Object: Place on Ground · RMB Drag: Look · Shift: Precision (0.1m/1°) · R: Rotate · G: Parts · Ctrl+D: Clone</span>
       </footer>
     `;
 
@@ -2085,6 +2170,10 @@ export class DriveWorldBuilder {
       this.refreshPalette();
     });
 
+    wrap.querySelector('#btn-builder-pause-world')?.addEventListener('click', (e) => {
+      this.toggleWorldPaused();
+      e.currentTarget.blur();
+    });
     wrap.querySelector('#btn-builder-undo')?.addEventListener('click', (e) => {
       this.undo();
       e.currentTarget.blur();
@@ -2824,7 +2913,11 @@ export class DriveWorldBuilder {
     } else {
       const allItems = this.getPalette();
       const items = allItems.filter((p) => {
-        if (this.paletteFilter !== 'all' && p.category !== this.paletteFilter) return false;
+        if (this.paletteFilter === 'custom') {
+          if (!p.isCustomBuild && p.category !== 'custom') return false;
+        } else if (this.paletteFilter !== 'all' && p.category !== this.paletteFilter) {
+          return false;
+        }
         if (q) {
           const hay = `${p.label || ''} ${p.desc || ''} ${p.id || ''} ${p.category || ''}`.toLowerCase();
           if (!hay.includes(q)) return false;
@@ -2833,12 +2926,15 @@ export class DriveWorldBuilder {
       });
 
       if (items.length === 0) {
-        this.paletteGridEl.innerHTML = `<div class="builder-empty-msg">No matching assets. Clear search or click Rescan.</div>`;
+        this.paletteGridEl.innerHTML = this.paletteFilter === 'custom'
+          ? `<div class="builder-empty-msg">No published Building Studio builds yet. Open <a href="building-manager.html" style="color:#52ecff;text-decoration:underline">Buildings &amp; Props Studio</a> to sculpt, assemble &amp; publish custom buildings or props, then click Rescan!</div>`
+          : `<div class="builder-empty-msg">No matching assets. Clear search or click Rescan.</div>`;
         return;
       }
 
       this.paletteGridEl.innerHTML = items.map((p) => {
-        const badge = p.category === 'roads' ? 'ROAD' : p.category === 'kit' ? 'KIT' : p.category === 'props' ? 'PROP' : 'BLDG';
+        const badge = p.isCustomBuild ? 'STUDIO' : p.category === 'roads' ? 'ROAD' : p.category === 'kit' ? 'KIT' : p.category === 'props' ? 'PROP' : 'BLDG';
+        const tagClass = p.isCustomBuild ? 'is-custom' : `is-${p.category}`;
         const activeStamp = this.stampPresetId === p.id ? ' is-stamping' : '';
         const activeBrush = (this.gizmoMode === 'brush' && this.brushPresetId === p.id) ? ' is-brushing' : '';
         const autoChip = p.isAutoAsset ? '<span class="builder-pal-auto">GLB</span>' : '';
@@ -2847,7 +2943,7 @@ export class DriveWorldBuilder {
           <div class="builder-pal-card${activeStamp}${activeBrush}" data-palette-id="${p.id}">
             <div class="builder-pal-thumb-wrap" data-drag-place-id="${p.id}" title="Click to Stamp on Ground or Drag onto 3D Map">
               <img class="builder-pal-thumb" data-thumb-id="${p.id}" src="${cachedThumb}" alt="${p.label}" draggable="false" />
-              <span class="builder-pal-tag is-${p.category}">${badge}</span>
+              <span class="builder-pal-tag ${tagClass}">${badge}</span>
               ${autoChip}
             </div>
             <div class="builder-pal-info">
@@ -4234,6 +4330,8 @@ export class DriveWorldBuilder {
             <label class="builder-mat-slider"><span>Alpha</span><input type="range" id="range-bmat-alpha" min="0.08" max="1" step="0.02" value="${curMat.opacity}"><b id="val-bmat-alpha">${curMat.opacity.toFixed(2)}</b></label>
             <label class="builder-mat-slider"><span>Glow</span><input type="range" id="range-bmat-glow" min="0" max="3" step="0.05" value="${curMat.emissive}"><b id="val-bmat-glow">${curMat.emissive.toFixed(2)}</b></label>
             <label class="builder-mat-slider"><span>Tile</span><input type="range" id="range-bmat-tile" min="0.5" max="8" step="0.5" value="${curMat.repeat}"><b id="val-bmat-tile">${curMat.repeat.toFixed(1)}x</b></label>
+            <label class="builder-mat-slider"><span>UV Rot</span><input type="range" id="range-bmat-uvrot" min="0" max="360" step="15" value="${curMat.rotation || 0}"><b id="val-bmat-uvrot">${Math.round(curMat.rotation || 0)}&deg;</b></label>
+            <label class="builder-mat-slider"><span>Bump</span><input type="range" id="range-bmat-bump" min="0" max="0.25" step="0.01" value="${curMat.bumpScale ?? 0.04}"><b id="val-bmat-bump">${Number(curMat.bumpScale ?? 0.04).toFixed(2)}</b></label>
           </div>
         </div>
       ` : ''}
@@ -4372,18 +4470,25 @@ export class DriveWorldBuilder {
     }
 
     if (curMat) {
-      const readMaterialFromControls = () => ({
-        preset: curMat.preset || '',
-        color: this.inspectorBodyEl.querySelector('#input-bmat-color')?.value || curMat.color,
-        pattern: this.inspectorBodyEl.querySelector('#select-bmat-pattern')?.value || 'default',
-        roughness: parseFloat(this.inspectorBodyEl.querySelector('#range-bmat-rough')?.value ?? curMat.roughness),
-        metalness: parseFloat(this.inspectorBodyEl.querySelector('#range-bmat-metal')?.value ?? curMat.metalness),
-        opacity: parseFloat(this.inspectorBodyEl.querySelector('#range-bmat-alpha')?.value ?? curMat.opacity),
-        emissive: parseFloat(this.inspectorBodyEl.querySelector('#range-bmat-glow')?.value ?? curMat.emissive),
-        repeat: parseFloat(this.inspectorBodyEl.querySelector('#range-bmat-tile')?.value ?? curMat.repeat),
-        customDataUrl: curMat.customDataUrl || '',
-        customName: curMat.customName || ''
-      });
+      const readMaterialFromControls = () => {
+        const rep = parseFloat(this.inspectorBodyEl.querySelector('#range-bmat-tile')?.value ?? curMat.repeat);
+        return {
+          preset: curMat.preset || '',
+          color: this.inspectorBodyEl.querySelector('#input-bmat-color')?.value || curMat.color,
+          pattern: this.inspectorBodyEl.querySelector('#select-bmat-pattern')?.value || 'default',
+          roughness: parseFloat(this.inspectorBodyEl.querySelector('#range-bmat-rough')?.value ?? curMat.roughness),
+          metalness: parseFloat(this.inspectorBodyEl.querySelector('#range-bmat-metal')?.value ?? curMat.metalness),
+          opacity: parseFloat(this.inspectorBodyEl.querySelector('#range-bmat-alpha')?.value ?? curMat.opacity),
+          emissive: parseFloat(this.inspectorBodyEl.querySelector('#range-bmat-glow')?.value ?? curMat.emissive),
+          repeat: rep,
+          repeatX: rep,
+          repeatY: rep,
+          rotation: parseFloat(this.inspectorBodyEl.querySelector('#range-bmat-uvrot')?.value ?? (curMat.rotation || 0)),
+          bumpScale: parseFloat(this.inspectorBodyEl.querySelector('#range-bmat-bump')?.value ?? (curMat.bumpScale ?? 0.04)),
+          customDataUrl: curMat.customDataUrl || '',
+          customName: curMat.customName || ''
+        };
+      };
 
       const updateSliderLabels = (m) => {
         const setTxt = (sel, txt) => {
@@ -4395,6 +4500,8 @@ export class DriveWorldBuilder {
         setTxt('#val-bmat-alpha', Number(m.opacity).toFixed(2));
         setTxt('#val-bmat-glow', Number(m.emissive).toFixed(2));
         setTxt('#val-bmat-tile', `${Number(m.repeat).toFixed(1)}x`);
+        setTxt('#val-bmat-uvrot', `${Math.round(m.rotation || 0)}°`);
+        setTxt('#val-bmat-bump', Number(m.bumpScale ?? 0.04).toFixed(2));
       };
 
       const beginMatEdit = () => {
@@ -4534,7 +4641,7 @@ export class DriveWorldBuilder {
         e.currentTarget.blur();
       });
 
-      ['#range-bmat-rough', '#range-bmat-metal', '#range-bmat-alpha', '#range-bmat-glow', '#range-bmat-tile'].forEach((sel) => {
+      ['#range-bmat-rough', '#range-bmat-metal', '#range-bmat-alpha', '#range-bmat-glow', '#range-bmat-tile', '#range-bmat-uvrot', '#range-bmat-bump'].forEach((sel) => {
         const sl = this.inspectorBodyEl.querySelector(sel);
         sl?.addEventListener('input', () => {
           beginMatEdit();
@@ -7440,6 +7547,11 @@ export class DriveWorldBuilder {
     if (e.code === 'KeyV') {
       e.preventDefault();
       this.setGizmoMode('select');
+      return true;
+    }
+    if (e.code === 'KeyP' && !ctrl) {
+      e.preventDefault();
+      if (!e.repeat) this.toggleWorldPaused();
       return true;
     }
     if (e.code === 'KeyT') {

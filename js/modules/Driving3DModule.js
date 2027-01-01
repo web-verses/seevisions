@@ -2627,8 +2627,24 @@ export class Driving3DModule {
       const urlPlaySong = String(urlParams?.get('playSong') || '').trim();
       const urlPlayVideo = String(urlParams?.get('playVideo') || '').trim();
       const urlSpawnVehicle = String(urlParams?.get('spawnVehicle') || '').trim();
+      const urlOpenBuilder = urlParams?.get('openBuilder') === '1';
+      const urlSpawnBuild = String(urlParams?.get('spawnBuild') || '').trim();
       if (urlDiag) {
         this.openDiagnosticsModal();
+      } else if (urlOpenBuilder && this.worldBuilder) {
+        await this.worldBuilder.enter();
+        if (urlSpawnBuild) {
+          await this.worldBuilder.refreshDiscoveredAssets({ silent: true, syncGitHub: false });
+          this.worldBuilder.paletteFilter = 'custom';
+          this.worldBuilder.overlayEl?.querySelectorAll('[data-bcat]').forEach((b) => {
+            b.classList.toggle('is-active', b.dataset.bcat === 'custom');
+          });
+          this.worldBuilder.refreshPalette();
+          const match = this.worldBuilder.getPalette().find((p) => p.id === urlSpawnBuild || p.buildId === urlSpawnBuild);
+          if (match) {
+            this.worldBuilder.spawnPresetInFrontOfCamera(match.id);
+          }
+        }
       } else if (urlSpawnVehicle && !this._consumedUrlVehicle) {
         this._consumedUrlVehicle = true;
         void this.spawnPublishedVehicleById(urlSpawnVehicle);
@@ -27964,13 +27980,18 @@ export class Driving3DModule {
         }
       }
 
+      const builderPaused = this.isBuilderWorldPaused();
       this.pollGamepad(dt);
-      this.cinematicUI?.update?.(dt);
-      this._updateAmbientStoryCinematics(dt);
-      this.updateRaceMode(dt);
+      if (!builderPaused) {
+        this.cinematicUI?.update?.(dt);
+        this._updateAmbientStoryCinematics(dt);
+        this.updateRaceMode(dt);
+      }
       const tPhys0 = performance.now();
       this.updatePhysics(dt);
-      this.cinematicActors?.update?.(dt);
+      if (!builderPaused) {
+        this.cinematicActors?.update?.(dt);
+      }
       const physicsMs = performance.now() - tPhys0;
       this.updateRemotePlayers(dt);
       const tWorld0 = performance.now();
@@ -28036,7 +28057,9 @@ export class Driving3DModule {
       }
 
       this.syncDriveMultiplayer(timestamp);
-      this.updateWeatherWetness(dt);
+      if (!builderPaused) {
+        this.updateWeatherWetness(dt);
+      }
       this.updateAutoExposure(dt);
       this.updateCarReflectionProbe(dt);
 
@@ -28169,8 +28192,12 @@ export class Driving3DModule {
         }
       }
 
-      this._cinematicTime = (this._cinematicTime + dt) % 1000;
-      const speedRatio = this.isInCustomsGarage ? 0 : Math.max(0, Math.min(1, (Math.abs(this.speed || 0) - 6) / 38));
+      if (!builderPaused) {
+        this._cinematicTime = (this._cinematicTime + dt) % 1000;
+      }
+      const speedRatio = (this.isInCustomsGarage || builderPaused)
+        ? 0
+        : Math.max(0, Math.min(1, (Math.abs(this.speed || 0) - 6) / 38));
 
       if ((this.gtaFxPass || this.cinematicPass) && this._currViewProjMat && this._invViewProjMat) {
         this.camera.updateMatrixWorld();
@@ -28250,7 +28277,9 @@ export class Driving3DModule {
         }
       }
 
-      this.updatePoliceVisualPulse(timestamp);
+      if (!builderPaused) {
+        this.updatePoliceVisualPulse(timestamp);
+      }
       const tRen0 = performance.now();
       this.renderFrame();
       if (this._currViewProjMat && this._prevViewProjMat) {
@@ -30386,10 +30415,50 @@ export class Driving3DModule {
     if (this.flashCooldown > 0) this.flashCooldown = Math.max(0, this.flashCooldown - dt);
   }
 
+  isBuilderWorldPaused() {
+    return Boolean(this.worldBuilder?.isActive && this.worldBuilder?.worldPaused);
+  }
+
+  syncPausedWorldAudio(paused) {
+    if (paused) {
+      if (this.policeSystem?._sirenGain) {
+        try {
+          this.policeSystem._sirenGain.gain.value = 0;
+        } catch (_err) {}
+      }
+      try {
+        this.policeSystem?._sirenAudio?.pause?.();
+      } catch (_err) {}
+    }
+  }
+
   updateWorld(dt) {
     this._worldFrame = (this._worldFrame + 1) & 0x7fffffff;
     this.updateWorldStreaming(false);
     if (this.pauseMenuOpen || this.settingsPanelOpen || this.fullMapOpen) {
+      return;
+    }
+    if (this.isBuilderWorldPaused()) {
+      // Keep directional sun/moon shadow frustum centered under the free-camera while world simulation is frozen
+      if (this.lightingRefs?.moonKey && this.lightingRefs.moonKey.target && this.camera) {
+        const activeSky = this.getActiveSkyPreset();
+        const ld = activeSky?.lightDir || [-0.45, 0.72, -0.45];
+        const shadowRes = this.lightingRefs.moonKey.shadow?.mapSize?.x || 1024;
+        const half = this._shadowFrustumHalf || 26;
+        const texelSize = (half * 2) / shadowRes;
+        const cx = this.camera.position.x;
+        const cz = this.camera.position.z;
+        const cy = 0;
+        const snapX = Math.round(cx / texelSize) * texelSize;
+        const snapZ = Math.round(cz / texelSize) * texelSize;
+        const sunLen = Math.hypot(ld[0], ld[1], ld[2]) || 1;
+        this.lightingRefs.moonKey.position.set(
+          snapX + (ld[0] / sunLen) * 52,
+          cy + Math.max(9.0, (ld[1] / sunLen) * 52),
+          snapZ + (ld[2] / sunLen) * 52
+        );
+        this.lightingRefs.moonKey.target.position.set(snapX, cy, snapZ);
+      }
       return;
     }
     this.applyDayNightStep(dt);

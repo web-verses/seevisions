@@ -117,6 +117,14 @@ app.get(['/vehicle-manager', '/vehicle-manager.html'], (req, res) => {
   res.sendFile(path.join(__dirname, 'vehicle-manager.html'));
 });
 
+app.get(['/building-manager', '/building-manager.html'], (req, res) => {
+  if (req.path === '/building-manager/') {
+    return res.redirect(302, '/building-manager.html');
+  }
+  res.setHeader('Cache-Control', 'no-store');
+  res.sendFile(path.join(__dirname, 'building-manager.html'));
+});
+
 app.get('/firebase-applet-config.json', (_req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   res.sendFile(path.join(__dirname, 'firebase-applet-config.json'));
@@ -401,6 +409,205 @@ app.get('/api/drive/building-assets', async (req, res) => {
 });
 
 const MODEL_UPLOAD_DIR = path.join(__dirname, 'public', 'uploads', 'models');
+const BUILDING_UPLOAD_DIR = path.join(__dirname, 'public', 'uploads', 'buildings');
+const BUILDING_CATALOG_PATH = path.join(BUILDING_UPLOAD_DIR, 'catalog.json');
+
+function sanitizeBuildingRecordServer(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const id = String(raw.id || '').trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 120);
+  const glbUrl = String(raw.glbUrl || '').trim().slice(0, 500);
+  if (!id || !glbUrl) return null;
+  const kind = raw.kind === 'prop' ? 'prop' : 'building';
+  const category = kind === 'prop' ? 'props' : 'buildings';
+  const clampNum = (v, min, max, fallback) => {
+    const n = Number(v);
+    return Number.isFinite(n) ? Math.max(min, Math.min(max, Number(n.toFixed(2)))) : fallback;
+  };
+  return {
+    id,
+    label: String(raw.label || raw.name || 'Custom Build').trim().slice(0, 72) || 'Custom Build',
+    desc: String(raw.desc || raw.description || 'Published from Buildings & Props Studio').trim().slice(0, 140),
+    kind,
+    category,
+    glbUrl,
+    w: clampNum(raw.w, 0.5, 220, kind === 'prop' ? 4 : 16),
+    l: clampNum(raw.l, 0.5, 220, kind === 'prop' ? 4 : 16),
+    h: clampNum(raw.h, 0.5, 260, kind === 'prop' ? 4 : 14),
+    floors: Math.max(1, Math.min(64, Math.round(Number(raw.floors) || 1))),
+    partsCount: Math.max(1, Math.min(2000, Math.round(Number(raw.partsCount) || 1))),
+    color: /^#[0-9a-fA-F]{6}$/.test(String(raw.color || '').trim()) ? String(raw.color).trim() : '#52ecff',
+    sizeBytes: Math.max(0, Math.min(60 * 1024 * 1024, Math.round(Number(raw.sizeBytes) || 0))),
+    isCustomBuild: true,
+    createdAtMs: Number.isFinite(Number(raw.createdAtMs)) ? Math.floor(Number(raw.createdAtMs)) : Date.now()
+  };
+}
+
+async function readPublishedBuildingsCatalog() {
+  try {
+    await fs.mkdir(BUILDING_UPLOAD_DIR, { recursive: true });
+    const byId = new Map();
+
+    try {
+      const raw = await fs.readFile(BUILDING_CATALOG_PATH, 'utf8');
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        for (const item of parsed) {
+          const clean = sanitizeBuildingRecordServer(item);
+          if (clean) byId.set(clean.id, clean);
+        }
+      }
+    } catch (_catErr) {}
+
+    try {
+      const files = await fs.readdir(BUILDING_UPLOAD_DIR);
+      for (const f of files) {
+        if (!f.endsWith('.meta.json')) continue;
+        try {
+          const rawMeta = await fs.readFile(path.join(BUILDING_UPLOAD_DIR, f), 'utf8');
+          const clean = sanitizeBuildingRecordServer(JSON.parse(rawMeta));
+          if (clean) byId.set(clean.id, clean);
+        } catch (_oneErr) {}
+      }
+    } catch (_dirErr) {}
+
+    const valid = [];
+    for (const it of byId.values()) {
+      const glbName = path.basename(String(it.glbUrl || ''));
+      if (!glbName || !glbName.endsWith('.glb')) continue;
+      const glbPath = path.resolve(BUILDING_UPLOAD_DIR, glbName);
+      if (!glbPath.startsWith(path.resolve(BUILDING_UPLOAD_DIR) + path.sep)) continue;
+      try {
+        await fs.access(glbPath);
+        valid.push(it);
+      } catch (_missErr) {}
+    }
+    valid.sort((a, b) => (Number(b.createdAtMs) || 0) - (Number(a.createdAtMs) || 0));
+    return valid.slice(0, 240);
+  } catch (_err) {
+    return [];
+  }
+}
+
+async function writePublishedBuildingsCatalog(list) {
+  await fs.mkdir(BUILDING_UPLOAD_DIR, { recursive: true });
+  const bounded = Array.isArray(list) ? list.slice(0, 240) : [];
+  const tmp = `${BUILDING_CATALOG_PATH}.tmp_${Date.now()}`;
+  await fs.writeFile(tmp, JSON.stringify(bounded, null, 2), 'utf8');
+  await fs.rename(tmp, BUILDING_CATALOG_PATH);
+  return bounded;
+}
+
+app.get('/api/buildings/list', async (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    const buildings = await readPublishedBuildingsCatalog();
+    res.json({ ok: true, buildings });
+  } catch (err) {
+    console.error('Failed reading published buildings catalog:', err);
+    res.status(500).json({ ok: false, buildings: [] });
+  }
+});
+
+app.post(
+  '/api/buildings/publish',
+  express.raw({ type: ['model/gltf-binary', 'application/octet-stream', '*/*'], limit: '50mb' }),
+  async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      const buf = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+      if (!buf.length) {
+        return res.status(400).json({ ok: false, error: 'Empty .GLB payload.' });
+      }
+      if (buf.length > 50 * 1024 * 1024) {
+        return res.status(413).json({ ok: false, error: 'Build exceeds 50 MB limit.' });
+      }
+      const isGlbMagic = buf.length >= 12 && buf.toString('ascii', 0, 4) === 'glTF';
+      if (!isGlbMagic) {
+        return res.status(400).json({ ok: false, error: 'Invalid binary .GLB header.' });
+      }
+
+      let meta = {};
+      try {
+        const rawMeta = decodeURIComponent(String(req.headers['x-build-meta'] || '{}'));
+        const parsed = JSON.parse(rawMeta);
+        if (parsed && typeof parsed === 'object') meta = parsed;
+      } catch (_metaErr) {
+        return res.status(400).json({ ok: false, error: 'Invalid build metadata header.' });
+      }
+
+      const replaceId = String(meta.replaceId || '').trim().replace(/[^a-zA-Z0-9_-]/g, '');
+      const id = (replaceId && /^bld_[a-zA-Z0-9_-]{3,80}$/.test(replaceId))
+        ? replaceId
+        : `bld_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+      const safeFileName = `${id}.glb`;
+      const metaFileName = `${id}.meta.json`;
+
+      await fs.mkdir(BUILDING_UPLOAD_DIR, { recursive: true });
+      const destPath = path.resolve(BUILDING_UPLOAD_DIR, safeFileName);
+      const metaPath = path.resolve(BUILDING_UPLOAD_DIR, metaFileName);
+      const rootDir = path.resolve(BUILDING_UPLOAD_DIR) + path.sep;
+      if (!destPath.startsWith(rootDir) || !metaPath.startsWith(rootDir)) {
+        return res.status(400).json({ ok: false, error: 'Invalid destination path.' });
+      }
+
+      await fs.writeFile(destPath, buf);
+
+      const entry = sanitizeBuildingRecordServer({
+        id,
+        label: meta.label || meta.name || 'Custom Studio Build',
+        desc: meta.desc || meta.description || `Published Studio ${meta.kind === 'prop' ? 'Prop' : 'Building'}`,
+        kind: meta.kind === 'prop' ? 'prop' : 'building',
+        glbUrl: `public/uploads/buildings/${safeFileName}`,
+        w: meta.w,
+        l: meta.l,
+        h: meta.h,
+        floors: meta.floors,
+        partsCount: meta.partsCount,
+        color: meta.color || '#52ecff',
+        sizeBytes: buf.length,
+        isCustomBuild: true,
+        createdAtMs: Date.now()
+      });
+
+      await fs.writeFile(metaPath, JSON.stringify(entry, null, 2), 'utf8');
+      const catalog = await readPublishedBuildingsCatalog();
+      const next = [entry, ...catalog.filter((it) => it.id !== id)];
+      await writePublishedBuildingsCatalog(next);
+      return res.json({ ok: true, building: entry });
+    } catch (err) {
+      console.error('Failed publishing studio building:', err);
+      return res.status(500).json({ ok: false, error: 'Failed publishing build on server.' });
+    }
+  }
+);
+
+app.delete('/api/buildings/:buildId', async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const buildId = String(req.params.buildId || '').trim();
+  if (!/^[a-zA-Z0-9_-]{3,128}$/.test(buildId)) {
+    return res.status(400).json({ ok: false, error: 'Invalid build ID.' });
+  }
+  try {
+    const catalog = await readPublishedBuildingsCatalog();
+    const target = catalog.find((it) => it.id === buildId);
+    const next = catalog.filter((it) => it.id !== buildId);
+    await writePublishedBuildingsCatalog(next);
+    const rootDir = path.resolve(BUILDING_UPLOAD_DIR) + path.sep;
+    const metaPath = path.resolve(BUILDING_UPLOAD_DIR, `${buildId}.meta.json`);
+    if (metaPath.startsWith(rootDir)) {
+      await fs.unlink(metaPath).catch(() => {});
+    }
+    const glbName = target?.glbUrl ? path.basename(target.glbUrl) : `${buildId}.glb`;
+    const filePath = path.resolve(BUILDING_UPLOAD_DIR, glbName);
+    if (filePath.startsWith(rootDir)) {
+      await fs.unlink(filePath).catch(() => {});
+    }
+    return res.json({ ok: true });
+  } catch (err) {
+    console.error('Failed deleting published building:', err);
+    return res.status(500).json({ ok: false, error: 'Delete failed.' });
+  }
+});
 
 app.get('/api/world-builder/assets', async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
@@ -415,6 +622,28 @@ app.get('/api/world-builder/assets', async (req, res) => {
             setTimeout(() => resolve({ attempted: true, pending: true, downloaded: [], error: null }), 1800)
           )
         ]);
+    const publishedBuilds = await readPublishedBuildingsCatalog();
+    const publishedAssets = publishedBuilds.map((b) => ({
+      id: b.id,
+      buildId: b.id,
+      fileName: path.basename(b.glbUrl),
+      relPath: b.glbUrl,
+      label: b.label,
+      desc: b.desc,
+      category: b.category,
+      kind: b.kind,
+      url: b.glbUrl,
+      fileSizeBytes: b.sizeBytes || 0,
+      w: b.w,
+      l: b.l,
+      h: b.h,
+      floors: b.floors,
+      partsCount: b.partsCount,
+      color: b.color,
+      isCustomBuild: true,
+      builtinKey: null,
+      order: 5
+    }));
     const rootAssets = await scanDirectoryForGlbAssets(path.join(__dirname, 'assets'), 'assets');
     const publicAssets = await scanDirectoryForGlbAssets(
       path.join(__dirname, 'public', 'assets'),
@@ -424,7 +653,7 @@ app.get('/api/world-builder/assets', async (req, res) => {
     const uploadedModels = await scanDirectoryForGlbAssets(MODEL_UPLOAD_DIR, 'public/uploads/models');
     const seenUrls = new Set();
     const assets = [];
-    [...uploadedModels, ...rootAssets, ...publicAssets].forEach((item) => {
+    [...publishedAssets, ...uploadedModels, ...rootAssets, ...publicAssets].forEach((item) => {
       if (seenUrls.has(item.url)) return;
       seenUrls.add(item.url);
       assets.push(item);

@@ -1,0 +1,431 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="mobile-web-app-capable" content="yes">
+  <title>Buildings &amp; Props Studio — CORELITE</title>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+
+  <link rel="stylesheet" href="styles/variables.css?v=27">
+  <link rel="stylesheet" href="styles/building-manager.css?v=1">
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./vendor/three/build/three.module.js",
+        "three/addons/": "./vendor/three/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body class="bm-body">
+  <header class="bm-topbar">
+    <div class="bm-topbar-left">
+      <a href="index.html" class="bm-nav-link" title="Return to Home">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <line x1="19" y1="12" x2="5" y2="12"></line>
+          <polyline points="12 19 5 12 12 5"></polyline>
+        </svg>
+        <span>Home</span>
+      </a>
+      <a href="asset-manager.html" class="bm-nav-link">Asset Manager</a>
+      <a href="vehicle-manager.html" class="bm-nav-link">Vehicle Manager</a>
+      <a href="outfit-studio.html" class="bm-nav-link">Outfit Studio</a>
+      <a href="building-manager.html" class="bm-nav-link is-active">Buildings &amp; Props</a>
+      <div class="bm-brand">
+        <span class="bm-brand-title">Buildings &amp; Props Studio</span>
+        <span class="bm-brand-sub">Auto-Assemble GLBs · Sims Sculpting · Ledges &amp; Balconies · Textures</span>
+      </div>
+    </div>
+
+    <div class="bm-topbar-center">
+      <input type="text" id="inp-build-name" class="bm-input bm-input-name" value="Custom Miami Tower" maxlength="64" placeholder="Build Name..." title="Project Name">
+      <div class="bm-kind-toggle" role="group" aria-label="Asset Kind">
+        <button type="button" class="bm-kind-btn is-active" data-kind="building">Building</button>
+        <button type="button" class="bm-kind-btn" data-kind="prop">Prop</button>
+      </div>
+      <select id="select-auto-recipe" class="bm-select" title="Choose Architectural Auto-Assemble Recipe"></select>
+      <button type="button" id="btn-auto-assemble" class="bm-btn bm-btn-secondary" title="Auto-Assemble complete building or prop into viewport">Auto-Assemble</button>
+      <label class="bm-upload-pill" title="Import any .GLB / .GLTF model into this assembly">
+        <input type="file" id="input-upload-glb" accept=".glb,.gltf" hidden>
+        <span>+ Import .GLB</span>
+      </label>
+      <button type="button" id="btn-undo" class="bm-btn bm-btn-xs" title="Undo (Ctrl+Z)" disabled>Undo</button>
+      <button type="button" id="btn-redo" class="bm-btn bm-btn-xs" title="Redo (Ctrl+Y)" disabled>Redo</button>
+    </div>
+
+    <div class="bm-topbar-right">
+      <button type="button" id="btn-export-glb" class="bm-btn" title="Download assembled model as .GLB">Export .GLB</button>
+      <button type="button" id="btn-publish-build" class="bm-btn bm-btn-accent" title="Bake .GLB and add directly to 3D Drive Builder Toolbox">Publish to 3D Drive</button>
+      <a href="player.html?story=room-114&amp;mode=free&amp;openBuilder=1" id="btn-open-builder" class="bm-btn bm-btn-primary">Open 3D Builder ↗</a>
+    </div>
+  </header>
+
+  <main class="bm-workspace">
+    <!-- Left Rail: Model & Kit Library + Scene Outliner -->
+    <aside class="bm-left-rail">
+      <section class="bm-card">
+        <div class="bm-card-head">
+          <h2>GLB &amp; Kit Library</h2>
+          <span class="bm-badge" id="lib-count-badge">0</span>
+        </div>
+        <input type="search" id="inp-lib-search" class="bm-input" placeholder="Search repo GLBs, kit pieces, props...">
+        <div class="bm-pill-row" id="lib-filter-pills">
+          <button type="button" class="bm-pill-btn is-active" data-libcat="all">All</button>
+          <button type="button" class="bm-pill-btn" data-libcat="glb">Repo GLBs</button>
+          <button type="button" class="bm-pill-btn" data-libcat="kit">Kit</button>
+          <button type="button" class="bm-pill-btn" data-libcat="prop">Props</button>
+          <button type="button" class="bm-pill-btn" data-libcat="published">Published</button>
+        </div>
+        <div id="lib-asset-list" class="bm-scroll-list"></div>
+      </section>
+
+      <section class="bm-card">
+        <div class="bm-card-head">
+          <h2>Parts Outliner</h2>
+          <span class="bm-badge" id="outliner-count-badge">0 parts</span>
+        </div>
+        <p class="bm-hint">
+          Click a part in 3D or here. Hold <strong>Shift + Click</strong> to multi-select parts for batch texturing or moving.
+        </p>
+        <div class="bm-grid2">
+          <input type="search" id="inp-outliner-search" class="bm-input" placeholder="Filter parts...">
+          <div class="bm-pill-row" style="justify-content:flex-end;">
+            <button type="button" id="btn-part-clone" class="bm-btn bm-btn-xs" title="Clone Selected (Ctrl+D)">Clone</button>
+            <button type="button" id="btn-part-del" class="bm-btn bm-btn-xs bm-btn-danger" title="Delete Selected (Del)">Del</button>
+          </div>
+        </div>
+        <div id="outliner-list" class="bm-scroll-list bm-outliner-scroll" role="listbox" aria-multiselectable="true"></div>
+      </section>
+    </aside>
+
+    <!-- Center: Interactive 3D Viewport -->
+    <section class="bm-viewport">
+      <div class="bm-viewport-toolbar">
+        <div class="bm-toolbar-cluster">
+          <button type="button" class="bm-btn bm-btn-xs is-active" data-gizmo="translate" title="Move Gizmo (1)">Move</button>
+          <button type="button" class="bm-btn bm-btn-xs" data-gizmo="rotate" title="Rotate Gizmo (2)">Rotate</button>
+          <button type="button" class="bm-btn bm-btn-xs" data-gizmo="scale" title="Scale Gizmo (3)">Scale</button>
+          <button type="button" class="bm-btn bm-btn-xs is-active" id="btn-face-handles" title="Show Sims-Style 3D Face Push/Pull Drag Arrows on selected mass">Sims Handles</button>
+          <button type="button" class="bm-btn bm-btn-xs" id="btn-space-toggle" title="Toggle World / Local Space">World</button>
+          <select id="select-grid-snap" class="bm-select" style="padding:3px 6px;font-size:11px;" title="Grid Snap">
+            <option value="0">Free</option>
+            <option value="0.25">0.25m</option>
+            <option value="0.5" selected>0.5m</option>
+            <option value="1">1m</option>
+            <option value="2">2m</option>
+          </select>
+        </div>
+
+        <div class="bm-toolbar-cluster">
+          <button type="button" class="bm-btn bm-btn-xs" data-cam="hero">3/4</button>
+          <button type="button" class="bm-btn bm-btn-xs" data-cam="front">Front</button>
+          <button type="button" class="bm-btn bm-btn-xs" data-cam="side">Side</button>
+          <button type="button" class="bm-btn bm-btn-xs" data-cam="top">Top</button>
+          <select id="select-env-mood" class="bm-select" style="padding:3px 6px;font-size:11px;" title="Preview Lighting">
+            <option value="day" selected>Daylight</option>
+            <option value="sunset">Miami Sunset</option>
+            <option value="night">Night Neon</option>
+          </select>
+          <button type="button" class="bm-btn bm-btn-xs" id="btn-toggle-grid" title="Toggle Floor Grid">Grid</button>
+          <button type="button" class="bm-btn bm-btn-xs bm-btn-danger" id="btn-clear-scene" title="Clear viewport for a blank canvas">Clear</button>
+        </div>
+      </div>
+
+      <div id="bm-canvas-wrap" class="bm-canvas-wrap">
+        <div id="bm-drop-overlay" class="bm-drop-overlay is-hidden">
+          Drop .GLB / .GLTF to Assemble · or PNG / JPG / WEBP to Apply Texture
+        </div>
+      </div>
+
+      <div class="bm-statusbar">
+        <span id="bm-status-text">Ready — Select a floor block to drag faces like The Sims, or Auto-Assemble a building.</span>
+        <span id="bm-metrics-text" class="bm-status-metrics">0 × 0 × 0m · 0 meshes</span>
+      </div>
+    </section>
+
+    <!-- Right Rail: 4 Studio Inspector Tabs -->
+    <aside class="bm-right-rail">
+      <div class="bm-tabs" role="tablist">
+        <button type="button" class="bm-tab-btn is-active" data-rtab="sculpt">Sculpt</button>
+        <button type="button" class="bm-tab-btn" data-rtab="assemble">Assemble</button>
+        <button type="button" class="bm-tab-btn" data-rtab="textures">Textures</button>
+        <button type="button" class="bm-tab-btn" data-rtab="publish">Publish</button>
+      </div>
+
+      <!-- TAB 1: SCULPT (Sims-Style Massing, Ledges, Balconies, Roofs, Bays) -->
+      <div id="pane-sculpt" class="bm-tab-pane">
+        <section class="bm-card">
+          <div class="bm-card-head">
+            <h3>Sims Stories &amp; Wings</h3>
+            <button type="button" id="btn-add-story" class="bm-btn bm-btn-xs bm-btn-secondary">+ Add Story</button>
+          </div>
+          <div class="bm-grid3">
+            <label class="bm-field"><span>Width X (m)</span><input type="number" id="inp-new-w" class="bm-input" value="14" min="1" max="80" step="0.5"></label>
+            <label class="bm-field"><span>Depth Z (m)</span><input type="number" id="inp-new-d" class="bm-input" value="12" min="1" max="80" step="0.5"></label>
+            <label class="bm-field"><span>Height Y (m)</span><input type="number" id="inp-new-h" class="bm-input" value="3.8" min="0.5" max="24" step="0.2"></label>
+          </div>
+          <div class="bm-grid3">
+            <button type="button" id="btn-dup-top-floor" class="bm-btn bm-btn-xs">Stack Copy Top</button>
+            <button type="button" id="btn-add-wing" class="bm-btn bm-btn-xs">Add Side Wing</button>
+            <button type="button" id="btn-add-plinth" class="bm-btn bm-btn-xs">Add Podium</button>
+          </div>
+        </section>
+
+        <section class="bm-card" id="card-mass-sculpt">
+          <div class="bm-card-head">
+            <h3>Shape &amp; Push/Pull Faces</h3>
+            <span class="bm-badge" id="sculpt-target-badge">No Mass</span>
+          </div>
+          <p class="bm-hint">Drag the glowing arrows directly on the 3D wall faces, or nudge any face below:</p>
+          <div class="bm-pushpull-grid">
+            <div class="bm-pp-cell"><span>Left -X</span><div><button type="button" class="bm-btn bm-btn-xs" data-pp="x,-1,-1">-</button><button type="button" class="bm-btn bm-btn-xs" data-pp="x,-1,1">+</button></div></div>
+            <div class="bm-pp-cell"><span>Right +X</span><div><button type="button" class="bm-btn bm-btn-xs" data-pp="x,1,-1">-</button><button type="button" class="bm-btn bm-btn-xs" data-pp="x,1,1">+</button></div></div>
+            <div class="bm-pp-cell"><span>Top +Y</span><div><button type="button" class="bm-btn bm-btn-xs" data-pp="y,1,-0.5">-</button><button type="button" class="bm-btn bm-btn-xs" data-pp="y,1,0.5">+</button></div></div>
+            <div class="bm-pp-cell"><span>Front +Z</span><div><button type="button" class="bm-btn bm-btn-xs" data-pp="z,1,-1">-</button><button type="button" class="bm-btn bm-btn-xs" data-pp="z,1,1">+</button></div></div>
+            <div class="bm-pp-cell"><span>Back -Z</span><div><button type="button" class="bm-btn bm-btn-xs" data-pp="z,-1,-1">-</button><button type="button" class="bm-btn bm-btn-xs" data-pp="z,-1,1">+</button></div></div>
+            <div class="bm-pp-cell"><span>Floor -Y</span><div><button type="button" class="bm-btn bm-btn-xs" data-pp="y,-1,-0.5">-</button><button type="button" class="bm-btn bm-btn-xs" data-pp="y,-1,0.5">+</button></div></div>
+          </div>
+          <label class="bm-slider-row"><span>Width X</span><input type="range" id="rng-mass-w" min="1" max="50" step="0.5" value="14"><span class="bm-slider-val" id="val-mass-w">14.0m</span></label>
+          <label class="bm-slider-row"><span>Depth Z</span><input type="range" id="rng-mass-d" min="1" max="50" step="0.5" value="12"><span class="bm-slider-val" id="val-mass-d">12.0m</span></label>
+          <label class="bm-slider-row"><span>Height Y</span><input type="range" id="rng-mass-h" min="0.4" max="20" step="0.2" value="3.8"><span class="bm-slider-val" id="val-mass-h">3.8m</span></label>
+          <label class="bm-slider-row"><span>Taper X</span><input type="range" id="rng-mass-tx" min="0.35" max="1.45" step="0.05" value="1"><span class="bm-slider-val" id="val-mass-tx">1.00</span></label>
+          <label class="bm-slider-row"><span>Taper Z</span><input type="range" id="rng-mass-tz" min="0.35" max="1.45" step="0.05" value="1"><span class="bm-slider-val" id="val-mass-tz">1.00</span></label>
+          <label class="bm-slider-row"><span>Skew X</span><input type="range" id="rng-mass-sx" min="-5" max="5" step="0.25" value="0"><span class="bm-slider-val" id="val-mass-sx">0.0</span></label>
+        </section>
+
+        <section class="bm-card">
+          <div class="bm-card-head">
+            <h3>Ledges &amp; Balconies</h3>
+          </div>
+          <div class="bm-grid3">
+            <label class="bm-field"><span>Ledge Side</span>
+              <select id="sel-ledge-side" class="bm-select">
+                <option value="all" selected>All 4 Sides</option>
+                <option value="+Z">Front (+Z)</option>
+                <option value="-Z">Back (-Z)</option>
+                <option value="+X">Right (+X)</option>
+                <option value="-X">Left (-X)</option>
+              </select>
+            </label>
+            <label class="bm-field"><span>Overhang</span><input type="number" id="inp-ledge-over" class="bm-input" value="0.7" min="0.15" max="3" step="0.1"></label>
+            <label class="bm-field"><span>Thick</span><input type="number" id="inp-ledge-thick" class="bm-input" value="0.38" min="0.12" max="1.5" step="0.05"></label>
+          </div>
+          <button type="button" id="btn-add-ledge" class="bm-btn bm-btn-secondary bm-btn-xs">+ Wrap / Snap Ledge onto Selected</button>
+
+          <div class="bm-grid4" style="margin-top:4px;">
+            <label class="bm-field"><span>Side</span>
+              <select id="sel-bal-side" class="bm-select">
+                <option value="+Z" selected>+Z Front</option>
+                <option value="-Z">-Z Back</option>
+                <option value="+X">+X Right</option>
+                <option value="-X">-X Left</option>
+              </select>
+            </label>
+            <label class="bm-field"><span>Width</span><input type="number" id="inp-bal-w" class="bm-input" value="7" min="2" max="30" step="0.5"></label>
+            <label class="bm-field"><span>Depth</span><input type="number" id="inp-bal-d" class="bm-input" value="2.4" min="1" max="8" step="0.2"></label>
+            <label class="bm-field"><span>Railing</span>
+              <select id="sel-bal-rail" class="bm-select">
+                <option value="glass">Glass</option>
+                <option value="bars">Steel</option>
+                <option value="solid">Solid</option>
+                <option value="neon">Neon</option>
+              </select>
+            </label>
+          </div>
+          <div class="bm-field-inline">
+            <label style="display:flex;align-items:center;gap:5px;cursor:pointer;"><input type="checkbox" id="chk-bal-pillars" checked> Support Pillars</label>
+            <button type="button" id="btn-add-balcony" class="bm-btn bm-btn-secondary bm-btn-xs">+ Snap Balcony to Selected</button>
+          </div>
+        </section>
+
+        <section class="bm-card">
+          <div class="bm-card-head">
+            <h3>Roofs &amp; Facade Bays</h3>
+          </div>
+          <div class="bm-grid3">
+            <label class="bm-field"><span>Roof Style</span>
+              <select id="sel-roof-style" class="bm-select"></select>
+            </label>
+            <label class="bm-field"><span>Height (m)</span><input type="number" id="inp-roof-h" class="bm-input" value="2.6" min="0.5" max="14" step="0.2"></label>
+            <label class="bm-field"><span>Eaves (m)</span><input type="number" id="inp-roof-over" class="bm-input" value="0.6" min="0" max="2.5" step="0.1"></label>
+          </div>
+          <button type="button" id="btn-add-roof" class="bm-btn bm-btn-secondary bm-btn-xs">+ Add / Crown Roof on Top</button>
+
+          <div class="bm-grid3" style="margin-top:4px;">
+            <button type="button" class="bm-btn bm-btn-xs" data-bay="window_bay">+ Window Bay</button>
+            <button type="button" class="bm-btn bm-btn-xs" data-bay="entry_canopy">+ Entry Canopy</button>
+            <button type="button" class="bm-btn bm-btn-xs" data-bay="garage_bay">+ Garage Bay</button>
+            <button type="button" class="bm-btn bm-btn-xs" data-bay="exterior_stairs">+ Stairs</button>
+            <button type="button" class="bm-btn bm-btn-xs" data-bay="pillar_row">+ Pillars</button>
+            <button type="button" class="bm-btn bm-btn-xs" data-bay="neon_trim">+ Neon Trim</button>
+          </div>
+        </section>
+      </div>
+
+      <!-- TAB 2: ASSEMBLE (Multi-GLB Auto-Assembler + Snap + Precision Transform) -->
+      <div id="pane-assemble" class="bm-tab-pane is-hidden">
+        <section class="bm-card">
+          <div class="bm-card-head">
+            <h3>Auto-Assemble with .GLBs</h3>
+            <span class="bm-badge">Box3 Flush</span>
+          </div>
+          <p class="bm-hint">Combine up to 4 GLB models (repo or uploaded). Scales and stacks them flush with optional balconies &amp; ledges.</p>
+          <label class="bm-field"><span>Base / Podium GLB</span><select id="sel-stack-base" class="bm-select"></select></label>
+          <label class="bm-field"><span>Main Building Body GLB</span><select id="sel-stack-body" class="bm-select"></select></label>
+          <label class="bm-field"><span>Upper / Crown GLB</span><select id="sel-stack-crown" class="bm-select"></select></label>
+          <label class="bm-field"><span>Front Accent / Prop GLB</span><select id="sel-stack-accent" class="bm-select"></select></label>
+          <div class="bm-grid3">
+            <label class="bm-field-inline"><input type="checkbox" id="chk-stack-ledges" checked><span>Ledges</span></label>
+            <label class="bm-field-inline"><input type="checkbox" id="chk-stack-balcony" checked><span>Balcony</span></label>
+            <label class="bm-field-inline"><input type="checkbox" id="chk-stack-roof"><span>Roof Cap</span></label>
+          </div>
+          <button type="button" id="btn-run-glb-stack" class="bm-btn bm-btn-primary bm-btn-full">Auto-Assemble Selected GLBs</button>
+        </section>
+
+        <section class="bm-card">
+          <div class="bm-card-head">
+            <h3>Selected Part Transform</h3>
+            <button type="button" id="btn-xf-reset" class="bm-btn bm-btn-xs">Reset</button>
+          </div>
+          <div class="bm-grid3">
+            <label class="bm-field"><span>Pos X</span><input type="number" id="inp-xf-px" class="bm-input" step="0.25" value="0"></label>
+            <label class="bm-field"><span>Pos Y</span><input type="number" id="inp-xf-py" class="bm-input" step="0.25" value="0"></label>
+            <label class="bm-field"><span>Pos Z</span><input type="number" id="inp-xf-pz" class="bm-input" step="0.25" value="0"></label>
+            <label class="bm-field"><span>Rot X°</span><input type="number" id="inp-xf-rx" class="bm-input" step="5" value="0"></label>
+            <label class="bm-field"><span>Rot Y°</span><input type="number" id="inp-xf-ry" class="bm-input" step="5" value="0"></label>
+            <label class="bm-field"><span>Rot Z°</span><input type="number" id="inp-xf-rz" class="bm-input" step="5" value="0"></label>
+            <label class="bm-field"><span>Scale X</span><input type="number" id="inp-xf-sx" class="bm-input" step="0.05" min="0.05" value="1"></label>
+            <label class="bm-field"><span>Scale Y</span><input type="number" id="inp-xf-sy" class="bm-input" step="0.05" min="0.05" value="1"></label>
+            <label class="bm-field"><span>Scale Z</span><input type="number" id="inp-xf-sz" class="bm-input" step="0.05" min="0.05" value="1"></label>
+          </div>
+          <label class="bm-field-inline"><input type="checkbox" id="chk-uniform-scale"><span>Lock Uniform Scale</span></label>
+        </section>
+
+        <section class="bm-card">
+          <div class="bm-card-head">
+            <h3>Flush Snap &amp; Mirror</h3>
+          </div>
+          <div class="bm-grid3">
+            <button type="button" class="bm-btn bm-btn-xs" data-snap="ground">Ground Y=0</button>
+            <button type="button" class="bm-btn bm-btn-xs" data-snap="top">Stack +Y</button>
+            <button type="button" class="bm-btn bm-btn-xs" data-snap="centerXZ">Center XZ</button>
+            <button type="button" class="bm-btn bm-btn-xs" data-snap="front">Snap Front</button>
+            <button type="button" class="bm-btn bm-btn-xs" data-snap="back">Snap Back</button>
+            <button type="button" class="bm-btn bm-btn-xs" data-snap="left">Snap Left</button>
+            <button type="button" class="bm-btn bm-btn-xs" data-snap="right">Snap Right</button>
+            <button type="button" class="bm-btn bm-btn-xs" id="btn-mirror-x">Mirror X</button>
+            <button type="button" class="bm-btn bm-btn-xs" id="btn-mirror-z">Mirror Z</button>
+          </div>
+        </section>
+      </div>
+
+      <!-- TAB 3: TEXTURES & FULL MATERIAL CONTROLS -->
+      <div id="pane-textures" class="bm-tab-pane is-hidden">
+        <section class="bm-card">
+          <div class="bm-card-head">
+            <h3>Texture Target Scope</h3>
+            <button type="button" id="btn-mat-reset" class="bm-btn bm-btn-xs">Reset</button>
+          </div>
+          <div class="bm-grid2">
+            <label class="bm-field"><span>Apply To</span>
+              <select id="sel-tex-scope" class="bm-select">
+                <option value="selected" selected>Selected Part(s)</option>
+                <option value="all">Whole Build</option>
+                <option value="role">Matching Role...</option>
+              </select>
+            </label>
+            <label class="bm-field"><span>Role Filter</span>
+              <select id="sel-tex-role" class="bm-select">
+                <option value="wall">Walls / Facade</option>
+                <option value="glass">Glass / Windows</option>
+                <option value="roof">Roof</option>
+                <option value="trim">Trim / Ledges</option>
+                <option value="balcony">Balconies</option>
+                <option value="metal">Metal / Steel</option>
+                <option value="wood">Wood</option>
+                <option value="neon">Neon Glow</option>
+              </select>
+            </label>
+          </div>
+          <div class="bm-pill-row" id="tex-theme-pills"></div>
+        </section>
+
+        <section class="bm-card">
+          <div class="bm-card-head">
+            <h3>Presets, Patterns &amp; Custom Image</h3>
+          </div>
+          <div class="bm-preset-swatches" id="tex-preset-swatches"></div>
+          <div class="bm-grid2">
+            <label class="bm-field"><span>Pattern</span>
+              <select id="sel-tex-pattern" class="bm-select"></select>
+            </label>
+            <label class="bm-field"><span>Custom Texture</span>
+              <div style="display:flex;gap:5px;">
+                <button type="button" id="btn-tex-upload" class="bm-btn bm-btn-secondary bm-btn-xs" style="flex:1;">Upload Image</button>
+                <button type="button" id="btn-tex-clear" class="bm-btn bm-btn-xs is-hidden">×</button>
+                <input type="file" id="inp-tex-file" accept="image/*" hidden>
+              </div>
+            </label>
+          </div>
+          <div id="tex-custom-preview" class="bm-tex-preview is-hidden">
+            <img id="img-tex-preview" src="" alt="Custom texture">
+            <span id="lbl-tex-preview" style="font-size:11px;color:#93f4ff;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"></span>
+          </div>
+        </section>
+
+        <section class="bm-card">
+          <div class="bm-card-head">
+            <h3>PBR &amp; UV Mapping Controls</h3>
+          </div>
+          <div class="bm-grid2">
+            <label class="bm-field-inline"><span>Base Color</span><input type="color" id="inp-mat-color" value="#d5dce8"></label>
+            <label class="bm-field-inline"><span>Glow Color</span><input type="color" id="inp-mat-ecolor" value="#52ecff"></label>
+          </div>
+          <label class="bm-slider-row"><span>Roughness</span><input type="range" id="rng-mat-rough" min="0.02" max="1" step="0.02" value="0.72"><span class="bm-slider-val" id="val-mat-rough">0.72</span></label>
+          <label class="bm-slider-row"><span>Metalness</span><input type="range" id="rng-mat-metal" min="0" max="1" step="0.02" value="0.08"><span class="bm-slider-val" id="val-mat-metal">0.08</span></label>
+          <label class="bm-slider-row"><span>Opacity</span><input type="range" id="rng-mat-alpha" min="0.08" max="1" step="0.02" value="1"><span class="bm-slider-val" id="val-mat-alpha">1.00</span></label>
+          <label class="bm-slider-row"><span>Emissive</span><input type="range" id="rng-mat-glow" min="0" max="3" step="0.05" value="0"><span class="bm-slider-val" id="val-mat-glow">0.00</span></label>
+          <label class="bm-slider-row"><span>Bump Depth</span><input type="range" id="rng-mat-bump" min="0" max="0.25" step="0.01" value="0.04"><span class="bm-slider-val" id="val-mat-bump">0.04</span></label>
+          <label class="bm-slider-row"><span>Tile X</span><input type="range" id="rng-mat-repx" min="0.25" max="12" step="0.25" value="1"><span class="bm-slider-val" id="val-mat-repx">1.0x</span></label>
+          <label class="bm-slider-row"><span>Tile Y</span><input type="range" id="rng-mat-repy" min="0.25" max="12" step="0.25" value="1"><span class="bm-slider-val" id="val-mat-repy">1.0x</span></label>
+          <label class="bm-slider-row"><span>Offset X</span><input type="range" id="rng-mat-offx" min="-1" max="1" step="0.05" value="0"><span class="bm-slider-val" id="val-mat-offx">0.00</span></label>
+          <label class="bm-slider-row"><span>Offset Y</span><input type="range" id="rng-mat-offy" min="-1" max="1" step="0.05" value="0"><span class="bm-slider-val" id="val-mat-offy">0.00</span></label>
+          <label class="bm-slider-row"><span>UV Rotate</span><input type="range" id="rng-mat-uvrot" min="0" max="360" step="15" value="0"><span class="bm-slider-val" id="val-mat-uvrot">0°</span></label>
+          <label class="bm-field-inline"><input type="checkbox" id="chk-mat-double"><span>Double-Sided Material</span></label>
+        </section>
+      </div>
+
+      <!-- TAB 4: PUBLISH TO 3D DRIVE & SAVED BUILDS -->
+      <div id="pane-publish" class="bm-tab-pane is-hidden">
+        <section class="bm-card">
+          <div class="bm-card-head">
+            <h3>Publish to 3D Drive Builder</h3>
+          </div>
+          <label class="bm-field"><span>Accent Tag Color</span><input type="color" id="inp-pub-color" value="#f2b950" style="width:100%;height:30px;padding:2px;"></label>
+          <label class="bm-field"><span>Description</span><textarea id="inp-pub-desc" class="bm-textarea" rows="2" placeholder="Describe this building or prop for your 3D Drive toolbox..."></textarea></label>
+          <button type="button" id="btn-publish-side" class="bm-btn bm-btn-accent bm-btn-full">Bake .GLB &amp; Publish to 3D Drive</button>
+          <div id="publish-result-box" class="is-hidden" style="padding:8px;border-radius:7px;background:rgba(82,236,255,0.12);border:1px solid rgba(82,236,255,0.4);font-size:11.5px;">
+            <div id="publish-result-text" style="margin-bottom:6px;color:#aef7ff;font-weight:600;"></div>
+            <a id="link-spawn-drive" href="player.html?story=room-114&amp;mode=free&amp;openBuilder=1" class="bm-btn bm-btn-primary bm-btn-xs">Spawn Right Now in 3D Drive ↗</a>
+          </div>
+        </section>
+
+        <section class="bm-card">
+          <div class="bm-card-head">
+            <h3>Published Studio Builds</h3>
+            <button type="button" id="btn-refresh-published" class="bm-btn bm-btn-xs">Refresh</button>
+          </div>
+          <div id="published-builds-list" class="bm-scroll-list"></div>
+        </section>
+      </div>
+    </aside>
+  </main>
+
+  <script type="module" src="js/platform/buildingManager.js?v=1"></script>
+</body>
+</html>

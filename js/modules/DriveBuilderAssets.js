@@ -283,30 +283,52 @@ export const BUILD_AUTO_TEXTURE_THEMES = [
 const _pbrSetCache = new Map();
 const _customImageTexCache = new Map();
 
-function getCachedPbrSet(THREE, patternId, repeat = 1, maxAnisotropy = 4) {
+function getCachedPbrSet(THREE, patternId, repeatX = 1, repeatY = 1, maxAnisotropy = 4, { offsetX = 0, offsetY = 0, rotationDeg = 0 } = {}) {
   if (!THREE || !patternId || patternId === 'default') return null;
-  const rep = Math.max(0.5, Math.min(8, Math.round((Number(repeat) || 1) * 2) / 2));
-  const key = `${patternId}:${rep}`;
+  const rx = Math.max(0.25, Math.min(20, Math.round((Number(repeatX) || 1) * 10) / 10));
+  const ry = Math.max(0.25, Math.min(20, Math.round((Number(repeatY) || 1) * 10) / 10));
+  const ox = Math.round((Number(offsetX) || 0) * 100) / 100;
+  const oy = Math.round((Number(offsetY) || 0) * 100) / 100;
+  const rot = Math.round(Number(rotationDeg) || 0);
+  const key = `${patternId}:${rx}:${ry}:${ox}:${oy}:${rot}`;
   if (_pbrSetCache.has(key)) return _pbrSetCache.get(key);
   const set = generateProceduralPbrSet(THREE, patternId, {
     maxAnisotropy,
-    repeatX: rep,
-    repeatY: rep
+    repeatX: rx,
+    repeatY: ry
   });
+  if (set && (ox !== 0 || oy !== 0 || rot !== 0)) {
+    const rad = (rot * Math.PI) / 180;
+    ['map', 'roughnessMap', 'bumpMap'].forEach((prop) => {
+      const tex = set[prop];
+      if (!tex) return;
+      tex.center.set(0.5, 0.5);
+      tex.offset.set(ox, oy);
+      tex.rotation = rad;
+      tex.needsUpdate = true;
+    });
+  }
   _pbrSetCache.set(key, set);
   return set;
 }
 
-function getCachedCustomImageTexture(THREE, dataUrl, repeat = 1, maxAnisotropy = 4) {
+function getCachedCustomImageTexture(THREE, dataUrl, repeatX = 1, repeatY = 1, maxAnisotropy = 4, { offsetX = 0, offsetY = 0, rotationDeg = 0 } = {}) {
   if (!THREE || !dataUrl || typeof Image === 'undefined') return null;
-  const rep = Math.max(0.5, Math.min(8, Math.round((Number(repeat) || 1) * 2) / 2));
-  const key = `${dataUrl.slice(0, 64)}_${dataUrl.length}_${rep}`;
+  const rx = Math.max(0.25, Math.min(20, Math.round((Number(repeatX) || 1) * 10) / 10));
+  const ry = Math.max(0.25, Math.min(20, Math.round((Number(repeatY) || 1) * 10) / 10));
+  const ox = Math.round((Number(offsetX) || 0) * 100) / 100;
+  const oy = Math.round((Number(offsetY) || 0) * 100) / 100;
+  const rot = Math.round(Number(rotationDeg) || 0);
+  const key = `${dataUrl.slice(0, 64)}_${dataUrl.length}_${rx}_${ry}_${ox}_${oy}_${rot}`;
   if (_customImageTexCache.has(key)) return _customImageTexCache.get(key);
   const tex = new THREE.Texture();
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(rep, rep);
+  tex.center.set(0.5, 0.5);
+  tex.repeat.set(rx, ry);
+  tex.offset.set(ox, oy);
+  tex.rotation = (rot * Math.PI) / 180;
   tex.anisotropy = Math.min(8, maxAnisotropy || 4);
   const img = new Image();
   img.onload = () => {
@@ -670,26 +692,43 @@ export function sanitizeMaterialEdit(raw) {
   const preset = String(raw.preset || '').trim().slice(0, 24);
   const colorRaw = String(raw.color || '').trim();
   const color = /^#[0-9a-fA-F]{6}$/.test(colorRaw) ? colorRaw.toLowerCase() : '';
+  const emColorRaw = String(raw.emissiveColor || '').trim();
+  const emissiveColor = /^#[0-9a-fA-F]{6}$/.test(emColorRaw) ? emColorRaw.toLowerCase() : '';
   const pattern = String(raw.pattern || 'default').trim().slice(0, 32) || 'default';
   const roughness = Math.round(clamp(raw.roughness, 0.02, 1.0, 0.55) * 100) / 100;
   const metalness = Math.round(clamp(raw.metalness, 0, 1.0, 0.15) * 100) / 100;
   const opacity = Math.round(clamp(raw.opacity, 0.08, 1.0, 1.0) * 100) / 100;
-  const emissive = Math.round(clamp(raw.emissive, 0, 3.0, 0) * 100) / 100;
-  const repeat = Math.round(clamp(raw.repeat, 0.5, 8.0, 1.0) * 10) / 10;
+  const emissive = Math.round(clamp(raw.emissive, 0, 4.0, 0) * 100) / 100;
+  const bumpScale = Math.round(clamp(raw.bumpScale, 0, 0.25, 0.03) * 1000) / 1000;
+  const repeat = Math.round(clamp(raw.repeat, 0.25, 20.0, 1.0) * 10) / 10;
+  const repeatX = Math.round(clamp(raw.repeatX ?? raw.repeat, 0.25, 20.0, repeat) * 10) / 10;
+  const repeatY = Math.round(clamp(raw.repeatY ?? raw.repeat, 0.25, 20.0, repeat) * 10) / 10;
+  const offsetX = Math.round(clamp(raw.offsetX, -2.0, 2.0, 0) * 100) / 100;
+  const offsetY = Math.round(clamp(raw.offsetY, -2.0, 2.0, 0) * 100) / 100;
+  const rotation = Math.round(clamp(raw.rotation, 0, 360, 0));
+  const doubleSided = Boolean(raw.doubleSided);
   const rawImg = String(raw.customDataUrl || '').trim();
-  const customDataUrl = /^data:image\/(?:png|jpeg|jpg|webp);base64,/i.test(rawImg) && rawImg.length <= 150000
+  const customDataUrl = /^data:image\/(?:png|jpeg|jpg|webp);base64,/i.test(rawImg) && rawImg.length <= 450000
     ? rawImg
     : '';
   const customName = customDataUrl ? String(raw.customName || 'Custom Texture').trim().slice(0, 48) : '';
   return {
     ...(preset ? { preset } : {}),
     ...(color ? { color } : {}),
+    ...(emissiveColor ? { emissiveColor } : {}),
     roughness,
     metalness,
     opacity,
     emissive,
+    bumpScale,
     pattern,
     repeat,
+    repeatX,
+    repeatY,
+    offsetX,
+    offsetY,
+    rotation,
+    ...(doubleSided ? { doubleSided: true } : {}),
     ...(customDataUrl ? { customDataUrl, customName } : {})
   };
 }
@@ -727,9 +766,6 @@ export function applyMaterialEditToObject(THREE, targetObj, matEdit = null, { ma
 
     let editMat = mesh.userData._clonedEditMat;
     if (!editMat) {
-      // Build a clean MeshStandardMaterial without inheriting custom onBeforeCompile /
-      // parallax window / weather shader hooks so tinting and texture swaps work reliably
-      // on ALL texture-coded and shader-coded buildings.
       const initColor = baseSrc?.color ? baseSrc.color.clone() : new THREE.Color(0x8896b0);
       editMat = new THREE.MeshStandardMaterial({
         color: initColor,
@@ -750,6 +786,7 @@ export function applyMaterialEditToObject(THREE, targetObj, matEdit = null, { ma
     editMat.color.set(colHex);
     editMat.roughness = Number.isFinite(matEdit.roughness) ? matEdit.roughness : 0.55;
     editMat.metalness = Number.isFinite(matEdit.metalness) ? matEdit.metalness : 0.15;
+    editMat.side = matEdit.doubleSided ? THREE.DoubleSide : (baseSrc?.side !== undefined ? baseSrc.side : THREE.FrontSide);
 
     const op = Number.isFinite(matEdit.opacity) ? matEdit.opacity : 1.0;
     editMat.opacity = op;
@@ -758,17 +795,28 @@ export function applyMaterialEditToObject(THREE, targetObj, matEdit = null, { ma
 
     const em = Number.isFinite(matEdit.emissive) ? matEdit.emissive : 0;
     if (em > 0.01) {
-      editMat.emissive.set(colHex);
+      editMat.emissive.set(matEdit.emissiveColor || colHex);
       editMat.emissiveIntensity = em;
     } else {
       editMat.emissive.setHex(0x000000);
       editMat.emissiveIntensity = 0;
     }
 
+    const repX = Number.isFinite(matEdit.repeatX) ? matEdit.repeatX : (Number.isFinite(matEdit.repeat) ? matEdit.repeat : 1);
+    const repY = Number.isFinite(matEdit.repeatY) ? matEdit.repeatY : (Number.isFinite(matEdit.repeat) ? matEdit.repeat : 1);
+    const offX = Number.isFinite(matEdit.offsetX) ? matEdit.offsetX : 0;
+    const offY = Number.isFinite(matEdit.offsetY) ? matEdit.offsetY : 0;
+    const rotDeg = Number.isFinite(matEdit.rotation) ? matEdit.rotation : 0;
+    const bumpAmt = Number.isFinite(matEdit.bumpScale) ? matEdit.bumpScale : 0.03;
+
     const customUrl = matEdit.customDataUrl || '';
     const pat = matEdit.pattern || 'default';
     if (customUrl) {
-      const customTex = getCachedCustomImageTexture(THREE, customUrl, matEdit.repeat || 1, maxAnisotropy);
+      const customTex = getCachedCustomImageTexture(THREE, customUrl, repX, repY, maxAnisotropy, {
+        offsetX: offX,
+        offsetY: offY,
+        rotationDeg: rotDeg
+      });
       if (customTex) {
         editMat.map = customTex;
         editMat.roughnessMap = null;
@@ -777,13 +825,17 @@ export function applyMaterialEditToObject(THREE, targetObj, matEdit = null, { ma
         editMat.vertexColors = false;
       }
     } else if (pat !== 'default') {
-      const set = getCachedPbrSet(THREE, pat, matEdit.repeat || 1, maxAnisotropy);
+      const set = getCachedPbrSet(THREE, pat, repX, repY, maxAnisotropy, {
+        offsetX: offX,
+        offsetY: offY,
+        rotationDeg: rotDeg
+      });
       if (set) {
         editMat.map = set.map;
         editMat.roughnessMap = set.roughnessMap;
         editMat.bumpMap = set.bumpMap;
         editMat.normalMap = null;
-        editMat.bumpScale = 0.025;
+        editMat.bumpScale = bumpAmt;
         editMat.vertexColors = false;
       }
     } else {
@@ -791,11 +843,9 @@ export function applyMaterialEditToObject(THREE, targetObj, matEdit = null, { ma
       editMat.roughnessMap = baseSrc?.roughnessMap || null;
       editMat.bumpMap = baseSrc?.bumpMap || null;
       editMat.normalMap = baseSrc?.normalMap || null;
-      editMat.bumpScale = Number.isFinite(baseSrc?.bumpScale) ? baseSrc.bumpScale : 0.025;
+      editMat.bumpScale = Number.isFinite(matEdit.bumpScale) ? matEdit.bumpScale : (Number.isFinite(baseSrc?.bumpScale) ? baseSrc.bumpScale : 0.025);
       editMat.vertexColors = Boolean(baseSrc?.vertexColors);
-      // If the user explicitly changed tiling on the default texture, apply repeat safely via a cloned texture
-      const rep = Number.isFinite(matEdit.repeat) ? matEdit.repeat : 1;
-      if (editMat.map && Math.abs(rep - 1) > 0.05) {
+      if (editMat.map && (Math.abs(repX - 1) > 0.05 || Math.abs(repY - 1) > 0.05 || Math.abs(offX) > 0.005 || Math.abs(offY) > 0.005 || Math.abs(rotDeg) > 0.5)) {
         if (!editMat.userData._tiledMapClone || editMat.userData._tiledMapSrc !== editMat.map) {
           editMat.userData._tiledMapClone?.dispose?.();
           const clonedTex = editMat.map.clone();
@@ -805,7 +855,10 @@ export function applyMaterialEditToObject(THREE, targetObj, matEdit = null, { ma
           editMat.userData._tiledMapClone = clonedTex;
           editMat.userData._tiledMapSrc = editMat.map;
         }
-        editMat.userData._tiledMapClone.repeat.set(rep, rep);
+        editMat.userData._tiledMapClone.center.set(0.5, 0.5);
+        editMat.userData._tiledMapClone.repeat.set(repX, repY);
+        editMat.userData._tiledMapClone.offset.set(offX, offY);
+        editMat.userData._tiledMapClone.rotation = (rotDeg * Math.PI) / 180;
         editMat.map = editMat.userData._tiledMapClone;
       }
     }
@@ -817,15 +870,24 @@ export function applyMaterialEditToObject(THREE, targetObj, matEdit = null, { ma
 
 export function readMaterialEditFromObject(targetObj, savedMat = null) {
   if (savedMat && typeof savedMat === 'object') {
+    const rep = Number.isFinite(savedMat.repeat) ? savedMat.repeat : 1;
     return {
       preset: savedMat.preset || '',
       color: savedMat.color || '#8896b0',
+      emissiveColor: savedMat.emissiveColor || '',
       roughness: Number.isFinite(savedMat.roughness) ? savedMat.roughness : 0.55,
       metalness: Number.isFinite(savedMat.metalness) ? savedMat.metalness : 0.15,
       opacity: Number.isFinite(savedMat.opacity) ? savedMat.opacity : 1.0,
       emissive: Number.isFinite(savedMat.emissive) ? savedMat.emissive : 0,
+      bumpScale: Number.isFinite(savedMat.bumpScale) ? savedMat.bumpScale : 0.03,
       pattern: savedMat.pattern || 'default',
-      repeat: Number.isFinite(savedMat.repeat) ? savedMat.repeat : 1,
+      repeat: rep,
+      repeatX: Number.isFinite(savedMat.repeatX) ? savedMat.repeatX : rep,
+      repeatY: Number.isFinite(savedMat.repeatY) ? savedMat.repeatY : rep,
+      offsetX: Number.isFinite(savedMat.offsetX) ? savedMat.offsetX : 0,
+      offsetY: Number.isFinite(savedMat.offsetY) ? savedMat.offsetY : 0,
+      rotation: Number.isFinite(savedMat.rotation) ? savedMat.rotation : 0,
+      doubleSided: Boolean(savedMat.doubleSided),
       customDataUrl: savedMat.customDataUrl || '',
       customName: savedMat.customName || ''
     };
@@ -844,12 +906,20 @@ export function readMaterialEditFromObject(targetObj, savedMat = null) {
     return {
       preset: '',
       color: '#8896b0',
+      emissiveColor: '',
       roughness: 0.55,
       metalness: 0.15,
       opacity: 1.0,
       emissive: 0,
+      bumpScale: 0.03,
       pattern: 'default',
-      repeat: 1
+      repeat: 1,
+      repeatX: 1,
+      repeatY: 1,
+      offsetX: 0,
+      offsetY: 0,
+      rotation: 0,
+      doubleSided: false
     };
   }
   const orig = captureOrigMeshMat(sampleMesh);
@@ -857,13 +927,21 @@ export function readMaterialEditFromObject(targetObj, savedMat = null) {
   return {
     preset: '',
     color: m?.color ? `#${m.color.getHexString()}` : (orig?.color || '#8896b0'),
+    emissiveColor: (m?.emissive && m.emissive.getHex() !== 0) ? `#${m.emissive.getHexString()}` : '',
     roughness: Number.isFinite(m?.roughness) ? Math.round(m.roughness * 100) / 100 : (orig?.roughness ?? 0.55),
     metalness: Number.isFinite(m?.metalness) ? Math.round(m.metalness * 100) / 100 : (orig?.metalness ?? 0.15),
     opacity: Number.isFinite(m?.opacity) ? Math.round(m.opacity * 100) / 100 : (orig?.opacity ?? 1.0),
     emissive: (m?.emissive && m.emissive.getHex() !== 0)
       ? Math.round((m.emissiveIntensity || 1) * 100) / 100
       : (m?.isMeshBasicMaterial ? 1.2 : 0),
+    bumpScale: Number.isFinite(m?.bumpScale) ? Math.round(m.bumpScale * 1000) / 1000 : 0.03,
     pattern: 'default',
-    repeat: 1
+    repeat: 1,
+    repeatX: m?.map?.repeat ? Math.round(m.map.repeat.x * 10) / 10 : 1,
+    repeatY: m?.map?.repeat ? Math.round(m.map.repeat.y * 10) / 10 : 1,
+    offsetX: m?.map?.offset ? Math.round(m.map.offset.x * 100) / 100 : 0,
+    offsetY: m?.map?.offset ? Math.round(m.map.offset.y * 100) / 100 : 0,
+    rotation: m?.map?.rotation ? Math.round((m.map.rotation * 180) / Math.PI) : 0,
+    doubleSided: m?.side === 2
   };
 }
