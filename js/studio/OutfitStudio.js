@@ -218,6 +218,7 @@ class OutfitStudioApp {
     this.toastTimer = null;
     this.uvDragging = false;
     this.isBald = false;
+    this.hiddenAvatarParts = new Set();
     this.publishedDriveItems = [];
 
     this.initThree();
@@ -633,7 +634,7 @@ class OutfitStudioApp {
       this.reattachItemToCurrentAvatar(old);
     });
     this.refreshEquippedList();
-    this.applyBaldState();
+    this.applyAvatarPartsVisibility();
 
     // Discover editable materials for Texture Studio (Avatar + any equipped items)
     this.refreshStudioMaterials({ preserveExisting: false });
@@ -642,23 +643,189 @@ class OutfitStudioApp {
     void this.setAnimation(this.currentAnimUrl);
   }
 
-  applyBaldState() {
-    let hairCount = 0;
-    if (this.modelRoot) {
-      this.modelRoot.traverse((obj) => {
-        if (isHairMeshNode(obj)) {
-          hairCount += 1;
-          obj.visible = !this.isBald;
+  getAvatarPartGroups() {
+    if (!this.modelRoot) return [];
+    const itemRoots = new Set();
+    this.items.forEach((it) => {
+      if (it?.holder) itemRoots.add(it.holder);
+      if (it?.autoSkinnedGroup) itemRoots.add(it.autoSkinnedGroup);
+    });
+
+    const groupsMap = new Map();
+    const ensureGroup = (key, label) => {
+      if (!groupsMap.has(key)) {
+        groupsMap.set(key, { key, label, meshes: [] });
+      }
+      return groupsMap.get(key);
+    };
+
+    const classifyAvatarMesh = (obj) => {
+      if (isHairMeshNode(obj)) {
+        return { key: 'hair', label: 'Hair' };
+      }
+      const outfitKey = getDefaultOutfitPartKey(obj);
+      if (outfitKey === 'top') return { key: 'top', label: 'Top / Shirt' };
+      if (outfitKey === 'bottom') return { key: 'bottom', label: 'Bottom / Pants' };
+      if (outfitKey === 'shoes') return { key: 'shoes', label: 'Shoes' };
+
+      const nm = String(obj.name || '').trim();
+      const lower = nm.toLowerCase();
+      if (/earring|piercing|stud|hoop/.test(lower)) {
+        return { key: 'earrings', label: 'Earrings' };
+      }
+      if (/eyeball|cornea|eyelash|lash|teeth|tongue|eyebrow|brow/.test(lower)) {
+        return { key: 'face', label: 'Eyes & Mouth' };
+      }
+      if (/avatarhead|^head$|_head/.test(lower)) {
+        return { key: 'head', label: 'Head' };
+      }
+      if (/(shirt|hoodie|jacket|coat|sweater|vest|top)/.test(lower) && !/body|skin|head/.test(lower)) {
+        return { key: 'top', label: 'Top / Shirt' };
+      }
+      if (/(pants?|jeans?|shorts?|skirt|trousers?|bottom)/.test(lower) && !/body|skin|head/.test(lower)) {
+        return { key: 'bottom', label: 'Bottom / Pants' };
+      }
+      if (/(shoes?|footwear|sneaker|boot)/.test(lower)) {
+        return { key: 'shoes', label: 'Shoes' };
+      }
+      if (/avatarbody|^body$|torso|skin/.test(lower)) {
+        return { key: 'body', label: 'Body / Skin' };
+      }
+      const cleanName = nm.replace(/^(mesh_?\d+|object_?\d+)$/i, '').trim() || nm || 'Body Mesh';
+      const customKey = `mesh:${(nm || cleanName).toLowerCase()}`;
+      const pretty = cleanName.replace(/[_-]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+      return { key: customKey, label: pretty.slice(0, 22) };
+    };
+
+    const walk = (obj) => {
+      if (!obj || itemRoots.has(obj) || obj.userData?._studioItemId) return;
+      if (obj.isMesh) {
+        const { key, label } = classifyAvatarMesh(obj);
+        ensureGroup(key, label).meshes.push(obj);
+      }
+      if (Array.isArray(obj.children)) {
+        for (let i = 0; i < obj.children.length; i += 1) {
+          walk(obj.children[i]);
         }
+      }
+    };
+    walk(this.modelRoot);
+
+    const priority = ['hair', 'head', 'face', 'earrings', 'top', 'bottom', 'shoes', 'body'];
+    return Array.from(groupsMap.values()).sort((a, b) => {
+      const ia = priority.indexOf(a.key);
+      const ib = priority.indexOf(b.key);
+      if (ia !== -1 && ib !== -1) return ia - ib;
+      if (ia !== -1) return -1;
+      if (ib !== -1) return 1;
+      return a.label.localeCompare(b.label);
+    });
+  }
+
+  applyAvatarPartsVisibility() {
+    const groups = this.getAvatarPartGroups();
+    groups.forEach((grp) => {
+      const hidden = this.hiddenAvatarParts.has(grp.key);
+      grp.meshes.forEach((m) => {
+        m.visible = !hidden;
       });
+    });
+
+    this.isBald = this.hiddenAvatarParts.has('hair');
+    const baldBtn = document.getElementById('btn-toggle-bald');
+    if (baldBtn) {
+      baldBtn.textContent = this.isBald ? 'Bald: On' : 'Hair: On';
+      baldBtn.classList.toggle('is-active', this.isBald);
+      baldBtn.setAttribute('aria-pressed', this.isBald ? 'true' : 'false');
     }
-    const btn = document.getElementById('btn-toggle-bald');
-    if (btn) {
-      btn.textContent = this.isBald ? 'Bald: On' : 'Hair: On';
-      btn.classList.toggle('is-active', this.isBald);
-      btn.setAttribute('aria-pressed', this.isBald ? 'true' : 'false');
+
+    const partsBtn = document.getElementById('btn-toggle-avatar-parts');
+    if (partsBtn) {
+      const hiddenCount = groups.filter((g) => this.hiddenAvatarParts.has(g.key)).length;
+      partsBtn.textContent = hiddenCount > 0 ? `Avatar Parts (${hiddenCount} Off)` : 'Avatar Parts';
+      partsBtn.classList.toggle('is-active', hiddenCount > 0);
     }
-    return hairCount;
+
+    this.renderAvatarPartToggles(groups);
+    return groups;
+  }
+
+  renderAvatarPartToggles(groups = null) {
+    const partGroups = groups || this.getAvatarPartGroups();
+    const hasHidden = partGroups.some((g) => this.hiddenAvatarParts.has(g.key));
+    const clothesKeys = ['top', 'bottom', 'shoes'].filter((k) => partGroups.some((g) => g.key === k));
+    const allClothesHidden = clothesKeys.length > 0 && clothesKeys.every((k) => this.hiddenAvatarParts.has(k));
+
+    ['btn-show-all-parts', 'btn-pop-show-all-parts'].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.classList.toggle('is-hidden', !hasHidden);
+    });
+    ['btn-hide-avatar-clothes', 'btn-pop-hide-clothes'].forEach((id) => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.classList.toggle('is-hidden', clothesKeys.length === 0);
+      el.textContent = allClothesHidden ? 'Show Clothes' : 'Hide Clothes';
+      el.classList.toggle('is-accent', allClothesHidden);
+    });
+
+    const isSingleBakedMesh = partGroups.length === 1 && partGroups[0].key.startsWith('mesh:');
+    const html = partGroups.length === 0
+      ? '<div class="empty-state">No avatar meshes found.</div>'
+      : partGroups.map((g) => {
+          const isOff = this.hiddenAvatarParts.has(g.key);
+          return `
+            <button type="button" class="part-toggle-btn ${isOff ? 'is-off' : ''}" data-toggle-avatar-part="${this.escapeHtml(g.key)}" aria-pressed="${isOff ? 'false' : 'true'}" title="Click to ${isOff ? 'show' : 'hide'} ${this.escapeHtml(g.label)}">
+              <span class="part-toggle-label">${this.escapeHtml(g.label)}</span>
+              <span class="part-toggle-state">${isOff ? 'Off' : 'On'}</span>
+            </button>
+          `;
+        }).join('') + (isSingleBakedMesh
+          ? '<div class="avatar-parts-note">Single-mesh rig — switch to Taleel or Iris Default to toggle Head, Hair, Top, Pants, or Shoes separately.</div>'
+          : '');
+
+    ['avatar-parts-grid', 'avatar-parts-popover-grid'].forEach((id) => {
+      const grid = document.getElementById(id);
+      if (grid) grid.innerHTML = html;
+    });
+  }
+
+  toggleAvatarPart(partKey) {
+    if (!partKey) return;
+    if (this.hiddenAvatarParts.has(partKey)) {
+      this.hiddenAvatarParts.delete(partKey);
+    } else {
+      this.hiddenAvatarParts.add(partKey);
+    }
+    this.applyAvatarPartsVisibility();
+  }
+
+  toggleAvatarClothesHidden() {
+    const groups = this.getAvatarPartGroups();
+    const clothesKeys = ['top', 'bottom', 'shoes'].filter((k) => groups.some((g) => g.key === k));
+    if (clothesKeys.length === 0) {
+      this.showToast('This avatar uses a single baked mesh — switch to Taleel/Iris Default to hide clothes.');
+      return;
+    }
+    const allHidden = clothesKeys.every((k) => this.hiddenAvatarParts.has(k));
+    clothesKeys.forEach((k) => {
+      if (allHidden) this.hiddenAvatarParts.delete(k);
+      else this.hiddenAvatarParts.add(k);
+    });
+    this.applyAvatarPartsVisibility();
+    this.showToast(allHidden ? 'Default clothes visible.' : 'Default Top, Pants & Shoes hidden.');
+  }
+
+  showAllAvatarParts() {
+    this.hiddenAvatarParts.clear();
+    this.applyAvatarPartsVisibility();
+    this.showToast('All avatar parts visible.');
+  }
+
+  applyBaldState() {
+    if (this.isBald) this.hiddenAvatarParts.add('hair');
+    else this.hiddenAvatarParts.delete('hair');
+    const groups = this.applyAvatarPartsVisibility();
+    return groups.find((g) => g.key === 'hair')?.meshes?.length || 0;
   }
 
   setBaldMode(enabled) {
@@ -1962,6 +2129,7 @@ class OutfitStudioApp {
       characterUrl: this.currentCharacterUrl,
       characterBlobKey: this.currentCharacterBlobKey,
       isBald: Boolean(this.isBald),
+      hiddenAvatarParts: Array.from(this.hiddenAvatarParts),
       materials: materialsOut,
       items: this.items.map((it) => ({
         name: it.name,
@@ -2056,8 +2224,10 @@ class OutfitStudioApp {
           await this.addGlbItemFromBuffer(buf, it.name, it.slotId, it);
         }
       }
-      this.isBald = Boolean(recipe.isBald);
-      this.applyBaldState();
+      this.hiddenAvatarParts = new Set(Array.isArray(recipe.hiddenAvatarParts) ? recipe.hiddenAvatarParts : []);
+      if (recipe.isBald) this.hiddenAvatarParts.add('hair');
+      this.isBald = this.hiddenAvatarParts.has('hair');
+      this.applyAvatarPartsVisibility();
       this.refreshStudioMaterials({ preserveExisting: true });
       this.showToast(`Loaded "${recipe.name || 'Preset'}"`);
     } finally {
@@ -2842,6 +3012,8 @@ class OutfitStudioApp {
       for (let i = 0; i < cloneMeshes.length; i += 1) {
         if (!keepFlags[i]) {
           cloneMeshes[i].parent?.remove(cloneMeshes[i]);
+        } else {
+          cloneMeshes[i].visible = true;
         }
       }
 
@@ -3597,6 +3769,37 @@ class OutfitStudioApp {
 
     document.getElementById('btn-toggle-bald')?.addEventListener('click', () => {
       this.setBaldMode(!this.isBald);
+    });
+
+    const partsPop = document.getElementById('avatar-parts-popover');
+    const partsPopBtn = document.getElementById('btn-toggle-avatar-parts');
+    partsPopBtn?.addEventListener('click', () => {
+      if (!partsPop) return;
+      const willOpen = partsPop.classList.contains('is-hidden');
+      partsPop.classList.toggle('is-hidden', !willOpen);
+      partsPopBtn.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+    });
+    document.getElementById('btn-close-avatar-parts-pop')?.addEventListener('click', () => {
+      partsPop?.classList.add('is-hidden');
+      partsPopBtn?.setAttribute('aria-expanded', 'false');
+    });
+    ['avatar-parts-grid', 'avatar-parts-popover-grid'].forEach((gridId) => {
+      document.getElementById(gridId)?.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-toggle-avatar-part]');
+        if (btn) {
+          this.toggleAvatarPart(btn.dataset.toggleAvatarPart);
+        }
+      });
+    });
+    ['btn-hide-avatar-clothes', 'btn-pop-hide-clothes'].forEach((id) => {
+      document.getElementById(id)?.addEventListener('click', () => {
+        this.toggleAvatarClothesHidden();
+      });
+    });
+    ['btn-show-all-parts', 'btn-pop-show-all-parts'].forEach((id) => {
+      document.getElementById(id)?.addEventListener('click', () => {
+        this.showAllAvatarParts();
+      });
     });
 
     document.getElementById('btn-send-to-drive')?.addEventListener('click', () => this.openPublishToDriveModal(false));

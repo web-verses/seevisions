@@ -693,6 +693,105 @@ body {
   margin-top: 8px;
 }
 
+/* Avatar Parts Visibility Toggles */
+.avatar-parts-popover {
+  position: absolute;
+  top: 12px;
+  right: 14px;
+  width: 280px;
+  max-width: calc(100% - 28px);
+  padding: 10px;
+  border-radius: var(--radius-sm);
+  background: rgba(8, 10, 18, 0.94);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.6);
+  backdrop-filter: blur(10px);
+  z-index: 22;
+}
+
+.avatar-parts-pop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 8px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.avatar-parts-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.avatar-parts-grid .empty-state {
+  grid-column: 1 / -1;
+}
+
+.part-toggle-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(62, 240, 255, 0.35);
+  background: rgba(62, 240, 255, 0.1);
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: var(--transition-fast);
+  text-align: left;
+}
+
+.part-toggle-btn:hover {
+  border-color: rgba(62, 240, 255, 0.62);
+  background: rgba(62, 240, 255, 0.17);
+}
+
+.part-toggle-btn.is-off {
+  border-color: var(--border-subtle);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--text-muted);
+}
+
+.part-toggle-btn.is-off:hover {
+  border-color: var(--border-strong);
+  color: var(--text-secondary);
+}
+
+.part-toggle-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.part-toggle-state {
+  flex: 0 0 auto;
+  font-size: 9.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--accent-cool);
+}
+
+.part-toggle-btn.is-off .part-toggle-state {
+  color: #ff8aa8;
+}
+
+.avatar-parts-note {
+  grid-column: 1 / -1;
+  font-size: 10.5px;
+  color: var(--text-muted);
+  line-height: 1.4;
+  padding-top: 2px;
+}
+
 /* Auto-Skin Box */
 .autoskin-box {
   margin-top: 10px;

@@ -12,7 +12,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 
   <link rel="stylesheet" href="styles/variables.css?v=27">
-  <link rel="stylesheet" href="styles/outfit-studio.css?v=5">
+  <link rel="stylesheet" href="styles/outfit-studio.css?v=6">
 
   <script type="importmap">
     {
@@ -77,6 +77,10 @@
         Hair: On
       </button>
 
+      <button type="button" id="btn-toggle-avatar-parts" class="studio-icon-btn" title="Toggle visibility of individual avatar parts (Hair, Head, Top, Bottom, Shoes, Body)" aria-pressed="false" aria-expanded="false">
+        Avatar Parts
+      </button>
+
       <label class="studio-upload-pill" title="Load your own character .glb">
         <input type="file" id="input-custom-character" accept=".glb,.gltf" hidden>
         <span>+ Avatar .GLB</span>
@@ -117,6 +121,19 @@
       <div id="studio-loading" class="studio-loading-pill">
         <span class="studio-spinner" aria-hidden="true"></span>
         <span id="studio-loading-text">Loading Avatar...</span>
+      </div>
+
+      <!-- Top-Right Avatar Parts Quick Popover -->
+      <div id="avatar-parts-popover" class="avatar-parts-popover is-hidden" role="region" aria-label="Avatar Parts Visibility">
+        <div class="avatar-parts-pop-head">
+          <span>Avatar Parts</span>
+          <div class="inline-actions">
+            <button type="button" id="btn-pop-hide-clothes" class="mini-btn" title="Hide default Top, Pants &amp; Shoes">Hide Clothes</button>
+            <button type="button" id="btn-pop-show-all-parts" class="mini-btn is-accent" title="Show all avatar parts">Show All</button>
+            <button type="button" id="btn-close-avatar-parts-pop" class="mini-btn" aria-label="Close">✕</button>
+          </div>
+        </div>
+        <div id="avatar-parts-popover-grid" class="avatar-parts-grid"></div>
       </div>
 
       <!-- Top-Left Viewport Tool Strip -->
@@ -190,6 +207,22 @@
             <strong>+ Choose or Drop .GLB File(s)</strong>
             <span>Auto-scales &amp; snaps to selected slot</span>
           </label>
+        </div>
+
+        <div id="avatar-parts-section" class="panel-section">
+          <div class="panel-header-row">
+            <h2 class="panel-title">Avatar Parts</h2>
+            <div class="inline-actions">
+              <button type="button" id="btn-hide-avatar-clothes" class="mini-btn" title="Toggle default Top, Pants &amp; Shoes off/on">Hide Clothes</button>
+              <button type="button" id="btn-show-all-parts" class="mini-btn is-accent is-hidden" title="Show all hidden avatar parts">Show All</button>
+            </div>
+          </div>
+          <p class="panel-help-xs">
+            Click any avatar mesh part to hide or show it while fitting clothes &amp; accessories.
+          </p>
+          <div id="avatar-parts-grid" class="avatar-parts-grid">
+            <div class="empty-state">Loading avatar parts...</div>
+          </div>
         </div>
 
         <div class="panel-section">
@@ -716,6 +749,6 @@
   <!-- Toast Notification -->
   <div id="studio-toast" class="studio-toast" role="status" aria-live="polite"></div>
 
-  <script type="module" src="js/studio/OutfitStudio.js?v=7"></script>
+  <script type="module" src="js/studio/OutfitStudio.js?v=8"></script>
 </body>
 </html>
