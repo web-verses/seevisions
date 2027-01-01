@@ -130,6 +130,10 @@ import {
   broadcastStudioItemsUpdated,
   saveLocalPublishedStudioItem
 } from '../modules/DriveOutfits.js?v=4';
+import {
+  ANIMATION_CATALOG,
+  DEFAULT_IDLE_FBX_URL
+} from '../modules/DriveAnimations.js?v=1';
 import { AccountService } from '../services/AccountService.js?v=35';
 
 const GITHUB_RAW_BASE = 'https://raw.githubusercontent.com/web-verses/seevisions/main/';
@@ -182,7 +186,7 @@ class OutfitStudioApp {
     // Animation state
     this.mixer = null;
     this.currentAction = null;
-    this.currentAnimUrl = 'assets/Breathing Idle.fbx';
+    this.currentAnimUrl = DEFAULT_IDLE_FBX_URL;
     this.animPaused = false;
     this.fbxCache = new Map();
 
@@ -366,6 +370,22 @@ class OutfitStudioApp {
       boneSelect.innerHTML = BONE_OPTIONS.map(
         (b) => `<option value="${b.id}">${b.label}</option>`
       ).join('');
+    }
+    const animSelect = document.getElementById('select-animation');
+    if (animSelect) {
+      const groups = new Map();
+      Object.values(ANIMATION_CATALOG).forEach((entry) => {
+        if (!groups.has(entry.category)) groups.set(entry.category, []);
+        groups.get(entry.category).push(entry);
+      });
+      const optGroupsHtml = Array.from(groups.entries()).map(([cat, list]) => {
+        const opts = list.map((e) => {
+          const sel = e.url === this.currentAnimUrl ? ' selected' : '';
+          return `<option value="${e.url}"${sel}>${e.label}</option>`;
+        }).join('');
+        return `<optgroup label="${cat}">${opts}</optgroup>`;
+      }).join('');
+      animSelect.innerHTML = `<option value="tpose">T-Pose (Fitting)</option>${optGroupsHtml}`;
     }
   }
 
@@ -681,8 +701,10 @@ class OutfitStudioApp {
    * Retargets Mixamo FBX animations cleanly using world-space delta quaternions
    * (same algorithm as DriveFirstPersonArms.js).
    */
-  bakeFbxClip(fbxRoot, fbxClip, clipName = 'studio_anim') {
+  bakeFbxClip(fbxRoot, fbxClip, clipName = 'studio_anim', opts = {}) {
     if (!this.modelRoot || !fbxRoot || !fbxClip) return null;
+    const neutralizeYawDelta = Boolean(opts?.neutralizeYawDelta);
+    const normalizeLadderY = Boolean(opts?.normalizeLadderY);
 
     const prevRigRotY = this.rigRoot.rotation.y;
     const prevModelPosY = this.modelRoot.position.y;
@@ -759,6 +781,10 @@ class OutfitStudioApp {
     const targetW = new THREE.Quaternion();
     const parentInv = new THREE.Quaternion();
     const outLocal = new THREE.Quaternion();
+    const yawCancelQ = new THREE.Quaternion();
+    const yAxis = new THREE.Vector3(0, 1, 0);
+    const tmpFwd = new THREE.Vector3();
+    let frame0HipY = null;
 
     try {
       for (let f = 0; f < frameCount; f += 1) {
@@ -769,10 +795,27 @@ class OutfitStudioApp {
 
         if (hipPosBuffer && fbxHipBone) {
           fbxHipBone.getWorldPosition(pFbxHip);
+          if (frame0HipY === null) frame0HipY = pFbxHip.y;
           const hOff = f * 3;
           hipPosBuffer[hOff] = restHipPos.x;
-          hipPosBuffer[hOff + 1] = pFbxHip.y * hipScaleY;
+          if (normalizeLadderY) {
+            hipPosBuffer[hOff + 1] = restHipPos.y + (pFbxHip.y - frame0HipY) * hipScaleY;
+          } else {
+            hipPosBuffer[hOff + 1] = pFbxHip.y * hipScaleY;
+          }
           hipPosBuffer[hOff + 2] = restHipPos.z;
+        }
+
+        yawCancelQ.identity();
+        if (neutralizeYawDelta && fbxHipBone && fbxRestWorld.has('mixamorigHips')) {
+          fbxHipBone.getWorldQuaternion(qFbx);
+          deltaW.copy(fbxRestWorld.get('mixamorigHips')).invert().premultiply(qFbx);
+          tmpFwd.set(0, 0, 1).applyQuaternion(deltaW);
+          tmpFwd.y = 0;
+          if (tmpFwd.lengthSq() > 1e-4) {
+            const hipYawDelta = Math.atan2(tmpFwd.x, tmpFwd.z);
+            yawCancelQ.setFromAxisAngle(yAxis, -hipYawDelta);
+          }
         }
 
         for (let i = 0; i < matchedKeys.length; i += 1) {
@@ -783,6 +826,9 @@ class OutfitStudioApp {
 
           fb.getWorldQuaternion(qFbx);
           deltaW.copy(fbxRestWorld.get(k)).invert().premultiply(qFbx);
+          if (neutralizeYawDelta && k === 'mixamorigHips') {
+            deltaW.premultiply(yawCancelQ);
+          }
           targetW.multiplyQuaternions(deltaW, calibRestWorld.get(k));
 
           gb.parent.updateMatrixWorld(true);
@@ -836,12 +882,16 @@ class OutfitStudioApp {
       return;
     }
 
+    const catalogEntry = Object.values(ANIMATION_CATALOG).find((e) => e.url === animUrl) || null;
     this.showLoading('Loading Animation...');
     try {
       const fbx = await this.loadFbxFromUrl(animUrl);
       const srcClip = fbx?.animations?.[0];
       if (srcClip) {
-        const baked = this.bakeFbxClip(fbx, srcClip, animUrl);
+        const baked = this.bakeFbxClip(fbx, srcClip, animUrl, {
+          neutralizeYawDelta: Boolean(catalogEntry?.neutralizeYawDelta),
+          normalizeLadderY: Boolean(catalogEntry?.normalizeLadderY)
+        });
         if (baked) {
           this.mixer = new THREE.AnimationMixer(this.modelRoot);
           this.currentAction = this.mixer.clipAction(baked);

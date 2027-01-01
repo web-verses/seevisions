@@ -378,6 +378,22 @@ export class DriveCinematicActors {
     }
   }
 
+  async playAnimation(actorId, animKey, options = {}) {
+    const id = String(actorId || '').toLowerCase();
+    const rig = this.getActorRig(id);
+    if (!rig?.playAction) return false;
+    return await rig.playAction(animKey, options);
+  }
+
+  stopAnimation(actorId = null) {
+    if (!actorId || String(actorId).toLowerCase() === 'taleel' || String(actorId).toLowerCase() === 'player') {
+      this.moduleRef?.firstPersonArms?.stopAction?.();
+    }
+    if (!actorId || String(actorId).toLowerCase() === 'iris') {
+      this.moduleRef?.irisPassenger?.stopAction?.();
+    }
+  }
+
   async enterVehicle({ side = 'left' } = {}) {
     const mod = this.moduleRef;
     if (!mod || !mod.isOnFoot) return false;
@@ -391,9 +407,11 @@ export class DriveCinematicActors {
       this.moveTo('iris', passDoor, { speed: 2.45, face: 'car', timeout: 4.5 })
     ]);
 
-    this.gesture('taleel', 'lean_in', 0.55);
-    this.gesture('iris', 'lean_in', 0.55);
-    await new Promise((r) => setTimeout(r, 380));
+    const tKey = side === 'right' ? 'enter_car_r' : 'enter_car_l';
+    const iKey = side === 'right' ? 'enter_car_l' : 'enter_car_r';
+    void this.playAnimation('taleel', tKey, { loop: false, duration: 0.9, timeScale: 2.0, cancelOnMove: false });
+    void this.playAnimation('iris', iKey, { loop: false, duration: 0.9, timeScale: 2.0, cancelOnMove: false });
+    await new Promise((r) => setTimeout(r, 460));
 
     this.irisNav = null;
     this.tasks.clear();
@@ -402,12 +420,16 @@ export class DriveCinematicActors {
     return !mod.isOnFoot;
   }
 
-  exitVehicle() {
+  exitVehicle({ side = 'left' } = {}) {
     const mod = this.moduleRef;
     if (!mod || mod.isOnFoot) return false;
     mod.exitCarOnFoot?.();
     if (mod.isOnFoot) {
       this.ensureTaleelThirdPersonForScene();
+      const tKey = side === 'right' ? 'exit_car_r' : 'exit_car_l';
+      const iKey = side === 'right' ? 'exit_car_l' : 'exit_car_r';
+      void this.playAnimation('taleel', tKey, { loop: false, duration: 1.0, timeScale: 1.85, cancelOnMove: true });
+      void this.playAnimation('iris', iKey, { loop: false, duration: 1.0, timeScale: 1.85, cancelOnMove: true });
       return true;
     }
     return false;

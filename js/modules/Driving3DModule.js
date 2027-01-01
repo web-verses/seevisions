@@ -221,6 +221,12 @@ import { DriveCinematicActors } from './DriveCinematicActors.js?v=1';
 import { DriveCinematicUI } from './DriveCinematicUI.js?v=1';
 import { DriveCinematicDirector } from './DriveCinematicDirector.js?v=1';
 import { registerDefaultCinematicScenes } from './DriveCinematicScenes.js?v=1';
+import {
+  DEFAULT_IDLE_FBX_URL,
+  DEFAULT_WALK_FBX_URL,
+  DEFAULT_RUN_FBX_URL,
+  EMOTE_ACTION_MENU
+} from './DriveAnimations.js?v=1';
 
 const THREE_JSDELIVR_BASE = 'https://cdn.jsdelivr.net/npm/three@0.188.0';
 const THREE_ESMSH_BASE = 'https://esm.sh/three@0.188.0';
@@ -728,8 +734,15 @@ export class Driving3DModule {
     this.footThirdPerson = false;
     this.isCrouching = false;
     this.crouchBlend = 0;
-    this.isCrouching = false;
-    this.crouchBlend = 0;
+    this.footVelY = 0;
+    this.footGrounded = true;
+    this._footJumpAnimTimer = 0;
+    this.vaultTimer = 0;
+    this.vaultFwdX = 0;
+    this.vaultFwdZ = 0;
+    this.emoteDrawerOpen = false;
+    this.emoteTargetActor = 'both';
+    this._carEnterTimer = null;
 
     this.weaponsSystem = null;
     this.interiorsController = null;
@@ -2143,6 +2156,15 @@ export class Driving3DModule {
     this.footSpeed = 0;
     this.footVelX = 0;
     this.footVelZ = 0;
+    this.footVelY = 0;
+    this.footGrounded = true;
+    this._footJumpAnimTimer = 0;
+    this.vaultTimer = 0;
+    this.vaultFwdX = 0;
+    this.vaultFwdZ = 0;
+    this.emoteDrawerOpen = false;
+    clearTimeout(this._carEnterTimer);
+    this._carEnterTimer = null;
     this.footBobPhase = 0;
     this.footDragging = false;
     this.footThirdPerson = false;
@@ -2610,9 +2632,9 @@ export class Driving3DModule {
           this.scene,
           taleelUrl,
           fbxLoader,
-          'assets/Breathing Idle.fbx',
-          'assets/Walking.fbx',
-          'assets/Fast Run.fbx',
+          DEFAULT_IDLE_FBX_URL,
+          DEFAULT_WALK_FBX_URL,
+          DEFAULT_RUN_FBX_URL,
           { skeletonUtils }
         ).catch((err) => {
           console.warn('Taleel character rig load failed:', err);
@@ -2634,9 +2656,9 @@ export class Driving3DModule {
           this.scene,
           irisUrl,
           fbxLoader,
-          'assets/Breathing Idle.fbx',
-          'assets/Walking.fbx',
-          'assets/Fast Run.fbx',
+          DEFAULT_IDLE_FBX_URL,
+          DEFAULT_WALK_FBX_URL,
+          DEFAULT_RUN_FBX_URL,
           { skeletonUtils }
         ).catch((err) => {
           console.warn('Iris character rig load failed:', err);
@@ -2649,9 +2671,9 @@ export class Driving3DModule {
             this.scene,
             taleelUrl,
             fbxLoader,
-            'assets/Breathing Idle.fbx',
-            'assets/Walking.fbx',
-            'assets/Fast Run.fbx',
+            DEFAULT_IDLE_FBX_URL,
+            DEFAULT_WALK_FBX_URL,
+            DEFAULT_RUN_FBX_URL,
             { skeletonUtils }
           ).catch((err) => {
             console.warn('Taleel character rig load failed:', err);
@@ -2662,9 +2684,9 @@ export class Driving3DModule {
             this.scene,
             irisUrl,
             fbxLoader,
-            'assets/Breathing Idle.fbx',
-            'assets/Walking.fbx',
-            'assets/Fast Run.fbx',
+            DEFAULT_IDLE_FBX_URL,
+            DEFAULT_WALK_FBX_URL,
+            DEFAULT_RUN_FBX_URL,
             { skeletonUtils }
           ).catch((err) => {
             console.warn('Iris character rig load failed:', err);
@@ -2808,6 +2830,7 @@ export class Driving3DModule {
     const boutiqueYaw = this.interiorsController?.boutiqueCharacterYaw ?? -1.32;
 
     const isKissingNow = Boolean(this.firstPersonArms?.kissActive || (this.firstPersonArms?.kissBlend || 0) > 0.04);
+    const footJumping = Boolean(!this.footGrounded && ((this.footVelY || 0) > 0.25 || (this._footJumpAnimTimer || 0) > 0));
 
     if (this.firstPersonArms) {
       this.firstPersonArms.update(dt, {
@@ -2825,9 +2848,13 @@ export class Driving3DModule {
         playerYaw: this.playerYaw,
         playerPitch: this.playerPitch,
         footSpeed: this.footSpeed,
+        footVelX: this.footVelX,
+        footVelZ: this.footVelZ,
         footBobPhase: this.footBobPhase,
         isSprinting,
+        isCrouching: this.isCrouching,
         crouchBlend: this.crouchBlend || 0,
+        isJumping: footJumping,
         isRefueling: this.isRefueling,
         carBodyGroup: this.carBodyGroup,
         steerWheelObj,
@@ -2874,6 +2901,9 @@ export class Driving3DModule {
         playerZ: this.playerZ,
         playerYaw: this.playerYaw,
         isSprinting,
+        isCrouching: this.isCrouching,
+        crouchBlend: this.crouchBlend || 0,
+        isJumping: footJumping,
         sampleGroundY: (x, z, fallbackY) => this.sampleElevationAt(x, z, fallbackY),
         resolveFootCollider: (x, y, z) => this.resolveCompanionFootCollision(x, y, z),
         boutiquePreviewTarget: boutiqueTarget,
@@ -3161,6 +3191,9 @@ export class Driving3DModule {
     this.isTriggerHeld = false;
     clearTimeout(this._toastTimer);
     this._toastTimer = null;
+    clearTimeout(this._carEnterTimer);
+    this._carEnterTimer = null;
+    this.emoteDrawerOpen = false;
     this.stopSettingsMenuMusic(true);
     this.fullMapOpen = false;
     this.settingsPanelOpen = false;
@@ -3671,6 +3704,10 @@ export class Driving3DModule {
               <span class="pause-btn-title">Wardrobe &amp; Shop</span>
               <span class="pause-btn-sub">Neon Threads Custom Clothing, Accessories &amp; Bald Look</span>
             </button>
+            <button type="button" class="pause-menu-btn" id="btn-pause-emotes" data-pause-item>
+              <span class="pause-btn-title">Animations &amp; Emotes (X)</span>
+              <span class="pause-btn-sub">Play Character Actions on Taleel &amp; Iris</span>
+            </button>
             <button type="button" class="pause-menu-btn" id="btn-pause-studio" data-pause-item>
               <span class="pause-btn-title">3D Studio</span>
               <span class="pause-btn-sub">Swap .GLB Cars, Roads &amp; World Textures</span>
@@ -3913,7 +3950,9 @@ export class Driving3DModule {
                 <div><strong>PS5 Touchpad</strong><span>Expand Full City Map &amp; Legend</span></div>
                 <div><strong>G / PS5 Triangle</strong><span>Exit / Get in Car</span></div>
                 <div><strong>Shift / PS5 L3 (On-Foot)</strong><span>Run / Sprint</span></div>
+                <div><strong>Space (On-Foot)</strong><span>Jump / Vault Over Box</span></div>
                 <div><strong>Ctrl / Z (On-Foot)</strong><span>Crouch / Stand</span></div>
+                <div><strong>X (On-Foot)</strong><span>Character Animations &amp; Emotes</span></div>
                 <div><strong>C / PS5 L3 (Car) / R3 (Foot)</strong><span>Cycle Camera View</span></div>
                 <div><strong>U</strong><span>Hide / Show HUD UI</span></div>
               </div>
@@ -4014,6 +4053,9 @@ export class Driving3DModule {
           <button type="button" class="driving-pad-btn driving-foot-weapon-btn is-hidden" id="btn-foot-reload" aria-label="Reload">Reload</button>
           <button type="button" class="driving-pad-btn driving-foot-weapon-btn is-hidden" id="btn-foot-switch" aria-label="Toggle Fire Switch">Mode</button>
           <button type="button" class="driving-pad-btn driving-foot-weapon-btn" id="btn-foot-weapon" aria-label="Cycle Weapon">Weapon</button>
+          <button type="button" class="driving-pad-btn driving-foot-action-btn" id="btn-foot-jump" aria-label="Jump or Vault">Jump</button>
+          <button type="button" class="driving-pad-btn driving-foot-action-btn" id="btn-foot-crouch" aria-pressed="false" aria-label="Crouch">Crouch</button>
+          <button type="button" class="driving-pad-btn driving-foot-action-btn" id="btn-foot-emotes" aria-label="Character Animations">Actions</button>
           <button type="button" class="driving-pad-btn driving-foot-sprint-btn" id="btn-foot-sprint" aria-pressed="false">
             Sprint
           </button>
@@ -4416,6 +4458,34 @@ export class Driving3DModule {
         </div>
         <div class="gfx-panel-body" id="driving-graphics-body"></div>
       </section>
+
+      <section class="driving-emote-drawer is-hidden" id="driving-emote-drawer" role="dialog" aria-modal="false" aria-label="Character Animations and Actions">
+        <div class="emote-drawer-card">
+          <header class="emote-drawer-header">
+            <div>
+              <span class="emote-drawer-kicker">ON-FOOT &amp; SCENE ANIMATIONS</span>
+              <h3 class="emote-drawer-title">Character Actions &amp; Emotes</h3>
+            </div>
+            <div class="emote-target-tabs" id="emote-target-tabs" role="group" aria-label="Animation Target Character">
+              <button type="button" class="emote-target-btn" data-emote-target="taleel">Taleel</button>
+              <button type="button" class="emote-target-btn" data-emote-target="iris">Iris</button>
+              <button type="button" class="emote-target-btn is-active" data-emote-target="both">Both</button>
+            </div>
+            <div class="emote-header-actions">
+              <button type="button" class="driving-btn driving-btn-sm" id="btn-emote-stop">Stop</button>
+              <button type="button" class="driving-btn driving-btn-sm driving-btn-enter" id="btn-emote-close">Close (X)</button>
+            </div>
+          </header>
+          <div class="emote-drawer-grid" id="driving-emote-grid">
+            ${EMOTE_ACTION_MENU.map((item) => `
+              <button type="button" class="emote-action-btn" data-emote-key="${item.key}">
+                <span class="emote-action-name">${item.label}</span>
+                <span class="emote-action-sub">${item.sub}</span>
+              </button>
+            `).join('')}
+          </div>
+        </div>
+      </section>
     `;
 
     this.canvasWrapEl = document.getElementById('driving-canvas-wrap');
@@ -4425,6 +4495,10 @@ export class Driving3DModule {
     this.footStickEl = document.getElementById('driving-foot-stick');
     this.footKnobEl = document.getElementById('driving-foot-knob');
     this.footSprintBtnEl = document.getElementById('btn-foot-sprint');
+    this.footJumpBtnEl = document.getElementById('btn-foot-jump');
+    this.footCrouchBtnEl = document.getElementById('btn-foot-crouch');
+    this.footEmotesBtnEl = document.getElementById('btn-foot-emotes');
+    this.emoteDrawerEl = document.getElementById('driving-emote-drawer');
     this.swapDrawerEl = document.getElementById('driving-swap-drawer');
     this.gearEl = document.getElementById('driving-gear-badge');
     this.speedEl = document.getElementById('driving-speed-value');
@@ -4875,6 +4949,10 @@ export class Driving3DModule {
     });
     document.getElementById('btn-pause-wardrobe')?.addEventListener('click', () => {
       void this.openWardrobeBoutique();
+    });
+    document.getElementById('btn-pause-emotes')?.addEventListener('click', () => {
+      this.togglePauseMenu(false);
+      this.toggleEmoteDrawer(true);
     });
     document.getElementById('btn-swap-wardrobe')?.addEventListener('click', () => {
       void this.openWardrobeBoutique();
@@ -5719,6 +5797,47 @@ export class Driving3DModule {
         this.toggleWeaponWheel();
       });
     }
+    if (this.footJumpBtnEl) {
+      this.footJumpBtnEl.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        this.footJumpOrVault();
+      });
+    }
+    if (this.footCrouchBtnEl) {
+      this.footCrouchBtnEl.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        this.toggleFootCrouch();
+        this.footCrouchBtnEl.classList.toggle('is-active', Boolean(this.isCrouching));
+        this.footCrouchBtnEl.setAttribute('aria-pressed', String(Boolean(this.isCrouching)));
+      });
+    }
+    if (this.footEmotesBtnEl) {
+      this.footEmotesBtnEl.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        this.toggleEmoteDrawer();
+      });
+    }
+    document.getElementById('btn-emote-close')?.addEventListener('click', () => {
+      this.toggleEmoteDrawer(false);
+    });
+    document.getElementById('btn-emote-stop')?.addEventListener('click', () => {
+      this.stopEmoteActions();
+    });
+    this.emoteDrawerEl?.querySelectorAll('[data-emote-target]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.emoteTargetActor = btn.dataset.emoteTarget || 'both';
+        this.syncEmoteDrawerUI();
+      });
+    });
+    this.emoteDrawerEl?.querySelectorAll('[data-emote-key]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const key = btn.dataset.emoteKey;
+        if (key) void this.triggerEmoteAction(key);
+      });
+    });
 
     this.initCustomsPanelBindings();
     this.refreshSwapUI();
@@ -23973,6 +24092,10 @@ export class Driving3DModule {
     this.footSpeed = 0;
     this.footVelX = 0;
     this.footVelZ = 0;
+    this.footVelY = 0;
+    this.footGrounded = true;
+    this._footJumpAnimTimer = 0;
+    this.vaultTimer = 0;
     this.footBobPhase = 0;
     this.footDragging = false;
     this.resetInputs();
@@ -23980,11 +24103,27 @@ export class Driving3DModule {
     this.syncFootModeUI();
     this.updateFuelAndStatusUI();
     this.syncDriveMultiplayer(performance.now(), true);
+
+    if (this.footThirdPerson) {
+      this.firstPersonArms?.playAction?.('exit_car_l', {
+        loop: false,
+        duration: 1.1,
+        timeScale: 1.9,
+        cancelOnMove: true
+      });
+    }
+    this.irisPassenger?.playAction?.('exit_car_r', {
+      loop: false,
+      duration: 1.1,
+      timeScale: 1.9,
+      cancelOnMove: true
+    });
   }
 
   enterCarFromFoot({ force = false } = {}) {
     if (!this.isActive || !this.isOnFoot) return;
     if (!force) {
+      if (this._carEnterTimer) return;
       const distToCar = Math.hypot(this.playerX - this.carX, this.playerZ - this.carZ);
       const dy = Math.abs((this.playerY || 0) - (this.carY || 0));
       if (distToCar > 5.0 || dy > 2.8) {
@@ -23993,14 +24132,40 @@ export class Driving3DModule {
         }
         return;
       }
+      if (this.footThirdPerson && !this.inRideShare && !this.inBusRide) {
+        this.firstPersonArms?.playAction?.('enter_car_l', {
+          loop: false,
+          duration: 0.9,
+          timeScale: 2.3,
+          cancelOnMove: false
+        });
+        this.irisPassenger?.playAction?.('enter_car_r', {
+          loop: false,
+          duration: 0.9,
+          timeScale: 2.3,
+          cancelOnMove: false
+        });
+        this._carEnterTimer = setTimeout(() => {
+          this._carEnterTimer = null;
+          if (this.isActive && this.isOnFoot) {
+            this.enterCarFromFoot({ force: true });
+          }
+        }, 380);
+        return;
+      }
     }
 
+    clearTimeout(this._carEnterTimer);
+    this._carEnterTimer = null;
     if (document.pointerLockElement && typeof document.exitPointerLock === 'function') {
       try { document.exitPointerLock(); } catch (_err) {}
     }
     this.isPointerLocked = false;
     this.footDragging = false;
     this.isOnFoot = false;
+    this.toggleEmoteDrawer?.(false);
+    this.firstPersonArms?.stopAction?.();
+    this.irisPassenger?.stopAction?.();
     this.firstPersonArms?.cancelKiss?.();
     this.irisPassenger?.cancelKiss?.();
     this.partnerL2Active = false;
@@ -24008,6 +24173,9 @@ export class Driving3DModule {
     this.footSpeed = 0;
     this.footVelX = 0;
     this.footVelZ = 0;
+    this.footVelY = 0;
+    this.footGrounded = true;
+    this.vaultTimer = 0;
     this.carIdleTime = 0;
     this.idleOrbitBlend = 0;
     this.resetInputs();
@@ -24046,7 +24214,178 @@ export class Driving3DModule {
     } else {
       this.isCrouching = true;
     }
+    if (this.footCrouchBtnEl) {
+      this.footCrouchBtnEl.classList.toggle('is-active', Boolean(this.isCrouching));
+      this.footCrouchBtnEl.setAttribute('aria-pressed', String(Boolean(this.isCrouching)));
+    }
     return true;
+  }
+
+  footJumpOrVault() {
+    if (
+      !this.isActive ||
+      !this.isOnFoot ||
+      this.inRideShare ||
+      this.inBusRide ||
+      this.activeShopMode ||
+      this.isInsideBuilding ||
+      this.isPhoneOpen ||
+      this.cinematicControlMode === 'locked'
+    ) {
+      return false;
+    }
+    if (!this.footGrounded || this.vaultTimer > 0) return false;
+
+    if (this.isCrouching && this.canStandFromCrouch()) {
+      this.isCrouching = false;
+      if (this.footCrouchBtnEl) {
+        this.footCrouchBtnEl.classList.remove('is-active');
+        this.footCrouchBtnEl.setAttribute('aria-pressed', 'false');
+      }
+    }
+
+    const yaw = this.footThirdPerson ? this.playerYaw : this.footCamYaw;
+    const fwdX = -Math.sin(yaw);
+    const fwdZ = -Math.cos(yaw);
+    const px = this.playerX;
+    const pz = this.playerZ;
+    const py = this.playerY || 0;
+
+    // Detect low/waist barrier ahead (0.45m..1.5m tall) for Vault Over Box
+    let canVault = false;
+    const checkX = px + fwdX * 1.15;
+    const checkZ = pz + fwdZ * 1.15;
+    const clearX = px + fwdX * 2.35;
+    const clearZ = pz + fwdZ * 2.35;
+    const nearBoxes = this.getNearbyCityColliders?.(checkX, checkZ, 1.4) || [];
+    for (let i = 0; i < nearBoxes.length; i += 1) {
+      const box = nearBoxes[i];
+      if (box.disabled) continue;
+      const topH = box.maxY - py;
+      if (topH >= 0.45 && topH <= 1.55 && py >= box.minY - 0.35) {
+        if (checkX >= box.minX - 0.45 && checkX <= box.maxX + 0.45 && checkZ >= box.minZ - 0.45 && checkZ <= box.maxZ + 0.45) {
+          const blockedBeyond = clearX >= box.minX - 0.3 && clearX <= box.maxX + 0.3 && clearZ >= box.minZ - 0.3 && clearZ <= box.maxZ + 0.3;
+          if (!blockedBeyond) {
+            canVault = true;
+            break;
+          }
+        }
+      }
+    }
+
+    if (canVault) {
+      this.vaultTimer = 0.58;
+      this.vaultFwdX = fwdX;
+      this.vaultFwdZ = fwdZ;
+      this.firstPersonArms?.playAction?.('vault', {
+        loop: false,
+        duration: 1.0,
+        timeScale: 1.65,
+        cancelOnMove: false
+      });
+      this.irisPassenger?.playAction?.('vault', {
+        loop: false,
+        duration: 1.0,
+        timeScale: 1.65,
+        cancelOnMove: false
+      });
+      return true;
+    }
+
+    this.footVelY = 6.2;
+    this.footGrounded = false;
+    this._footJumpAnimTimer = 0.65;
+    return true;
+  }
+
+  toggleEmoteDrawer(forceState) {
+    const next = typeof forceState === 'boolean' ? forceState : !this.emoteDrawerOpen;
+    if (next === this.emoteDrawerOpen) return;
+    if (next && (!this.isActive || this.isInCustomsGarage || this.isInsideBuilding || this.activeShopMode)) return;
+    if (next) {
+      if (this.isPhoneOpen) this.closePhone();
+      if (this.weaponWheelOpen) this.closeWeaponWheel(false);
+      if (document.pointerLockElement && typeof document.exitPointerLock === 'function') {
+        try { document.exitPointerLock(); } catch (_err) {}
+      }
+      this.isPointerLocked = false;
+      this.footDragging = false;
+      if (this.isOnFoot && !this.footThirdPerson) {
+        this.footThirdPerson = true;
+        this.footCamYaw = this.playerYaw;
+        this.syncFootModeUI();
+      }
+    }
+    this.emoteDrawerOpen = next;
+    this.emoteDrawerEl?.classList.toggle('is-hidden', !next);
+    this.syncEmoteDrawerUI();
+    this.syncTouchControlsVisibility();
+  }
+
+  syncEmoteDrawerUI() {
+    if (!this.emoteDrawerEl) return;
+    this.emoteDrawerEl.querySelectorAll('[data-emote-target]').forEach((btn) => {
+      btn.classList.toggle('is-active', btn.dataset.emoteTarget === this.emoteTargetActor);
+    });
+    const taleelOv = this.firstPersonArms?.activeActionOverlay?.key || null;
+    const irisOv = this.irisPassenger?.activeActionOverlay?.key || null;
+    const drunkActive = Boolean(this.firstPersonArms?.drunkMode || this.irisPassenger?.drunkMode);
+    this.emoteDrawerEl.querySelectorAll('[data-emote-key]').forEach((btn) => {
+      const k = btn.dataset.emoteKey;
+      const active = k === 'drunk_mode' ? drunkActive : (taleelOv === k || irisOv === k);
+      btn.classList.toggle('is-active', active);
+    });
+  }
+
+  stopEmoteActions() {
+    this.firstPersonArms?.stopAction?.();
+    this.irisPassenger?.stopAction?.();
+    this.firstPersonArms?.setDrunkMode?.(false);
+    this.irisPassenger?.setDrunkMode?.(false);
+    this.syncEmoteDrawerUI();
+  }
+
+  async triggerEmoteAction(key) {
+    if (!key) return;
+    if (!this.isOnFoot && !this.isInsideBuilding && !this.isInCustomsGarage) {
+      this.showPickupToast?.('Step out of the car [G] to play character animations!', 'info');
+      return;
+    }
+    if (this.isOnFoot && !this.footThirdPerson) {
+      this.footThirdPerson = true;
+      this.footCamYaw = this.playerYaw;
+      this.syncFootModeUI();
+    }
+    const targets = [];
+    if (this.emoteTargetActor === 'taleel' || this.emoteTargetActor === 'both') {
+      if (this.firstPersonArms) targets.push(this.firstPersonArms);
+    }
+    if (this.emoteTargetActor === 'iris' || this.emoteTargetActor === 'both') {
+      if (this.irisPassenger?.ready) targets.push(this.irisPassenger);
+    }
+    if (key === 'drunk_mode') {
+      const anyOn = targets.some((r) => r.drunkMode);
+      const next = !anyOn;
+      targets.forEach((r) => r.setDrunkMode?.(next));
+      this.syncEmoteDrawerUI();
+      return;
+    }
+    const item = EMOTE_ACTION_MENU.find((e) => e.key === key);
+    const toggleable = Boolean(item?.toggleable);
+    const holdEnd = key === 'bed_lie_down';
+    const anyPlayingThis = toggleable && targets.some((r) => r.activeActionOverlay?.key === key);
+    if (anyPlayingThis) {
+      targets.forEach((r) => {
+        if (r.activeActionOverlay?.key === key) r.stopAction?.();
+      });
+      this.syncEmoteDrawerUI();
+      return;
+    }
+    await Promise.all(targets.map((r) => r.playAction?.(key, {
+      holdEnd,
+      cancelOnMove: toggleable || holdEnd
+    })));
+    this.syncEmoteDrawerUI();
   }
 
   canTriggerEnterOrBoard() {
@@ -24546,6 +24885,17 @@ export class Driving3DModule {
         }
         return;
       }
+      if (e.code === 'KeyX' && this.cinematicControlMode !== 'locked') {
+        e.preventDefault();
+        this.toggleEmoteDrawer();
+        return;
+      }
+    }
+
+    if (this.emoteDrawerOpen && (e.code === 'Escape' || (e.code === 'KeyX' && !e.repeat))) {
+      e.preventDefault();
+      this.toggleEmoteDrawer(false);
+      return;
     }
 
     if (e.code === 'ArrowLeft' || e.code === 'KeyA') {
@@ -24562,7 +24912,11 @@ export class Driving3DModule {
       this.keys.brake = true;
     } else if (e.code === 'Space') {
       e.preventDefault();
-      this.keys.handbrake = true;
+      if (this.isOnFoot && !this.inRideShare && !this.inBusRide) {
+        if (!e.repeat) this.footJumpOrVault();
+      } else {
+        this.keys.handbrake = true;
+      }
     } else if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
       this.keys.boost = true;
     } else if (e.code === 'KeyG') {
@@ -25702,6 +26056,7 @@ export class Driving3DModule {
       this.pauseMenuOpen ||
       this.settingsPanelOpen ||
       this.fullMapOpen ||
+      this.emoteDrawerOpen ||
       this.inBusRide
     );
 
@@ -27503,7 +27858,31 @@ export class Driving3DModule {
           }
         }
       }
-      this.playerY += (targetFootY - this.playerY) * Math.min(1, 18 * dt);
+      if ((this._footJumpAnimTimer || 0) > 0) {
+        this._footJumpAnimTimer = Math.max(0, this._footJumpAnimTimer - dt);
+      }
+      if (this.vaultTimer > 0) {
+        this.vaultTimer = Math.max(0, this.vaultTimer - dt);
+        const vaultArc = Math.sin((this.vaultTimer / 0.58) * Math.PI) * 0.65;
+        this.playerX += (this.vaultFwdX || 0) * 3.1 * dt;
+        this.playerZ += (this.vaultFwdZ || 0) * 3.1 * dt;
+        this.playerY = targetFootY + vaultArc;
+        this.footGrounded = this.vaultTimer <= 0;
+        if (this.footGrounded) this.playerY = targetFootY;
+      } else if (!this.footGrounded) {
+        this.footVelY = (this.footVelY || 0) - 18.5 * dt;
+        this.playerY += this.footVelY * dt;
+        if (this.playerY <= targetFootY) {
+          this.playerY = targetFootY;
+          this.footVelY = 0;
+          this.footGrounded = true;
+        }
+      } else if (targetFootY - this.playerY < -0.5) {
+        this.footGrounded = false;
+        this.footVelY = -0.25;
+      } else {
+        this.playerY += (targetFootY - this.playerY) * Math.min(1, 18 * dt);
+      }
 
       // On-foot pump refueling for nearby parked car
       const wantRefuelFoot = this.keys.refuel || this.touch.refuel || Boolean(this.gamepad?.refuel) || this.autoRefuelLatch;

@@ -1131,6 +1131,18 @@ export class DriveMotelRoomSystem {
       try { document.exitPointerLock(); } catch (_err) {}
     }
     this.host?.resetInputs?.();
+    this.host?.firstPersonArms?.playAction?.('bed_lie_down', {
+      loop: false,
+      holdEnd: true,
+      timeScale: 1.25,
+      cancelOnMove: true
+    });
+    this.host?.irisPassenger?.playAction?.('bed_lie_down', {
+      loop: false,
+      holdEnd: true,
+      timeScale: 1.25,
+      cancelOnMove: true
+    });
 
     const curH = Number(this.host?.timeOfDayHours ?? 22);
     const curClockEl = this.sleepModalEl?.querySelector('#sleep-current-clock');
@@ -1148,6 +1160,10 @@ export class DriveMotelRoomSystem {
   closeSleepModal() {
     this.sleepModalOpen = false;
     this.sleepModalEl?.classList.add('is-hidden');
+    if (!this.sleepAnimating) {
+      this.host?.firstPersonArms?.stopAction?.();
+      this.host?.irisPassenger?.stopAction?.();
+    }
   }
 
   setSelectedWakeHours(hours) {

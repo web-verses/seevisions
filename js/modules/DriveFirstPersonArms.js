@@ -22,10 +22,17 @@ import {
 } from './DriveOutfits.js?v=4';
 import { getQualityProfile, loadGltfCached, loadFbxCached } from './DrivePerfOptimizer.js?v=2';
 
+import {
+  ANIMATION_CATALOG,
+  BACKGROUND_LOCOMOTION_KEYS,
+  DEFAULT_IDLE_FBX_URL,
+  DEFAULT_RUN_FBX_URL,
+  DEFAULT_WALK_FBX_URL,
+  PISTOL_LOCOMOTION_KEYS,
+  resolveAnimationUrl
+} from './DriveAnimations.js?v=1';
+
 const DEFAULT_CHARACTER_URL = 'assets/ntaleel.glb';
-const DEFAULT_IDLE_FBX_URL = 'assets/Breathing Idle.fbx';
-const DEFAULT_WALK_FBX_URL = 'assets/Walking.fbx';
-const DEFAULT_RUN_FBX_URL = 'assets/Fast Run.fbx';
 const DEFAULT_TAL_SHORT_KISS_FBX_URL = 'assets/talshortkiss.fbx';
 const DEFAULT_TAL_KISS_FBX_URL = 'assets/talkiss.fbx';
 const DEFAULT_IRIS_URL = 'assets/niris.glb';
@@ -149,6 +156,15 @@ export class DriveFirstPersonArms {
 
     this.sides = { left: null, right: null };
     this.idleMixer = null;
+    this.animClips = new Map();
+    this.animActions = new Map();
+    this.animLoadPromises = new Map();
+    this._animWeights = new Map();
+    this._animTimeScales = new Map();
+    this._animSessionSeq = 0;
+    this._bgPreloadStarted = false;
+    this._pistolPreloadStarted = false;
+
     this.idleAction = null;
     this.idleClip = null;
     this.idleClipLoaded = false;
@@ -170,6 +186,18 @@ export class DriveFirstPersonArms {
     this.kissDuration = 3.733;
     this.kissBlend = 0;
     this._onKissComplete = null;
+
+    // Unified Action / Emote overlay state (Jump, Vault, Drink, Smoke, Pickup, Bed, Car Entry/Exit, etc.)
+    this.activeActionOverlay = null;
+    this.overlayBlend = 0;
+    this.drunkMode = false;
+    this.crouchBlend = 0;
+    this._prevCrouching = false;
+    this._prevCharYaw = 0;
+    this._hasPrevCharYaw = false;
+    this._charTurnRate = 0;
+    this._prevEquippedWeaponId = null;
+    this._prevJumpClip = false;
 
     this.currentMode = 'none'; // 'none' | 'foot_fp' | 'foot_tp' | 'car_interior' | 'car_exterior' | 'car_passenger'
 
@@ -369,9 +397,9 @@ export class DriveFirstPersonArms {
         };
 
         const fbxJobs = [
-          [idleUrl, 'Breathing Idle.fbx'],
-          [walkUrl, 'Walking.fbx'],
-          [runUrl, 'Fast Run.fbx'],
+          [idleUrl, 'idle2.fbx'],
+          [walkUrl, 'walking.fbx'],
+          [runUrl, 'running.fbx'],
           [shortKissUrl, this.isIris ? 'irisshortkiss.fbx' : 'talshortkiss.fbx'],
           [kissUrl, this.isIris ? 'iriskiss.fbx' : 'talkiss.fbx']
         ];
@@ -410,51 +438,44 @@ export class DriveFirstPersonArms {
           }
 
           if (idleRes.status === 'fulfilled' && idleRes.value?.animations?.length) {
-            const clip = this._bakeFbxClip(idleRes.value, idleRes.value.animations[0], 'taleel_breathing_idle');
+            const clip = this._bakeFbxClip(idleRes.value, idleRes.value.animations[0], 'anim_idle', ANIMATION_CATALOG.idle);
             if (clip) {
               this.idleClip = clip;
-              this.idleAction = this.idleMixer.clipAction(clip);
-              this.idleAction.reset();
-              this.idleAction.setLoop(THREE.LoopRepeat);
-              this.idleAction.setEffectiveWeight(1);
-              this.idleAction.play();
+              this.idleAction = this._registerClipAction('idle', clip, ANIMATION_CATALOG.idle);
+              if (this.idleAction) {
+                this.idleAction.setEffectiveWeight(1);
+                this.idleAction.play();
+              }
               this.idleClipLoaded = true;
             }
           } else if (idleRes.status === 'rejected') {
-            console.warn('Could not load Breathing Idle FBX animation:', idleRes.reason);
+            console.warn('Could not load idle FBX animation:', idleRes.reason);
           }
 
           if (walkRes.status === 'fulfilled' && walkRes.value?.animations?.length) {
-            const clip = this._bakeFbxClip(walkRes.value, walkRes.value.animations[0], 'taleel_walking');
+            const clip = this._bakeFbxClip(walkRes.value, walkRes.value.animations[0], 'anim_walk', ANIMATION_CATALOG.walk);
             if (clip) {
               this.walkClip = clip;
-              this.walkAction = this.idleMixer.clipAction(clip);
-              this.walkAction.reset();
-              this.walkAction.setLoop(THREE.LoopRepeat);
-              this.walkAction.setEffectiveWeight(0);
-              this.walkAction.play();
+              this.walkAction = this._registerClipAction('walk', clip, ANIMATION_CATALOG.walk);
               this.walkClipLoaded = true;
             }
           } else if (walkRes.status === 'rejected') {
-            console.warn('Could not load Walking FBX animation:', walkRes.reason);
+            console.warn('Could not load walking FBX animation:', walkRes.reason);
           }
 
           if (runRes.status === 'fulfilled' && runRes.value?.animations?.length) {
-            const clip = this._bakeFbxClip(runRes.value, runRes.value.animations[0], 'taleel_fast_run');
+            const clip = this._bakeFbxClip(runRes.value, runRes.value.animations[0], 'anim_run', ANIMATION_CATALOG.run);
             if (clip) {
               this.runClip = clip;
-              this.runAction = this.idleMixer.clipAction(clip);
-              this.runAction.reset();
-              this.runAction.setLoop(THREE.LoopRepeat);
-              this.runAction.setEffectiveWeight(0);
-              this.runAction.play();
+              this.runAction = this._registerClipAction('run', clip, ANIMATION_CATALOG.run);
               this.runClipLoaded = true;
             }
           } else if (runRes.status === 'rejected') {
-            console.warn('Could not load Fast Run FBX animation:', runRes.reason);
+            console.warn('Could not load running FBX animation:', runRes.reason);
           }
 
           if (shortKissRes.status === 'fulfilled' && shortKissRes.value?.animations?.length) {
+            const sKey = this.isIris ? 'iris_short_kiss' : 'tal_short_kiss';
             const clip = this._bakeFbxClip(
               shortKissRes.value,
               shortKissRes.value.animations[0],
@@ -463,10 +484,7 @@ export class DriveFirstPersonArms {
             );
             if (clip) {
               this.shortKissClip = clip;
-              this.shortKissAction = this.idleMixer.clipAction(clip);
-              this.shortKissAction.setLoop(THREE.LoopOnce, 1);
-              this.shortKissAction.clampWhenFinished = true;
-              this.shortKissAction.setEffectiveWeight(0);
+              this.shortKissAction = this._registerClipAction(sKey, clip, { loop: false, clamp: true });
               this.shortKissClipLoaded = true;
             }
           } else if (shortKissRes.status === 'rejected') {
@@ -474,6 +492,7 @@ export class DriveFirstPersonArms {
           }
 
           if (kissRes.status === 'fulfilled' && kissRes.value?.animations?.length) {
+            const kKey = this.isIris ? 'iris_kiss' : 'tal_kiss';
             const clip = this._bakeFbxClip(
               kissRes.value,
               kissRes.value.animations[0],
@@ -482,10 +501,7 @@ export class DriveFirstPersonArms {
             );
             if (clip) {
               this.kissClip = clip;
-              this.kissAction = this.idleMixer.clipAction(clip);
-              this.kissAction.setLoop(THREE.LoopOnce, 1);
-              this.kissAction.clampWhenFinished = true;
-              this.kissAction.setEffectiveWeight(0);
+              this.kissAction = this._registerClipAction(kKey, clip, { loop: false, clamp: true });
               this.kissClipLoaded = true;
             }
           } else if (kissRes.status === 'rejected') {
@@ -497,6 +513,9 @@ export class DriveFirstPersonArms {
             this.idleMixer.update(0.001);
             this.rigRoot.updateMatrixWorld(true);
           }
+
+          // Kick off staggered background preloading for directional strafe, crouch, jump, turn, and driving
+          this._startBackgroundAnimPreload();
         }
       }
 
@@ -765,12 +784,212 @@ export class DriveFirstPersonArms {
     sideRig.anatToLowerRestQuat.copy(anatWorldQuat).invert().multiply(lowerWorldRest);
   }
 
+  _registerClipAction(key, clip, opts = {}) {
+    if (!this.idleMixer || !clip) return null;
+    const THREE = this.THREE;
+    const action = this.idleMixer.clipAction(clip);
+    action.reset();
+    if (opts.loop === false) {
+      action.setLoop(THREE.LoopOnce, 1);
+      action.clampWhenFinished = opts.clamp !== false;
+    } else {
+      action.setLoop(THREE.LoopRepeat);
+      action.clampWhenFinished = false;
+    }
+    action.setEffectiveWeight(0);
+    action.play();
+    this.animClips.set(key, clip);
+    this.animActions.set(key, action);
+    return action;
+  }
+
+  async ensureAnimAction(key) {
+    if (this.disposed || !this._fbxLoaderRef || !this.modelRoot || !this.idleMixer) return null;
+    if (this.animActions.has(key)) return this.animActions.get(key);
+    if (this.animLoadPromises.has(key)) return this.animLoadPromises.get(key);
+
+    const spec = ANIMATION_CATALOG[key];
+    const url = spec ? spec.url : resolveAnimationUrl(key);
+    if (!url) return null;
+
+    const sessionSeq = this._animSessionSeq;
+    const promise = (async () => {
+      try {
+        const fbx = await loadFbxCached(this._fbxLoaderRef, url, spec?.label || key);
+        if (this.disposed || sessionSeq !== this._animSessionSeq || !this.modelRoot || !this.idleMixer) {
+          return null;
+        }
+        if (!fbx?.animations?.length) return null;
+        const clip = this._bakeFbxClip(
+          fbx,
+          fbx.animations[0],
+          `${this.isIris ? 'iris' : 'taleel'}_${key}`,
+          spec || {}
+        );
+        if (!clip || this.disposed || sessionSeq !== this._animSessionSeq || !this.idleMixer) {
+          return null;
+        }
+        return this._registerClipAction(key, clip, spec || {});
+      } catch (_err) {
+        return null;
+      } finally {
+        this.animLoadPromises.delete(key);
+      }
+    })();
+
+    this.animLoadPromises.set(key, promise);
+    return promise;
+  }
+
+  async _preloadKeyList(keys, sessionSeq) {
+    const profile = getQualityProfile();
+    const batchSize = profile.mobile ? 2 : 4;
+    const pauseMs = profile.mobile ? 55 : 18;
+    for (let i = 0; i < keys.length; i += batchSize) {
+      if (this.disposed || sessionSeq !== this._animSessionSeq) return;
+      const chunk = keys.slice(i, i + batchSize);
+      await Promise.all(chunk.map((k) => this.ensureAnimAction(k)));
+      if (this.disposed || sessionSeq !== this._animSessionSeq) return;
+      await new Promise((resolve) => setTimeout(resolve, pauseMs));
+    }
+  }
+
+  _startBackgroundAnimPreload() {
+    if (this._bgPreloadStarted || this.disposed || !this._fbxLoaderRef) return;
+    this._bgPreloadStarted = true;
+    const sessionSeq = this._animSessionSeq;
+    setTimeout(() => {
+      if (this.disposed || sessionSeq !== this._animSessionSeq) return;
+      void this._preloadKeyList(BACKGROUND_LOCOMOTION_KEYS, sessionSeq).then(() => {
+        if (!this.disposed && sessionSeq === this._animSessionSeq) {
+          this.preloadPistolPack();
+        }
+      });
+    }, 320);
+  }
+
+  preloadPistolPack() {
+    if (this._pistolPreloadStarted || this.disposed || !this._fbxLoaderRef) return;
+    this._pistolPreloadStarted = true;
+    const sessionSeq = this._animSessionSeq;
+    void this._preloadKeyList(PISTOL_LOCOMOTION_KEYS, sessionSeq);
+  }
+
+  setDrunkMode(enabled) {
+    this.drunkMode = Boolean(enabled);
+    if (this.drunkMode) {
+      void this.ensureAnimAction('drunk_idle');
+      void this.ensureAnimAction('drunk_walk');
+    }
+    return this.drunkMode;
+  }
+
+  async playAction(animKey, opts = {}) {
+    if (this.disposed || !animKey) return false;
+    const spec = ANIMATION_CATALOG[animKey] || {};
+    const loop = opts.loop !== undefined ? Boolean(opts.loop) : Boolean(spec.loop);
+    const holdEnd = Boolean(opts.holdEnd);
+    const timeScale = Number(opts.timeScale) > 0 ? Number(opts.timeScale) : 1.0;
+    const cancelOnMove = opts.cancelOnMove !== undefined ? Boolean(opts.cancelOnMove) : (loop || holdEnd);
+    const onComplete = typeof opts.onComplete === 'function' ? opts.onComplete : null;
+    const onHalfway = typeof opts.onHalfway === 'function' ? opts.onHalfway : null;
+
+    // Cancel overlapping action cleanly
+    const token = (this._actionSeq = (this._actionSeq || 0) + 1);
+    const action = await this.ensureAnimAction(animKey);
+    if (!action || this.disposed || token !== this._actionSeq) return false;
+
+    const THREE = this.THREE;
+    const clip = this.animClips.get(animKey);
+    const duration = Math.max(0.2, Number(opts.duration) || clip?.duration || 1.2);
+    action.reset();
+    if (loop) {
+      action.setLoop(THREE.LoopRepeat);
+      action.clampWhenFinished = false;
+    } else {
+      action.setLoop(THREE.LoopOnce, 1);
+      action.clampWhenFinished = true;
+    }
+    action.setEffectiveTimeScale(timeScale);
+    action.play();
+
+    this.activeActionOverlay = {
+      key: animKey,
+      action,
+      loop,
+      holdEnd,
+      cancelOnMove,
+      elapsed: 0,
+      duration,
+      timeScale,
+      fadeIn: Math.max(0.06, Number(opts.fadeIn) || 0.14),
+      fadeOut: Math.max(0.08, Number(opts.fadeOut) || 0.22),
+      halfwayFired: false,
+      onHalfway,
+      onComplete
+    };
+    return true;
+  }
+
+  stopAction() {
+    if (!this.activeActionOverlay && this.overlayBlend <= 0.002) return;
+    const cb = this.activeActionOverlay?.onComplete;
+    this.activeActionOverlay = null;
+    if (typeof cb === 'function') {
+      try { cb({ cancelled: true }); } catch (_err) {}
+    }
+  }
+
+  _updateActionOverlayState(dt, isMoving = false) {
+    const ov = this.activeActionOverlay;
+    if (ov) {
+      if (ov.cancelOnMove && isMoving && ov.elapsed > 0.22) {
+        this.stopAction();
+      } else {
+        ov.elapsed += dt * (ov.timeScale || 1);
+        if (!ov.halfwayFired && ov.elapsed >= ov.duration * 0.5) {
+          ov.halfwayFired = true;
+          if (typeof ov.onHalfway === 'function') {
+            try { ov.onHalfway(ov.key); } catch (_err) {}
+          }
+        }
+        if (!ov.loop && !ov.holdEnd && ov.elapsed >= ov.duration) {
+          const cb = ov.onComplete;
+          const finishedKey = ov.key;
+          this.activeActionOverlay = null;
+          if (typeof cb === 'function') {
+            try { cb({ cancelled: false, key: finishedKey }); } catch (_err) {}
+          }
+        }
+      }
+    }
+
+    let targetW = 0;
+    const active = this.activeActionOverlay;
+    if (active) {
+      const fIn = Math.min(1, active.elapsed / active.fadeIn);
+      if (active.loop || active.holdEnd) {
+        targetW = fIn;
+      } else {
+        const rem = Math.max(0, active.duration - active.elapsed);
+        const fOut = Math.min(1, rem / active.fadeOut);
+        targetW = Math.min(fIn, fOut);
+      }
+    }
+    this.overlayBlend += (targetW - this.overlayBlend) * dampAlpha(18, dt);
+    if (this.overlayBlend < 0.003 && !this.activeActionOverlay) {
+      this.overlayBlend = 0;
+    }
+  }
+
   // Retargets a Mixamo FBX clip via world-space delta quaternions & scaled hip translation
   // onto a baked Three.js AnimationClip directly keyed to character___rigged.glb bone names.
   _bakeFbxClip(fbxRoot, fbxClip, clipName = 'retargeted_clip', opts = {}) {
     const THREE = this.THREE;
     if (!this.modelRoot || !fbxRoot || !fbxClip) return null;
     const preserveHorizontalHips = Boolean(opts?.preserveHorizontalHips);
+    const neutralizeYawDelta = Boolean(opts?.neutralizeYawDelta);
+    const normalizeLadderY = Boolean(opts?.normalizeLadderY);
 
     this.modelRoot.position.set(0, 0, 0);
     this.modelRoot.rotation.set(0, Math.PI, 0);
@@ -845,6 +1064,12 @@ export class DriveFirstPersonArms {
     const targetW = new THREE.Quaternion();
     const parentWorldInv = new THREE.Quaternion();
     const outLocal = new THREE.Quaternion();
+    const yawEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+    const qUndoYaw = new THREE.Quaternion();
+    const worldYAxis = new THREE.Vector3(0, 1, 0);
+    let hipStartYaw = 0;
+    let hipStartYRaw = 0;
+    let hasFrame0Yaw = false;
 
     try {
       for (let f = 0; f < frameCount; f += 1) {
@@ -853,8 +1078,24 @@ export class DriveFirstPersonArms {
         fbxMixer.setTime(t);
         fbxRoot.updateMatrixWorld(true);
 
+        let frameYawUndo = 0;
+        if (neutralizeYawDelta && fbxHipBone) {
+          fbxHipBone.getWorldQuaternion(qFbx);
+          yawEuler.setFromQuaternion(qFbx, 'YXZ');
+          if (!hasFrame0Yaw) {
+            hipStartYaw = yawEuler.y;
+            hasFrame0Yaw = true;
+          } else {
+            let dy = yawEuler.y - hipStartYaw;
+            dy = Math.atan2(Math.sin(dy), Math.cos(dy));
+            frameYawUndo = -dy;
+          }
+        }
+        qUndoYaw.setFromAxisAngle(worldYAxis, frameYawUndo);
+
         if (hipPosBuffer && fbxHipBone) {
           fbxHipBone.getWorldPosition(pFbxHip);
+          if (f === 0) hipStartYRaw = pFbxHip.y;
           const hOff = f * 3;
           if (preserveHorizontalHips && glbHipBone?.parent) {
             glbHipBone.parent.updateMatrixWorld(true);
@@ -867,6 +1108,10 @@ export class DriveFirstPersonArms {
             hipPosBuffer[hOff] = targetHipW.x;
             hipPosBuffer[hOff + 1] = targetHipW.y;
             hipPosBuffer[hOff + 2] = targetHipW.z;
+          } else if (normalizeLadderY) {
+            hipPosBuffer[hOff] = restHipPos.x;
+            hipPosBuffer[hOff + 1] = this.hipsRestLocalY + (pFbxHip.y - hipStartYRaw) * hipScaleY;
+            hipPosBuffer[hOff + 2] = restHipPos.z;
           } else {
             hipPosBuffer[hOff] = restHipPos.x;
             hipPosBuffer[hOff + 1] = pFbxHip.y * hipScaleY;
@@ -881,6 +1126,9 @@ export class DriveFirstPersonArms {
           const buf = quatBuffers.get(k);
 
           fb.getWorldQuaternion(qFbx);
+          if (neutralizeYawDelta && frameYawUndo !== 0) {
+            qFbx.premultiply(qUndoYaw);
+          }
           deltaW.copy(fbxRestWorld.get(k)).invert().premultiply(qFbx);
           targetW.multiplyQuaternions(deltaW, this.restWorldQuats.get(k));
 
@@ -913,31 +1161,54 @@ export class DriveFirstPersonArms {
     return new THREE.AnimationClip(clipName, duration, tracks);
   }
 
-  _setClipWeights(idleW, walkW, runW, walkScale = 1, runScale = 1) {
+  _applyClipWeightMap(weightsMap, timeScalesMap = null) {
     const kissW = Math.max(0, Math.min(1, this.kissBlend || 0));
-    const locoScale = Math.max(0, 1 - kissW);
-    if (this.idleAction) {
-      this.idleAction.setEffectiveWeight(idleW * locoScale);
-      this.idleAction.setEffectiveTimeScale(1.0);
-    }
-    if (this.walkAction) {
-      this.walkAction.setEffectiveWeight(walkW * locoScale);
-      this.walkAction.setEffectiveTimeScale(walkScale);
-    }
-    if (this.runAction) {
-      this.runAction.setEffectiveWeight(runW * locoScale);
-      this.runAction.setEffectiveTimeScale(runScale);
-    }
-    if (this.shortKissAction) {
-      const wShort = this.kissKind === 'short' ? kissW : 0;
-      this.shortKissAction.setEffectiveWeight(wShort);
-      this.shortKissAction.setEffectiveTimeScale(1.0);
-    }
-    if (this.kissAction) {
-      const wLong = this.kissKind === 'long' ? kissW : 0;
-      this.kissAction.setEffectiveWeight(wLong);
-      this.kissAction.setEffectiveTimeScale(1.0);
-    }
+    const ovKey = this.activeActionOverlay?.key || null;
+    const ovW = Math.max(0, Math.min(1, this.overlayBlend || 0)) * (1 - kissW);
+    const locoScale = Math.max(0, (1 - kissW) * (1 - ovW));
+
+    const shortKissKey = this.isIris ? 'iris_short_kiss' : 'tal_short_kiss';
+    const longKissKey = this.isIris ? 'iris_kiss' : 'tal_kiss';
+
+    this.animActions.forEach((action, key) => {
+      if (!action) return;
+      if (key === shortKissKey) {
+        action.setEffectiveWeight(this.kissKind === 'short' ? kissW : 0);
+        action.setEffectiveTimeScale(1.0);
+        return;
+      }
+      if (key === longKissKey) {
+        action.setEffectiveWeight(this.kissKind === 'long' ? kissW : 0);
+        action.setEffectiveTimeScale(1.0);
+        return;
+      }
+      if (ovKey && key === ovKey && ovW > 0.001) {
+        const baseW = (weightsMap?.get(key) || 0) * locoScale;
+        action.setEffectiveWeight(Math.min(1, baseW + ovW));
+        action.setEffectiveTimeScale(this.activeActionOverlay?.timeScale || 1.0);
+        return;
+      }
+      const w = (weightsMap?.get(key) || 0) * locoScale;
+      action.setEffectiveWeight(w);
+      if (w > 0.001 && timeScalesMap && timeScalesMap.has(key)) {
+        action.setEffectiveTimeScale(timeScalesMap.get(key));
+      } else {
+        action.setEffectiveTimeScale(1.0);
+      }
+    });
+  }
+
+  _setClipWeights(idleW, walkW, runW, walkScale = 1, runScale = 1) {
+    const wMap = this._animWeights;
+    const tsMap = this._animTimeScales;
+    wMap.clear();
+    tsMap.clear();
+    wMap.set('idle', idleW);
+    wMap.set('walk', walkW);
+    wMap.set('run', runW);
+    tsMap.set('walk', walkScale);
+    tsMap.set('run', runScale);
+    this._applyClipWeightMap(wMap, tsMap);
   }
 
   _resetAllBonesToRest() {
@@ -1054,6 +1325,14 @@ export class DriveFirstPersonArms {
               try { this.idleMixer.stopAllAction(); } catch (_err) {}
               this.idleMixer = null;
             }
+            this._animSessionSeq += 1;
+            this._bgPreloadStarted = false;
+            this._pistolPreloadStarted = false;
+            this.animActions.clear();
+            this.animClips.clear();
+            this.animLoadPromises.clear();
+            this.activeActionOverlay = null;
+            this.overlayBlend = 0;
             this.idleAction = null;
             this.idleClip = null;
             this.walkAction = null;
@@ -1308,10 +1587,15 @@ export class DriveFirstPersonArms {
     if (!this.heldFoodItem || this.heldFoodItem.id !== targetFood.id || !this.foodPropGroup) {
       this.setHeldFood(targetFood);
     }
+    const idAndName = `${targetFood?.id || ''} ${targetFood?.name || ''}`.toLowerCase();
+    const isDrink = /water|slush|energy|latte|tea|soda|drink|coffee/.test(idAndName);
     this.eatActive = true;
     this.eatTimer = 0;
     this.eatDuration = 2.15;
     this._onEatComplete = typeof onEatComplete === 'function' ? onEatComplete : null;
+    if (isDrink && this.currentMode !== 'car_interior' && this.currentMode !== 'car_exterior' && this.currentMode !== 'car_passenger') {
+      void this.playAction('drinking', { loop: false, duration: 2.3, cancelOnMove: false });
+    }
     return true;
   }
 
@@ -1733,6 +2017,9 @@ export class DriveFirstPersonArms {
 
   setWeaponsSystem(weaponsSystem) {
     this.weaponsSystem = weaponsSystem || null;
+    if (this.weaponsSystem && this.ready && !this._pistolPreloadStarted) {
+      this.preloadPistolPack();
+    }
   }
 
   _hideAllHeldWeapons() {
@@ -1785,6 +2072,7 @@ export class DriveFirstPersonArms {
 
     this._updateEatState(dt);
     this._updateKissState(dt);
+    this._updateActionOverlayState(dt, (state.footSpeed || 0) > 0.65);
 
     const {
       isOnFoot,
@@ -1829,6 +2117,13 @@ export class DriveFirstPersonArms {
       this.phoneBlend < 0.25 &&
       !this.heldFoodItem
     );
+    if (showWeapon && equippedWeaponId !== this._prevEquippedWeaponId) {
+      this.preloadPistolPack();
+      if (footThirdPerson && !this.activeActionOverlay) {
+        void this.playAction('pistol_grab', { loop: false, duration: 0.72, timeScale: 2.2, cancelOnMove: false });
+      }
+    }
+    this._prevEquippedWeaponId = showWeapon ? equippedWeaponId : null;
     this._activeWeaponId = showWeapon ? equippedWeaponId : null;
     this.weaponBlend += ((showWeapon ? 1 : 0) - this.weaponBlend) * dampAlpha(16, dt);
     this.aimBlend += (((showWeapon && isAiming) ? 1 : 0) - this.aimBlend) * dampAlpha(22, dt);
@@ -2000,8 +2295,252 @@ export class DriveFirstPersonArms {
     this.foodPropGroup.updateMatrixWorld(true);
   }
 
+  _computeAndApplyThirdPersonLocomotion(dt, params) {
+    const {
+      speed = 0,
+      localFwd = 0,
+      localStrafe = 0,
+      yaw = 0,
+      isSprinting = false,
+      isCrouching = false,
+      crouchBlend = 0,
+      hasWeapon = false,
+      isJumping = false
+    } = params;
+
+    if (this._hasPrevCharYaw) {
+      let dYaw = yaw - this._prevCharYaw;
+      dYaw = Math.atan2(Math.sin(dYaw), Math.cos(dYaw));
+      const instantRate = dYaw / Math.max(0.004, dt);
+      this._charTurnRate += (instantRate - this._charTurnRate) * dampAlpha(14, dt);
+    } else {
+      this._hasPrevCharYaw = true;
+      this._charTurnRate = 0;
+    }
+    this._prevCharYaw = yaw;
+
+    // Trigger crisp transition clips on crouch / jump edges
+    if (isCrouching && !this._prevCrouching) {
+      if (hasWeapon) {
+        if (this.animActions.has('pistol_stand_to_kneel')) {
+          void this.playAction('pistol_stand_to_kneel', { loop: false, duration: 0.42, timeScale: 1.8, cancelOnMove: true });
+        }
+      } else if (speed < 1.2 && this.animActions.has('stand_to_crouch')) {
+        void this.playAction('stand_to_crouch', { loop: false, duration: 0.36, timeScale: 1.65, cancelOnMove: false });
+      }
+    } else if (!isCrouching && this._prevCrouching) {
+      if (hasWeapon && this.animActions.has('pistol_kneel_to_stand')) {
+        void this.playAction('pistol_kneel_to_stand', { loop: false, duration: 0.42, timeScale: 1.8, cancelOnMove: true });
+      } else if (isSprinting && speed > 2.2 && this.animActions.has('crouch_to_sprint')) {
+        void this.playAction('crouch_to_sprint', { loop: false, duration: 0.38, timeScale: 1.35, cancelOnMove: false });
+      }
+    }
+    this._prevCrouching = isCrouching;
+
+    if (isJumping && !this._prevJumpClip) {
+      const jumpKey = hasWeapon ? (speed > 2.4 ? 'pistol_jump_run' : 'pistol_jump') : 'jump';
+      void this.playAction(jumpKey, {
+        loop: false,
+        duration: jumpKey === 'pistol_jump_run' ? 0.72 : 0.92,
+        timeScale: jumpKey === 'pistol_jump_run' ? 1.15 : 1.75,
+        cancelOnMove: false
+      });
+    }
+    this._prevJumpClip = Boolean(isJumping);
+
+    const walkTarget = Math.max(0, Math.min(1, (speed - 0.14) / 0.95));
+    this.walkBlend += (walkTarget - this.walkBlend) * dampAlpha(14, dt);
+    if (this.walkBlend < 0.004 && walkTarget === 0) this.walkBlend = 0;
+
+    const wantRun = (Boolean(isSprinting) && speed > 4.6) || speed > 5.6;
+    const runTarget = wantRun ? Math.max(0, Math.min(1, (speed - 4.5) / 2.1)) : 0;
+    this.runBlend += (runTarget - this.runBlend) * dampAlpha(12, dt);
+    if (this.runBlend < 0.004 && runTarget === 0) this.runBlend = 0;
+
+    const wMap = this._animWeights;
+    const tsMap = this._animTimeScales;
+    wMap.clear();
+    tsMap.clear();
+
+    const addWeight = (key, w, scale = 1.0) => {
+      if (w <= 0.001) return;
+      // Graceful fallback if lazy clip isn't baked yet
+      let targetKey = key;
+      if (!this.animActions.has(targetKey)) {
+        if (targetKey.startsWith('pistol_run_')) targetKey = this.animActions.has('pistol_run') ? 'pistol_run' : 'run';
+        else if (targetKey.startsWith('pistol_walk_') || targetKey.startsWith('pistol_strafe_')) {
+          targetKey = this.animActions.has('pistol_walk') ? 'pistol_walk' : 'walk';
+        } else if (targetKey === 'pistol_kneel_idle') {
+          targetKey = this.animActions.has('pistol_idle') ? 'pistol_idle' : (this.animActions.has('crouch_idle') ? 'crouch_idle' : 'idle');
+        } else if (targetKey === 'pistol_idle') targetKey = 'idle';
+        else if (targetKey === 'crouch_sneak_l' || targetKey === 'crouch_sneak_r') {
+          targetKey = this.animActions.has('crouch_walk') ? 'crouch_walk' : 'walk';
+        } else if (targetKey === 'crouch_walk') targetKey = 'walk';
+        else if (targetKey === 'crouch_idle') targetKey = 'idle';
+        else if (targetKey.startsWith('strafe_run_')) targetKey = 'run';
+        else if (targetKey.startsWith('strafe_walk_')) targetKey = 'walk';
+        else if (targetKey.startsWith('turn')) targetKey = 'idle';
+        else if (targetKey === 'drunk_idle') targetKey = 'idle';
+        else if (targetKey === 'drunk_walk') targetKey = 'walk';
+      }
+      if (!this.animActions.has(targetKey)) return;
+      wMap.set(targetKey, (wMap.get(targetKey) || 0) + w);
+      tsMap.set(targetKey, scale);
+    };
+
+    const wMove = this.walkBlend;
+    const wRun = wMove * this.runBlend;
+    const wWalk = Math.max(0, wMove - wRun);
+    const wIdle = Math.max(0, 1 - wMove);
+
+    const turnRate = this._charTurnRate;
+    const absTurn = Math.abs(turnRate);
+    const isTurningLeft = turnRate > 0.45;
+    const isTurningRight = turnRate < -0.45;
+
+    const absFwd = Math.abs(localFwd);
+    const absStrafe = Math.abs(localStrafe);
+    const totalDir = Math.max(0.001, absFwd + absStrafe);
+    const fwdShare = absFwd / totalDir;
+    const strafeShare = absStrafe / totalDir;
+
+    if (hasWeapon) {
+      const walkScale = Math.max(0.68, Math.min(1.45, speed / 4.2));
+      const runScale = Math.max(0.75, Math.min(1.38, speed / 7.5));
+
+      // Idle / Kneeling Idle
+      if (wIdle > 0.001) {
+        const kneelW = crouchBlend;
+        addWeight('pistol_kneel_idle', wIdle * kneelW, 1.0);
+        addWeight('pistol_idle', wIdle * (1 - kneelW), 1.0);
+      }
+
+      // Pistol Walk (Fwd / Back / Strafe / Turn Arcs)
+      if (wWalk > 0.001) {
+        if (fwdShare > 0.01) {
+          const isBack = localFwd < -0.15;
+          const baseKey = isBack
+            ? (absTurn > 1.1 ? (isTurningLeft ? 'pistol_walk_back_arc_l' : 'pistol_walk_back_arc_r') : 'pistol_walk_back')
+            : (absTurn > 1.1 ? (isTurningLeft ? 'pistol_walk_arc_l' : 'pistol_walk_arc_r') : 'pistol_walk');
+          addWeight(baseKey, wWalk * fwdShare, walkScale);
+        }
+        if (strafeShare > 0.01) {
+          addWeight(localStrafe < 0 ? 'pistol_strafe_l' : 'pistol_strafe_r', wWalk * strafeShare, walkScale);
+        }
+      }
+
+      // Pistol Run (Fwd / Back / Strafe / Turn Arcs)
+      if (wRun > 0.001) {
+        if (fwdShare > 0.01) {
+          const isBack = localFwd < -0.15;
+          const baseKey = isBack
+            ? (absTurn > 1.1 ? (isTurningLeft ? 'pistol_run_back_arc_l' : 'pistol_run_back_arc_r') : 'pistol_run_back')
+            : (absTurn > 1.1 ? (isTurningLeft ? 'pistol_run_arc_l' : 'pistol_run_arc_r') : 'pistol_run');
+          addWeight(baseKey, wRun * fwdShare, runScale);
+        }
+        if (strafeShare > 0.01) {
+          addWeight(localStrafe < 0 ? 'pistol_strafe_l' : 'pistol_strafe_r', wRun * strafeShare, runScale * 1.25);
+        }
+      }
+    } else if (this.drunkMode) {
+      const drunkScale = Math.max(0.65, Math.min(1.4, speed / 3.4));
+      addWeight('drunk_idle', wIdle, 1.0);
+      addWeight('drunk_walk', wMove, drunkScale);
+    } else {
+      // Unarmed Standing & Real FBX Crouch Blending
+      const standingW = Math.max(0, 1 - crouchBlend);
+      const crouchW = Math.max(0, crouchBlend);
+
+      if (crouchW > 0.001) {
+        const crouchWalkScale = Math.max(0.65, Math.min(1.35, speed / 2.5));
+        addWeight('crouch_idle', crouchW * wIdle, 1.0);
+        if (wMove > 0.001) {
+          if (absStrafe > absFwd * 1.25) {
+            addWeight(localStrafe < 0 ? 'crouch_sneak_l' : 'crouch_sneak_r', crouchW * wMove, crouchWalkScale);
+          } else {
+            addWeight('crouch_walk', crouchW * wMove, crouchWalkScale);
+          }
+        }
+      }
+
+      if (standingW > 0.001) {
+        if (wIdle > 0.001) {
+          if (absTurn > 1.15) {
+            const turnAmt = Math.min(0.85, (absTurn - 1.15) / 2.0);
+            const turnKey = absTurn > 3.2
+              ? (isTurningLeft ? 'turn_l' : 'turn_r')
+              : (isTurningLeft ? 'turn90_l' : 'turn90_r');
+            addWeight(turnKey, standingW * wIdle * turnAmt, 1.0);
+            addWeight('idle', standingW * wIdle * (1 - turnAmt), 1.0);
+          } else {
+            addWeight('idle', standingW * wIdle, 1.0);
+          }
+        }
+
+        const walkScale = Math.max(0.65, Math.min(1.45, speed / 4.4));
+        const runScale = Math.max(0.75, Math.min(1.35, speed / 8.0));
+
+        // Blend directional strafe when moving primarily sideways relative to facing
+        const useStrafe = absStrafe > absFwd * 0.82 && absStrafe > 0.35;
+        if (wWalk > 0.001) {
+          if (useStrafe) {
+            addWeight(localStrafe < 0 ? 'strafe_walk_l' : 'strafe_walk_r', standingW * wWalk, walkScale);
+          } else {
+            addWeight('walk', standingW * wWalk, walkScale);
+          }
+        }
+        if (wRun > 0.001) {
+          if (useStrafe) {
+            addWeight(localStrafe < 0 ? 'strafe_run_l' : 'strafe_run_r', standingW * wRun, runScale);
+          } else {
+            addWeight('run', standingW * wRun, runScale);
+          }
+        }
+      }
+    }
+
+    // Normalize weights so active blend always sums cleanly to 1.0
+    let totalW = 0;
+    wMap.forEach((v) => { totalW += v; });
+    if (totalW > 0.001 && Math.abs(totalW - 1) > 0.002) {
+      const inv = 1 / totalW;
+      wMap.forEach((v, k) => wMap.set(k, v * inv));
+    } else if (totalW <= 0.001 && this.animActions.has('idle')) {
+      wMap.set('idle', 1);
+    }
+
+    // Sync Walk & Run stride phase smoothly
+    if (this.walkAction && this.runAction && this.walkClip && this.runClip) {
+      const prevRunW = this.runAction.getEffectiveWeight();
+      const prevWalkW = this.walkAction.getEffectiveWeight();
+      const nextRunW = wMap.get('run') || 0;
+      const nextWalkW = wMap.get('walk') || 0;
+      if (nextRunW > 0.05 && prevRunW <= 0.05 && this.walkClip.duration > 0) {
+        this.runAction.time = ((this.walkAction.time % this.walkClip.duration) / this.walkClip.duration) * this.runClip.duration;
+      } else if (nextWalkW > 0.05 && prevWalkW <= 0.05 && this.runClip.duration > 0) {
+        this.walkAction.time = ((this.runAction.time % this.runClip.duration) / this.runClip.duration) * this.walkClip.duration;
+      }
+    }
+
+    this._applyClipWeightMap(wMap, tsMap);
+    this.idleMixer.update(dt);
+    this.modelRoot.position.set(0, 0, 0);
+
+    // Fallback subtle crouch compress only if crouch FBX clip hasn't loaded yet
+    if (crouchBlend > 0.02 && !hasWeapon && !this.animActions.has('crouch_idle')) {
+      this.modelRoot.position.y -= 0.34 * crouchBlend;
+      this.rigRoot.updateWorldMatrix(true, false);
+      this.modelRoot.updateWorldMatrix(false, false);
+      this._applyWorldBoneOffset('mixamorigSpine', 0.26 * crouchBlend, 0, 0, 1.0);
+      this._applyWorldBoneOffset('mixamorigLeftUpLeg', 0.68 * crouchBlend, 0.05 * crouchBlend, 0, 1.0);
+      this._applyWorldBoneOffset('mixamorigRightUpLeg', 0.68 * crouchBlend, -0.05 * crouchBlend, 0, 1.0);
+      this._applyWorldBoneOffset('mixamorigLeftLeg', -1.08 * crouchBlend, 0, 0, 1.0);
+      this._applyWorldBoneOffset('mixamorigRightLeg', -1.08 * crouchBlend, 0, 0, 1.0);
+    }
+  }
+
   // --------------------------------------------------------------------------
-  // MODE 1: 3RD-PERSON ON FOOT (Full Taleel Body + Idle / Walking / Fast Run)
+  // MODE 1: 3RD-PERSON ON FOOT (Full Taleel Body + 65 Mixamo Animations)
   // --------------------------------------------------------------------------
   _updateThirdPersonFoot(dt, state) {
     const {
@@ -2010,8 +2549,12 @@ export class DriveFirstPersonArms {
       playerZ = 0,
       playerYaw = 0,
       footSpeed = 0,
-      footBobPhase = 0,
+      footVelX = 0,
+      footVelZ = 0,
       isSprinting = false,
+      isCrouching = false,
+      crouchBlend = 0,
+      isJumping = false,
       isRefueling = false
     } = state;
 
@@ -2026,132 +2569,48 @@ export class DriveFirstPersonArms {
     this._euler.set(0, playerYaw, 0, 'YXZ');
     this.rigRoot.quaternion.setFromEuler(this._euler);
 
-    const walkTarget = Math.max(0, Math.min(1, (footSpeed - 0.12) / 1.0));
-    this.walkBlend += (walkTarget - this.walkBlend) * dampAlpha(14, dt);
-    if (this.walkBlend < 0.004 && walkTarget === 0) this.walkBlend = 0;
+    // Convert world velocity to character-local forward & strafe components
+    const fwdX = -Math.sin(playerYaw);
+    const fwdZ = -Math.cos(playerYaw);
+    const rightX = Math.cos(playerYaw);
+    const rightZ = -Math.sin(playerYaw);
+    const localFwd = footVelX * fwdX + footVelZ * fwdZ;
+    const localStrafe = footVelX * rightX + footVelZ * rightZ;
 
-    const wantRun = (Boolean(isSprinting) && footSpeed > 4.8) || footSpeed > 5.7;
-    const runTarget = wantRun ? Math.max(0, Math.min(1, (footSpeed - 4.7) / 2.1)) : 0;
-    this.runBlend += (runTarget - this.runBlend) * dampAlpha(12, dt);
-    if (this.runBlend < 0.004 && runTarget === 0) this.runBlend = 0;
+    this.crouchBlend = Math.max(0, Math.min(1, crouchBlend));
+    const hasWeapon = Boolean(this._activeWeaponId && this.weaponBlend > 0.2 && this.phoneBlend < 0.2);
 
-    const hasFbxLocomotion = Boolean(this.walkClipLoaded || this.runClipLoaded);
-
-    if (this.idleMixer && (this.idleClipLoaded || hasFbxLocomotion)) {
-      if (hasFbxLocomotion) {
-        const wMove = this.walkBlend;
-        const prevRunW = this.runAction ? this.runAction.getEffectiveWeight() : 0;
-        const prevWalkW = this.walkAction ? this.walkAction.getEffectiveWeight() : 0;
-        const wRun = this.runClipLoaded ? wMove * this.runBlend : 0;
-        const wWalk = this.walkClipLoaded ? Math.max(0, wMove - wRun) : 0;
-        const wIdle = this.idleClipLoaded ? Math.max(0, 1 - wWalk - wRun) : 0;
-
-        // Keep stride phase aligned when crossfading between Walk and Fast Run
-        if (this.walkAction && this.runAction && this.walkClip && this.runClip) {
-          if (wRun > 0.01 && prevRunW <= 0.01 && this.walkClip.duration > 0) {
-            this.runAction.time = ((this.walkAction.time % this.walkClip.duration) / this.walkClip.duration) * this.runClip.duration;
-          } else if (wWalk > 0.01 && prevWalkW <= 0.01 && this.runClip.duration > 0) {
-            this.walkAction.time = ((this.runAction.time % this.runClip.duration) / this.runClip.duration) * this.walkClip.duration;
-          }
-        }
-
-        const walkSpeedScale = Math.max(0.65, Math.min(1.45, footSpeed / 4.4));
-        const runSpeedScale = Math.max(0.75, Math.min(1.35, footSpeed / 8.0));
-        this._setClipWeights(wIdle, wWalk, wRun, walkSpeedScale, runSpeedScale);
-        this.idleMixer.update(dt);
-        this.modelRoot.position.set(0, 0, 0);
-      } else {
-        this._setClipWeights(1, 0, 0, 1, 1);
-        this.idleMixer.update(dt);
-      }
+    if (this.idleMixer && (this.idleClipLoaded || this.walkClipLoaded || this.runClipLoaded)) {
+      this._computeAndApplyThirdPersonLocomotion(dt, {
+        speed: footSpeed,
+        localFwd,
+        localStrafe,
+        yaw: playerYaw,
+        isSprinting,
+        isCrouching: Boolean(isCrouching || crouchBlend > 0.5),
+        crouchBlend: this.crouchBlend,
+        hasWeapon,
+        isJumping
+      });
     } else {
       this._resetAllBonesToRest();
     }
 
-    if (!hasFbxLocomotion) {
-      const runRatio = Math.max(0, Math.min(1, (footSpeed - 4.2) / 3.4));
-      const moveAmp = this.walkBlend;
-
-      // Ground feet cleanly when using procedural stride fallback
-      const bounceY = Math.abs(Math.sin(footBobPhase)) * (0.025 + runRatio * 0.032) * moveAmp;
-      const idleGroundDrop = this.idleClipLoaded ? 0 : (-0.042 * (1 - moveAmp));
-      this.modelRoot.position.set(0, idleGroundDrop + bounceY, 0);
-      this.rigRoot.updateWorldMatrix(true, false);
-      this.modelRoot.updateWorldMatrix(false, false);
-
-      if (moveAmp > 0.01) {
-        const swing = Math.sin(footBobPhase);
-        const cosSwing = Math.cos(footBobPhase);
-        const legMax = 0.46 + runRatio * 0.34;
-
-        const walkPoseBones = this._walkBoneNames;
-        const idleQuats = this._walkIdleQuats;
-        for (let i = 0; i < walkPoseBones.length; i += 1) {
-          const bName = walkPoseBones[i];
-          const b = this.bones[bName];
-          if (b) {
-            idleQuats[i].copy(b.quaternion);
-            const restQ = this.restLocalQuats.get(bName);
-            if (restQ) b.quaternion.copy(restQ);
-          }
-        }
-
-        this._applyWorldBoneOffset('mixamorigSpine', 0.05 + runRatio * 0.14, 0, swing * -0.04, 1.0);
-        this._applyWorldBoneOffset('mixamorigSpine1', 0.03 + runRatio * 0.06, swing * 0.06, 0, 1.0);
-
-        const lThighPitch = swing * legMax;
-        const rThighPitch = -swing * legMax;
-        const lKneeFlex = -(0.14 + Math.max(0, -cosSwing * 0.65 + Math.max(0, -swing) * 0.40) * (0.56 + runRatio * 0.42));
-        const rKneeFlex = -(0.14 + Math.max(0, cosSwing * 0.65 + Math.max(0, swing) * 0.40) * (0.56 + runRatio * 0.42));
-
-        this._applyWorldBoneOffset('mixamorigLeftUpLeg', lThighPitch, 0, 0, 1.0);
-        this._applyWorldBoneOffset('mixamorigRightUpLeg', rThighPitch, 0, 0, 1.0);
-        this._applyWorldBoneOffset('mixamorigLeftLeg', lKneeFlex, 0, 0, 1.0);
-        this._applyWorldBoneOffset('mixamorigRightLeg', rKneeFlex, 0, 0, 1.0);
-
-        const armDropAngle = 1.24;
-        const armSwing = 0.34 + runRatio * 0.34;
-        this._applyWorldBoneOffset('mixamorigLeftArm', 0.08 - swing * armSwing, 0, armDropAngle, 1.0);
-        this._applyWorldBoneOffset('mixamorigRightArm', 0.08 + swing * armSwing, 0, -armDropAngle, 1.0);
-
-        const elbowBend = 0.28 + runRatio * 0.52;
-        this._applyWorldBoneOffset('mixamorigLeftForeArm', elbowBend + Math.max(0, -swing) * 0.22, 0, 0, 1.0);
-        this._applyWorldBoneOffset('mixamorigRightForeArm', elbowBend + Math.max(0, swing) * 0.22, 0, 0, 1.0);
-
-        if (moveAmp < 0.999) {
-          for (let i = 0; i < walkPoseBones.length; i += 1) {
-            const b = this.bones[walkPoseBones[i]];
-            if (b) {
-              this._q1.copy(b.quaternion);
-              b.quaternion.copy(idleQuats[i]).slerp(this._q1, moveAmp);
-            }
-          }
-        }
-      }
-    }
-
-    const crouchW = Math.max(0, Math.min(1, state.crouchBlend || 0));
-    if (crouchW > 0.01) {
-      this.modelRoot.position.y -= 0.34 * crouchW;
-      this.rigRoot.updateWorldMatrix(true, false);
-      this.modelRoot.updateWorldMatrix(false, false);
-      this._applyWorldBoneOffset('mixamorigSpine', 0.26 * crouchW, 0, 0, 1.0);
-      this._applyWorldBoneOffset('mixamorigLeftUpLeg', 0.68 * crouchW, 0.05 * crouchW, 0, 1.0);
-      this._applyWorldBoneOffset('mixamorigRightUpLeg', 0.68 * crouchW, -0.05 * crouchW, 0, 1.0);
-      this._applyWorldBoneOffset('mixamorigLeftLeg', -1.08 * crouchW, 0, 0, 1.0);
-      this._applyWorldBoneOffset('mixamorigRightLeg', -1.08 * crouchW, 0, 0, 1.0);
-    }
-
-    // If refuel, Phone Open, Weapon Aiming/Holding, or holding/eating food in 3rd-person, pose arms cleanly (skip while kissing)
+    // Reach / Phone / Aiming IK layered cleanly above FBX locomotion
     const refuelTarget = isRefueling && this.phoneBlend < 0.2 && this.kissBlend < 0.05 ? 1 : 0;
     this.smoothedReachRight += (refuelTarget - this.smoothedReachRight) * dampAlpha(10, dt);
 
-    const gunPoseW = this.phoneBlend < 0.2 && this.kissBlend < 0.05 && this._activeWeaponId ? this.weaponBlend : 0;
-    const foodPoseWeight = this.phoneBlend < 0.2 && this.kissBlend < 0.05 && !gunPoseW ? Math.max(this.holdFoodBlend * 0.85, this.eatBlend) : 0;
+    const gunPoseW = this.phoneBlend < 0.2 && this.kissBlend < 0.05 && this.overlayBlend < 0.35 && this._activeWeaponId ? this.weaponBlend : 0;
+    const pistolIkWeight = gunPoseW * Math.max(this.aimBlend, this.reloadPoseBlend, this.weaponRecoilKick);
+    const needFallbackPistolIk = gunPoseW > 0.05 && !this.animActions.has('pistol_idle');
+    const foodPoseWeight = this.phoneBlend < 0.2 && this.kissBlend < 0.05 && !gunPoseW && this.overlayBlend < 0.35
+      ? Math.max(this.holdFoodBlend * 0.85, this.eatBlend)
+      : 0;
     const phonePoseActive = this.phoneBlend > 0.02 && this.kissBlend < 0.05;
 
-    if (gunPoseW > 0.05) {
-      // GTA 6 Style 3rd-person pistol carry & over-shoulder aim IK
+    if ((pistolIkWeight > 0.05 || needFallbackPistolIk) && gunPoseW > 0.05) {
+      // Layer GTA-style two-handed pistol aiming & recoil IK over pistol clip legs/torso
+      const ikStrength = needFallbackPistolIk ? Math.max(0.85, pistolIkWeight) : pistolIkWeight;
       const pitchClamp = Math.max(-0.68, Math.min(0.68, state.playerPitch || 0));
       const aimW = Math.max(0.15, this.aimBlend);
       if (this.aimBlend > 0.08) {
@@ -2161,22 +2620,21 @@ export class DriveFirstPersonArms {
       this.sides.right.upper.updateWorldMatrix(true, false);
       this.sides.right.upper.getWorldPosition(this._shoulderPos);
 
-      const fwdX = -Math.sin(playerYaw) * Math.cos(pitchClamp);
-      const fwdY = Math.sin(pitchClamp);
-      const fwdZ = -Math.cos(playerYaw) * Math.cos(pitchClamp);
-      const rightX = Math.cos(playerYaw);
-      const rightZ = -Math.sin(playerYaw);
+      const aimFwdX = -Math.sin(playerYaw) * Math.cos(pitchClamp);
+      const aimFwdY = Math.sin(pitchClamp);
+      const aimFwdZ = -Math.cos(playerYaw) * Math.cos(pitchClamp);
 
       const kickBack = this.weaponRecoilKick * 0.06;
       const relDrop = this.reloadPoseBlend * 0.14;
-      const shoulderH = 1.43 - (1 - this.aimBlend) * 0.22 - relDrop;
+      const crouchDrop = this.crouchBlend * 0.42;
+      const shoulderH = 1.43 - crouchDrop - (1 - this.aimBlend) * 0.22 - relDrop;
       const fwdLen = (0.34 + this.aimBlend * 0.20) - kickBack - this.reloadPoseBlend * 0.08;
       const sideX = 0.17 - this.aimBlend * 0.04;
 
       this._gunWristGoal
         .set(playerX, playerY + shoulderH, playerZ)
         .addScaledVector(this._v6.set(rightX, 0, rightZ), sideX)
-        .addScaledVector(this._v5.set(fwdX, fwdY * aimW, fwdZ), fwdLen);
+        .addScaledVector(this._v5.set(aimFwdX, aimFwdY * aimW, aimFwdZ), fwdLen);
 
       this._polePos
         .copy(this._shoulderPos)
@@ -2192,9 +2650,8 @@ export class DriveFirstPersonArms {
       this._anchorQuat.setFromEuler(this._anchorEuler);
       this._buildGunHandQuatLocal(1, this._gunQuatGoal);
       this._qRightGoal.multiplyQuaternions(this._anchorQuat, this._gunQuatGoal);
-      this._solveArmIK(this.sides.right, this._gunWristGoal, this._qRightGoal, this._polePos, 0.92);
+      this._solveArmIK(this.sides.right, this._gunWristGoal, this._qRightGoal, this._polePos, 0.92 * ikStrength);
 
-      // Left support hand meets right pistol grip when aiming (GTA 6 two-handed pistol stance!)
       if (this.aimBlend > 0.18) {
         this.sides.left.upper.updateWorldMatrix(true, false);
         this.sides.left.upper.getWorldPosition(this._shoulderPos);
@@ -2209,21 +2666,16 @@ export class DriveFirstPersonArms {
           .add(this._v4.set(0, -0.34, 0));
         this._buildGunHandQuatLocal(-1, this._gunLeftQuatGoal);
         this._qLeftGoal.multiplyQuaternions(this._anchorQuat, this._gunLeftQuatGoal);
-        this._solveArmIK(this.sides.left, this._gunLeftWristGoal, this._qLeftGoal, this._polePos, 0.85 * this.aimBlend);
+        this._solveArmIK(this.sides.left, this._gunLeftWristGoal, this._qLeftGoal, this._polePos, 0.85 * this.aimBlend * ikStrength);
       }
     } else if (phonePoseActive || this.smoothedReachRight > 0.02 || foodPoseWeight > 0.02) {
       this.sides.right.upper.updateWorldMatrix(true, false);
       this.sides.right.upper.getWorldPosition(this._shoulderPos);
 
       const eatDip = this.eatActive ? (0.5 + 0.5 * Math.sin(this.eatTimer * 6.8)) : 0;
-      const fwdX = -Math.sin(playerYaw);
-      const fwdZ = -Math.cos(playerYaw);
-      const rightX = Math.cos(playerYaw);
-      const rightZ = -Math.sin(playerYaw);
-
-      const heightOffset = this.eatBlend > 0.05
+      const heightOffset = (this.eatBlend > 0.05
         ? (1.38 + this.eatBlend * (0.14 + eatDip * 0.05))
-        : (foodPoseWeight > 0.05 && this.phoneBlend < 0.1 ? 1.18 : 1.38);
+        : (foodPoseWeight > 0.05 && this.phoneBlend < 0.1 ? 1.18 : 1.38)) - this.crouchBlend * 0.42;
       const fwdDist = this.eatBlend > 0.05 ? (0.28 - this.eatBlend * 0.07) : 0.36;
       const sideDist = this.eatBlend > 0.05 ? (0.16 - this.eatBlend * 0.09) : 0.18;
 
@@ -2614,12 +3066,20 @@ export class DriveFirstPersonArms {
 
     const eye = interiorEyeOffset || { x: -0.25, y: 1.14, z: 0.02 };
 
-    // Apply subtle breathing on upper chest while keeping legs seated cleanly in bucket seat
-    if (this.idleMixer && this.idleClipLoaded) {
-      this._setClipWeights(1, 0, 0, 1, 1);
+    // Sample Driving.fbx (or idle fallback) subtly on upper body while keeping legs seated cleanly in bucket seat
+    if (this.idleMixer && (this.animActions.has('driving') || this.idleClipLoaded)) {
+      const wMap = this._animWeights;
+      wMap.clear();
+      if (this.animActions.has('driving')) {
+        wMap.set('driving', 1);
+      } else {
+        wMap.set('idle', 1);
+      }
+      this._applyClipWeightMap(wMap);
       this.idleMixer.update(dt);
+    } else {
+      this._resetAllBonesToRest();
     }
-    this._resetAllBonesToRest();
 
     const seatScale = 0.88;
     this._setHeadHidden(Boolean(hideHeadForInterior));
@@ -2683,14 +3143,21 @@ export class DriveFirstPersonArms {
     this.rigRoot.updateWorldMatrix(true, false);
     this.modelRoot.updateWorldMatrix(false, false);
 
-    // Pose Taleel firmly in the driver seat (legs tucked inside footwell, fixed torso)
+    // Fit Taleel firmly in the driver seat (keep exact footwell thigh/knee angles so knees never clip dashboard)
     const chestBreath = Math.sin(this.breathTime * 2.1) * 0.014;
-    this._applyWorldBoneOffset('mixamorigSpine', -0.14 + chestBreath, 0, 0, 1.0);
-    this._applyWorldBoneOffset('mixamorigSpine1', -0.04 + chestBreath * 0.7, 0, 0, 1.0);
+    if (!this.animActions.has('driving')) {
+      this._applyWorldBoneOffset('mixamorigSpine', -0.14 + chestBreath, 0, 0, 1.0);
+      this._applyWorldBoneOffset('mixamorigSpine1', -0.04 + chestBreath * 0.7, 0, 0, 1.0);
+    }
     if (!hideHeadForInterior) {
-      this._applyWorldBoneOffset('mixamorigNeck', 0.10, steerAngle * 0.22, -steerAngle * 0.08, 1.0);
+      this._applyWorldBoneOffset('mixamorigNeck', 0.08, steerAngle * 0.22, -steerAngle * 0.08, 1.0);
     }
 
+    for (const legName of ['mixamorigLeftUpLeg', 'mixamorigRightUpLeg', 'mixamorigLeftLeg', 'mixamorigRightLeg']) {
+      const b = this.bones[legName];
+      const rq = this.restLocalQuats.get(legName);
+      if (b && rq) b.quaternion.copy(rq);
+    }
     this._applyWorldBoneOffset('mixamorigLeftUpLeg', 1.48, 0.04, -0.03, 1.0);
     this._applyWorldBoneOffset('mixamorigRightUpLeg', 1.48, -0.04, 0.03, 1.0);
     this._applyWorldBoneOffset('mixamorigLeftLeg', -1.40, 0, 0, 1.0);
@@ -2954,6 +3421,12 @@ export class DriveFirstPersonArms {
       try { this.idleMixer.stopAllAction(); } catch (_err) {}
       this.idleMixer = null;
     }
+    this._animSessionSeq += 1;
+    this.animActions.clear();
+    this.animClips.clear();
+    this.animLoadPromises.clear();
+    this.activeActionOverlay = null;
+    this.overlayBlend = 0;
     this.idleAction = null;
     this.idleClip = null;
     this.idleClipLoaded = false;
@@ -3064,6 +3537,7 @@ export class DriveIrisPassenger extends DriveFirstPersonArms {
 
     this._updateEatState(dt);
     this._updateKissState(dt);
+    this._updateActionOverlayState(dt, (this.moveSpeed || 0) > 0.65);
 
     const {
       isCompanionActive = false,
@@ -3083,6 +3557,9 @@ export class DriveIrisPassenger extends DriveFirstPersonArms {
       playerZ = 0,
       playerYaw = 0,
       isSprinting = false,
+      isCrouching = false,
+      crouchBlend = 0,
+      isJumping = false,
       sampleGroundY = null,
       resolveFootCollider = null,
       boutiquePreviewTarget = null,
@@ -3148,6 +3625,9 @@ export class DriveIrisPassenger extends DriveFirstPersonArms {
         playerZ,
         playerYaw,
         isSprinting,
+        isCrouching,
+        crouchBlend,
+        isJumping,
         sampleGroundY,
         resolveFootCollider,
         kissTargetPos,
@@ -3289,6 +3769,9 @@ export class DriveIrisPassenger extends DriveFirstPersonArms {
       carX, carY, carZ, carYaw,
       playerX, playerY, playerZ, playerYaw,
       isSprinting,
+      isCrouching = false,
+      crouchBlend = 0,
+      isJumping = false,
       sampleGroundY,
       resolveFootCollider,
       kissTargetPos = null,
@@ -3384,7 +3867,6 @@ export class DriveIrisPassenger extends DriveFirstPersonArms {
       const distGoal = Math.hypot(dxGoal, dzGoal);
       const distPlayer = Math.hypot(playerX - this.worldX, playerZ - this.worldZ);
 
-      // Teleport safety if player warped far away across map
       if (distPlayer > 34) {
         this.worldX = goalX;
         this.worldZ = goalZ;
@@ -3396,8 +3878,8 @@ export class DriveIrisPassenger extends DriveFirstPersonArms {
       let targetVx = 0;
       let targetVz = 0;
       if (distGoal > 1.05 && distPlayer > 1.45) {
-        const wantFast = distGoal > 4.2 || (Boolean(isSprinting) && distGoal > 2.0);
-        const speedCap = wantFast ? 8.1 : Math.min(4.5, 2.2 + distGoal * 1.15);
+        const wantFast = !isCrouching && (distGoal > 4.2 || (Boolean(isSprinting) && distGoal > 2.0));
+        const speedCap = isCrouching ? 2.65 : (wantFast ? 8.1 : Math.min(4.5, 2.2 + distGoal * 1.15));
         targetVx = (dxGoal / distGoal) * speedCap;
         targetVz = (dzGoal / distGoal) * speedCap;
       } else if (distPlayer < 1.15 && distPlayer > 0.01) {
@@ -3427,9 +3909,8 @@ export class DriveIrisPassenger extends DriveFirstPersonArms {
         ? sampleGroundY(this.worldX, this.worldZ, this.worldY || playerY)
         : playerY;
 
-      // Face direction of movement, or turn gently toward Taleel when standing idle
       let desiredYaw = this.worldYaw;
-      if (this.moveSpeed > 0.45) {
+      if (this.moveSpeed > 0.45 && distPlayer > 1.35) {
         desiredYaw = Math.atan2(-this.velX, -this.velZ);
       } else if (distPlayer > 0.35) {
         desiredYaw = Math.atan2(-(playerX - this.worldX), -(playerZ - this.worldZ));
@@ -3448,25 +3929,28 @@ export class DriveIrisPassenger extends DriveFirstPersonArms {
     this._euler.set(0, this.worldYaw, 0, 'YXZ');
     this.rigRoot.quaternion.setFromEuler(this._euler);
 
-    const walkTarget = Math.max(0, Math.min(1, (this.moveSpeed - 0.25) / 1.0));
-    this.walkBlend += (walkTarget - this.walkBlend) * dampAlpha(12, dt);
-    if (this.walkBlend < 0.004 && walkTarget === 0) this.walkBlend = 0;
+    const iFwdX = -Math.sin(this.worldYaw);
+    const iFwdZ = -Math.cos(this.worldYaw);
+    const iRightX = Math.cos(this.worldYaw);
+    const iRightZ = -Math.sin(this.worldYaw);
+    const localFwd = this.velX * iFwdX + this.velZ * iFwdZ;
+    const localStrafe = this.velX * iRightX + this.velZ * iRightZ;
 
-    const runTarget = this.moveSpeed > 5.3 ? Math.max(0, Math.min(1, (this.moveSpeed - 5.1) / 1.9)) : 0;
-    this.runBlend += (runTarget - this.runBlend) * dampAlpha(11, dt);
-    if (this.runBlend < 0.004 && runTarget === 0) this.runBlend = 0;
+    this.crouchBlend += (((isCrouching || crouchBlend > 0.5) ? 1 : 0) - (this.crouchBlend || 0)) * dampAlpha(12, dt);
+    if (this.crouchBlend < 0.002 && !isCrouching) this.crouchBlend = 0;
 
-    const hasFbxLocomotion = Boolean(this.walkClipLoaded || this.runClipLoaded);
-    if (this.idleMixer && (this.idleClipLoaded || hasFbxLocomotion)) {
-      const wMove = this.walkBlend;
-      const wRun = this.runClipLoaded ? wMove * this.runBlend : 0;
-      const wWalk = this.walkClipLoaded ? Math.max(0, wMove - wRun) : 0;
-      const wIdle = this.idleClipLoaded ? Math.max(0, 1 - wWalk - wRun) : 0;
-      const walkScale = Math.max(0.65, Math.min(1.4, this.moveSpeed / 4.3));
-      const runScale = Math.max(0.75, Math.min(1.35, this.moveSpeed / 7.8));
-      this._setClipWeights(wIdle, wWalk, wRun, walkScale, runScale);
-      this.idleMixer.update(dt);
-      this.modelRoot.position.set(0, 0, 0);
+    if (this.idleMixer && (this.idleClipLoaded || this.walkClipLoaded || this.runClipLoaded)) {
+      this._computeAndApplyThirdPersonLocomotion(dt, {
+        speed: this.moveSpeed,
+        localFwd,
+        localStrafe,
+        yaw: this.worldYaw,
+        isSprinting,
+        isCrouching: Boolean(isCrouching || this.crouchBlend > 0.5),
+        crouchBlend: this.crouchBlend,
+        hasWeapon: false,
+        isJumping: Boolean(isJumping && !this.activeActionOverlay)
+      });
     } else {
       this._resetAllBonesToRest();
     }

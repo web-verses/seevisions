@@ -1,0 +1,574 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core primitives
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'jamesboom9o1@gmail.com';
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidRoomId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 64 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidNumberInRange(val, minVal, maxVal) {
+      return (val is int || val is float) && val >= minVal && val <= maxVal;
+    }
+
+    function isValidStringList(listVal, maxCount) {
+      return listVal is list && listVal.size() <= maxCount && (listVal.size() == 0 || listVal[0] is string);
+    }
+
+    function hasParentUser(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId));
+    }
+
+    function hasParentRoom(roomId) {
+      return exists(/databases/$(database)/documents/driveRooms/$(roomId));
+    }
+
+    // Validation blueprints
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'wishlistStoryIds', 'favoriteGenres', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'avatarUrl', 'wishlistStoryIds', 'favoriteGenres', 'createdAt', 'updatedAt'])
+        && data.uid == request.auth.uid
+        && data.uid == userId
+        && isValidId(data.uid)
+        && isValidString(data.displayName, 1, 80)
+        && (!('avatarUrl' in data) || (data.avatarUrl is string && data.avatarUrl.size() <= 500))
+        && isValidStringList(data.wishlistStoryIds, 50)
+        && isValidStringList(data.favoriteGenres, 10)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPrivateInfo(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'createdAt', 'updatedAt'])
+        && data.uid == request.auth.uid
+        && data.uid == userId
+        && isValidId(data.uid)
+        && isValidString(data.email, 3, 254)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPreferences(data, userId) {
+      return data.keys().hasAll(['userId', 'typewriter', 'textSpeed', 'fontSize', 'sceneFx', 'soundEnabled', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'typewriter', 'textSpeed', 'fontSize', 'sceneFx', 'soundEnabled', 'createdAt', 'updatedAt'])
+        && data.userId == request.auth.uid
+        && data.userId == userId
+        && isValidId(data.userId)
+        && data.typewriter is bool
+        && data.sceneFx is bool
+        && data.soundEnabled is bool
+        && data.textSpeed is string
+        && data.textSpeed.size() <= 16
+        && data.textSpeed in ['slow', 'normal', 'fast']
+        && data.fontSize is string
+        && data.fontSize.size() <= 16
+        && data.fontSize in ['small', 'medium', 'large']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStorySave(data, userId, storyId) {
+      return data.keys().hasAll([
+        'userId', 'storyId', 'storyTitle', 'sceneTitle', 'currentSceneId',
+        'lineIndex', 'flags', 'visitedScenes', 'history', 'modules',
+        'createdAt', 'updatedAt'
+      ])
+        && data.keys().hasOnly([
+          'userId', 'storyId', 'storyTitle', 'sceneTitle', 'currentSceneId',
+          'lineIndex', 'flags', 'visitedScenes', 'history', 'modules',
+          'createdAt', 'updatedAt'
+        ])
+        && data.userId == request.auth.uid
+        && data.userId == userId
+        && isValidId(data.userId)
+        && data.storyId == storyId
+        && isValidId(data.storyId)
+        && isValidString(data.storyTitle, 0, 160)
+        && isValidString(data.sceneTitle, 0, 160)
+        && isValidId(data.currentSceneId)
+        && data.lineIndex is int
+        && data.lineIndex >= 0
+        && data.lineIndex <= 500
+        && data.flags is map
+        && data.flags.keys().size() <= 200
+        && isValidStringList(data.visitedScenes, 120)
+        && data.history is list
+        && data.history.size() <= 120
+        && (data.history.size() == 0 || data.history[0] is map)
+        && data.modules is map
+        && data.modules.keys().size() <= 16
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStoryEndings(data, userId, storyId) {
+      return data.keys().hasAll(['userId', 'storyId', 'endingIds', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'storyId', 'endingIds', 'createdAt', 'updatedAt'])
+        && data.userId == request.auth.uid
+        && data.userId == userId
+        && isValidId(data.userId)
+        && data.storyId == storyId
+        && isValidId(data.storyId)
+        && isValidStringList(data.endingIds, 32)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserWallet(data, userId) {
+      return data.keys().hasAll([
+        'userId', 'activeMode', 'onlineBalance', 'storyBalance', 'jointSavings',
+        'jointGoal', 'jointContributedOnline', 'jointContributedStory',
+        'transactions', 'updatedAtMs', 'createdAt', 'updatedAt'
+      ])
+        && data.keys().hasOnly([
+          'userId', 'activeMode', 'onlineBalance', 'storyBalance', 'jointSavings',
+          'jointGoal', 'jointContributedOnline', 'jointContributedStory',
+          'transactions', 'updatedAtMs', 'createdAt', 'updatedAt'
+        ])
+        && data.userId == request.auth.uid
+        && data.userId == userId
+        && isValidId(data.userId)
+        && data.activeMode is string
+        && data.activeMode.size() <= 16
+        && data.activeMode in ['online', 'story']
+        && isValidNumberInRange(data.onlineBalance, 0, 100000000)
+        && isValidNumberInRange(data.storyBalance, 0, 100000000)
+        && isValidNumberInRange(data.jointSavings, 0, 100000000)
+        && isValidNumberInRange(data.jointGoal, 10000, 100000000)
+        && isValidNumberInRange(data.jointContributedOnline, 0, 100000000)
+        && isValidNumberInRange(data.jointContributedStory, 0, 100000000)
+        && data.transactions is list
+        && data.transactions.size() <= 25
+        && (data.transactions.size() == 0 || data.transactions[0] is map)
+        && isValidNumberInRange(data.updatedAtMs, 0, 9999999999999)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDriveRoom(data, roomId) {
+      return data.keys().hasAll(['roomId', 'hostUid', 'name', 'isPublic', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['roomId', 'hostUid', 'name', 'isPublic', 'createdAt', 'updatedAt'])
+        && data.roomId == roomId
+        && isValidRoomId(data.roomId)
+        && isValidId(data.hostUid)
+        && isValidString(data.name, 1, 60)
+        && data.isPublic is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDrivePeer(data, roomId, peerId) {
+      return data.keys().hasAll([
+        'peerId', 'roomId', 'ownerUid', 'name', 'paintIndex', 'bodyColor',
+        'finishId', 'liveryId', 'accentColorId', 'rimColorId',
+        'underglowId', 'underglowModeId', 'bodyModId',
+        'isOnFoot', 'x', 'y', 'z', 'yaw', 'forwardSpeed', 'steerAngle', 'gearMode',
+        'braking', 'boost', 'heartbeatMs', 'createdAt', 'updatedAt'
+      ])
+        && data.keys().hasOnly([
+          'peerId', 'roomId', 'ownerUid', 'name', 'paintIndex', 'bodyColor',
+          'finishId', 'liveryId', 'accentColorId', 'rimColorId',
+          'underglowId', 'underglowModeId', 'bodyModId',
+          'isOnFoot', 'x', 'y', 'z', 'yaw', 'forwardSpeed', 'steerAngle', 'gearMode',
+          'braking', 'boost', 'heartbeatMs', 'createdAt', 'updatedAt'
+        ])
+        && data.peerId == peerId
+        && isValidId(data.peerId)
+        && data.roomId == roomId
+        && isValidRoomId(data.roomId)
+        && data.ownerUid == request.auth.uid
+        && isValidId(data.ownerUid)
+        && isValidString(data.name, 1, 28)
+        && data.paintIndex is int
+        && data.paintIndex >= 0
+        && data.paintIndex <= 16
+        && isValidString(data.bodyColor, 0, 16)
+        && isValidString(data.finishId, 0, 24)
+        && isValidString(data.liveryId, 0, 32)
+        && isValidString(data.accentColorId, 0, 24)
+        && isValidString(data.rimColorId, 0, 24)
+        && isValidString(data.underglowId, 0, 24)
+        && isValidString(data.underglowModeId, 0, 24)
+        && isValidString(data.bodyModId, 0, 32)
+        && data.isOnFoot is bool
+        && isValidNumberInRange(data.x, -1200, 600)
+        && isValidNumberInRange(data.y, -25, 100)
+        && isValidNumberInRange(data.z, -600, 600)
+        && isValidNumberInRange(data.yaw, -10000, 10000)
+        && isValidNumberInRange(data.forwardSpeed, -80, 160)
+        && isValidNumberInRange(data.steerAngle, -1.5, 1.5)
+        && data.gearMode is string
+        && data.gearMode.size() <= 4
+        && data.gearMode in ['P', 'D', 'R']
+        && data.braking is bool
+        && data.boost is bool
+        && isValidNumberInRange(data.heartbeatMs, 0, 9999999999999)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDriveSignal(data, roomId, signalId) {
+      return data.keys().hasAll([
+        'signalId', 'roomId', 'senderUid', 'recipientUid',
+        'fromPeerId', 'toPeerId', 'kind', 'sdp',
+        'candidate', 'sdpMid', 'sdpMLineIndex', 'createdAt'
+      ])
+        && data.keys().hasOnly([
+          'signalId', 'roomId', 'senderUid', 'recipientUid',
+          'fromPeerId', 'toPeerId', 'kind', 'sdp',
+          'candidate', 'sdpMid', 'sdpMLineIndex', 'createdAt'
+        ])
+        && data.signalId == signalId
+        && isValidId(data.signalId)
+        && data.roomId == roomId
+        && isValidRoomId(data.roomId)
+        && data.senderUid == request.auth.uid
+        && isValidId(data.senderUid)
+        && isValidId(data.recipientUid)
+        && isValidId(data.fromPeerId)
+        && isValidId(data.toPeerId)
+        && data.fromPeerId != data.toPeerId
+        && data.kind is string
+        && data.kind.size() <= 12
+        && data.kind in ['offer', 'answer', 'ice', 'bye', 'meta']
+        && isValidString(data.sdp, 0, 12000)
+        && isValidString(data.candidate, 0, 1024)
+        && isValidString(data.sdpMid, 0, 64)
+        && data.sdpMLineIndex is int
+        && data.sdpMLineIndex >= -1
+        && data.sdpMLineIndex <= 16
+        && data.createdAt is timestamp;
+    }
+
+    function isValidWorldLayout(data, layoutId) {
+      return data.keys().hasAll([
+        'layoutId', 'version', 'updatedByUid', 'updatedByName',
+        'removedIds', 'overrides', 'placedItems', 'customRoads',
+        'createdAt', 'updatedAt'
+      ])
+        && data.keys().hasOnly([
+          'layoutId', 'version', 'updatedByUid', 'updatedByName',
+          'removedIds', 'overrides', 'placedItems', 'customRoads',
+          'createdAt', 'updatedAt'
+        ])
+        && data.layoutId == layoutId
+        && data.layoutId == 'default'
+        && isValidId(data.layoutId)
+        && data.version is int
+        && data.version >= 1
+        && data.version <= 10000
+        && data.updatedByUid == request.auth.uid
+        && isValidId(data.updatedByUid)
+        && isValidString(data.updatedByName, 0, 80)
+        && isValidStringList(data.removedIds, 300)
+        && data.overrides is map
+        && data.overrides.keys().size() <= 200
+        && data.placedItems is list
+        && data.placedItems.size() <= 300
+        && (data.placedItems.size() == 0 || data.placedItems[0] is map)
+        && data.customRoads is list
+        && data.customRoads.size() <= 200
+        && (data.customRoads.size() == 0 || data.customRoads[0] is map)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // User profile documents (PII excluded)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isVerifiedUser()
+        && isOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'avatarUrl', 'wishlistStoryIds', 'favoriteGenres', 'updatedAt']);
+      allow delete: if isVerifiedUser() && isOwner(userId) && isValidId(userId);
+
+      // Private PII isolation
+      match /private/{docId} {
+        allow get: if isValidId(userId) && isValidId(docId) && docId == 'account' && isOwner(userId);
+        allow list: if false;
+        allow create: if isVerifiedUser()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(docId)
+          && docId == 'account'
+          && isValidPrivateInfo(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasParentUser(userId);
+        allow update: if isVerifiedUser()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(docId)
+          && docId == 'account'
+          && isValidPrivateInfo(incoming(), userId)
+          && incoming().uid == existing().uid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'updatedAt']);
+        allow delete: if isVerifiedUser() && isOwner(userId) && isValidId(userId) && isValidId(docId) && docId == 'account';
+      }
+
+      // Synced player settings
+      match /preferences/{docId} {
+        allow get: if isValidId(userId) && isValidId(docId) && docId == 'reader' && isOwner(userId);
+        allow list: if false;
+        allow create: if isVerifiedUser()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(docId)
+          && docId == 'reader'
+          && isValidPreferences(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasParentUser(userId);
+        allow update: if isVerifiedUser()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(docId)
+          && docId == 'reader'
+          && isValidPreferences(incoming(), userId)
+          && incoming().userId == existing().userId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['typewriter', 'textSpeed', 'fontSize', 'sceneFx', 'soundEnabled', 'updatedAt']);
+        allow delete: if isVerifiedUser() && isOwner(userId) && isValidId(userId) && isValidId(docId) && docId == 'reader';
+      }
+
+      // Per-story cloud saves
+      match /saves/{storyId} {
+        allow get: if isValidId(userId) && isValidId(storyId) && isOwner(userId);
+        allow list: if isOwner(userId) && resource.data.userId == request.auth.uid;
+        allow create: if isVerifiedUser()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(storyId)
+          && isValidStorySave(incoming(), userId, storyId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasParentUser(userId);
+        allow update: if isVerifiedUser()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(storyId)
+          && isValidStorySave(incoming(), userId, storyId)
+          && incoming().userId == existing().userId
+          && incoming().storyId == existing().storyId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'storyTitle', 'sceneTitle', 'currentSceneId', 'lineIndex',
+            'flags', 'visitedScenes', 'history', 'modules', 'updatedAt'
+          ]);
+        allow delete: if isVerifiedUser() && isOwner(userId) && isValidId(userId) && isValidId(storyId);
+      }
+
+      // Permanently unlocked endings per story
+      match /endings/{storyId} {
+        allow get: if isValidId(userId) && isValidId(storyId) && isOwner(userId);
+        allow list: if isOwner(userId) && resource.data.userId == request.auth.uid;
+        allow create: if isVerifiedUser()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(storyId)
+          && isValidStoryEndings(incoming(), userId, storyId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasParentUser(userId);
+        allow update: if isVerifiedUser()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(storyId)
+          && isValidStoryEndings(incoming(), userId, storyId)
+          && incoming().userId == existing().userId
+          && incoming().storyId == existing().storyId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['endingIds', 'updatedAt']);
+        allow delete: if isVerifiedUser() && isOwner(userId) && isValidId(userId) && isValidId(storyId);
+      }
+
+      // Synced dual checking balances (online/story) and deposit-only Taleel & Iris joint savings
+      match /wallet/{docId} {
+        allow get: if isValidId(userId) && isValidId(docId) && docId == 'main' && isOwner(userId);
+        allow list: if false;
+        allow create: if isVerifiedUser()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(docId)
+          && docId == 'main'
+          && isValidUserWallet(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasParentUser(userId);
+        allow update: if isVerifiedUser()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(docId)
+          && docId == 'main'
+          && isValidUserWallet(incoming(), userId)
+          && incoming().userId == existing().userId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().jointSavings >= existing().jointSavings
+          && incoming().jointContributedOnline >= existing().jointContributedOnline
+          && incoming().jointContributedStory >= existing().jointContributedStory
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'activeMode', 'onlineBalance', 'storyBalance', 'jointSavings', 'jointGoal',
+            'jointContributedOnline', 'jointContributedStory', 'transactions', 'updatedAtMs', 'updatedAt'
+          ]);
+        allow delete: if false;
+      }
+    }
+
+    // Shared 3D Drive Multiplayer Lobbies & WebRTC Signaling (Zero PII)
+    match /driveRooms/{roomId} {
+      allow get: if isVerifiedUser() && isValidRoomId(roomId);
+      allow list: if isVerifiedUser() && resource.data.isPublic == true;
+      allow create: if isVerifiedUser()
+        && isValidRoomId(roomId)
+        && isValidDriveRoom(incoming(), roomId)
+        && incoming().hostUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidRoomId(roomId)
+        && isValidDriveRoom(incoming(), roomId)
+        && existing().hostUid == request.auth.uid
+        && incoming().roomId == existing().roomId
+        && incoming().hostUid == existing().hostUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'isPublic', 'updatedAt']);
+      allow delete: if isVerifiedUser() && isValidRoomId(roomId) && existing().hostUid == request.auth.uid;
+
+      // Active peer presence + fallback pose inside the room
+      match /peers/{peerId} {
+        allow get: if isVerifiedUser() && isValidRoomId(roomId) && isValidId(peerId) && hasParentRoom(roomId);
+        allow list: if isVerifiedUser() && resource.data.roomId == roomId;
+        allow create: if isVerifiedUser()
+          && isValidRoomId(roomId)
+          && isValidId(peerId)
+          && isValidDrivePeer(incoming(), roomId, peerId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasParentRoom(roomId);
+        allow update: if isVerifiedUser()
+          && isValidRoomId(roomId)
+          && isValidId(peerId)
+          && isValidDrivePeer(incoming(), roomId, peerId)
+          && existing().ownerUid == request.auth.uid
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().roomId == existing().roomId
+          && incoming().peerId == existing().peerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'paintIndex', 'bodyColor', 'finishId', 'liveryId', 'accentColorId',
+            'rimColorId', 'underglowId', 'underglowModeId', 'bodyModId', 'isOnFoot',
+            'x', 'y', 'z', 'yaw', 'forwardSpeed', 'steerAngle', 'gearMode',
+            'braking', 'boost', 'heartbeatMs', 'updatedAt'
+          ]);
+        allow delete: if isVerifiedUser() && isValidRoomId(roomId) && isValidId(peerId) && existing().ownerUid == request.auth.uid;
+      }
+
+      // Ephemeral WebRTC SDP / ICE signaling messages between active room peers
+      match /signals/{signalId} {
+        allow get: if isVerifiedUser()
+          && isValidRoomId(roomId)
+          && isValidId(signalId)
+          && (existing().recipientUid == request.auth.uid || existing().senderUid == request.auth.uid);
+        allow list: if isVerifiedUser()
+          && resource.data.roomId == roomId
+          && (resource.data.recipientUid == request.auth.uid || resource.data.senderUid == request.auth.uid);
+        allow create: if isVerifiedUser()
+          && isValidRoomId(roomId)
+          && isValidId(signalId)
+          && isValidDriveSignal(incoming(), roomId, signalId)
+          && incoming().createdAt == request.time
+          && hasParentRoom(roomId)
+          && exists(/databases/$(database)/documents/driveRooms/$(roomId)/peers/$(incoming().fromPeerId))
+          && get(/databases/$(database)/documents/driveRooms/$(roomId)/peers/$(incoming().fromPeerId)).data.ownerUid == request.auth.uid
+          && exists(/databases/$(database)/documents/driveRooms/$(roomId)/peers/$(incoming().toPeerId))
+          && get(/databases/$(database)/documents/driveRooms/$(roomId)/peers/$(incoming().toPeerId)).data.ownerUid == incoming().recipientUid;
+        allow update: if false;
+        allow delete: if isVerifiedUser()
+          && isValidRoomId(roomId)
+          && isValidId(signalId)
+          && (existing().recipientUid == request.auth.uid || existing().senderUid == request.auth.uid);
+      }
+    }
+
+    // Creator-published global 3D Drive city layout (/worldLayouts/default)
+    match /worldLayouts/{layoutId} {
+      allow get: if isValidId(layoutId) && layoutId == 'default';
+      allow list: if false;
+      allow create: if isAdmin()
+        && isValidId(layoutId)
+        && layoutId == 'default'
+        && isValidWorldLayout(incoming(), layoutId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(layoutId)
+        && layoutId == 'default'
+        && isValidWorldLayout(incoming(), layoutId)
+        && incoming().layoutId == existing().layoutId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'version', 'updatedByUid', 'updatedByName',
+          'removedIds', 'overrides', 'placedItems', 'customRoads', 'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(layoutId) && layoutId == 'default';
+    }
+  }
+}
