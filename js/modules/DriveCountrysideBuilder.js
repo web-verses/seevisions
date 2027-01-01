@@ -2295,7 +2295,7 @@ function buildScenicOverlook(THREE, moduleRef, root, cx, cz, baseY, mats) {
   }
 }
 
-function buildTrailheadWoodSign(THREE, moduleRef, root, x, y, z, yaw, title, subtitle, accentHex = '#f2b950') {
+function buildTrailheadWoodSign(THREE, moduleRef, root, x, y, z, yaw, title, subtitle, accentHex = '#f2b950', signId = null) {
   const grp = new THREE.Group();
   grp.position.set(x, y, z);
   grp.rotation.y = yaw;
@@ -2342,6 +2342,12 @@ function buildTrailheadWoodSign(THREE, moduleRef, root, x, y, z, yaw, title, sub
   if (typeof moduleRef.registerStreamChunk === 'function') {
     moduleRef.registerStreamChunk(grp, x, z, 220, { tier: 'building' });
   }
+  const resolvedId = signId || `bldg:trailhead_${String(title || 'sign').toLowerCase().replace(/[^a-z0-9]+/g, '_')}`;
+  moduleRef.registerChildBuildingTarget?.(resolvedId, grp, {
+    skipCenter: true,
+    kind: 'prop',
+    label: title || '4x4 Trailhead Sign'
+  });
 }
 
 function buildEvergladesAirboatDock(THREE, moduleRef, root, cx, cz, texPack, mats) {
@@ -2447,6 +2453,11 @@ function buildEvergladesAirboatDock(THREE, moduleRef, root, cx, cz, texPack, mat
   moduleRef.withBuilderTag?.('bldg:everglades_dock', () => {
     moduleRef.addCityCollider(cx - 2.6, cx + 2.6, cz - 5.5, cz - 1.5, EVERGLADES_WATER_Y - 1, EVERGLADES_WATER_Y + 4.5);
   });
+  moduleRef.registerChildBuildingTarget?.('bldg:everglades_dock', grp, {
+    skipCenter: true,
+    kind: 'building',
+    label: 'Everglades Airboat Dock'
+  });
 }
 
 function buildCalusaSummitOverlook(THREE, moduleRef, root, cx, cz, baseY, mats) {
@@ -2511,6 +2522,11 @@ function buildCalusaSummitOverlook(THREE, moduleRef, root, cx, cz, baseY, mats) 
   moduleRef.withBuilderTag?.('bldg:calusa_summit', () => {
     moduleRef.addCityCollider(cx - 8.5, cx - 6.5, cz - 7.5, cz - 5.5, baseY - 1, baseY + 4);
   });
+  moduleRef.registerChildBuildingTarget?.('bldg:calusa_summit', grp, {
+    skipCenter: true,
+    kind: 'building',
+    label: 'Calusa Peak Summit Overlook'
+  });
 }
 
 function buildDistantMountainHorizonBackdrop(THREE, moduleRef, root) {
@@ -2526,6 +2542,11 @@ function buildDistantMountainHorizonBackdrop(THREE, moduleRef, root) {
     roughness: 0.94,
     metalness: 0.03,
     flatShading: true
+  });
+  moduleRef.registerSurfaceTarget?.('terrain', 'mountains', 'Mountain Peaks & Horizon', [ridgeMat, peakMat], {
+    colorHex: '#26323e',
+    roughness: 0.95,
+    metalness: 0.02
   });
 
   // Dramatic silhouetted outer mountain chain visible across the horizon (never pops in)
@@ -2551,6 +2572,7 @@ function buildDistantMountainHorizonBackdrop(THREE, moduleRef, root) {
     cone.position.set(px, baseY + h * 0.5, pz);
     cone.rotation.y = rot;
     cone.scale.set(1.0, 1.0, 1.45);
+    cone.userData = { isBaseTerrain: true, editSlot: 'terrain', editTarget: 'mountains', surfaceKey: 'terrain:mountains' };
     grp.add(cone);
   });
 
@@ -2609,6 +2631,12 @@ export function buildCountrysideLandscapeAndVegetation(moduleRef, root, highwayI
     vertexColors: true,
     roughness: 0.95,
     metalness: 0.02
+  });
+  moduleRef.registerSurfaceTarget?.('terrain', 'countryside', 'Countryside, Hills & Swamp Terrain', terrainMat, {
+    colorHex: '#ffffff',
+    roughness: 0.95,
+    metalness: 0.02,
+    vertexColors: true
   });
 
   const cTmp = new THREE.Color();
@@ -2705,11 +2733,12 @@ export function buildCountrysideLandscapeAndVegetation(moduleRef, root, highwayI
       }
 
       tileGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+      tileGeo.computeBoundingBox();
       tileGeo.computeBoundingSphere();
 
       const tileMesh = new THREE.Mesh(tileGeo, terrainMat);
       tileMesh.receiveShadow = !moduleRef.isSoftwareGl;
-      tileMesh.userData = { editSlot: 'road', editTarget: 'shoulder' };
+      tileMesh.userData = { isBaseTerrain: true, editSlot: 'terrain', editTarget: 'countryside', surfaceKey: 'terrain:countryside' };
       root.add(tileMesh);
       if (typeof moduleRef.registerStreamChunk === 'function') {
         moduleRef.registerStreamChunk(tileMesh, tileCx, tileCz, 620, { tier: 'terrain' });
@@ -2725,6 +2754,7 @@ export function buildCountrysideLandscapeAndVegetation(moduleRef, root, highwayI
   const useLiteWater = Boolean(qpWater.disableRoadBump || qpWater.useLiteMaterials);
   const creekWaterMat = createSilverCreekWaterMaterial(THREE, useLiteWater);
   moduleRef.creekWaterMat = creekWaterMat;
+  const creekMeshes = [];
   [[-420, 10, -205], [-10, 420, 205]].forEach(([zStart, zEnd, streamZ]) => {
     const pts = [];
     for (let cz = zStart; cz <= zEnd; cz += 20) {
@@ -2735,10 +2765,20 @@ export function buildCountrysideLandscapeAndVegetation(moduleRef, root, highwayI
       moduleRef.createCurvedRoadRibbonGeo(segCurve, 15.5, 60),
       creekWaterMat
     );
+    ribbon.userData = { isBaseTerrain: true, editSlot: 'water', editTarget: 'creek', surfaceKey: 'water:creek' };
+    creekMeshes.push(ribbon);
     root.add(ribbon);
     if (typeof moduleRef.registerStreamChunk === 'function') {
       moduleRef.registerStreamChunk(ribbon, getSilverCreekCenterX(streamZ), streamZ, 480, { tier: 'terrain' });
     }
+  });
+  moduleRef.registerSurfaceTarget?.('water', 'creek', 'Silver Creek Water', creekWaterMat, {
+    colorHex: '#256c78',
+    roughness: 0.16,
+    metalness: 0.22,
+    isWaterShader: true,
+    waterMeshes: creekMeshes,
+    defaultOpacity: 0.84
   });
 
   // Everglades Swamp Water Sheet covering South Cypress Basin (-650..-245, z: 270..545) & Silver Creek Lagoon
@@ -2747,6 +2787,7 @@ export function buildCountrysideLandscapeAndVegetation(moduleRef, root, highwayI
   const southSwampPlane = new THREE.Mesh(new THREE.PlaneGeometry(410, 275, 1, 1), swampWaterMat);
   southSwampPlane.rotation.x = -Math.PI / 2;
   southSwampPlane.position.set(-448, EVERGLADES_WATER_Y, 408);
+  southSwampPlane.userData = { isBaseTerrain: true, editSlot: 'water', editTarget: 'swamp', surfaceKey: 'water:swamp' };
   root.add(southSwampPlane);
   if (typeof moduleRef.registerStreamChunk === 'function') {
     moduleRef.registerStreamChunk(southSwampPlane, -448, 408, 520, { tier: 'terrain' });
@@ -2754,10 +2795,19 @@ export function buildCountrysideLandscapeAndVegetation(moduleRef, root, highwayI
   const lagoonPlane = new THREE.Mesh(new THREE.PlaneGeometry(92, 118, 1, 1), swampWaterMat);
   lagoonPlane.rotation.x = -Math.PI / 2;
   lagoonPlane.position.set(-374, SILVER_CREEK_WATER_Y - 0.01, 92);
+  lagoonPlane.userData = { isBaseTerrain: true, editSlot: 'water', editTarget: 'swamp', surfaceKey: 'water:swamp' };
   root.add(lagoonPlane);
   if (typeof moduleRef.registerStreamChunk === 'function') {
     moduleRef.registerStreamChunk(lagoonPlane, -374, 92, 420, { tier: 'terrain' });
   }
+  moduleRef.registerSurfaceTarget?.('water', 'swamp', 'Everglades Swamp Water', swampWaterMat, {
+    colorHex: '#233c24',
+    roughness: 0.22,
+    metalness: 0.14,
+    isWaterShader: true,
+    waterMeshes: [southSwampPlane, lagoonPlane],
+    defaultOpacity: 0.88
+  });
 
   // 2b. Interconnected Off-Road Dirt, Mud & Mountain Summit Trails + Timber Creek Bridge
   if (highwayIndex?.offroadCurves?.length) {
@@ -2785,16 +2835,32 @@ export function buildCountrysideLandscapeAndVegetation(moduleRef, root, highwayI
       roughness: 0.88,
       metalness: 0.03
     });
+    moduleRef.registerSurfaceTarget?.('terrain', 'dirt_trails', '4x4 Dirt & Forest Trails', dirtTrailMat, {
+      colorHex: '#ffffff',
+      roughness: 0.94,
+      metalness: 0.02
+    });
+    moduleRef.registerSurfaceTarget?.('terrain', 'swamp_mud', 'Swamp Mud Trails', mudTrailMat, {
+      colorHex: '#ffffff',
+      roughness: 0.68,
+      metalness: 0.05
+    });
 
     highwayIndex.offroadCurves.forEach(({ spec, curve }) => {
-      const mat = spec.surface === 'mud' ? mudTrailMat : dirtTrailMat;
+      const isMud = spec.surface === 'mud';
+      const mat = isMud ? mudTrailMat : dirtTrailMat;
       const ribbon = new THREE.Mesh(
         moduleRef.createCurvedRoadRibbonGeo(curve, spec.width, spec.segments),
         mat
       );
       ribbon.position.y = 0.028;
       ribbon.receiveShadow = !moduleRef.isSoftwareGl;
-      ribbon.userData = { editSlot: 'road', editTarget: 'shoulder' };
+      ribbon.userData = {
+        isBaseTerrain: true,
+        editSlot: 'terrain',
+        editTarget: isMud ? 'swamp_mud' : 'dirt_trails',
+        surfaceKey: isMud ? 'terrain:swamp_mud' : 'terrain:dirt_trails'
+      };
       root.add(ribbon);
       const midPt = curve.getPointAt(0.5);
       if (typeof moduleRef.registerStreamChunk === 'function') {
@@ -2806,6 +2872,11 @@ export function buildCountrysideLandscapeAndVegetation(moduleRef, root, highwayI
     const bridgeSamplesPine = highwayIndex.offroadSamples.filter((s) => s.isTimberBridge);
     if (bridgeSamplesPine.length >= 2) {
       const postMat = new THREE.MeshStandardMaterial({ color: 0x3b2a1c, roughness: 0.92, metalness: 0.02 });
+      moduleRef.registerSurfaceTarget?.('terrain', 'timber_bridge', 'Timber Creek Bridge', [timberDeckMat, postMat], {
+        colorHex: '#ffffff',
+        roughness: 0.88,
+        metalness: 0.03
+      });
       const bGrp = new THREE.Group();
       const bxMid = -392;
       const bzMid = -350;
@@ -2815,6 +2886,7 @@ export function buildCountrysideLandscapeAndVegetation(moduleRef, root, highwayI
       deck.position.set(bxMid, 2.38, bzMid);
       deck.rotation.y = bridgeYaw;
       deck.receiveShadow = !moduleRef.isSoftwareGl;
+      deck.userData = { editSlot: 'terrain', editTarget: 'timber_bridge', surfaceKey: 'terrain:timber_bridge' };
       bGrp.add(deck);
 
       // Timber guardrails & bridge support pilings down into Silver Creek
@@ -2822,14 +2894,18 @@ export function buildCountrysideLandscapeAndVegetation(moduleRef, root, highwayI
         const rail = new THREE.Mesh(new THREE.BoxGeometry(deckSpan, 0.22, 0.18), postMat);
         rail.position.set(bxMid, 3.25, bzMid + zOff);
         rail.rotation.y = bridgeYaw;
+        rail.userData = { editSlot: 'terrain', editTarget: 'timber_bridge', surfaceKey: 'terrain:timber_bridge' };
         bGrp.add(rail);
         for (let xOff = -15; xOff <= 15; xOff += 6.0) {
           const px = bxMid + xOff;
           const pz = bzMid + xOff * 0.075 + zOff;
           const post = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.20, 4.9, 7), postMat);
           post.position.set(px, 1.05, pz);
+          post.userData = { editSlot: 'terrain', editTarget: 'timber_bridge', surfaceKey: 'terrain:timber_bridge' };
           bGrp.add(post);
-          moduleRef.addCityCollider(px - 0.55, px + 0.55, pz - 0.55, pz + 0.55, -2.5, 4.2);
+          moduleRef.withBuilderTag?.('bldg:timber_creek_bridge', () => {
+            moduleRef.addCityCollider(px - 0.55, px + 0.55, pz - 0.55, pz + 0.55, -2.5, 4.2);
+          });
         }
       });
 
@@ -2854,12 +2930,17 @@ export function buildCountrysideLandscapeAndVegetation(moduleRef, root, highwayI
       if (typeof moduleRef.registerStreamChunk === 'function') {
         moduleRef.registerStreamChunk(bGrp, bxMid, bzMid, 260, { tier: 'building' });
       }
+      moduleRef.registerChildBuildingTarget?.('bldg:timber_creek_bridge', bGrp, {
+        skipCenter: true,
+        kind: 'building',
+        label: 'Timber Creek Bridge'
+      });
     }
 
     // Wooden 4x4 Trailhead Signs
-    buildTrailheadWoodSign(THREE, moduleRef, root, -544, 2.15, 232, 0.52, 'EVERGLADES TRAIL', 'Swamp Mud Fords & Airboat Dock', '#47d98c');
-    buildTrailheadWoodSign(THREE, moduleRef, root, -404, 3.15, -234, -0.35, 'PINE ROCKLAND TRAIL', 'Forest Loop & Timber Bridge', '#84d957');
-    buildTrailheadWoodSign(THREE, moduleRef, root, -1028, 13.85, -356, 0.88, 'CALUSA PEAK CLIMB', 'Summit Overlook · Elev 184 ft', '#ff9f43');
+    buildTrailheadWoodSign(THREE, moduleRef, root, -544, 2.15, 232, 0.52, 'EVERGLADES TRAIL', 'Swamp Mud Fords & Airboat Dock', '#47d98c', 'bldg:trailhead_everglades');
+    buildTrailheadWoodSign(THREE, moduleRef, root, -404, 3.15, -234, -0.35, 'PINE ROCKLAND TRAIL', 'Forest Loop & Timber Bridge', '#84d957', 'bldg:trailhead_pine');
+    buildTrailheadWoodSign(THREE, moduleRef, root, -1028, 13.85, -356, 0.88, 'CALUSA PEAK CLIMB', 'Summit Overlook · Elev 184 ft', '#ff9f43', 'bldg:trailhead_calusa');
   }
 
   // 3. Overhead Green Highway Gantries & Cobra-Head Highway Streetlights
@@ -3037,6 +3118,27 @@ export function buildCountrysideLandscapeAndVegetation(moduleRef, root, highwayI
     flatShading: true
   });
 
+  moduleRef.registerSurfaceTarget?.('nature', 'grass', 'Wild Meadow Grass & Reeds', grassBladeMat, {
+    colorHex: '#ffffff',
+    roughness: 0.88,
+    metalness: 0.02
+  });
+  moduleRef.registerSurfaceTarget?.('nature', 'tree_bark', 'Forest Tree Trunks & Bark', barkMat, {
+    colorHex: '#ffffff',
+    roughness: 0.92,
+    metalness: 0.02
+  });
+  moduleRef.registerSurfaceTarget?.('nature', 'tree_foliage', 'Forest Canopy, Palms & Shrubs', foliageMat, {
+    colorHex: '#ffffff',
+    roughness: 0.86,
+    metalness: 0.02
+  });
+  moduleRef.registerSurfaceTarget?.('nature', 'rocks', 'Creek & Cliff Boulders', rockMat, {
+    colorHex: '#ffffff',
+    roughness: 0.9,
+    metalness: 0.06
+  });
+
   // 5A. Wild Meadow Grass & Everglades Sawgrass/Cattail Tuft Geometry (3-plane crossed tuft, bottom pivot y = 0)
   const bladeQ1 = new THREE.PlaneGeometry(1.15, 0.78);
   bladeQ1.translate(0, 0.36, 0);
@@ -3159,6 +3261,7 @@ export function buildCountrysideLandscapeAndVegetation(moduleRef, root, highwayI
       inst.instanceMatrix.needsUpdate = true;
       if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
       inst.computeBoundingSphere();
+      inst.userData = { isBaseTerrain: true, editSlot: 'nature', editTarget: 'grass', surfaceKey: 'nature:grass' };
       root.add(inst);
       if (typeof moduleRef.registerStreamChunk === 'function') {
         moduleRef.registerStreamChunk(inst, sectorCx, sectorCz, streamRadius, { tier: 'detail' });
@@ -3495,6 +3598,14 @@ export function buildCountrysideLandscapeAndVegetation(moduleRef, root, highwayI
       mesh.instanceMatrix.needsUpdate = true;
       if (hasColor && mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
       mesh.computeBoundingSphere();
+      const surfTarget = mat === barkMat
+        ? 'tree_bark'
+        : mat === foliageMat
+          ? 'tree_foliage'
+          : mat === rockMat
+            ? 'rocks'
+            : 'grass';
+      mesh.userData = { isBaseTerrain: true, editSlot: 'nature', editTarget: surfTarget, surfaceKey: `nature:${surfTarget}` };
       root.add(mesh);
       if (typeof moduleRef.registerStreamChunk === 'function') {
         moduleRef.registerStreamChunk(mesh, sectorCx, sectorCz, streamRadius, { tier });

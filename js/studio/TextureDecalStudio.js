@@ -104,6 +104,15 @@ export function getPatternCanvas(patternId) {
   return c;
 }
 
+function initMaterialOriginals(mat) {
+  if (!mat || mat.userData._studioOrigSaved) return;
+  mat.userData._studioOrigSaved = true;
+  mat.userData._origMap = mat.map || null;
+  mat.userData._origColorHex = mat.color ? mat.color.getHex() : 0xffffff;
+  mat.userData._origRoughness = typeof mat.roughness === 'number' ? mat.roughness : 0.65;
+  mat.userData._origMetalness = typeof mat.metalness === 'number' ? mat.metalness : 0.05;
+}
+
 export function discoverCharacterMaterials(characterRoot) {
   const entries = [];
   const seen = new Set();
@@ -121,19 +130,109 @@ export function discoverCharacterMaterials(characterRoot) {
         return;
       }
 
-      if (!mat.userData._studioOrigSaved) {
-        mat.userData._studioOrigSaved = true;
-        mat.userData._origMap = mat.map || null;
-        mat.userData._origColorHex = mat.color ? mat.color.getHex() : 0xffffff;
-        mat.userData._origRoughness = typeof mat.roughness === 'number' ? mat.roughness : 0.65;
-        mat.userData._origMetalness = typeof mat.metalness === 'number' ? mat.metalness : 0.05;
-      }
+      initMaterialOriginals(mat);
 
       entries.push({
         id: `mat_${entries.length}`,
         label: rawName || `Surface ${entries.length + 1}`,
+        rawLabel: rawName || `Surface ${entries.length + 1}`,
         mat,
-        meshName: obj.name || ''
+        meshName: obj.name || '',
+        ownerType: 'avatar',
+        itemId: null,
+        mirrorMats: []
+      });
+    });
+  });
+
+  return entries;
+}
+
+export function discoverStudioMaterials(characterRoot, items = []) {
+  const entries = [];
+  const itemHolderRoots = new Set();
+  (items || []).forEach((it) => {
+    if (it?.holder) itemHolderRoots.add(it.holder);
+    if (it?.autoSkinnedGroup) itemHolderRoots.add(it.autoSkinnedGroup);
+  });
+
+  if (characterRoot) {
+    const seenAvatar = new Set();
+    let idx = 0;
+    const walkAvatar = (obj) => {
+      if (!obj) return;
+      if (itemHolderRoots.has(obj)) return;
+      if (obj.userData?._studioItemId) return;
+      if (obj.isMesh && obj.material) {
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        mats.forEach((mat) => {
+          if (!mat || seenAvatar.has(mat)) return;
+          seenAvatar.add(mat);
+          const rawName = String(mat.name || obj.name || `Surface ${idx + 1}`);
+          if (/cornea|eyelash|lash|teeth|tongue|eyeball/i.test(rawName)) return;
+          initMaterialOriginals(mat);
+          entries.push({
+            id: `avatar::${idx}::${rawName}`,
+            label: `Avatar · ${rawName || `Surface ${idx + 1}`}`,
+            rawLabel: rawName || `Surface ${idx + 1}`,
+            mat,
+            meshName: obj.name || '',
+            ownerType: 'avatar',
+            itemId: null,
+            mirrorMats: []
+          });
+          idx += 1;
+        });
+      }
+      if (Array.isArray(obj.children)) {
+        for (let i = 0; i < obj.children.length; i += 1) {
+          walkAvatar(obj.children[i]);
+        }
+      }
+    };
+    walkAvatar(characterRoot);
+  }
+
+  (items || []).forEach((item) => {
+    if (!item?.holder) return;
+    const seenItem = new Set();
+    const skinnedMatsList = [];
+    if (item.autoSkinnedGroup) {
+      item.autoSkinnedGroup.traverse((sObj) => {
+        if (!sObj.isMesh || !sObj.material) return;
+        const smList = Array.isArray(sObj.material) ? sObj.material : [sObj.material];
+        smList.forEach((sm) => {
+          if (sm) skinnedMatsList.push(sm);
+        });
+      });
+    }
+
+    let iIdx = 0;
+    item.holder.traverse((obj) => {
+      if (!obj.isMesh || !obj.material) return;
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      mats.forEach((mat) => {
+        if (!mat || seenItem.has(mat)) return;
+        seenItem.add(mat);
+        const rawName = String(mat.name || obj.name || `Part ${iIdx + 1}`);
+        initMaterialOriginals(mat);
+        const mirrorMats = [];
+        skinnedMatsList.forEach((sm) => {
+          if (sm !== mat && (!sm.name || !mat.name || sm.name === mat.name)) {
+            if (!mirrorMats.includes(sm)) mirrorMats.push(sm);
+          }
+        });
+        entries.push({
+          id: `item::${item.id}::${iIdx}::${rawName}`,
+          label: `${item.name} · ${rawName}`,
+          rawLabel: rawName,
+          mat,
+          meshName: obj.name || '',
+          ownerType: 'item',
+          itemId: item.id,
+          mirrorMats
+        });
+        iIdx += 1;
       });
     });
   });
@@ -293,6 +392,16 @@ export function renderMaterialTexture(THREE, matEntry, state, previewCanvas = nu
   mat.roughness = fin.roughness !== null ? fin.roughness : mat.userData._origRoughness;
   mat.metalness = fin.metalness !== null ? fin.metalness : mat.userData._origMetalness;
   mat.needsUpdate = true;
+
+  if (Array.isArray(matEntry.mirrorMats) && matEntry.mirrorMats.length > 0) {
+    matEntry.mirrorMats.forEach((mm) => {
+      if (!mm) return;
+      mm.map = mat.map;
+      mm.roughness = mat.roughness;
+      mm.metalness = mat.metalness;
+      mm.needsUpdate = true;
+    });
+  }
 
   // 6. Update 2D UV Preview Canvas with interactive handle
   if (previewCanvas) {

@@ -8051,6 +8051,75 @@ html.is-mobile-device .driving-heat-star svg {
   border-color: #ffe8a3;
 }
 
+.builder-tool-btn.is-texmode,
+.builder-act-btn.is-texmode {
+  color: #04131c;
+  background: linear-gradient(135deg, #5effb2, #52ecff);
+  border-color: #b4fff0;
+  font-weight: 800;
+}
+
+.builder-surface-box {
+  border-color: rgba(82, 236, 255, 0.3);
+}
+
+.builder-surf-tabs {
+  flex-wrap: wrap;
+  gap: 0.2rem;
+}
+
+.builder-surf-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.24rem;
+  max-height: 118px;
+  overflow-y: auto;
+  padding: 0.14rem 0;
+}
+
+.builder-surf-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.18rem 0.42rem;
+  font-family: inherit;
+  font-size: 0.62rem;
+  font-weight: 600;
+  color: #dbe9ff;
+  background: rgba(20, 28, 46, 0.94);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 4px;
+  cursor: pointer;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.builder-surf-chip:hover {
+  border-color: rgba(82, 236, 255, 0.65);
+  color: #ffffff;
+}
+
+.builder-surf-chip.is-edited {
+  border-color: rgba(94, 255, 178, 0.55);
+}
+
+.builder-surf-chip.is-active {
+  color: #04131c;
+  background: #52ecff;
+  border-color: #a4f5ff;
+  font-weight: 700;
+}
+
+.builder-surf-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 0.34rem;
+  padding-top: 0.34rem;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
 .builder-parts-box {
   display: flex;
   flex-direction: column;
@@ -9068,6 +9137,26 @@ html.is-mobile-device .driving-heat-star svg {
   display: flex;
   flex-direction: column;
   gap: 0.12rem;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.boutique-studio-thumb {
+  width: 38px;
+  height: 38px;
+  flex: 0 0 38px;
+  border-radius: 6px;
+  object-fit: cover;
+  background: radial-gradient(circle at 50% 35%, rgba(82, 236, 255, 0.22), rgba(10, 14, 26, 0.95));
+  border: 1px solid rgba(82, 236, 255, 0.35);
+}
+
+.driving-shop-item-head:has(.boutique-studio-thumb) {
+  align-items: center;
+}
+
+.driving-shop-item-head:has(.boutique-studio-thumb) .driving-shop-item-name {
+  flex: 1 1 auto;
   min-width: 0;
 }
 

@@ -12,7 +12,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 
   <link rel="stylesheet" href="styles/variables.css?v=27">
-  <link rel="stylesheet" href="styles/outfit-studio.css?v=4">
+  <link rel="stylesheet" href="styles/outfit-studio.css?v=5">
 
   <script type="importmap">
     {
@@ -197,6 +197,7 @@
             <h2 class="panel-title">Equipped Items</h2>
             <div class="inline-actions">
               <button type="button" id="btn-send-all-to-drive" class="mini-btn is-drive is-hidden" title="Send every equipped item individually to the 3D Drive Clothing &amp; Accessories Shop">All &rarr; Shop</button>
+              <button type="button" id="btn-clear-all-items" class="mini-btn is-danger is-hidden" title="Remove all equipped 3D items from Studio">Clear</button>
               <span id="equipped-count" class="panel-count">0</span>
             </div>
           </div>
@@ -476,6 +477,71 @@
             </div>
           </div>
         </div>
+
+        <!-- Save Item Texture Variant to 3D Drive -->
+        <div id="item-variant-save-box" class="panel-section studio-variant-box is-hidden">
+          <div class="panel-header-row">
+            <h2 class="panel-title">Save Item Texture Variant</h2>
+            <span class="panel-badge" id="variant-source-badge">3D Item</span>
+          </div>
+          <p class="panel-help-xs">
+            Save your edited textures &amp; decals on this accessory/clothing as a brand-new 3D Drive shop variant (or update the original item).
+          </p>
+          <label class="field-label" for="input-variant-name">Variant Name in 3D Drive</label>
+          <input type="text" id="input-variant-name" class="studio-input studio-input-full" maxlength="48" placeholder="e.g. Neon Hoodie v2">
+          <div class="variant-btn-stack">
+            <button type="button" id="btn-save-new-variant" class="studio-btn studio-btn-accent studio-btn-full">
+              Save New Variant to 3D Drive
+            </button>
+            <button type="button" id="btn-update-drive-item" class="studio-btn studio-btn-secondary studio-btn-full is-hidden">
+              Overwrite Original in 3D Drive
+            </button>
+          </div>
+        </div>
+
+        <!-- Save Taleel / Iris Textured Part as 3D Drive Clothing Option -->
+        <div id="avatar-clothing-publish-box" class="panel-section avatar-cloth-box">
+          <div class="panel-header-row">
+            <h2 class="panel-title">Save Taleel / Iris Part as Clothing</h2>
+            <span class="panel-badge">3D Drive</span>
+          </div>
+          <p class="panel-help-xs">
+            Export textured Taleel or Iris clothing parts directly to <strong>Neon Threads Boutique</strong> as a wearable, rigged clothing option.
+          </p>
+          <label class="field-label" for="select-avatar-cloth-scope">Parts to Export</label>
+          <select id="select-avatar-cloth-scope" class="studio-select studio-select-full">
+            <option value="selected">Selected Material Only</option>
+            <option value="top" selected>Top / Shirt / Jacket</option>
+            <option value="bottom">Bottom / Pants / Shorts</option>
+            <option value="shoes">Shoes / Footwear</option>
+            <option value="full">Full Outfit (Top + Bottom + Shoes)</option>
+          </select>
+          <label class="field-label" for="input-avatar-cloth-name">Clothing Option Name</label>
+          <input type="text" id="input-avatar-cloth-name" class="studio-input studio-input-full" maxlength="48" placeholder="e.g. Custom Vice Hoodie">
+          <div class="modal-grid-2">
+            <div>
+              <label class="field-label" for="select-avatar-cloth-target">Character</label>
+              <select id="select-avatar-cloth-target" class="studio-select studio-select-full">
+                <option value="auto">Current Avatar (Auto)</option>
+                <option value="taleel">Taleel Only</option>
+                <option value="iris">Iris Only</option>
+                <option value="both">Both Taleel &amp; Iris</option>
+              </select>
+            </div>
+            <div>
+              <label class="field-label" for="input-avatar-cloth-price">Shop Price ($)</label>
+              <input type="number" id="input-avatar-cloth-price" class="studio-input studio-input-full" min="0" max="50000" step="5" value="0">
+            </div>
+          </div>
+          <div class="variant-btn-stack" style="margin-top: 8px;">
+            <button type="button" id="btn-save-avatar-clothing" class="studio-btn studio-btn-primary studio-btn-full">
+              Save as 3D Drive Clothing Option
+            </button>
+            <button type="button" id="btn-save-avatar-clothing-equip" class="studio-btn studio-btn-accent studio-btn-full">
+              Save &amp; Equip in 3D Drive
+            </button>
+          </div>
+        </div>
       </section>
 
       <!-- TAB 3: SAVED PRESETS & EXPORTS -->
@@ -526,7 +592,7 @@
             <button type="button" id="btn-refresh-drive-items" class="mini-btn">Refresh</button>
           </div>
           <p class="panel-help">
-            Auto-fit &amp; rig the selected item straight into <strong>Neon Threads Boutique</strong> in 3D Drive for Taleel and/or Iris.
+            Click any item below to load it in the studio &amp; edit its textures, or click <strong>Del</strong> to remove it.
           </p>
           <button type="button" id="btn-open-publish-drive" class="studio-btn studio-btn-accent studio-btn-full" disabled>
             Fit, Rig &amp; Send Selected Item to 3D Drive
@@ -650,6 +716,6 @@
   <!-- Toast Notification -->
   <div id="studio-toast" class="studio-toast" role="status" aria-live="polite"></div>
 
-  <script type="module" src="js/studio/OutfitStudio.js?v=6"></script>
+  <script type="module" src="js/studio/OutfitStudio.js?v=7"></script>
 </body>
 </html>

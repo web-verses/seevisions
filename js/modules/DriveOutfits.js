@@ -20,8 +20,10 @@ export const STUDIO_ITEMS_PING_KEY = 'corelite_studio_items_ping_v1';
 export const STUDIO_ITEMS_CHANNEL = 'corelite_studio_items';
 
 const STUDIO_IDB_NAME = 'corelite_studio_items_v1';
+const STUDIO_IDB_VERSION = 2;
 const STUDIO_META_STORE = 'catalog';
 const STUDIO_GLB_STORE = 'glbs';
+const STUDIO_THUMB_STORE = 'thumbs';
 
 let _studioItemsCache = [];
 let _studioItemsFetched = false;
@@ -30,6 +32,8 @@ let _apiStudioUnavailable = false;
 let _staticCatalogUnavailable = false;
 const _resolvedBlobUrls = new Map();
 const _resolvingBlobPromises = new Map();
+const _studioThumbCache = new Map();
+let _studioThumbsLoaded = false;
 
 function openStudioItemsDb() {
   return new Promise((resolve) => {
@@ -38,7 +42,7 @@ function openStudioItemsDb() {
       return;
     }
     try {
-      const req = indexedDB.open(STUDIO_IDB_NAME, 1);
+      const req = indexedDB.open(STUDIO_IDB_NAME, STUDIO_IDB_VERSION);
       req.onupgradeneeded = () => {
         const db = req.result;
         if (!db.objectStoreNames.contains(STUDIO_META_STORE)) {
@@ -46,6 +50,9 @@ function openStudioItemsDb() {
         }
         if (!db.objectStoreNames.contains(STUDIO_GLB_STORE)) {
           db.createObjectStore(STUDIO_GLB_STORE);
+        }
+        if (!db.objectStoreNames.contains(STUDIO_THUMB_STORE)) {
+          db.createObjectStore(STUDIO_THUMB_STORE);
         }
       };
       req.onsuccess = () => resolve(req.result);
@@ -92,9 +99,16 @@ async function idbDeleteStudioItem(itemId) {
   if (!db) return false;
   return new Promise((resolve) => {
     try {
-      const tx = db.transaction([STUDIO_META_STORE, STUDIO_GLB_STORE], 'readwrite');
+      const stores = [STUDIO_META_STORE, STUDIO_GLB_STORE];
+      if (db.objectStoreNames.contains(STUDIO_THUMB_STORE)) {
+        stores.push(STUDIO_THUMB_STORE);
+      }
+      const tx = db.transaction(stores, 'readwrite');
       tx.objectStore(STUDIO_META_STORE).delete(itemId);
       tx.objectStore(STUDIO_GLB_STORE).delete(itemId);
+      if (db.objectStoreNames.contains(STUDIO_THUMB_STORE)) {
+        tx.objectStore(STUDIO_THUMB_STORE).delete(itemId);
+      }
       tx.oncomplete = () => resolve(true);
       tx.onerror = () => resolve(false);
     } catch (_err) {
@@ -130,6 +144,79 @@ async function idbPutStudioGlb(itemId, arrayBuffer) {
       tx.onerror = () => resolve(false);
     } catch (_err) {
       resolve(false);
+    }
+  });
+}
+
+export function getCachedStudioThumbnailsMap() {
+  return _studioThumbCache;
+}
+
+export async function saveStudioThumbnail(itemId, dataUrl) {
+  const id = String(itemId || '').trim();
+  if (!id || !dataUrl || typeof dataUrl !== 'string') return false;
+  _studioThumbCache.set(id, dataUrl);
+  const db = await openStudioItemsDb();
+  if (!db || !db.objectStoreNames.contains(STUDIO_THUMB_STORE)) return false;
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(STUDIO_THUMB_STORE, 'readwrite');
+      tx.objectStore(STUDIO_THUMB_STORE).put(dataUrl, id);
+      tx.oncomplete = () => resolve(true);
+      tx.onerror = () => resolve(false);
+    } catch (_err) {
+      resolve(false);
+    }
+  });
+}
+
+export async function deleteStudioThumbnail(itemId) {
+  const id = String(itemId || '').trim();
+  if (!id) return false;
+  _studioThumbCache.delete(id);
+  const db = await openStudioItemsDb();
+  if (!db || !db.objectStoreNames.contains(STUDIO_THUMB_STORE)) return false;
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(STUDIO_THUMB_STORE, 'readwrite');
+      tx.objectStore(STUDIO_THUMB_STORE).delete(id);
+      tx.oncomplete = () => resolve(true);
+      tx.onerror = () => resolve(false);
+    } catch (_err) {
+      resolve(false);
+    }
+  });
+}
+
+export async function loadStudioThumbnailsMap({ force = false } = {}) {
+  if (_studioThumbsLoaded && !force) {
+    return _studioThumbCache;
+  }
+  const db = await openStudioItemsDb();
+  if (!db || !db.objectStoreNames.contains(STUDIO_THUMB_STORE)) {
+    _studioThumbsLoaded = true;
+    return _studioThumbCache;
+  }
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(STUDIO_THUMB_STORE, 'readonly');
+      const store = tx.objectStore(STUDIO_THUMB_STORE);
+      const req = store.openCursor();
+      req.onsuccess = (evt) => {
+        const cursor = evt.target.result;
+        if (cursor) {
+          if (typeof cursor.key === 'string' && typeof cursor.value === 'string') {
+            _studioThumbCache.set(cursor.key, cursor.value);
+          }
+          cursor.continue();
+        } else {
+          _studioThumbsLoaded = true;
+          resolve(_studioThumbCache);
+        }
+      };
+      req.onerror = () => resolve(_studioThumbCache);
+    } catch (_err) {
+      resolve(_studioThumbCache);
     }
   });
 }
@@ -320,15 +407,21 @@ export async function resolveStudioItemGlbUrl(spec) {
   return job;
 }
 
-export async function saveLocalPublishedStudioItem(entry, glbBuffer) {
+export async function saveLocalPublishedStudioItem(entry, glbBuffer, thumbnailDataUrl = null) {
   if (!entry?.id) return false;
   try {
     if (isGlbArrayBuffer(glbBuffer)) {
       await idbPutStudioGlb(entry.id, glbBuffer);
-      if (!_resolvedBlobUrls.has(entry.id)) {
-        const blobUrl = URL.createObjectURL(new Blob([glbBuffer], { type: 'model/gltf-binary' }));
-        _resolvedBlobUrls.set(entry.id, blobUrl);
+      const prevBlob = _resolvedBlobUrls.get(entry.id);
+      if (prevBlob) {
+        try { URL.revokeObjectURL(prevBlob); } catch (_err) {}
       }
+      const blobUrl = URL.createObjectURL(new Blob([glbBuffer], { type: 'model/gltf-binary' }));
+      _resolvedBlobUrls.set(entry.id, blobUrl);
+    }
+    const thumb = thumbnailDataUrl || entry.thumbnail || null;
+    if (thumb) {
+      await saveStudioThumbnail(entry.id, thumb);
     }
     await idbPutStudioMeta(entry);
     _studioItemsCache = mergeStudioItemSources([entry], _studioItemsCache);
@@ -403,6 +496,7 @@ export async function fetchStudioDriveItems({ force = false } = {}) {
       // Order priority: idb -> static -> cloud -> local express API (newest/most complete kept per ID)
       _studioItemsCache = mergeStudioItemSources(idbItems, staticItems, cloudItems, apiItems);
       _studioItemsFetched = true;
+      void loadStudioThumbnailsMap({ force: true });
     } catch (err) {
       console.warn('Could not load studio items catalog:', err);
     } finally {
@@ -441,6 +535,7 @@ export async function deleteStudioDriveItem(itemId) {
     try { URL.revokeObjectURL(prevBlob); } catch (_err) {}
     _resolvedBlobUrls.delete(id);
   }
+  _studioThumbCache.delete(id);
 
   _studioItemsCache = _studioItemsCache.filter((it) => it.id !== id);
   // Clean up local saved state references

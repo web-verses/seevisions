@@ -13,6 +13,8 @@ import {
   createEmptyWorldLayout,
   normalizeWorldLayout
 } from '../services/AccountService.js?v=35';
+
+const WORLD_SURFACE_STYLE_PREFIX = '__surf:';
 import {
   createArchitectureAssetPack,
   buildNeighborhoodHouse,
@@ -538,6 +540,9 @@ export class DriveWorldBuilder {
     this.multiSelectedRefs = []; // Array of { kind, id, group }
     this.multiOutlineHelpers = [];
     this.partSelectMode = false;
+    this.texturePickMode = false;
+    this.selectedSurfaceKey = null;
+    this.surfaceCategoryFilter = 'all';
     this.surfaceStack = true; // Stack placed/dragged objects onto roofs, slabs & decks
     this.uniformScaleLock = false;
     this.precisionActive = false; // Shift held -> 0.1m / 1 deg / 0.22x fly precision
@@ -618,6 +623,7 @@ export class DriveWorldBuilder {
     this._gizmoSnapshotBeforeDrag = null;
     this._matUndoSnapshot = null;
     this._roadUndoSnapshot = null;
+    this._surfaceUndoSnapshot = null;
     this._pendingAttachPromises = new Set();
 
     this.builderDraftConfig = {
@@ -1873,6 +1879,8 @@ export class DriveWorldBuilder {
             <button type="button" class="builder-tool-btn" data-btool="scale" title="Scale Gizmo (3)">Scale</button>
             <button type="button" class="builder-tool-btn" data-btool="brush" title="Paint Brush — Hold Left Click & Drag to Auto-Place (B)">Brush</button>
             <button type="button" class="builder-tool-btn" id="btn-builder-partmode" title="Pick Individual Parts Inside Multi-Part Assets (G, or Alt+Click anytime)">Parts</button>
+            <button type="button" class="builder-tool-btn" id="btn-builder-texpick" title="Pick any Terrain, Water, Road, Tree or Building Surface in 3D to edit or replace its texture (X)">Pick Tex</button>
+            <button type="button" class="builder-tool-btn" id="btn-builder-mapsuf" title="Browse & edit all Map Textures, Terrain, Water & Buildings">Textures</button>
             <button type="button" class="builder-tool-btn is-active" id="btn-builder-stack" title="Snap dragged & stamped items onto roofs, floors & decks">Stack</button>
             <button type="button" class="builder-tool-btn" id="btn-builder-space" title="Toggle World / Local Space (T)">World</button>
           </div>
@@ -2022,6 +2030,18 @@ export class DriveWorldBuilder {
 
     wrap.querySelector('#btn-builder-partmode')?.addEventListener('click', (e) => {
       this.setPartSelectMode(!this.partSelectMode);
+      e.currentTarget.blur();
+    });
+
+    wrap.querySelector('#btn-builder-texpick')?.addEventListener('click', (e) => {
+      this.setTexturePickMode(!this.texturePickMode);
+      e.currentTarget.blur();
+    });
+
+    wrap.querySelector('#btn-builder-mapsuf')?.addEventListener('click', (e) => {
+      this.deselect();
+      const surfBox = this.inspectorBodyEl?.querySelector('.builder-surface-box');
+      surfBox?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
       e.currentTarget.blur();
     });
 
@@ -2213,6 +2233,9 @@ export class DriveWorldBuilder {
 
   setPartSelectMode(enabled) {
     this.partSelectMode = Boolean(enabled);
+    if (this.partSelectMode && this.texturePickMode) {
+      this.setTexturePickMode(false, { silent: true });
+    }
     const btn = this.overlayEl?.querySelector('#btn-builder-partmode');
     if (btn) btn.classList.toggle('is-partmode', this.partSelectMode);
     if (!this.partSelectMode && this.selectedRef && Number.isInteger(this.selectedRef.partIndex)) {
@@ -2225,6 +2248,30 @@ export class DriveWorldBuilder {
         ? 'Part Select ON — Click any sub-part of a multi-part building/model to edit it (or press G to exit).'
         : 'Part Select OFF — Selecting whole objects (Alt+Click still picks individual parts).'
     );
+  }
+
+  setTexturePickMode(enabled, { silent = false } = {}) {
+    this.texturePickMode = Boolean(enabled);
+    if (this.texturePickMode && this.partSelectMode) {
+      this.partSelectMode = false;
+      this.overlayEl?.querySelector('#btn-builder-partmode')?.classList.remove('is-partmode');
+    }
+    if (this.texturePickMode && this.stampPresetId) {
+      this.stampPresetId = null;
+      this.clearStampGhost();
+      this.hideGroundTarget();
+      this.updateStampBanner();
+      this.refreshPalette();
+    }
+    const btn = this.overlayEl?.querySelector('#btn-builder-texpick');
+    if (btn) btn.classList.toggle('is-texmode', this.texturePickMode);
+    if (!silent) {
+      this.setStatus(
+        this.texturePickMode
+          ? 'Pick Texture ON — Left-click ANY terrain, water, road, tree, or building surface in 3D to edit or replace its texture (press X or Esc to exit).'
+          : 'Pick Texture OFF — Returned to normal object selection.'
+      );
+    }
   }
 
   syncBrushUI() {
@@ -3561,16 +3608,433 @@ export class DriveWorldBuilder {
     });
   }
 
+  getSurfaceCategory(entry) {
+    if (!entry) return 'buildings';
+    if (entry.slot === 'terrain' || entry.key === 'road:shoulder') return 'terrain';
+    if (entry.slot === 'water') return 'water';
+    if (entry.slot === 'nature') return 'nature';
+    if (entry.slot === 'road') return 'road';
+    return 'buildings';
+  }
+
+  getEditableSurfaceEntries() {
+    const raw = this.host?.getRegisteredSurfaceEntries?.()
+      || Array.from(this.host?.surfaceMaterials?.values?.() || []);
+    return raw.filter((e) => e && e.key !== 'road:asphalt');
+  }
+
+  sanitizeWorldSurfaceStyle(raw, entry = null) {
+    const d = entry?.defaults || {};
+    const defColor = /^#[0-9a-f]{6}$/i.test(d.colorHex || '') ? d.colorHex : '#ffffff';
+    const defRough = Number.isFinite(d.roughness) ? d.roughness : 0.72;
+    const defMetal = Number.isFinite(d.metalness) ? d.metalness : 0.08;
+    const defOpacity = Number.isFinite(d.opacity) ? d.opacity : (Number.isFinite(d.defaultOpacity) ? d.defaultOpacity : 1.0);
+    const s = raw && typeof raw === 'object' ? raw : {};
+    return {
+      preset: String(s.preset || '').slice(0, 32),
+      color: /^#[0-9a-f]{6}$/i.test(s.color || '') ? s.color : defColor,
+      pattern: String(s.pattern || s.patternId || 'default').slice(0, 32),
+      roughness: Math.max(0.04, Math.min(1, Number.isFinite(Number(s.roughness)) ? Number(s.roughness) : defRough)),
+      metalness: Math.max(0, Math.min(1, Number.isFinite(Number(s.metalness)) ? Number(s.metalness) : defMetal)),
+      opacity: Math.max(0.08, Math.min(1, Number.isFinite(Number(s.opacity)) ? Number(s.opacity) : defOpacity)),
+      repeat: Math.max(0.5, Math.min(12, Number.isFinite(Number(s.repeat)) ? Number(s.repeat) : 1.0)),
+      customDataUrl: typeof s.customDataUrl === 'string' && s.customDataUrl.startsWith('data:image/')
+        ? s.customDataUrl.slice(0, 360000)
+        : '',
+      customName: String(s.customName || '').slice(0, 80)
+    };
+  }
+
+  getWorldSurfaceStyle(surfaceKey) {
+    const entry = this.host?.surfaceMaterials?.get?.(surfaceKey) || null;
+    const saved = this.layout?.overrides?.[`${WORLD_SURFACE_STYLE_PREFIX}${surfaceKey}`];
+    if (saved) {
+      return this.sanitizeWorldSurfaceStyle(saved, entry);
+    }
+    const hostEdit = this.host?.textureEdits?.[surfaceKey];
+    if (hostEdit) {
+      return this.sanitizeWorldSurfaceStyle(hostEdit, entry);
+    }
+    return this.sanitizeWorldSurfaceStyle(null, entry);
+  }
+
+  reconcileWorldSurfaceOverridesWithHost({ resetMissing = true } = {}) {
+    const host = this.host;
+    if (!host) return;
+    const overrides = this.layout?.overrides || {};
+    const wantedKeys = new Set();
+
+    Object.entries(overrides).forEach(([k, val]) => {
+      if (!k.startsWith(WORLD_SURFACE_STYLE_PREFIX) || !val || typeof val !== 'object') return;
+      const surfaceKey = k.slice(WORLD_SURFACE_STYLE_PREFIX.length);
+      const colonIdx = surfaceKey.indexOf(':');
+      if (colonIdx <= 0) return;
+      const slot = surfaceKey.slice(0, colonIdx);
+      const target = surfaceKey.slice(colonIdx + 1);
+      wantedKeys.add(surfaceKey);
+      const entry = host.surfaceMaterials?.get?.(surfaceKey) || null;
+      const clean = this.sanitizeWorldSurfaceStyle(val, entry);
+      host.applySurfaceEdit?.(slot, target, {
+        slot,
+        target,
+        patternId: clean.pattern,
+        colorHex: clean.color,
+        roughness: clean.roughness,
+        metalness: clean.metalness,
+        opacity: clean.opacity,
+        repeat: clean.repeat,
+        customDataUrl: clean.customDataUrl,
+        customName: clean.customName
+      }, { persist: false });
+    });
+
+    if (resetMissing && host.textureEdits) {
+      Object.keys(host.textureEdits).forEach((sKey) => {
+        if (sKey === 'road:asphalt') return;
+        if (!wantedKeys.has(sKey)) {
+          const idx = sKey.indexOf(':');
+          if (idx > 0) {
+            void host.resetSurfaceTarget?.(sKey.slice(0, idx), sKey.slice(idx + 1));
+          }
+        }
+      });
+    }
+  }
+
+  setWorldSurfaceStyle(surfaceKey, rawStyle, { commit = false, beforeLayout = null, rebuildUi = false } = {}) {
+    if (!surfaceKey) return null;
+    if (surfaceKey === 'road:asphalt') {
+      return this.setGlobalRoadStyle(rawStyle, { commit, beforeLayout, rebuildUi });
+    }
+    const idx = surfaceKey.indexOf(':');
+    if (idx <= 0) return null;
+    const slot = surfaceKey.slice(0, idx);
+    const target = surfaceKey.slice(idx + 1);
+    const entry = this.host?.surfaceMaterials?.get?.(surfaceKey) || null;
+    const clean = this.sanitizeWorldSurfaceStyle(rawStyle, entry);
+
+    if (!this.layout.overrides || typeof this.layout.overrides !== 'object') {
+      this.layout.overrides = {};
+    }
+    if (beforeLayout) {
+      this.undoStack.push(beforeLayout);
+      if (this.undoStack.length > 40) this.undoStack.shift();
+      this.redoStack = [];
+    }
+    this.layout.overrides[`${WORLD_SURFACE_STYLE_PREFIX}${surfaceKey}`] = clean;
+    this.host?.applySurfaceEdit?.(slot, target, {
+      slot,
+      target,
+      patternId: clean.pattern,
+      colorHex: clean.color,
+      roughness: clean.roughness,
+      metalness: clean.metalness,
+      opacity: clean.opacity,
+      repeat: clean.repeat,
+      customDataUrl: clean.customDataUrl,
+      customName: clean.customName
+    }, { persist: false });
+
+    if (commit) {
+      this.markDirtyAndSaveDraft();
+    }
+    if (rebuildUi) {
+      this.syncInspectorValues();
+    }
+    return clean;
+  }
+
+  async resetWorldSurfaceStyle(surfaceKey, { commit = true } = {}) {
+    if (!surfaceKey) return;
+    const idx = surfaceKey.indexOf(':');
+    if (idx <= 0) return;
+    const slot = surfaceKey.slice(0, idx);
+    const target = surfaceKey.slice(idx + 1);
+
+    const before = cloneLayout(this.layout);
+    this._surfaceUndoSnapshot = null;
+    const overrideKey = `${WORLD_SURFACE_STYLE_PREFIX}${surfaceKey}`;
+    if (this.layout?.overrides && this.layout.overrides[overrideKey]) {
+      delete this.layout.overrides[overrideKey];
+    }
+    this.undoStack.push(before);
+    if (this.undoStack.length > 40) this.undoStack.shift();
+    this.redoStack = [];
+
+    await this.host?.resetSurfaceTarget?.(slot, target);
+    if (commit) {
+      this.markDirtyAndSaveDraft();
+    }
+    this.syncInspectorValues();
+    const label = this.host?.surfaceMaterials?.get?.(surfaceKey)?.label || surfaceKey;
+    this.setStatus(`Restored "${label}" back to stock map texture.`);
+  }
+
+  renderMapSurfacesCardHtml() {
+    const entries = this.getEditableSurfaceEntries();
+    if (entries.length === 0) return '';
+
+    const catOrder = [
+      { id: 'all', label: 'All' },
+      { id: 'terrain', label: 'Terrain' },
+      { id: 'water', label: 'Water' },
+      { id: 'nature', label: 'Trees/Grass' },
+      { id: 'road', label: 'Roads' },
+      { id: 'buildings', label: 'Buildings' }
+    ];
+
+    const activeCat = this.surfaceCategoryFilter || 'all';
+    const filtered = activeCat === 'all'
+      ? entries
+      : entries.filter((e) => this.getSurfaceCategory(e) === activeCat);
+
+    const visibleList = filtered.length > 0 ? filtered : entries;
+    let selectedEntry = entries.find((e) => e.key === this.selectedSurfaceKey) || visibleList[0] || entries[0];
+    this.selectedSurfaceKey = selectedEntry.key;
+
+    const style = this.getWorldSurfaceStyle(selectedEntry.key);
+    const hasCustomSaved = Boolean(this.layout?.overrides?.[`${WORLD_SURFACE_STYLE_PREFIX}${selectedEntry.key}`]);
+    const isWater = Boolean(selectedEntry.defaults?.isWaterShader);
+
+    return `
+      <div class="builder-mat-box builder-surface-box">
+        <div class="builder-parts-head">
+          <span class="builder-parts-title">All Map Textures &amp; Terrain (${entries.length})</span>
+          <button type="button" class="builder-act-btn${this.texturePickMode ? ' is-texmode' : ''}" id="btn-bsurf-pickmode" title="Click any terrain, water, tree, or building in 3D (X)">${this.texturePickMode ? '3D Pick ON' : 'Pick 3D'}</button>
+        </div>
+        <div class="builder-cat-tabs builder-surf-tabs">
+          ${catOrder.map((c) => `<button type="button" class="builder-cat-btn${activeCat === c.id ? ' is-active' : ''}" data-surf-cat="${c.id}">${c.label}</button>`).join('')}
+        </div>
+        <div class="builder-surf-list">
+          ${visibleList.map((e) => {
+            const isSel = e.key === selectedEntry.key;
+            const isEdited = Boolean(this.layout?.overrides?.[`${WORLD_SURFACE_STYLE_PREFIX}${e.key}`]);
+            const curCol = this.getWorldSurfaceStyle(e.key).color;
+            return `<button type="button" class="builder-surf-chip${isSel ? ' is-active' : ''}${isEdited ? ' is-edited' : ''}" data-surf-key="${e.key}" title="${e.label} (${e.key})"><span class="builder-mat-dot" style="background:${curCol}"></span>${e.label}</button>`;
+          }).join('')}
+        </div>
+
+        <div class="builder-surf-editor">
+          <div class="builder-parts-head">
+            <span class="builder-parts-title">${selectedEntry.label}</span>
+            ${hasCustomSaved ? `<button type="button" class="builder-act-btn" id="btn-bsurf-reset" title="Restore original stock texture">Reset</button>` : ''}
+          </div>
+          <div class="builder-mat-presets">
+            ${BUILDER_MATERIAL_PRESETS.map((mp) => {
+              const isSel = !style.customDataUrl && style.preset === mp.id;
+              return `<button type="button" class="builder-mat-swatch${isSel ? ' is-active' : ''}" data-surf-preset="${mp.id}" title="${mp.label}"><span class="builder-mat-dot" style="background:${mp.color}"></span>${mp.label}</button>`;
+            }).join('')}
+          </div>
+          <div class="builder-mat-row">
+            <label class="builder-color-pill" title="Surface Tint Color"><input type="color" id="input-bsurf-color" value="${style.color}"></label>
+            <select id="select-bsurf-pattern" class="builder-mini-select builder-mat-pattern" title="Replace Surface Pattern">
+              ${BUILDER_TEXTURE_OPTIONS.map((opt) => `<option value="${opt.id}"${!style.customDataUrl && style.pattern === opt.id ? ' selected' : ''}>${opt.label}</option>`).join('')}
+            </select>
+            <button type="button" class="builder-act-btn" id="btn-bsurf-upload" title="Upload PNG/JPG image to replace this map texture">${style.customDataUrl ? 'Img ✓' : 'Img'}</button>
+            ${style.customDataUrl ? `<button type="button" class="builder-act-btn" id="btn-bsurf-clearimg" title="Clear uploaded image">×</button>` : ''}
+            <input type="file" id="input-bsurf-file" accept="image/*" style="display:none" />
+          </div>
+          <div class="builder-mat-sliders">
+            <label class="builder-mat-slider"><span>Rough</span><input type="range" id="range-bsurf-rough" min="0.04" max="1" step="0.02" value="${style.roughness}"><b id="val-bsurf-rough">${style.roughness.toFixed(2)}</b></label>
+            <label class="builder-mat-slider"><span>Metal</span><input type="range" id="range-bsurf-metal" min="0" max="1" step="0.02" value="${style.metalness}"><b id="val-bsurf-metal">${style.metalness.toFixed(2)}</b></label>
+            ${isWater ? `<label class="builder-mat-slider"><span>Alpha</span><input type="range" id="range-bsurf-alpha" min="0.1" max="1" step="0.02" value="${style.opacity}"><b id="val-bsurf-alpha">${style.opacity.toFixed(2)}</b></label>` : ''}
+            <label class="builder-mat-slider"><span>Tile</span><input type="range" id="range-bsurf-tile" min="0.5" max="10" step="0.5" value="${style.repeat}"><b id="val-bsurf-tile">${style.repeat.toFixed(1)}x</b></label>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  bindMapSurfacesEvents() {
+    const box = this.inspectorBodyEl?.querySelector('.builder-surface-box');
+    if (!box || !this.selectedSurfaceKey) return;
+    const sKey = this.selectedSurfaceKey;
+    let curStyle = this.getWorldSurfaceStyle(sKey);
+
+    const readControls = () => ({
+      ...curStyle,
+      color: box.querySelector('#input-bsurf-color')?.value || curStyle.color,
+      pattern: box.querySelector('#select-bsurf-pattern')?.value || 'default',
+      roughness: parseFloat(box.querySelector('#range-bsurf-rough')?.value ?? curStyle.roughness),
+      metalness: parseFloat(box.querySelector('#range-bsurf-metal')?.value ?? curStyle.metalness),
+      opacity: parseFloat(box.querySelector('#range-bsurf-alpha')?.value ?? curStyle.opacity),
+      repeat: parseFloat(box.querySelector('#range-bsurf-tile')?.value ?? curStyle.repeat)
+    });
+
+    const updateLabels = (st) => {
+      const setT = (sel, val) => {
+        const el = box.querySelector(sel);
+        if (el) el.textContent = val;
+      };
+      setT('#val-bsurf-rough', Number(st.roughness).toFixed(2));
+      setT('#val-bsurf-metal', Number(st.metalness).toFixed(2));
+      setT('#val-bsurf-alpha', Number(st.opacity).toFixed(2));
+      setT('#val-bsurf-tile', `${Number(st.repeat).toFixed(1)}x`);
+    };
+
+    const beginEdit = () => {
+      if (!this._surfaceUndoSnapshot) {
+        this._surfaceUndoSnapshot = cloneLayout(this.layout);
+      }
+    };
+
+    const commitEdit = (st, rebuildUi = false) => {
+      const before = this._surfaceUndoSnapshot || cloneLayout(this.layout);
+      this._surfaceUndoSnapshot = null;
+      curStyle = this.setWorldSurfaceStyle(sKey, st, { commit: true, beforeLayout: before, rebuildUi }) || st;
+    };
+
+    box.querySelector('#btn-bsurf-pickmode')?.addEventListener('click', (e) => {
+      this.setTexturePickMode(!this.texturePickMode);
+      this.syncInspectorValues();
+      e.currentTarget.blur();
+    });
+
+    box.querySelectorAll('[data-surf-cat]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        this.surfaceCategoryFilter = btn.dataset.surfCat || 'all';
+        const filtered = this.getEditableSurfaceEntries().filter((entry) =>
+          this.surfaceCategoryFilter === 'all' || this.getSurfaceCategory(entry) === this.surfaceCategoryFilter
+        );
+        if (filtered.length > 0 && !filtered.some((entry) => entry.key === this.selectedSurfaceKey)) {
+          this.selectedSurfaceKey = filtered[0].key;
+        }
+        this.syncInspectorValues();
+        e.currentTarget.blur();
+      });
+    });
+
+    box.querySelectorAll('[data-surf-key]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        this.selectedSurfaceKey = btn.dataset.surfKey;
+        this.syncInspectorValues();
+        const label = this.host?.surfaceMaterials?.get?.(this.selectedSurfaceKey)?.label || this.selectedSurfaceKey;
+        this.setStatus(`Editing map texture: ${label}`);
+        e.currentTarget.blur();
+      });
+    });
+
+    box.querySelector('#btn-bsurf-reset')?.addEventListener('click', (e) => {
+      void this.resetWorldSurfaceStyle(sKey, { commit: true });
+      e.currentTarget.blur();
+    });
+
+    box.querySelectorAll('[data-surf-preset]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        const mp = BUILDER_MATERIAL_PRESETS.find((x) => x.id === btn.dataset.surfPreset);
+        if (!mp) return;
+        const before = cloneLayout(this.layout);
+        this._surfaceUndoSnapshot = null;
+        this.setWorldSurfaceStyle(sKey, {
+          preset: mp.id,
+          color: mp.color,
+          roughness: mp.roughness,
+          metalness: mp.metalness,
+          opacity: curStyle.opacity,
+          pattern: mp.pattern,
+          repeat: mp.repeat,
+          customDataUrl: '',
+          customName: ''
+        }, { commit: true, beforeLayout: before, rebuildUi: true });
+        this.setStatus(`Applied ${mp.label} to ${this.host?.surfaceMaterials?.get?.(sKey)?.label || sKey}.`);
+        e.currentTarget.blur();
+      });
+    });
+
+    const colInp = box.querySelector('#input-bsurf-color');
+    colInp?.addEventListener('input', () => {
+      beginEdit();
+      curStyle.preset = '';
+      const st = readControls();
+      this.setWorldSurfaceStyle(sKey, st, { commit: false });
+    });
+    colInp?.addEventListener('change', () => {
+      curStyle.preset = '';
+      commitEdit(readControls(), true);
+    });
+
+    const patSel = box.querySelector('#select-bsurf-pattern');
+    patSel?.addEventListener('change', () => {
+      const before = cloneLayout(this.layout);
+      this._surfaceUndoSnapshot = null;
+      curStyle.preset = '';
+      curStyle.customDataUrl = '';
+      curStyle.customName = '';
+      this.setWorldSurfaceStyle(sKey, readControls(), { commit: true, beforeLayout: before, rebuildUi: true });
+      patSel.blur();
+    });
+
+    const uploadBtn = box.querySelector('#btn-bsurf-upload');
+    const fileInp = box.querySelector('#input-bsurf-file');
+    uploadBtn?.addEventListener('click', (e) => {
+      fileInp?.click();
+      e.currentTarget.blur();
+    });
+    fileInp?.addEventListener('change', async (e) => {
+      const file = e.target?.files?.[0];
+      if (!file) return;
+      try {
+        const dataUrl = await this.readCompressedBuilderTexture(file);
+        const before = cloneLayout(this.layout);
+        this._surfaceUndoSnapshot = null;
+        this.setWorldSurfaceStyle(sKey, {
+          ...readControls(),
+          preset: '',
+          pattern: 'default',
+          color: '#ffffff',
+          customDataUrl: dataUrl,
+          customName: file.name
+        }, { commit: true, beforeLayout: before, rebuildUi: true });
+        this.setStatus(`Applied custom texture "${file.name}" to ${this.host?.surfaceMaterials?.get?.(sKey)?.label || sKey}.`);
+      } catch (err) {
+        console.warn('Map surface texture upload failed:', err);
+        this.setStatus('Could not read that texture image.');
+      }
+      fileInp.value = '';
+    });
+
+    box.querySelector('#btn-bsurf-clearimg')?.addEventListener('click', (e) => {
+      const before = cloneLayout(this.layout);
+      this._surfaceUndoSnapshot = null;
+      this.setWorldSurfaceStyle(sKey, {
+        ...readControls(),
+        customDataUrl: '',
+        customName: ''
+      }, { commit: true, beforeLayout: before, rebuildUi: true });
+      this.setStatus('Cleared custom surface image.');
+      e.currentTarget.blur();
+    });
+
+    ['#range-bsurf-rough', '#range-bsurf-metal', '#range-bsurf-alpha', '#range-bsurf-tile'].forEach((sel) => {
+      const sl = box.querySelector(sel);
+      sl?.addEventListener('input', () => {
+        beginEdit();
+        curStyle.preset = '';
+        const st = readControls();
+        updateLabels(st);
+        this.setWorldSurfaceStyle(sKey, st, { commit: false });
+      });
+      sl?.addEventListener('change', () => {
+        curStyle.preset = '';
+        const st = readControls();
+        updateLabels(st);
+        commitEdit(st, true);
+      });
+    });
+  }
+
   syncInspectorValues() {
     if (!this.inspectorBodyEl) return;
     const roadStyle = this.getGlobalRoadStyle();
     if (!this.selectedRef || !this.selectedRef.group) {
       this.inspectorBodyEl.innerHTML = `
         <div class="builder-empty-msg">
-          Click &amp; drag any building, kit piece, road, or prop right across the ground, or select a part with <b>Parts (G)</b> / <b>Alt+Click</b>.
+          Click &amp; drag any building, kit piece, road, or prop — or enable <b>Pick Tex (X)</b> to click any terrain, water, tree, or building texture directly.
         </div>
+        ${this.renderMapSurfacesCardHtml()}
         ${this.renderGlobalRoadCardHtml(roadStyle)}
       `;
+      this.bindMapSurfacesEvents();
       this.bindGlobalRoadEvents(roadStyle);
       return;
     }
@@ -5372,6 +5836,7 @@ export class DriveWorldBuilder {
     }
     this.applyLayout({ rebuildMinimap: true });
     this.applyGlobalRoadStyleToHost({ forceDefault: true });
+    this.reconcileWorldSurfaceOverridesWithHost({ resetMissing: true });
     this.syncAuthAndPublishUI();
   }
 
@@ -5527,8 +5992,9 @@ export class DriveWorldBuilder {
     // 3. Rebuild custom roads + custom road physics elevation segments
     this.rebuildCustomRoads();
 
-    // 4. Apply global Miami road asphalt style (including newly built custom roads & lots)
+    // 4. Apply global Miami road asphalt style + all custom map surface/terrain textures
     this.applyGlobalRoadStyleToHost();
+    this.reconcileWorldSurfaceOverridesWithHost({ resetMissing: true });
 
     // 5. Refresh minimap & HUD lists
     if (rebuildMinimap) {
@@ -6989,6 +7455,11 @@ export class DriveWorldBuilder {
       if (!e.repeat) this.setPartSelectMode(!this.partSelectMode);
       return true;
     }
+    if (e.code === 'KeyX') {
+      e.preventDefault();
+      if (!e.repeat) this.setTexturePickMode(!this.texturePickMode);
+      return true;
+    }
     if (e.code === 'KeyF') {
       e.preventDefault();
       if (!e.repeat) this.focusCameraOnSelected();
@@ -7131,6 +7602,69 @@ export class DriveWorldBuilder {
     obj.updateMatrixWorld(true);
   }
 
+  findSurfaceAtPointer(e) {
+    const host = this.host;
+    const THREE = this.getTHREE();
+    if (!THREE || !host?.renderer || !host?.camera || !host?.scene || !host?.raycaster || !host?._pointerNdc) {
+      return null;
+    }
+    const rect = host.renderer.domElement.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    host._pointerNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+    host._pointerNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+    host.raycaster.setFromCamera(host._pointerNdc, host.camera);
+
+    const surfaceEntries = Array.from(host.surfaceMaterials?.values?.() || []);
+    const hits = host.raycaster.intersectObjects(host.scene.children, true);
+    for (let i = 0; i < hits.length; i += 1) {
+      const hitObj = hits[i].object;
+      if (!hitObj || hitObj === host.skyDomeMesh || !hitObj.visible) continue;
+      if (hitObj.isSprite && hitObj.userData?.isWorldTag) continue;
+
+      let gizmoSkip = false;
+      let cur = hitObj;
+      while (cur) {
+        if (cur.userData?.isBuilderGizmo) {
+          gizmoSkip = true;
+          break;
+        }
+        cur = cur.parent;
+      }
+      if (gizmoSkip) return null;
+
+      // 1. Direct surfaceKey / editSlot+editTarget metadata on mesh or ancestor
+      cur = hitObj;
+      while (cur) {
+        const sKey = cur.userData?.surfaceKey
+          || ((cur.userData?.editSlot && cur.userData?.editTarget)
+            ? `${cur.userData.editSlot}:${cur.userData.editTarget}`
+            : '');
+        if (sKey && (sKey === 'road:asphalt' || host.surfaceMaterials?.has?.(sKey))) {
+          return { surfaceKey: sKey, hitObj, hitPoint: hits[i].point };
+        }
+        cur = cur.parent;
+      }
+
+      // 2. Match exact Material instance inside host.surfaceMaterials
+      const mats = Array.isArray(hitObj.material) ? hitObj.material : [hitObj.material];
+      for (const m of mats) {
+        if (!m) continue;
+        const matched = surfaceEntries.find((entry) =>
+          entry._customWaterMat === m ||
+          entry.defaults?.originalMaterial === m ||
+          entry.materials.includes(m)
+        );
+        if (matched) {
+          return { surfaceKey: matched.key, hitObj, hitPoint: hits[i].point };
+        }
+      }
+
+      // Hit a standalone custom/procedural mesh without shared surface key; stop at first opaque surface
+      break;
+    }
+    return null;
+  }
+
   findPickableTargetAtPointer(e) {
     const host = this.host;
     const THREE = this.getTHREE();
@@ -7147,6 +7681,20 @@ export class DriveWorldBuilder {
     for (let i = 0; i < hits.length; i += 1) {
       let cur = hits[i].object;
       if (!cur || cur === host.skyDomeMesh || !cur.visible) continue;
+      if (cur.isSprite && cur.userData?.isWorldTag) continue;
+
+      if (cur.userData?.isDistantSkylineInstanced && Number.isInteger(hits[i].instanceId)) {
+        const mappedId = cur.userData.skylineTargetIds?.[hits[i].instanceId];
+        if (mappedId && !this.isBuiltInRemoved(mappedId)) {
+          const tgt = this.builtInTargets.get(mappedId);
+          if (tgt?.group) {
+            tgt.group.visible = true;
+            return { kind: 'builtin', id: mappedId, group: tgt.group, partIdx: null };
+          }
+        }
+        continue;
+      }
+
       let skip = false;
       let found = null;
       while (cur) {
@@ -7289,6 +7837,10 @@ export class DriveWorldBuilder {
       this.brushStrokePlaced = 0;
       this._brushStrokeStarted = false;
       this.paintBrushStepAtPointer(e);
+      return true;
+    }
+
+    if (e.button === 0 && this.texturePickMode && !this.stampPresetId) {
       return true;
     }
 
@@ -7471,6 +8023,35 @@ export class DriveWorldBuilder {
       this.placeStampAtPointer(e, this.stampPresetId);
       return;
     }
+    if (this.texturePickMode) {
+      const surf = this.findSurfaceAtPointer(e);
+      if (surf?.surfaceKey) {
+        if (surf.surfaceKey === 'road:asphalt') {
+          this.deselect();
+          const roadBox = this.inspectorBodyEl?.querySelector('.builder-road-box');
+          roadBox?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+          this.setStatus('Picked Road Asphalt — edit road color, texture or upload a custom image in Inspector.');
+          return;
+        }
+        const entry = this.host?.surfaceMaterials?.get?.(surf.surfaceKey);
+        this.surfaceCategoryFilter = this.getSurfaceCategory(entry);
+        this.selectedSurfaceKey = surf.surfaceKey;
+        this.deselect();
+        const surfEditor = this.inspectorBodyEl?.querySelector('.builder-surf-editor');
+        surfEditor?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+        this.setStatus(`Picked Surface: ${entry?.label || surf.surfaceKey} — swap preset, color, or upload texture.`);
+        return;
+      }
+      // Fall back to picking the building/part so its material editor opens immediately
+      const pickedObj = this.findPickableTargetAtPointer(e);
+      if (pickedObj) {
+        this.selectByRef(pickedObj.kind, pickedObj.id, pickedObj.partIdx);
+        const matBox = this.inspectorBodyEl?.querySelector('.builder-mat-box');
+        matBox?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+        this.setStatus(`Picked Building Material (${pickedObj.group?.userData?.builderLabel || pickedObj.id}) — edit texture below.`);
+      }
+      return;
+    }
     const picked = this.findPickableTargetAtPointer(e);
     if (picked) {
       if (e?.shiftKey) {
@@ -7538,7 +8119,7 @@ export class DriveWorldBuilder {
         } else {
           const dist = Math.hypot(ch.cx - cam.position.x, ch.cz - cam.position.z);
           const rad = ch.rSq ? Math.sqrt(ch.rSq) : (ch.radius || 180);
-          ch.obj.visible = dist <= Math.max(rad, 340);
+          ch.obj.visible = dist <= Math.max(rad, 560);
         }
       }
     }

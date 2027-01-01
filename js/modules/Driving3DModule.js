@@ -152,8 +152,10 @@ import {
   fetchStudioDriveItems,
   getCachedStudioDriveItems,
   applyCloudStudioItemsCatalog,
-  applyStudioItemsToCharacterRig
-} from './DriveOutfits.js?v=4';
+  applyStudioItemsToCharacterRig,
+  loadStudioThumbnailsMap,
+  getCachedStudioThumbnailsMap
+} from './DriveOutfits.js?v=5';
 import {
   DrivePoliceSystem,
   HEAT_MAX_STARS,
@@ -169,7 +171,7 @@ import {
 import { DrivePedestrianSpawner } from './DrivePedestrians.js?v=3';
 import { DriveRideShareController } from './DriveRideShare.js?v=1';
 import { DriveBusController } from './DriveBusSystem.js?v=1';
-import { DriveWorldBuilder } from './DriveWorldBuilder.js?v=10';
+import { DriveWorldBuilder } from './DriveWorldBuilder.js?v=11';
 import {
   DriveWeaponsSystem,
   WEAPON_CATALOG,
@@ -488,6 +490,7 @@ function mergeSimpleGeos(THREE, geometries) {
   if (uvs) merged.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
   if (colors) merged.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   merged.setIndex(new THREE.BufferAttribute(indices, 1));
+  merged.computeBoundingBox();
   merged.computeBoundingSphere();
   return merged;
 }
@@ -7674,6 +7677,10 @@ export class Driving3DModule {
     return tex;
   }
 
+  getRegisteredSurfaceEntries() {
+    return Array.from(this.surfaceMaterials.values());
+  }
+
   registerSurfaceTarget(slot, target, label, materialOrList, defaults = {}) {
     const key = `${slot}:${target}`;
     const list = Array.isArray(materialOrList) ? materialOrList.filter(Boolean) : [materialOrList].filter(Boolean);
@@ -7693,16 +7700,29 @@ export class Driving3DModule {
       ? { x: primary.bumpMap.repeat.x, y: primary.bumpMap.repeat.y }
       : { x: 1, y: 1 };
 
+    const waterMeshes = Array.isArray(defaults.waterMeshes) ? defaults.waterMeshes.filter(Boolean) : [];
+    waterMeshes.forEach((wm) => {
+      wm.userData = { ...(wm.userData || {}), editSlot: slot, editTarget: target, surfaceKey: key };
+    });
+
     this.surfaceMaterials.set(key, {
       key,
       slot,
       target,
       label: label || target,
       materials: list,
+      _customWaterMat: null,
       defaults: {
         colorHex,
         roughness: typeof defaults.roughness === 'number' ? defaults.roughness : (primary.roughness ?? 0.5),
         metalness: typeof defaults.metalness === 'number' ? defaults.metalness : (primary.metalness ?? 0.1),
+        opacity: typeof defaults.opacity === 'number' ? defaults.opacity : (typeof defaults.defaultOpacity === 'number' ? defaults.defaultOpacity : (primary.opacity ?? 1)),
+        transparent: Boolean(primary.transparent),
+        vertexColors: defaults.vertexColors !== undefined ? Boolean(defaults.vertexColors) : Boolean(primary.vertexColors),
+        isWaterShader: Boolean(defaults.isWaterShader),
+        waterMeshes,
+        originalMaterial: defaults.originalMaterial || primary,
+        defaultOpacity: typeof defaults.defaultOpacity === 'number' ? defaults.defaultOpacity : 0.85,
         map: primary.map || null,
         roughnessMap: primary.roughnessMap || null,
         bumpMap: primary.bumpMap || null,
@@ -7798,6 +7818,9 @@ export class Driving3DModule {
     const colorHex = /^#[0-9a-f]{6}$/i.test(edit.colorHex || '') ? edit.colorHex : entry.defaults.colorHex;
     const roughness = Math.max(0.04, Math.min(1, Number.isFinite(edit.roughness) ? edit.roughness : entry.defaults.roughness));
     const metalness = Math.max(0, Math.min(1, Number.isFinite(edit.metalness) ? edit.metalness : entry.defaults.metalness));
+    const opacity = Number.isFinite(Number(edit.opacity))
+      ? Math.max(0.08, Math.min(1, Number(edit.opacity)))
+      : (entry.defaults.opacity ?? 1);
     const patternId = edit.patternId || 'default';
     const customDataUrl = edit.customDataUrl || '';
     const customName = edit.customName || '';
@@ -7878,11 +7901,58 @@ export class Driving3DModule {
       }
     }
 
+    const hasVisualOverride = Boolean(
+      customDataUrl ||
+      patternId !== 'default' ||
+      colorHex.toLowerCase() !== String(entry.defaults.colorHex || '#ffffff').toLowerCase()
+    );
+
+    if (entry.defaults.isWaterShader && entry.defaults.waterMeshes.length > 0 && this.THREE) {
+      const useCustomWater = hasVisualOverride || Math.abs(opacity - entry.defaults.defaultOpacity) > 0.015;
+      if (useCustomWater) {
+        if (!entry._customWaterMat) {
+          entry._customWaterMat = new this.THREE.MeshStandardMaterial({
+            color: colorHex,
+            roughness,
+            metalness,
+            transparent: true,
+            opacity,
+            side: this.THREE.DoubleSide
+          });
+        }
+        const wm = entry._customWaterMat;
+        wm.color.set(colorHex);
+        wm.roughness = roughness;
+        wm.metalness = metalness;
+        wm.transparent = opacity < 0.995;
+        wm.opacity = opacity;
+        wm.map = nextMap || null;
+        wm.roughnessMap = nextRoughMap || null;
+        wm.bumpMap = nextBumpMap || null;
+        wm.bumpScale = nextBumpMap ? nextBumpScale : 0;
+        wm.needsUpdate = true;
+        entry.defaults.waterMeshes.forEach((mesh) => {
+          if (mesh) mesh.material = wm;
+        });
+      } else {
+        entry.defaults.waterMeshes.forEach((mesh) => {
+          if (mesh && entry.defaults.originalMaterial) mesh.material = entry.defaults.originalMaterial;
+        });
+      }
+    }
+
     entry.materials.forEach((mat) => {
       if (!mat) return;
       if (mat.color) mat.color.set(colorHex);
       if (typeof mat.roughness === 'number') mat.roughness = roughness;
       if (typeof mat.metalness === 'number') mat.metalness = metalness;
+      if (entry.defaults.vertexColors) {
+        mat.vertexColors = hasVisualOverride ? false : entry.defaults.vertexColors;
+      }
+      if ('opacity' in mat && (opacity < 0.995 || entry.defaults.transparent)) {
+        mat.transparent = opacity < 0.995 || entry.defaults.transparent;
+        mat.opacity = opacity;
+      }
       if ('map' in mat) {
         const resolvedMap = usePerMatDefaultMap && mat.userData?._defaultAsphaltMap !== undefined
           ? mat.userData._defaultAsphaltMap
@@ -7910,6 +7980,7 @@ export class Driving3DModule {
       colorHex,
       roughness,
       metalness,
+      opacity,
       repeat,
       ...(isRoadAsphalt ? { wear: wearVal } : {}),
       customName,
@@ -7936,6 +8007,15 @@ export class Driving3DModule {
 
     if (entry) {
       const d = entry.defaults;
+      if (d.isWaterShader && d.waterMeshes.length > 0 && d.originalMaterial) {
+        d.waterMeshes.forEach((mesh) => {
+          if (mesh) mesh.material = d.originalMaterial;
+        });
+        if (entry._customWaterMat) {
+          entry._customWaterMat.dispose?.();
+          entry._customWaterMat = null;
+        }
+      }
       if (d.map) {
         if (d.mapWrapS != null && d.mapWrapT != null) {
           d.map.wrapS = d.mapWrapS;
@@ -7951,6 +8031,11 @@ export class Driving3DModule {
         if (mat.color) mat.color.set(d.colorHex);
         if (typeof mat.roughness === 'number') mat.roughness = d.roughness;
         if (typeof mat.metalness === 'number') mat.metalness = d.metalness;
+        if (d.vertexColors !== undefined) mat.vertexColors = d.vertexColors;
+        if ('opacity' in mat) {
+          mat.transparent = Boolean(d.transparent);
+          mat.opacity = d.opacity ?? 1;
+        }
         if ('map' in mat) {
           const restoredMap = mat.userData?._defaultAsphaltMap !== undefined ? mat.userData._defaultAsphaltMap : d.map;
           if (restoredMap && restoredMap !== d.map && restoredMap.repeat) {
@@ -10111,7 +10196,7 @@ export class Driving3DModule {
       roughness: 0.66,
       metalness: 0.12
     });
-    this.registerSurfaceTarget('road', 'shoulder', 'Outer Ground', groundMat, {
+    this.registerSurfaceTarget('road', 'shoulder', 'City & Island Ground', groundMat, {
       colorHex: '#0a0d17',
       roughness: 0.92,
       metalness: 0.05
@@ -10128,7 +10213,7 @@ export class Driving3DModule {
       mesh.rotation.x = -Math.PI / 2;
       mesh.position.set((minX + maxX) * 0.5, -0.06, (minZ + maxZ) * 0.5);
       mesh.receiveShadow = !this.isSoftwareGl;
-      mesh.userData = { editSlot: 'road', editTarget: 'shoulder', isBaseTerrain: true };
+      mesh.userData = { editSlot: 'road', editTarget: 'shoulder', surfaceKey: 'road:shoulder', isBaseTerrain: true };
       root.add(mesh);
     };
     addGroundPanel(-212.0, 223.5, -310, 310);
@@ -10138,7 +10223,16 @@ export class Driving3DModule {
     const bayWater = new THREE.Mesh(new THREE.PlaneGeometry(920, 1100), this.bayWaterMat);
     bayWater.rotation.x = -Math.PI / 2;
     bayWater.position.set(675, -0.42, 0);
-    bayWater.userData = { isBaseTerrain: true };
+    bayWater.userData = { isBaseTerrain: true, editSlot: 'water', editTarget: 'bay', surfaceKey: 'water:bay' };
+    this.registerSurfaceTarget('water', 'bay', 'Biscayne Bay & Ocean Water', this.bayWaterMat, {
+      colorHex: '#0a4868',
+      roughness: 0.14,
+      metalness: 0.25,
+      isWaterShader: true,
+      waterMeshes: [bayWater],
+      originalMaterial: this.bayWaterMat,
+      defaultOpacity: 0.86
+    });
     root.add(bayWater);
 
     const wrapRoadGrp = (id, label, fn, cx = null, cz = null, streamRadius = null) => {
@@ -10866,9 +10960,10 @@ export class Driving3DModule {
           const mat = node.material;
           const editSlot = node.userData?.editSlot || '';
           const editTarget = node.userData?.editTarget || '';
+          const surfaceKey = node.userData?.surfaceKey || '';
           const hasUv = Boolean(node.geometry?.attributes?.uv) ? 1 : 0;
           const hasCol = Boolean(mat.vertexColors && node.geometry?.attributes?.color) ? 1 : 0;
-          const key = `${ownerGroup.uuid}|${mat.uuid}|${node.castShadow ? 1 : 0}|${node.receiveShadow ? 1 : 0}|${editSlot}|${editTarget}|${hasUv}|${hasCol}`;
+          const key = `${ownerGroup.uuid}|${mat.uuid}|${node.castShadow ? 1 : 0}|${node.receiveShadow ? 1 : 0}|${editSlot}|${editTarget}|${surfaceKey}|${hasUv}|${hasCol}`;
           let bucket = buckets.get(key);
           if (!bucket) {
             bucket = {
@@ -10878,6 +10973,7 @@ export class Driving3DModule {
               receiveShadow: Boolean(node.receiveShadow),
               editSlot,
               editTarget,
+              surfaceKey,
               sampleName: node.name || '',
               meshes: []
             };
@@ -10960,8 +11056,12 @@ export class Driving3DModule {
       if (bucket.sampleName) batchedMesh.name = bucket.sampleName;
       batchedMesh.castShadow = bucket.castShadow;
       batchedMesh.receiveShadow = bucket.receiveShadow;
-      if (bucket.editSlot && bucket.editTarget) {
-        batchedMesh.userData = { editSlot: bucket.editSlot, editTarget: bucket.editTarget };
+      if ((bucket.editSlot && bucket.editTarget) || bucket.surfaceKey) {
+        batchedMesh.userData = {
+          ...(bucket.editSlot ? { editSlot: bucket.editSlot } : {}),
+          ...(bucket.editTarget ? { editTarget: bucket.editTarget } : {}),
+          ...(bucket.surfaceKey ? { surfaceKey: bucket.surfaceKey } : {})
+        };
       }
       owner.add(batchedMesh);
 
@@ -11092,43 +11192,45 @@ export class Driving3DModule {
     this.unregisterStreamChunksBy((entry) => entry.meta?.isDistantSkyline);
 
     const skylineSpecs = [
-      // Mainland core skyline & block silhouettes (disappear seamlessly when close detailed blocks load)
-      { cx: -73, cz: -31.5, w: 30, d: 34, h: 42, col: 0x1e2b45, glow: 0x3ef2ff, swapR: 185 },
-      { cx: 73.5, cz: -36.5, w: 28, d: 30, h: 46, col: 0x202d48, glow: 0xff62c8, swapR: 185 },
-      { cx: 69, cz: 50.5, w: 26, d: 46, h: 38, col: 0x1d2942, glow: 0x52f2ff, swapR: 185 },
-      { cx: 148, cz: -50, w: 54, d: 54, h: 24, col: 0x222c44, glow: 0xff8ed6, swapR: 195 },
-      { cx: 148, cz: -148, w: 46, d: 46, h: 18, col: 0x233046, glow: 0xffd278, swapR: 195 },
-      { cx: 148, cz: 148, w: 48, d: 48, h: 24, col: 0x212f48, glow: 0x62f2ff, swapR: 195 },
-      { cx: -148, cz: 148, w: 48, d: 48, h: 26, col: 0x1e2c44, glow: 0x4ef5b8, swapR: 195 },
-      { cx: -148, cz: -120, w: 42, d: 42, h: 16, col: 0x222a3c, glow: 0xffaa52, swapR: 190 },
-      { cx: -72, cz: -147.5, w: 32, d: 54, h: 34, col: 0x1f2b44, glow: 0x5cf2ff, swapR: 185 },
-      { cx: 73, cz: -147.5, w: 32, d: 54, h: 36, col: 0x222d48, glow: 0xff62c8, swapR: 185 },
-      { cx: 168.5, cz: 50.5, w: 28, d: 56, h: 22, col: 0x233046, glow: 0xff9a44, swapR: 185 },
-      { cx: 127, cz: 72, w: 28, d: 30, h: 32, col: 0x1d2b45, glow: 0x4ef5ff, swapR: 185 },
-      { cx: 56, cz: 134, w: 36, d: 28, h: 20, col: 0x1b2b48, glow: 0x3fa8ff, swapR: 185 },
-      { cx: -52, cz: 143, w: 44, d: 44, h: 20, col: 0x242e42, glow: 0xffc668, swapR: 185 },
-      { cx: -169.5, cz: 50.5, w: 26, d: 52, h: 18, col: 0x222c40, glow: 0xff80c2, swapR: 185 },
+      // Mainland core skyline & block silhouettes mapped directly to their selectable World Builder targets
+      { cx: -73, cz: -31.5, w: 30, d: 34, h: 42, col: 0x1e2b45, glow: 0x3ef2ff, swapR: 185, targetId: 'bldg:block_1_1' },
+      { cx: 73.5, cz: -36.5, w: 28, d: 30, h: 46, col: 0x202d48, glow: 0xff62c8, swapR: 185, targetId: 'bldg:block_2_1' },
+      { cx: 69, cz: 50.5, w: 26, d: 46, h: 38, col: 0x1d2942, glow: 0x52f2ff, swapR: 185, targetId: 'bldg:block_2_2' },
+      { cx: 148, cz: -50, w: 54, d: 54, h: 24, col: 0x222c44, glow: 0xff8ed6, swapR: 195, targetId: 'bldg:mall' },
+      { cx: 148, cz: -148, w: 46, d: 46, h: 18, col: 0x233046, glow: 0xffd278, swapR: 195, targetId: 'bldg:estates' },
+      { cx: 148, cz: 148, w: 48, d: 48, h: 24, col: 0x212f48, glow: 0x62f2ff, swapR: 195, targetId: 'bldg:university' },
+      { cx: -148, cz: 148, w: 48, d: 48, h: 26, col: 0x1e2c44, glow: 0x4ef5b8, swapR: 195, targetId: 'bldg:hospital' },
+      { cx: -148, cz: -120, w: 42, d: 42, h: 16, col: 0x222a3c, glow: 0xffaa52, swapR: 190, targetId: 'bldg:hood' },
+      { cx: -72, cz: -147.5, w: 32, d: 54, h: 34, col: 0x1f2b44, glow: 0x5cf2ff, swapR: 185, targetId: 'bldg:block_1_0' },
+      { cx: 73, cz: -147.5, w: 32, d: 54, h: 36, col: 0x222d48, glow: 0xff62c8, swapR: 185, targetId: 'bldg:block_2_0' },
+      { cx: 168.5, cz: 50.5, w: 28, d: 56, h: 22, col: 0x233046, glow: 0xff9a44, swapR: 185, targetId: 'bldg:bayfront_3_2' },
+      { cx: 127, cz: 72, w: 28, d: 30, h: 32, col: 0x1d2b45, glow: 0x4ef5ff, swapR: 185, targetId: 'bldg:block_3_2' },
+      { cx: 56, cz: 134, w: 36, d: 28, h: 20, col: 0x1b2b48, glow: 0x3fa8ff, swapR: 185, targetId: 'bldg:police' },
+      { cx: -52, cz: 143, w: 44, d: 44, h: 20, col: 0x242e42, glow: 0xffc668, swapR: 185, targetId: 'bldg:civic_terrace' },
+      { cx: -169.5, cz: 50.5, w: 26, d: 52, h: 18, col: 0x222c40, glow: 0xff80c2, swapR: 185, targetId: 'bldg:houses_0_2' },
       // Starlight Key East Island skyline (visible from downtown & Biscayne waterfront!)
-      { cx: 590, cz: -148, w: 22, d: 28, h: 52, col: 0x192a46, glow: 0x48f2ff, swapR: 205 },
-      { cx: 590, cz: -60, w: 22, d: 28, h: 42, col: 0x1d2d4a, glow: 0x48f2ff, swapR: 205 },
-      { cx: 642, cz: -148, w: 22, d: 28, h: 58, col: 0x1a2844, glow: 0xff5ec8, swapR: 205 },
-      { cx: 642, cz: -56, w: 22, d: 28, h: 46, col: 0x1c2c4a, glow: 0x52f2ff, swapR: 205 },
-      { cx: 722, cz: -98, w: 32, d: 48, h: 48, col: 0x2a2d46, glow: 0xffcf58, swapR: 215 },
-      { cx: 515, cz: 58, w: 26, d: 26, h: 16, col: 0x1d393a, glow: 0x5effb2, swapR: 205 },
-      { cx: 715, cz: 98, w: 46, d: 90, h: 14, col: 0x2c283d, glow: 0xffaa38, swapR: 215 },
-      // Outer downtown North & South skyline framing blocks
-      { cx: 14, cz: -270, w: 26, d: 22, h: 36, col: 0x1d2840, glow: 0x56f0ff, swapR: 95 },
-      { cx: 34, cz: -230, w: 26, d: 22, h: 48, col: 0x202d48, glow: 0xff66cc, swapR: 95 },
-      { cx: 118, cz: -230, w: 26, d: 22, h: 38, col: 0x1e2c46, glow: 0x56f0ff, swapR: 95 },
-      { cx: 14, cz: 270, w: 26, d: 22, h: 34, col: 0x1c2842, glow: 0xffb24c, swapR: 95 },
-      { cx: 34, cz: 230, w: 26, d: 22, h: 44, col: 0x1f2d48, glow: 0x4ef5ff, swapR: 95 },
-      { cx: 118, cz: 230, w: 26, d: 22, h: 36, col: 0x1e2b45, glow: 0xff66cc, swapR: 95 },
-      { cx: -38, cz: -306, w: 28, d: 22, h: 52, col: 0x1b263e, glow: 0x56f0ff, swapR: 0 },
-      { cx: 14, cz: -306, w: 28, d: 22, h: 62, col: 0x1e2b46, glow: 0xff66cc, swapR: 0 },
-      { cx: 66, cz: -306, w: 28, d: 22, h: 46, col: 0x1c2942, glow: 0x56f0ff, swapR: 0 },
-      { cx: -38, cz: 306, w: 28, d: 22, h: 44, col: 0x1b273e, glow: 0xffb24c, swapR: 0 },
-      { cx: 14, cz: 306, w: 28, d: 22, h: 56, col: 0x1e2b46, glow: 0x4ef5ff, swapR: 0 },
-      { cx: 66, cz: 306, w: 28, d: 22, h: 42, col: 0x1c2942, glow: 0xff66cc, swapR: 0 }
+      { cx: 590, cz: -148, w: 22, d: 28, h: 52, col: 0x192a46, glow: 0x48f2ff, swapR: 205, targetId: 'bldg:east_island_districts' },
+      { cx: 590, cz: -60, w: 22, d: 28, h: 42, col: 0x1d2d4a, glow: 0x48f2ff, swapR: 205, targetId: 'bldg:east_island_districts' },
+      { cx: 642, cz: -148, w: 22, d: 28, h: 58, col: 0x1a2844, glow: 0xff5ec8, swapR: 205, targetId: 'bldg:east_island_districts' },
+      { cx: 642, cz: -56, w: 22, d: 28, h: 46, col: 0x1c2c4a, glow: 0x52f2ff, swapR: 205, targetId: 'bldg:east_island_districts' },
+      { cx: 722, cz: -98, w: 32, d: 48, h: 48, col: 0x2a2d46, glow: 0xffcf58, swapR: 215, targetId: 'bldg:east_island_districts' },
+      { cx: 515, cz: 58, w: 26, d: 26, h: 16, col: 0x1d393a, glow: 0x5effb2, swapR: 205, targetId: 'bldg:east_island_districts' },
+      { cx: 715, cz: 98, w: 46, d: 90, h: 14, col: 0x2c283d, glow: 0xffaa38, swapR: 215, targetId: 'bldg:east_island_districts' }
+    ];
+
+    const outerSkylineTowers = [
+      { cx: 14, cz: -270, w: 26, d: 22, h: 36, col: 0x1d2840, glow: 0x56f0ff },
+      { cx: 34, cz: -230, w: 26, d: 22, h: 48, col: 0x202d48, glow: 0xff66cc },
+      { cx: 118, cz: -230, w: 26, d: 22, h: 38, col: 0x1e2c46, glow: 0x56f0ff },
+      { cx: 14, cz: 270, w: 26, d: 22, h: 34, col: 0x1c2842, glow: 0xffb24c },
+      { cx: 34, cz: 230, w: 26, d: 22, h: 44, col: 0x1f2d48, glow: 0x4ef5ff },
+      { cx: 118, cz: 230, w: 26, d: 22, h: 36, col: 0x1e2b45, glow: 0xff66cc },
+      { cx: -38, cz: -306, w: 28, d: 22, h: 52, col: 0x1b263e, glow: 0x56f0ff },
+      { cx: 14, cz: -306, w: 28, d: 22, h: 62, col: 0x1e2b46, glow: 0xff66cc },
+      { cx: 66, cz: -306, w: 28, d: 22, h: 46, col: 0x1c2942, glow: 0x56f0ff },
+      { cx: -38, cz: 306, w: 28, d: 22, h: 44, col: 0x1b273e, glow: 0xffb24c },
+      { cx: 14, cz: 306, w: 28, d: 22, h: 56, col: 0x1e2b46, glow: 0x4ef5ff },
+      { cx: 66, cz: 306, w: 28, d: 22, h: 42, col: 0x1c2942, glow: 0xff66cc }
     ];
 
     const grp = new THREE.Group();
@@ -11142,8 +11244,14 @@ export class Driving3DModule {
     const capMat = new THREE.MeshBasicMaterial({
       color: 0xffffff
     });
+    this.registerSurfaceTarget('buildings', 'skyline', 'Distant Skyline Silhouettes', [bodyMat, capMat], {
+      colorHex: '#ffffff',
+      roughness: 0.78,
+      metalness: 0.1
+    });
 
     const count = skylineSpecs.length;
+    const skylineTargetIds = skylineSpecs.map((s) => s.targetId || '');
     const bodyInst = new THREE.InstancedMesh(boxGeo, bodyMat, count);
     const capInst = new THREE.InstancedMesh(boxGeo, capMat, count);
     bodyInst.frustumCulled = false;
@@ -11152,6 +11260,20 @@ export class Driving3DModule {
     capInst.matrixAutoUpdate = false;
     bodyInst.updateMatrix();
     capInst.updateMatrix();
+    bodyInst.userData = {
+      isDistantSkylineInstanced: true,
+      skylineTargetIds,
+      editSlot: 'buildings',
+      editTarget: 'skyline',
+      surfaceKey: 'buildings:skyline'
+    };
+    capInst.userData = {
+      isDistantSkylineInstanced: true,
+      skylineTargetIds,
+      editSlot: 'buildings',
+      editTarget: 'skyline',
+      surfaceKey: 'buildings:skyline'
+    };
 
     const colorTmp = new THREE.Color();
     skylineSpecs.forEach((sp, idx) => {
@@ -11165,6 +11287,39 @@ export class Driving3DModule {
 
     grp.add(bodyInst);
     grp.add(capInst);
+
+    // Build all 12 outer downtown skyline framing towers as real selectable World Builder targets
+    outerSkylineTowers.forEach((sp, idx) => {
+      const bId = `bldg:skyline_outer_${idx}`;
+      const prevTag = this._activeBuilderTag;
+      this._activeBuilderTag = bId;
+      const tGrp = new THREE.Group();
+      try {
+        const bMat = new THREE.MeshLambertMaterial({
+          color: sp.col,
+          emissive: 0x091020,
+          emissiveIntensity: 0.72
+        });
+        const cMat = new THREE.MeshBasicMaterial({ color: sp.glow });
+        const body = new THREE.Mesh(new THREE.BoxGeometry(sp.w, sp.h, sp.d), bMat);
+        body.position.set(0, sp.h * 0.5, 0);
+        body.userData = { editSlot: 'buildings', editTarget: 'skyline', surfaceKey: 'buildings:skyline' };
+        const cap = new THREE.Mesh(new THREE.BoxGeometry(sp.w * 0.92, 1.05, sp.d * 0.92), cMat);
+        cap.position.set(0, sp.h + 0.55, 0);
+        cap.userData = { editSlot: 'buildings', editTarget: 'skyline', surfaceKey: 'buildings:skyline' };
+        tGrp.add(body, cap);
+        tGrp.position.set(sp.cx, 0, sp.cz);
+      } finally {
+        this._activeBuilderTag = prevTag;
+      }
+      grp.add(tGrp);
+      this.worldBuilder?.registerBuiltInTarget(bId, tGrp, {
+        kind: 'building',
+        label: `Outer Skyline Tower #${idx + 1}`,
+        colliderTag: bId
+      });
+    });
+
     this.scene.add(grp);
     this.distantSkylineGroup = grp;
     this._distantSkylineState = {
@@ -11221,6 +11376,10 @@ export class Driving3DModule {
     if (dirty) {
       bodyInst.instanceMatrix.needsUpdate = true;
       capInst.instanceMatrix.needsUpdate = true;
+      if (typeof bodyInst.computeBoundingBox === 'function') bodyInst.computeBoundingBox();
+      if (typeof bodyInst.computeBoundingSphere === 'function') bodyInst.computeBoundingSphere();
+      if (typeof capInst.computeBoundingBox === 'function') capInst.computeBoundingBox();
+      if (typeof capInst.computeBoundingSphere === 'function') capInst.computeBoundingSphere();
     }
   }
 
@@ -11621,6 +11780,7 @@ export class Driving3DModule {
     });
     const sprite = new THREE.Sprite(mat);
     sprite.scale.set(9.6 * scale, 2.7 * scale, 1);
+    sprite.userData = { ...(sprite.userData || {}), isWorldTag: true };
     if (Array.isArray(this.worldTagSprites)) {
       this.worldTagSprites.push(sprite);
     }
@@ -14027,6 +14187,46 @@ export class Driving3DModule {
     });
     const landmarkAssets = createCityLandmarkAssets(THREE, this.maxAnisotropy || 4);
 
+    if (archPack?.mats) {
+      this.registerSurfaceTarget('buildings', 'windows', 'Building Glass & Windows', [
+        buildingWindowMat,
+        windowWarmMat,
+        archPack.mats.warmWinMat,
+        archPack.mats.coolWinMat,
+        archPack.mats.towerCurtainMat,
+        archPack.mats.glassDarkMat
+      ].filter(Boolean), { colorHex: '#3e5470', roughness: 0.16, metalness: 0.45 });
+
+      this.registerSurfaceTarget('buildings', 'brick', 'Brick Storefronts & Facades', [
+        archPack.mats.brickMat,
+        archPack.mats.shopWallPalettes?.[0],
+        archPack.mats.shopWallPalettes?.[2]
+      ].filter(Boolean), { colorHex: '#b88276', roughness: 0.84, metalness: 0.05 });
+
+      this.registerSurfaceTarget('buildings', 'stucco', 'House & Stucco Walls', [
+        ...(archPack.mats.houseWallPalettes || []),
+        archPack.mats.shopWallPalettes?.[1],
+        archPack.mats.shopWallPalettes?.[3]
+      ].filter(Boolean), { colorHex: '#cfd8e4', roughness: 0.78, metalness: 0.04 });
+
+      this.registerSurfaceTarget('buildings', 'roofs', 'Building Roofs & Fascia', [
+        archPack.mats.roofShingleMat,
+        archPack.mats.roofTerracottaMat,
+        archPack.mats.fasciaWhiteMat
+      ].filter(Boolean), { colorHex: '#8d7f76', roughness: 0.76, metalness: 0.06 });
+
+      this.registerSurfaceTarget('buildings', 'lawns_pavers', 'Lawns, Driveways & Courtyard Pavers', [
+        archPack.mats.lawnMat,
+        archPack.mats.drivewayMat,
+        archPack.mats.flagstoneMat,
+        archPack.mats.mulchMat
+      ].filter(Boolean), { colorHex: '#4f7a4e', roughness: 0.86, metalness: 0.03 });
+    }
+    this.registerSurfaceTarget('nature', 'city_palms', 'City Palm Trunks & Fronds', [
+      palmTrunkMat,
+      palmLeafMat
+    ], { colorHex: '#255248', roughness: 0.68, metalness: 0.06 });
+
     const mats = {
       poleMat,
       lampGlowMat,
@@ -14507,6 +14707,8 @@ export class Driving3DModule {
         this.applySurfaceEdit('buildings', edit.target, edit, { persist: false });
       } else if (edit?.slot === 'road' && edit.target === 'sidewalk') {
         this.applySurfaceEdit('road', 'sidewalk', edit, { persist: false });
+      } else if (['terrain', 'water', 'nature'].includes(edit?.slot)) {
+        this.applySurfaceEdit(edit.slot, edit.target, edit, { persist: false });
       }
     });
     this.freezeStaticTransforms(root);
@@ -21901,6 +22103,14 @@ export class Driving3DModule {
       } else {
         const grid = document.createElement('div');
         grid.className = 'driving-interior-grid driving-boutique-grid';
+        const thumbMap = getCachedStudioThumbnailsMap();
+        if (thumbMap.size === 0) {
+          void loadStudioThumbnailsMap().then((loaded) => {
+            if (loaded && loaded.size > 0 && grid.isConnected) {
+              this._renderStudioBoutiqueSections(containerEl, allStudioItems, targetKey, entry, onSwitchOtherTarget);
+            }
+          });
+        }
         list.forEach((sItem) => {
           const itemPrice = Number(sItem.price) || 0;
           const isOwned = ownedStudioSet.has(sItem.id);
@@ -21915,6 +22125,7 @@ export class Driving3DModule {
                 : this.formatCurrency(itemPrice);
           const slotLbl = this._formatStudioSlotLabel(sItem.slotId);
           const rigLbl = sItem.bindMode === 'skinned' ? 'Auto-Rigged' : sItem.bindMode === 'prerigged' ? 'Rigged' : 'Bone-Snapped';
+          const thumbUrl = sItem.thumbnail || thumbMap.get(sItem.id) || '';
 
           const card = document.createElement('button');
           card.type = 'button';
@@ -21923,6 +22134,7 @@ export class Driving3DModule {
           card.disabled = !canAfford && !isEquipped;
           card.innerHTML = `
             <div class="driving-shop-item-head">
+              ${thumbUrl ? `<img class="boutique-studio-thumb" src="${thumbUrl}" alt="">` : ''}
               <span class="driving-shop-item-name">
                 <span class="boutique-type-badge is-model">${slotLbl.toUpperCase()}</span>
                 ${sItem.name}
@@ -22890,6 +23102,15 @@ export class Driving3DModule {
     const baldOn = Boolean(entry.isBald);
     let idxCounter = 0;
 
+    const thumbMap = getCachedStudioThumbnailsMap();
+    if (thumbMap.size === 0 && studioItems.length > 0) {
+      void loadStudioThumbnailsMap().then((loaded) => {
+        if (loaded && loaded.size > 0 && this.boutiqueOverlayOpen) {
+          this.renderBoutiqueStandShop();
+        }
+      });
+    }
+
     const renderStandStudioBtn = (s) => {
       const idx = idxCounter++;
       const itemPrice = Number(s.price) || 0;
@@ -22900,12 +23121,14 @@ export class Driving3DModule {
       const statusText = isEquipped ? 'EQUIPPED' : isOwned ? 'OWNED' : itemPrice === 0 ? 'FREE' : this.formatCurrency(itemPrice);
       const slotLbl = this._formatStudioSlotLabel(s.slotId);
       const rigLbl = s.bindMode === 'skinned' ? 'Auto-Rigged' : s.bindMode === 'prerigged' ? 'Rigged' : 'Bone-Snapped';
+      const thumbUrl = s.thumbnail || thumbMap.get(s.id) || '';
       return `
         <button type="button"
           class="gta-boutique-option${target === 'iris' ? ' is-iris' : ''}${isEquipped ? ' is-equipped' : ''}${isPreview ? ' is-previewing' : ''}"
           data-gp-item="studio:${s.id}"
           data-stand-studio="${s.id}"
           data-idx="${idx}">
+          ${thumbUrl ? `<img class="boutique-studio-thumb" src="${thumbUrl}" alt="">` : ''}
           <span class="gta-boutique-opt-main">
             <span class="gta-boutique-opt-title">${s.name}</span>
             <span class="gta-boutique-opt-sub">${slotLbl} · ${rigLbl}${s.hideHair ? ' · Hides Hair' : ''}</span>

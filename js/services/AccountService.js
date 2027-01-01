@@ -222,6 +222,11 @@ function sanitizePartEdits(rawMap) {
         if (cleanRoad) overrides[key] = cleanRoad;
         continue;
       }
+      if (key.startsWith('__surf:')) {
+        const cleanSurf = sanitizeMatEdit(ov);
+        if (cleanSurf) overrides[key] = cleanSurf;
+        continue;
+      }
       const partEdits = sanitizePartEdits(ov.partEdits);
       const mat = sanitizeMatEdit(ov.mat);
       const swapAsset = sanitizeSwapAsset(ov.swapAsset);
