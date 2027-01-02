@@ -257,6 +257,7 @@ export class DriveCinematicDirector {
   _cleanupRuntime({ releaseDuration = 0.85, instant = false } = {}) {
     const mod = this.moduleRef;
     if (!mod) return;
+    mod.cinematicActors?.stopVoiceLine?.();
     mod.cinematicActors?.stopSpeaking?.();
     mod._storyDialogueActive = false;
     mod.cinematicUI?.clearAll?.();
@@ -380,6 +381,7 @@ export class DriveCinematicDirector {
         speaker = '',
         speakerId = '',
         text = '',
+        audio = null,
         duration = null,
         waitForInput = false,
         expression = null,
@@ -397,12 +399,12 @@ export class DriveCinematicDirector {
         }
         const computedDur = Number.isFinite(duration)
           ? Math.max(0.6, duration)
-          : Math.max(1.8, Math.min(5.2, 1.15 + String(text || '').length * 0.044));
+          : Math.max(1.6, Math.min(6.8, 1.05 + String(text || '').length * 0.046));
 
         mod._storyDialogueActive = true;
         if (sId && sId !== 'narrator') {
           if (lookAt) actors?.lookAt?.(sId, lookAt);
-          actors?.speak?.(sId, waitForInput ? 6.0 : computedDur, {
+          actors?.speak?.(sId, waitForInput ? 6.0 : (computedDur + 0.4), {
             expression,
             gesture
           });
@@ -412,6 +414,9 @@ export class DriveCinematicDirector {
         }
 
         if (waitForInput) {
+          if (audio && actors?.playVoiceLine) {
+            void actors.playVoiceLine(audio, sId, { fallbackDuration: computedDur, isCancelled });
+          }
           await ui?.showDialogue?.({
             speaker: speaker || (sId ? sId.charAt(0).toUpperCase() + sId.slice(1) : ''),
             speakerId: sId,
@@ -425,7 +430,14 @@ export class DriveCinematicDirector {
             text,
             waitForInput: false
           });
-          await ctx.wait(computedDur);
+          if (audio && actors?.playVoiceLine) {
+            await actors.playVoiceLine(audio, sId, {
+              fallbackDuration: computedDur,
+              isCancelled
+            });
+          } else {
+            await ctx.wait(computedDur);
+          }
         }
 
         if (isCancelled()) return;

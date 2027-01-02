@@ -12,6 +12,18 @@ function normalizeAngleDiff(targetYaw, currentYaw) {
   return d;
 }
 
+const INTERIOR_NPC_IDS = new Set(['zack', 'mickey', 'man1', 'man2', 'skylar']);
+
+function normalizeActorId(actorId) {
+  const k = String(actorId || '').trim().toLowerCase();
+  if (k === 'sky') return 'skylar';
+  return k;
+}
+
+function isInteriorNpc(id) {
+  return INTERIOR_NPC_IDS.has(normalizeActorId(id));
+}
+
 export class DriveCinematicActors {
   constructor(moduleRef) {
     this.moduleRef = moduleRef;
@@ -19,10 +31,16 @@ export class DriveCinematicActors {
     this.irisNav = null; // { targetPos, targetYaw, walkSpeed }
     this._savedThirdPerson = null;
     this._forcedThirdPerson = false;
+
+    this._voiceBuffers = new Map(); // path -> AudioBuffer
+    this._voiceRawBytes = new Map(); // path -> ArrayBuffer
+    this._voicePromises = new Map(); // path -> Promise
+    this._activeVoice = null;
+    this._timeDomainScratch = new Uint8Array(128);
   }
 
   getActorRig(actorId) {
-    const id = String(actorId || '').toLowerCase();
+    const id = normalizeActorId(actorId);
     if (id === 'taleel' || id === 'player') return this.moduleRef?.firstPersonArms || null;
     if (id === 'iris') return this.moduleRef?.irisPassenger || null;
     return null;
@@ -100,18 +118,24 @@ export class DriveCinematicActors {
   async ensureActorsReady(actorIds = []) {
     const mod = this.moduleRef;
     if (!mod) return;
-    const needsNpc = actorIds.some((id) => {
-      const k = String(id || '').toLowerCase();
-      return k === 'zack' || k === 'mickey';
-    });
-    if (needsNpc && mod.interiorsController?.ensureNpcsLoaded) {
-      await mod.interiorsController.ensureNpcsLoaded();
+    const ids = actorIds.map((id) => normalizeActorId(id));
+    const needsContactNpc = ids.some((k) => k === 'zack' || k === 'mickey');
+    const needsMissionNpc = ids.some((k) => k === 'man1' || k === 'man2' || k === 'skylar');
+    const tasks = [];
+    if (needsContactNpc && mod.interiorsController?.ensureNpcsLoaded) {
+      tasks.push(mod.interiorsController.ensureNpcsLoaded());
+    }
+    if (needsMissionNpc && mod.interiorsController?.ensureMissionNpcsLoaded) {
+      tasks.push(mod.interiorsController.ensureMissionNpcsLoaded());
+    }
+    if (tasks.length) {
+      await Promise.all(tasks);
     }
   }
 
   placeActor(actorId, target, lookAtTarget = null) {
     const mod = this.moduleRef;
-    const id = String(actorId || '').toLowerCase();
+    const id = normalizeActorId(actorId);
     const pt = this.resolveWorldPoint(target);
     if (!mod || !pt) return false;
 
@@ -147,11 +171,11 @@ export class DriveCinematicActors {
       return true;
     }
 
-    if (id === 'zack' || id === 'mickey') {
+    if (isInteriorNpc(id)) {
       const npc = mod.interiorsController?.getNpc?.(id);
       if (npc?.root) {
         npc.root.position.set(pt.x, pt.y, pt.z);
-        npc.root.rotation.y = yaw + Math.PI;
+        npc.root.rotation.set(0, yaw + Math.PI, 0);
         return true;
       }
     }
@@ -159,7 +183,7 @@ export class DriveCinematicActors {
   }
 
   moveTo(actorId, target, options = {}) {
-    const id = String(actorId || '').toLowerCase();
+    const id = normalizeActorId(actorId);
     const pt = this.resolveWorldPoint(target);
     if (!pt) return Promise.resolve(false);
 
@@ -196,10 +220,10 @@ export class DriveCinematicActors {
 
       if (id === 'iris') {
         this.irisNav = { targetPos: { x: pt.x, z: pt.z }, targetYaw: faceYaw, walkSpeed: speed };
-      } else if (id === 'zack' || id === 'mickey') {
+      } else if (isInteriorNpc(id)) {
         this.moduleRef?.interiorsController?.directNpc?.(id, {
           targetPos: { x: pt.x, y: pt.y, z: pt.z },
-          targetYaw: faceYaw,
+          targetYaw: faceYaw !== null ? (faceYaw + Math.PI) : null,
           walkSpeed: speed
         });
       }
@@ -207,7 +231,7 @@ export class DriveCinematicActors {
   }
 
   turnTo(actorId, target, options = {}) {
-    const id = String(actorId || '').toLowerCase();
+    const id = normalizeActorId(actorId);
     const selfPose = this.getActorPose(id);
     if (!selfPose) return Promise.resolve(false);
 
@@ -229,9 +253,9 @@ export class DriveCinematicActors {
         targetYaw: desiredYaw,
         walkSpeed: 1.5
       };
-    } else if (id === 'zack' || id === 'mickey') {
+    } else if (isInteriorNpc(id)) {
       this.moduleRef?.interiorsController?.directNpc?.(id, {
-        targetYaw: desiredYaw
+        targetYaw: desiredYaw + Math.PI
       });
     }
 
@@ -295,18 +319,29 @@ export class DriveCinematicActors {
   }
 
   setExpression(actorId, expression = 'neutral', duration = 2.8) {
-    const rig = this.getActorRig(actorId);
-    rig?.triggerExpression?.(expression, duration);
+    const id = normalizeActorId(actorId);
+    const rig = this.getActorRig(id);
+    if (rig?.triggerExpression) {
+      rig.triggerExpression(expression, duration);
+      return true;
+    }
+    if (isInteriorNpc(id)) {
+      return Boolean(this.moduleRef?.interiorsController?.directNpc?.(id, {
+        expression,
+        expressionDuration: duration
+      }));
+    }
+    return false;
   }
 
   gesture(actorId, kind = 'nod', duration = 1.4) {
-    const id = String(actorId || '').toLowerCase();
+    const id = normalizeActorId(actorId);
     const rig = this.getActorRig(id);
     if (rig?.triggerGesture) {
       rig.triggerGesture(kind, duration);
       return true;
     }
-    if (id === 'zack' || id === 'mickey') {
+    if (isInteriorNpc(id)) {
       return Boolean(this.moduleRef?.interiorsController?.directNpc?.(id, {
         gesture: kind,
         gestureDuration: duration
@@ -316,80 +351,376 @@ export class DriveCinematicActors {
   }
 
   setPosture(actorId, posture = 'standing') {
-    const id = String(actorId || '').toLowerCase();
+    const id = normalizeActorId(actorId);
     const rig = this.getActorRig(id);
     if (rig?.setCinematicPosture) {
       rig.setCinematicPosture(posture);
       return true;
     }
-    if (id === 'zack' || id === 'mickey') {
+    if (isInteriorNpc(id)) {
       return Boolean(this.moduleRef?.interiorsController?.directNpc?.(id, { posture }));
     }
     return false;
   }
 
   lookAt(actorId, targetActorId) {
-    const rig = this.getActorRig(actorId);
-    const selfPose = this.getActorPose(actorId);
+    const id = normalizeActorId(actorId);
+    const rig = this.getActorRig(id);
+    const selfPose = this.getActorPose(id);
     const targetPose = this.resolveWorldPoint(targetActorId);
-    if (!rig?.setCinematicLookOffset || !selfPose || !targetPose) return;
+    if (!selfPose || !targetPose) return;
 
     const targetYaw = Math.atan2(-(targetPose.x - selfPose.x), -(targetPose.z - selfPose.z));
-    const relYaw = normalizeAngleDiff(targetYaw, selfPose.yaw);
-    rig.setCinematicLookOffset(relYaw * 0.65, 0);
+    if (rig?.setCinematicLookOffset) {
+      const relYaw = normalizeAngleDiff(targetYaw, selfPose.yaw);
+      rig.setCinematicLookOffset(relYaw * 0.65, 0);
+      return;
+    }
+    if (isInteriorNpc(id)) {
+      this.moduleRef?.interiorsController?.directNpc?.(id, {
+        targetYaw: targetYaw + Math.PI
+      });
+    }
   }
 
   speak(actorId, durationSec = 2.6, options = {}) {
-    const id = String(actorId || '').toLowerCase();
+    const id = normalizeActorId(actorId);
     const rig = this.getActorRig(id);
     if (rig) {
       rig.triggerTalk?.(durationSec, options.intensity ?? 0.92);
       if (options.expression) {
         rig.triggerExpression?.(options.expression, durationSec + 0.5);
       }
-      if (options.gesture) {
+      if (options.gesture && options.gesture !== 'none') {
         rig.triggerGesture?.(options.gesture, Math.min(durationSec, 1.6));
       }
       return true;
     }
-    if (id === 'zack' || id === 'mickey') {
-      this.moduleRef?.interiorsController?.directNpc?.(id, {
+    if (isInteriorNpc(id)) {
+      const cmd = {
         talking: true,
-        gesture: options.gesture || 'explain',
-        gestureDuration: Math.min(durationSec, 1.6)
-      });
+        talkAmp: options.intensity ?? 0.72
+      };
+      if (options.expression) {
+        cmd.expression = options.expression;
+        cmd.expressionDuration = durationSec + 0.4;
+      }
+      if (options.gesture !== false && options.gesture !== 'none') {
+        cmd.gesture = options.gesture || 'explain';
+        cmd.gestureDuration = Math.min(durationSec, 1.6);
+      }
+      this.moduleRef?.interiorsController?.directNpc?.(id, cmd);
       return true;
     }
     return false;
   }
 
   stopSpeaking(actorId = null) {
-    if (!actorId || String(actorId).toLowerCase() === 'taleel') {
+    const id = actorId ? normalizeActorId(actorId) : null;
+    if (!id || id === 'taleel' || id === 'player') {
       this.moduleRef?.firstPersonArms?.setTalking?.(false);
     }
-    if (!actorId || String(actorId).toLowerCase() === 'iris') {
+    if (!id || id === 'iris') {
       this.moduleRef?.irisPassenger?.setTalking?.(false);
     }
-    if (!actorId || String(actorId).toLowerCase() === 'zack') {
-      this.moduleRef?.interiorsController?.directNpc?.('zack', { talking: false });
+    INTERIOR_NPC_IDS.forEach((npcId) => {
+      if (!id || id === npcId) {
+        this.moduleRef?.interiorsController?.directNpc?.(npcId, { talking: false, talkAmp: 0 });
+      }
+    });
+  }
+
+  drawNpcPistol(actorId) {
+    return this.moduleRef?.interiorsController?.drawNpcPistol?.(normalizeActorId(actorId));
+  }
+
+  fireNpcShot(actorId, targetRef = null) {
+    const pt = targetRef ? this.resolveWorldPoint(targetRef) : null;
+    return this.moduleRef?.interiorsController?.fireNpcShot?.(
+      normalizeActorId(actorId),
+      pt ? { x: pt.x, y: (pt.y || 0) + 1.38, z: pt.z } : null
+    );
+  }
+
+  collapseNpc(actorId, hitFromRef = null) {
+    const pt = hitFromRef ? this.resolveWorldPoint(hitFromRef) : null;
+    return this.moduleRef?.interiorsController?.collapseNpc?.(
+      normalizeActorId(actorId),
+      pt ? pt.x : null,
+      pt ? pt.z : null
+    );
+  }
+
+  _encodeAssetPath(localPath) {
+    const clean = String(localPath || '').trim().replace(/^\.?\//, '');
+    return encodeURI(clean).replace(/#/g, '%23');
+  }
+
+  _loadVoiceBuffer(localPath) {
+    const key = String(localPath || '').trim();
+    if (!key) return Promise.resolve(null);
+    if (this._voiceBuffers.has(key)) return Promise.resolve(this._voiceBuffers.get(key));
+
+    const ctx = this.moduleRef?._getSharedVoiceAudioContext?.(false);
+    if (this._voiceRawBytes.has(key) && ctx && typeof ctx.decodeAudioData === 'function') {
+      const p = ctx.decodeAudioData(this._voiceRawBytes.get(key).slice(0))
+        .then((decoded) => {
+          if (decoded) this._voiceBuffers.set(key, decoded);
+          return decoded || null;
+        })
+        .catch(() => null);
+      this._voicePromises.set(key, p);
+      return p;
     }
-    if (!actorId || String(actorId).toLowerCase() === 'mickey') {
-      this.moduleRef?.interiorsController?.directNpc?.('mickey', { talking: false });
+
+    if (this._voicePromises.has(key)) return this._voicePromises.get(key);
+    if (typeof fetch !== 'function') return Promise.resolve(null);
+
+    const encoded = this._encodeAssetPath(key);
+    const rawUrl = `https://raw.githubusercontent.com/web-verses/seevisions/main/${encoded}`;
+    const p = (async () => {
+      for (const candidate of [encoded, rawUrl]) {
+        try {
+          const res = await fetch(candidate, { cache: 'force-cache' });
+          if (!res.ok) continue;
+          const arr = await res.arrayBuffer();
+          this._voiceRawBytes.set(key, arr);
+          const activeCtx = this.moduleRef?._getSharedVoiceAudioContext?.(true);
+          if (!activeCtx || typeof activeCtx.decodeAudioData !== 'function') {
+            this._voicePromises.delete(key);
+            return null;
+          }
+          const decoded = await activeCtx.decodeAudioData(arr.slice(0));
+          if (decoded) {
+            this._voiceBuffers.set(key, decoded);
+            return decoded;
+          }
+        } catch (_err) {
+          // Try next source
+        }
+      }
+      this._voicePromises.delete(key);
+      return null;
+    })();
+    this._voicePromises.set(key, p);
+    return p;
+  }
+
+  preloadVoices(paths = []) {
+    if (!Array.isArray(paths) || paths.length === 0) return Promise.resolve([]);
+    return Promise.all(paths.map((p) => this._loadVoiceBuffer(p).catch(() => null)));
+  }
+
+  stopVoiceLine() {
+    const cur = this._activeVoice;
+    if (!cur) return;
+    this._activeVoice = null;
+    if (cur.timer) {
+      clearTimeout(cur.timer);
+      cur.timer = null;
+    }
+    if (cur.src) {
+      try {
+        cur.src.onended = null;
+        cur.src.stop();
+        cur.src.disconnect();
+      } catch (_err) {}
+    }
+    if (cur.gain) {
+      try { cur.gain.disconnect(); } catch (_err) {}
+    }
+    if (cur.analyser) {
+      try { cur.analyser.disconnect(); } catch (_err) {}
+    }
+    if (cur.audioEl) {
+      cur.audioEl._disposed = true;
+      try {
+        cur.audioEl.pause();
+        cur.audioEl.removeAttribute('src');
+        cur.audioEl.load();
+      } catch (_err) {}
+    }
+    if (cur.speakerId) {
+      this.stopSpeaking(cur.speakerId);
+    }
+    if (typeof cur.resolve === 'function') {
+      try { cur.resolve({ finished: false, cancelled: true }); } catch (_err) {}
+    }
+  }
+
+  async playVoiceLine(audioPath, speakerId = '', { volume = 0.96, fallbackDuration = 2.2, isCancelled = () => false } = {}) {
+    this.stopVoiceLine();
+    if (!audioPath || isCancelled()) {
+      return { finished: false, cancelled: true };
+    }
+
+    const sId = normalizeActorId(speakerId);
+    const mod = this.moduleRef;
+    const soundEnabled = mod?.isSoundEnabled ? Boolean(mod.isSoundEnabled()) : true;
+    const ctx = mod?._getSharedVoiceAudioContext?.(true);
+    if (ctx && ctx.state === 'suspended' && typeof ctx.resume === 'function') {
+      ctx.resume().catch(() => {});
+    }
+
+    let decoded = this._voiceBuffers.get(audioPath) || null;
+    if (!decoded) {
+      decoded = await this._loadVoiceBuffer(audioPath);
+    }
+    if (isCancelled()) return { finished: false, cancelled: true };
+
+    return new Promise((resolve) => {
+      const state = {
+        speakerId: sId,
+        isCancelled,
+        src: null,
+        gain: null,
+        analyser: null,
+        audioEl: null,
+        timer: null,
+        startedAt: performance.now(),
+        durationSec: decoded?.duration || fallbackDuration,
+        resolve: null
+      };
+
+      const finish = (info = { finished: true, cancelled: false }) => {
+        if (this._activeVoice !== state) return;
+        this._activeVoice = null;
+        if (state.timer) {
+          clearTimeout(state.timer);
+          state.timer = null;
+        }
+        if (state.src) {
+          try {
+            state.src.onended = null;
+            state.src.disconnect();
+          } catch (_err) {}
+        }
+        if (state.gain) {
+          try { state.gain.disconnect(); } catch (_err) {}
+        }
+        if (state.analyser) {
+          try { state.analyser.disconnect(); } catch (_err) {}
+        }
+        if (state.audioEl) {
+          state.audioEl._disposed = true;
+          try {
+            state.audioEl.pause();
+            state.audioEl.removeAttribute('src');
+            state.audioEl.load();
+          } catch (_err) {}
+        }
+        if (sId) this.stopSpeaking(sId);
+        resolve(info);
+      };
+      state.resolve = finish;
+      this._activeVoice = state;
+
+      // Silent / muted fallback preserves line timing and lip animation
+      if (!soundEnabled) {
+        const waitMs = Math.max(450, Math.round((state.durationSec || fallbackDuration) * 1000));
+        state.timer = setTimeout(() => finish({ finished: true, cancelled: false }), waitMs);
+        return;
+      }
+
+      // Preferred path: Web Audio BufferSource + AnalyserNode for crisp real-time RMS lip-sync
+      if (ctx && decoded && ctx.state === 'running') {
+        try {
+          const src = ctx.createBufferSource();
+          src.buffer = decoded;
+          const gain = ctx.createGain();
+          gain.gain.value = Math.max(0.05, Math.min(1.0, volume));
+          const analyser = ctx.createAnalyser();
+          analyser.fftSize = 256;
+          analyser.smoothingTimeConstant = 0.42;
+
+          src.connect(gain);
+          gain.connect(analyser);
+          analyser.connect(ctx.destination);
+
+          src.onended = () => finish({ finished: true, cancelled: false });
+          state.src = src;
+          state.gain = gain;
+          state.analyser = analyser;
+          src.start(0);
+          // Safety deadline in case browser throttles background tab onended
+          state.timer = setTimeout(
+            () => finish({ finished: true, cancelled: false }),
+            Math.max(500, Math.ceil((decoded.duration + 0.35) * 1000))
+          );
+          return;
+        } catch (_err) {
+          // Fall back to HTMLAudioElement below
+        }
+      }
+
+      // Fallback path: HTMLAudioElement + GitHub raw fallback
+      if (typeof Audio !== 'undefined') {
+        const encoded = this._encodeAssetPath(audioPath);
+        const rawUrl = `https://raw.githubusercontent.com/web-verses/seevisions/main/${encoded}`;
+        const el = new Audio(encoded);
+        el._disposed = false;
+        el.preload = 'auto';
+        el.volume = Math.max(0, Math.min(1, volume));
+        let triedRaw = false;
+
+        el.addEventListener('ended', () => finish({ finished: true, cancelled: false }));
+        el.addEventListener('error', () => {
+          if (el._disposed || triedRaw) {
+            finish({ finished: false, cancelled: false });
+            return;
+          }
+          triedRaw = true;
+          el.src = rawUrl;
+          el.load();
+          el.play().catch(() => {});
+        });
+        state.audioEl = el;
+        el.play().catch(() => {
+          // Wait fallback duration even if autoplay gated until next gesture
+        });
+        state.timer = setTimeout(
+          () => finish({ finished: true, cancelled: false }),
+          Math.max(600, Math.ceil((state.durationSec + 0.5) * 1000))
+        );
+        return;
+      }
+
+      state.timer = setTimeout(
+        () => finish({ finished: true, cancelled: false }),
+        Math.max(500, Math.round((state.durationSec || fallbackDuration) * 1000))
+      );
+    });
+  }
+
+  _pushLiveTalkAmplitude(speakerId, amp) {
+    const id = normalizeActorId(speakerId);
+    if (!id || id === 'narrator') return;
+    const clamped = Math.max(0, Math.min(1, amp));
+    if (id === 'taleel' || id === 'player') {
+      this.moduleRef?.firstPersonArms?.setTalking?.(clamped > 0.03, clamped);
+    } else if (id === 'iris') {
+      this.moduleRef?.irisPassenger?.setTalking?.(clamped > 0.03, clamped);
+    } else if (isInteriorNpc(id)) {
+      this.moduleRef?.interiorsController?.directNpc?.(id, {
+        talking: true,
+        talkAmp: clamped
+      });
     }
   }
 
   async playAnimation(actorId, animKey, options = {}) {
-    const id = String(actorId || '').toLowerCase();
+    const id = normalizeActorId(actorId);
     const rig = this.getActorRig(id);
     if (!rig?.playAction) return false;
     return await rig.playAction(animKey, options);
   }
 
   stopAnimation(actorId = null) {
-    if (!actorId || String(actorId).toLowerCase() === 'taleel' || String(actorId).toLowerCase() === 'player') {
+    const id = actorId ? normalizeActorId(actorId) : null;
+    if (!id || id === 'taleel' || id === 'player') {
       this.moduleRef?.firstPersonArms?.stopAction?.();
     }
-    if (!actorId || String(actorId).toLowerCase() === 'iris') {
+    if (!id || id === 'iris') {
       this.moduleRef?.irisPassenger?.stopAction?.();
     }
   }
@@ -439,6 +770,34 @@ export class DriveCinematicActors {
     const mod = this.moduleRef;
     if (!mod || !mod.isActive) return;
 
+    // Sample live audio RMS amplitude for real-time lip-sync
+    if (this._activeVoice) {
+      const av = this._activeVoice;
+      if (typeof av.isCancelled === 'function' && av.isCancelled()) {
+        this.stopVoiceLine();
+      } else if (av.speakerId) {
+        let amp = 0;
+        if (av.analyser) {
+          if (this._timeDomainScratch.length < av.analyser.fftSize) {
+            this._timeDomainScratch = new Uint8Array(av.analyser.fftSize);
+          }
+          av.analyser.getByteTimeDomainData(this._timeDomainScratch);
+          let sumSq = 0;
+          const len = av.analyser.fftSize;
+          for (let i = 0; i < len; i += 1) {
+            const v = (this._timeDomainScratch[i] - 128) / 128;
+            sumSq += v * v;
+          }
+          const rms = Math.sqrt(sumSq / len);
+          amp = Math.max(0, Math.min(1, (rms - 0.014) * 5.8));
+        } else {
+          const t = (performance.now() - av.startedAt) * 0.001;
+          amp = 0.25 + 0.58 * Math.max(0, Math.sin(t * 11.4) * 0.6 + Math.sin(t * 18.7) * 0.4);
+        }
+        this._pushLiveTalkAmplitude(av.speakerId, amp);
+      }
+    }
+
     this.tasks.forEach((task, id) => {
       task.elapsed += dt;
       if (task.elapsed >= task.timeout) {
@@ -469,7 +828,7 @@ export class DriveCinematicActors {
             this.tasks.delete(id);
             task.resolve(true);
           }
-        } else if ((id === 'zack' || id === 'mickey') && task.elapsed > 0.38) {
+        } else if (isInteriorNpc(id) && task.elapsed > 0.38) {
           this.tasks.delete(id);
           task.resolve(true);
         }
@@ -523,7 +882,7 @@ export class DriveCinematicActors {
           this.tasks.delete(id);
           task.resolve(true);
         }
-      } else if (id === 'zack' || id === 'mickey') {
+      } else if (isInteriorNpc(id)) {
         const npc = mod.interiorsController?.getNpc?.(id);
         if (!npc?.root) {
           this.tasks.delete(id);
@@ -545,6 +904,7 @@ export class DriveCinematicActors {
   }
 
   reset() {
+    this.stopVoiceLine();
     this.tasks.forEach((task) => {
       try {
         task.resolve(false);

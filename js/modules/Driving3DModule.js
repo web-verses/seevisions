@@ -248,7 +248,7 @@ import { DriveCinematicCamera } from './DriveCinematicCamera.js?v=1';
 import { DriveCinematicActors } from './DriveCinematicActors.js?v=1';
 import { DriveCinematicUI } from './DriveCinematicUI.js?v=1';
 import { DriveCinematicDirector } from './DriveCinematicDirector.js?v=1';
-import { registerDefaultCinematicScenes } from './DriveCinematicScenes.js?v=1';
+import { registerDefaultCinematicScenes, STORAGE_HEIST_VOICE_PATHS } from './DriveCinematicScenes.js?v=1';
 import {
   DEFAULT_IDLE_FBX_URL,
   DEFAULT_WALK_FBX_URL,
@@ -789,6 +789,8 @@ export class Driving3DModule {
     this.isTriggerHeld = false;
     this._aimPitchKick = 0;
     this.streetMission = { stage: 'text_zack', coffeePickedUp: false };
+    this._storyMusicSuppressed = false;
+    this._storyDialogueActive = false;
     this._interiorUpdateArg = { isDriving: true, position: { x: 0, y: 0, z: 0 } };
     this._toastTimer = null;
     this.crosshairHitEl = null;
@@ -1537,20 +1539,31 @@ export class Driving3DModule {
         height: 1.66
       };
     }
-    if (id === 'zack' || id === 'mickey') {
+    if (id === 'zack' || id === 'mickey' || id === 'man1' || id === 'man2' || id === 'skylar' || id === 'sky') {
+      const lookupId = id === 'sky' ? 'skylar' : id;
       const npcs = this.interiorsController?.npcs || [];
-      const npc = npcs.find((n) => String(n?.id || '').toLowerCase() === id);
+      const npc = npcs.find((n) => String(n?.id || '').toLowerCase() === lookupId);
       if (npc?.root) {
         return {
           x: npc.root.position.x,
           y: npc.root.position.y,
           z: npc.root.position.z,
-          yaw: npc.root.rotation.y || 0,
-          height: 1.74
+          yaw: (npc.root.rotation.y || 0) - Math.PI,
+          height: lookupId === 'skylar' ? 1.68 : 1.76
         };
       }
-      if (id === 'zack') return { x: 30.2, y: 0.14, z: -66.0, yaw: 0, height: 1.74 };
-      return { x: -130.6, y: 0.14, z: -37.5, yaw: 0, height: 1.74 };
+      if (lookupId === 'zack') return { x: 30.2, y: 0.14, z: -66.0, yaw: 0, height: 1.74 };
+      if (lookupId === 'mickey') return { x: -130.6, y: 0.14, z: -37.5, yaw: 0, height: 1.74 };
+      if (lookupId === 'man1') return { x: -45.1, y: 0.14, z: 78.6, yaw: 0, height: 1.76 };
+      if (lookupId === 'man2') return { x: -42.8, y: 0.14, z: 79.8, yaw: 0, height: 1.76 };
+      if (lookupId === 'skylar') return { x: -65.2, y: 0.14, z: 83.2, yaw: 0, height: 1.68 };
+    }
+    if (id === 'mission_locker') {
+      const locker = this.interiorsController?.missionLocker;
+      if (locker) {
+        return { x: locker.x, y: locker.y ?? 0.14, z: locker.z, yaw: 0, height: 1.25 };
+      }
+      return { x: -41.36, y: 0.14, z: 87.48, yaw: 0, height: 1.25 };
     }
     if (id === 'car' || id === 'hero_car') {
       return { x: this.carX, y: this.carY || 0, z: this.carZ, yaw: this.carYaw, height: 1.35 };
@@ -1612,8 +1625,64 @@ export class Driving3DModule {
     }
   }
 
+  setStoryMusicSuppressed(enabled = true) {
+    const next = Boolean(enabled);
+    if (this._storyMusicSuppressed === next) return;
+    this._storyMusicSuppressed = next;
+    if (next) {
+      this._fadeSettingsMenuAudioTo?.(0, 120, true);
+    } else {
+      this.syncPauseMenuMusic?.();
+    }
+  }
+
+  triggerStorageLockerGrab() {
+    if (!this.isStoryInstance?.() || !this.isOnFoot) return false;
+    if (this.streetMission?.stage !== 'storage_grab') return false;
+    if (this.cinematicDirector?.isPlaying?.()) return false;
+    if (this.cinematicDirector?.canPlayScene?.('storage_heist_grab')) {
+      void this.cinematicDirector.playScene('storage_heist_grab');
+      return true;
+    }
+    return false;
+  }
+
   _updateAmbientStoryCinematics(_dt) {
-    // Built-in curbside mission cutscene removed; director remains available for registered scenes.
+    if (!this.isStoryInstance?.() || !this.isOnFoot) return;
+    if (this.activeShopMode || this.pauseMenuOpen || this.settingsPanelOpen || this.fullMapOpen) return;
+    if (this.cinematicDirector?.isPlaying?.()) return;
+
+    const px = this.playerX;
+    const py = this.playerY;
+    const pz = this.playerZ;
+    const stage = this.streetMission?.stage;
+
+    if (stage === 'storage_stash') {
+      // Trigger standoff once Taleel steps down the North Corridor toward the Rear Locker Annex
+      if (px >= -47.2 && px <= -35.5 && pz >= 67.6 && pz <= 86.5 && Math.abs(py - 0.14) < 1.5) {
+        if (this.cinematicDirector?.canPlayScene?.('storage_heist_standoff')) {
+          void this.cinematicDirector.playScene('storage_heist_standoff');
+        }
+      }
+    } else if (stage === 'storage_grab') {
+      const locker = this.interiorsController?.missionLocker;
+      if (locker && locker.inspectReady && !locker.stashTaken) {
+        const d = Math.hypot(px - locker.x, pz - locker.z);
+        if (d < 2.05 && Math.abs(py - locker.y) < 1.5) {
+          this.triggerStorageLockerGrab();
+        }
+      }
+    } else if (stage === 'storage_escape') {
+      if (!this._storyMusicSuppressed) {
+        this.setStoryMusicSuppressed(true);
+      }
+      // Player escaped through Storage Back Door -> Alley -> Laundromat Back Room
+      if (px >= -68.4 && px <= -59.6 && pz >= 73.2 && pz <= 88.8 && Math.abs(py - 0.14) < 1.5) {
+        if (this.cinematicDirector?.canPlayScene?.('storage_heist_laundromat')) {
+          void this.cinematicDirector.playScene('storage_heist_laundromat');
+        }
+      }
+    }
   }
 
   registerEffects() {
@@ -23898,15 +23967,31 @@ export class Driving3DModule {
     const st = this.streetMission?.stage;
     if (st === 'meet_mickey') {
       this.firstPersonArms?.triggerTalk?.(2.5, 0.92);
-      this.streetMission.stage = 'complete';
-      this.adjustCash(450, 'Cotton Club VIP Drop (Mickey)');
-      this.playInteractionAudio('purchase');
-      this.syncStreetMissionWaypoint();
-      this.showPickupToast('Mickey: "Solid work Taleel. Take this $450 cut — stay sharp."', 'cash');
+      if (this.isStoryInstance?.()) {
+        this.streetMission.stage = 'storage_stash';
+        this.interiorsController?.resetMissionActorsAndProps?.();
+        void this.interiorsController?.ensureMissionNpcsLoaded?.();
+        void this.cinematicActors?.preloadVoices?.(STORAGE_HEIST_VOICE_PATHS);
+        this.adjustCash(450, 'Cotton Club VIP Drop (Mickey)');
+        this.playInteractionAudio('purchase');
+        this.syncStreetMissionWaypoint();
+        this.showPickupToast('Mickey: "Solid work Taleel. Head to CoreLite Self-Storage rear annex for the next pickup."', 'mission');
+      } else {
+        this.streetMission.stage = 'complete';
+        this.adjustCash(450, 'Cotton Club VIP Drop (Mickey)');
+        this.playInteractionAudio('purchase');
+        this.syncStreetMissionWaypoint();
+        this.showPickupToast('Mickey: "Solid work Taleel. Take this $450 cut — stay sharp."', 'cash');
+      }
       this.updateMissionAndGpsUI(true);
       return;
     }
     this.firstPersonArms?.triggerTalk?.(2.5, 0.92);
+    if (st === 'storage_stash' || st === 'storage_grab' || st === 'storage_escape') {
+      this.playInteractionAudio('choice');
+      this.showPickupToast('Mickey: "The drop is in the back annex at CoreLite Self-Storage. Stay sharp."', 'info');
+      return;
+    }
     if (st === 'complete') {
       this.playInteractionAudio('choice');
       this.showPickupToast('Mickey: "You\'re locked in with us now, Taleel."', 'info');
@@ -23923,6 +24008,12 @@ export class Driving3DModule {
       this.setActiveMissionMarker(30.0, -62.0, 'Midnight Roast Coffee Shop');
     } else if (st === 'text_mickey' || st === 'meet_mickey') {
       this.setActiveMissionMarker(-126.0, -46.0, 'Cotton Club Night Club');
+    } else if (st === 'storage_stash') {
+      this.setActiveMissionMarker(-18.5, 81.0, 'CoreLite Self-Storage');
+    } else if (st === 'storage_grab') {
+      this.setActiveMissionMarker(-41.36, 87.48, 'Open Storage Locker');
+    } else if (st === 'storage_escape') {
+      this.setActiveMissionMarker(-64.5, 81.2, 'Laundromat Back Room (Skylar)');
     } else {
       this.clearActiveMissionMarker();
     }
@@ -28342,7 +28433,8 @@ export class Driving3DModule {
           isInteriorCam: !this.isOnFoot && (camMode === 'interior' || this.phoneCamBlend > 0.25),
           isHoodOrBumper: !this.isOnFoot && (camMode === 'hood' || camMode === 'bumper'),
           isInsideBuilding: this.isInsideBuilding,
-          isInCustomsGarage: this.isInCustomsGarage
+          isInCustomsGarage: this.isInCustomsGarage,
+          isPaused: Boolean(this._storyMusicSuppressed)
         });
         this.syncRadioHUD();
       }
@@ -30943,7 +31035,7 @@ export class Driving3DModule {
         tc.whooshCooldown = Math.max(0, tc.whooshCooldown - dt);
       }
 
-      if (tc.isPolice && (tc.copState === 'chasing' || tc.copState === 'searching')) {
+      if (tc.isPolice && (tc.copState === 'chasing' || tc.copState === 'searching' || tc.copState === 'story_approach')) {
         if (!this._raceTrafficHidden && !tc.mesh.visible) {
           tc.mesh.visible = true;
         }
@@ -32819,6 +32911,8 @@ export class Driving3DModule {
     this.busSystem = null;
     this.busPanelEl = null;
     this.inBusRide = false;
+    this._storyMusicSuppressed = false;
+    this._storyDialogueActive = false;
     this.policeSystem?.reset?.();
     this.policeSystem = null;
     this.silverRingCircuit = null;
@@ -38832,7 +38926,10 @@ export class Driving3DModule {
         return;
       }
       this.missionCardEl.classList.remove('is-hidden');
-      const titleTxt = st === 'text_mickey' || st === 'meet_mickey' ? 'COTTON CLUB VIP' : 'COFFEE FOR ZACK';
+      let titleTxt = 'COFFEE FOR ZACK';
+      if (st === 'text_mickey' || st === 'meet_mickey') titleTxt = 'COTTON CLUB VIP';
+      else if (st === 'storage_stash' || st === 'storage_grab') titleTxt = 'STORAGE ANNEX PICKUP';
+      else if (st === 'storage_escape') titleTxt = 'ESCAPE TO SKYLAR';
       if (this.missionTitleEl && this.missionTitleEl.textContent !== titleTxt) {
         this.missionTitleEl.textContent = titleTxt;
       }
@@ -38847,6 +38944,9 @@ export class Driving3DModule {
       else if (st === 'meet_zack') objText = 'Deliver the coffee to Zack inside [E]';
       else if (st === 'text_mickey') objText = 'Open Phone [P] -> text new contact Mickey';
       else if (st === 'meet_mickey') objText = 'Drive to Cotton Club & talk to Mickey [E]';
+      else if (st === 'storage_stash') objText = 'Enter CoreLite Self-Storage and walk back to the Rear Locker Annex';
+      else if (st === 'storage_grab') objText = 'Approach & inspect the open locker in the Rear Annex [E]';
+      else if (st === 'storage_escape') objText = 'Exit Storage Back Door through the alley into the back of Suds & Spin Laundromat';
       if (this.missionObjectiveEl && this.missionObjectiveEl.textContent !== objText) {
         this.missionObjectiveEl.textContent = objText;
       }

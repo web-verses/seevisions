@@ -259,9 +259,22 @@ export class DrivePoliceSystem {
     this._bufferPromises = {};
     this._sirenSource = null;
     this._sirenGain = null;
+    this._sirenFilter = null;
     this._synthSiren = null;
     this._sirenDesiredActive = false;
     this._sirenDesiredVolume = 0.35;
+    this._sirenCutoffHz = 4800;
+    this._sirenPlaybackRate = 1.0;
+
+    // Story-mode approaching perimeter response (no heat/busted trigger)
+    this.storyApproachActive = false;
+    this.storyApproachElapsed = 0;
+    this.storyRadioIdx = 0;
+    this.storyRadioCooldown = 3.0;
+    this._storyRadioActive = false;
+    this._storyRadioTimeout = null;
+    this._storyRadioSrc = null;
+    this._storyCruisers = [];
   }
 
   _resolveAudioContext(createIfMissing = false) {
@@ -290,7 +303,7 @@ export class DrivePoliceSystem {
     const ctx = this._resolveAudioContext(true);
     const resumeAndRestore = () => {
       this._preloadBuffers();
-      if (this._sirenDesiredActive && this.heatStars > 0 && this.isSoundEnabled()) {
+      if (this._sirenDesiredActive && (this.heatStars > 0 || this.storyApproachActive) && this.isSoundEnabled()) {
         this._ensureSirenLoopPlaying(this._sirenDesiredVolume);
       }
     };
@@ -315,7 +328,7 @@ export class DrivePoliceSystem {
           .then((decoded) => {
             if (decoded) {
               this._buffers[key] = decoded;
-              if (key === 'siren' && this._sirenDesiredActive && this.heatStars > 0 && this.isSoundEnabled()) {
+              if (key === 'siren' && this._sirenDesiredActive && (this.heatStars > 0 || this.storyApproachActive) && this.isSoundEnabled()) {
                 this._ensureSirenLoopPlaying(this._sirenDesiredVolume);
               }
               return decoded;
@@ -347,7 +360,7 @@ export class DrivePoliceSystem {
           const decoded = await activeCtx.decodeAudioData(arr.slice(0));
           if (decoded) {
             this._buffers[key] = decoded;
-            if (key === 'siren' && this._sirenDesiredActive && this.heatStars > 0 && this.isSoundEnabled()) {
+            if (key === 'siren' && this._sirenDesiredActive && (this.heatStars > 0 || this.storyApproachActive) && this.isSoundEnabled()) {
               this._ensureSirenLoopPlaying(this._sirenDesiredVolume);
             }
             return decoded;
@@ -377,7 +390,7 @@ export class DrivePoliceSystem {
       triedRaw = true;
       el.src = `https://raw.githubusercontent.com/web-verses/seevisions/main/${encoded.replace(/^\.?\//, '')}`;
       el.load();
-      if (!el._disposed && loop && this.heatStars > 0 && this.isSoundEnabled() && !this._sirenSource) {
+      if (!el._disposed && loop && (this.heatStars > 0 || this.storyApproachActive) && this.isSoundEnabled() && !this._sirenSource) {
         el.play().catch(() => {});
       }
     });
@@ -413,12 +426,14 @@ export class DrivePoliceSystem {
     } catch (_err) {}
   }
 
-  _startSynthSirenLoop(ctx, vol = 0.32) {
+  _startSynthSirenLoop(ctx, vol = 0.32, isLongWail = false) {
     if (!ctx || ctx.state !== 'running') return;
-    const targetGain = Math.max(0.04, Math.min(0.28, vol * 0.48));
+    const targetGain = Math.max(0.02, Math.min(0.28, vol * 0.48));
     if (this._synthSiren) {
       try {
-        this._synthSiren.gain.gain.setTargetAtTime(targetGain, ctx.currentTime, 0.06);
+        this._synthSiren.gain.gain.setTargetAtTime(targetGain, ctx.currentTime, 0.08);
+        this._synthSiren.lfo.frequency.setTargetAtTime(isLongWail ? 0.19 : 0.52, ctx.currentTime, 0.1);
+        this._synthSiren.filter.frequency.setTargetAtTime(Math.min(1800, this._sirenCutoffHz || 1050), ctx.currentTime, 0.1);
       } catch (_err) {}
       return;
     }
@@ -430,19 +445,19 @@ export class DrivePoliceSystem {
 
       const lfo = ctx.createOscillator();
       lfo.type = 'sine';
-      lfo.frequency.setValueAtTime(0.55, now);
+      lfo.frequency.setValueAtTime(isLongWail ? 0.19 : 0.55, now);
 
       const lfoDepth = ctx.createGain();
       lfoDepth.gain.setValueAtTime(240, now);
 
       const filter = ctx.createBiquadFilter();
-      filter.type = 'bandpass';
-      filter.frequency.value = 1050;
-      filter.Q.value = 1.6;
+      filter.type = 'lowpass';
+      filter.frequency.value = Math.min(1800, this._sirenCutoffHz || 1050);
+      filter.Q.value = 1.4;
 
       const gain = ctx.createGain();
       gain.gain.setValueAtTime(0.001, now);
-      gain.gain.linearRampToValueAtTime(targetGain, now + 0.12);
+      gain.gain.linearRampToValueAtTime(targetGain, now + 0.14);
 
       lfo.connect(lfoDepth);
       lfoDepth.connect(carrier.frequency);
@@ -522,16 +537,22 @@ export class DrivePoliceSystem {
     } catch (_err) {}
   }
 
-  _ensureSirenLoopPlaying(volume = 0.35) {
+  _ensureSirenLoopPlaying(volume = 0.35, opts = {}) {
     const vol = Math.max(0, Math.min(0.7, Number.isFinite(volume) ? volume : 0.35));
+    const cutoffHz = Math.max(420, Math.min(6000, Number(opts.cutoffHz || this._sirenCutoffHz || 4800)));
+    const rate = Math.max(0.86, Math.min(1.14, Number(opts.playbackRate || this._sirenPlaybackRate || 1.0)));
+    const isLongWail = Boolean(opts.isLongWail);
+
     this._sirenDesiredActive = true;
     this._sirenDesiredVolume = vol;
+    this._sirenCutoffHz = cutoffHz;
+    this._sirenPlaybackRate = rate;
 
     const ctx = this._resolveAudioContext(true);
     if (ctx && ctx.state === 'suspended' && typeof ctx.resume === 'function') {
       ctx.resume().then(() => {
-        if (this._sirenDesiredActive && this.heatStars > 0 && this.isSoundEnabled()) {
-          this._ensureSirenLoopPlaying(this._sirenDesiredVolume);
+        if (this._sirenDesiredActive && (this.heatStars > 0 || this.storyApproachActive) && this.isSoundEnabled()) {
+          this._ensureSirenLoopPlaying(this._sirenDesiredVolume, opts);
         }
       }).catch(() => {});
     }
@@ -546,17 +567,26 @@ export class DrivePoliceSystem {
         } catch (_err) {}
       }
       try {
+        if (!this._sirenFilter) {
+          this._sirenFilter = ctx.createBiquadFilter();
+          this._sirenFilter.type = 'lowpass';
+          this._sirenFilter.frequency.value = cutoffHz;
+          this._sirenFilter.Q.value = 0.7;
+        }
         if (!this._sirenGain) {
           this._sirenGain = ctx.createGain();
           this._sirenGain.gain.value = vol;
+          this._sirenFilter.connect(this._sirenGain);
           this._sirenGain.connect(ctx.destination);
         }
-        this._sirenGain.gain.setTargetAtTime(vol, ctx.currentTime, 0.06);
+        this._sirenFilter.frequency.setTargetAtTime(cutoffHz, ctx.currentTime, 0.14);
+        this._sirenGain.gain.setTargetAtTime(vol, ctx.currentTime, 0.09);
         if (!this._sirenSource) {
           const src = ctx.createBufferSource();
           src.buffer = sirenBuf;
           src.loop = true;
-          src.connect(this._sirenGain);
+          src.playbackRate.value = rate;
+          src.connect(this._sirenFilter);
           src.onended = () => {
             if (this._sirenSource === src) {
               this._sirenSource = null;
@@ -564,6 +594,8 @@ export class DrivePoliceSystem {
           };
           src.start(0);
           this._sirenSource = src;
+        } else {
+          this._sirenSource.playbackRate.setTargetAtTime(rate, ctx.currentTime, 0.08);
         }
         return;
       } catch (_err) {}
@@ -571,7 +603,7 @@ export class DrivePoliceSystem {
 
     // Immediate WebAudio synth siren while decoded MP3 or HTMLAudio warms up
     if (ctx && ctx.state === 'running') {
-      this._startSynthSirenLoop(ctx, vol);
+      this._startSynthSirenLoop(ctx, vol, isLongWail);
     }
 
     if (typeof Audio === 'undefined') return;
@@ -582,6 +614,7 @@ export class DrivePoliceSystem {
       if (!this._sirenAudio) return;
       this._sirenAudio.loop = true;
       this._sirenAudio.volume = vol;
+      this._sirenAudio.playbackRate = rate;
       if (this._sirenAudio.paused) {
         this._sirenAudio.play().then(() => {
           this._stopSynthSirenLoop();
@@ -613,7 +646,12 @@ export class DrivePoliceSystem {
   }
 
   dispose() {
+    this.stopStoryApproach(null);
     this._pauseSirenLoop(true);
+    if (this._sirenFilter) {
+      try { this._sirenFilter.disconnect(); } catch (_err) {}
+      this._sirenFilter = null;
+    }
     if (this._sirenGain) {
       try {
         this._sirenGain.disconnect();
@@ -647,6 +685,7 @@ export class DrivePoliceSystem {
   }
 
   reset() {
+    this.stopStoryApproach(null);
     this.heatStars = 0;
     this.heatPoints = 0;
     this.lastCrimeAtMs = 0;
@@ -1137,6 +1176,384 @@ export class DrivePoliceSystem {
     };
   }
 
+  _getStoryRadioScript() {
+    return [
+      {
+        unit: 'DISPATCH',
+        text: 'All units, be advised: shots fired behind CoreLite Storage. Reports of an unidentified individual linked to a sports sedan.',
+        offset: 0.0,
+        dur: 2.05,
+        rate: 1.0,
+        delayAfter: 6.2
+      },
+      {
+        unit: 'UNIT 14',
+        text: 'Copy Dispatch, Unit 14 rolling south on Grand Ocean Blvd. Sirens wailing, closing on the storage block.',
+        offset: 2.15,
+        dur: 1.9,
+        rate: 0.96,
+        delayAfter: 6.6
+      },
+      {
+        unit: 'DISPATCH',
+        text: 'Additional backup requested at South Cross & Storage Annex — suspect may still be inside or exiting rear.',
+        offset: 4.1,
+        dur: 2.1,
+        rate: 1.03,
+        delayAfter: 6.8
+      },
+      {
+        unit: 'UNIT 07',
+        text: 'Unit 07 turning onto South Cross St. Seeing movement near the alley fence — locking down the south side.',
+        offset: 1.15,
+        dur: 1.85,
+        rate: 1.05,
+        delayAfter: 7.1
+      },
+      {
+        unit: 'UNIT 22',
+        text: 'Unit 22 approaching West Ave behind the laundromat. Lights on — watching the service alley now.',
+        offset: 3.1,
+        dur: 1.95,
+        rate: 0.98,
+        delayAfter: 7.2
+      },
+      {
+        unit: 'DISPATCH',
+        text: 'Units 14 and 07 hold the perimeter, additional backup two blocks out. Keep eyes on that rear alleyway.',
+        offset: 4.95,
+        dur: 2.1,
+        rate: 1.01,
+        delayAfter: 8.0
+      }
+    ];
+  }
+
+  _stopStoryRadioClip() {
+    if (this._storyRadioTimeout) {
+      clearTimeout(this._storyRadioTimeout);
+      this._storyRadioTimeout = null;
+    }
+    if (this._storyRadioSrc) {
+      try {
+        this._storyRadioSrc.stop();
+        this._storyRadioSrc.disconnect();
+      } catch (_err) {}
+      this._storyRadioSrc = null;
+    }
+    this._storyRadioActive = false;
+  }
+
+  _playVhfSquelch(ctx, vol = 0.08) {
+    if (!ctx || ctx.state !== 'running') return;
+    try {
+      const now = ctx.currentTime;
+      const dur = 0.065;
+      const buf = ctx.createBuffer(1, Math.floor(ctx.sampleRate * dur), ctx.sampleRate);
+      const data = buf.getChannelData(0);
+      for (let i = 0; i < data.length; i += 1) {
+        data[i] = (Math.random() * 2 - 1) * (1 - i / data.length);
+      }
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.value = 1850;
+      bp.Q.value = 1.4;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(vol, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + dur);
+      src.connect(bp);
+      bp.connect(g);
+      g.connect(ctx.destination);
+      src.start(now);
+    } catch (_err) {}
+  }
+
+  triggerStoryRadioTransmission(host, forcedIdx = null) {
+    if (!this.storyApproachActive && forcedIdx === null) return false;
+    if (this._storyRadioActive) return false;
+    if (host?._storyDialogueActive) return false;
+
+    const script = this._getStoryRadioScript();
+    const idx = Number.isInteger(forcedIdx)
+      ? Math.max(0, forcedIdx % script.length)
+      : (this.storyRadioIdx % script.length);
+    const entry = script[idx];
+    this.storyRadioIdx = (idx + 1) % script.length;
+    this.storyRadioCooldown = entry.delayAfter || 6.8;
+
+    const soundOn = host?.isSoundEnabled ? Boolean(host.isSoundEnabled()) : Boolean(this.isSoundEnabled());
+    this._storyRadioActive = true;
+    const displayMs = Math.max(2400, Math.round((entry.dur + 1.25) * 1000));
+    host?.cinematicUI?.showPoliceRadio?.(entry.unit, entry.text, displayMs);
+
+    if (soundOn) {
+      this.unlock();
+      const ctx = this._resolveAudioContext(true);
+      this._loadDecodedBuffer('alert', 'assets/police.mp3');
+      const buf = this._buffers.alert;
+      if (ctx && buf && ctx.state === 'running') {
+        try {
+          this._playVhfSquelch(ctx, 0.065);
+          const src = ctx.createBufferSource();
+          src.buffer = buf;
+          src.playbackRate.value = entry.rate || 1.0;
+
+          const hp = ctx.createBiquadFilter();
+          hp.type = 'highpass';
+          hp.frequency.value = 420;
+          const lp = ctx.createBiquadFilter();
+          lp.type = 'lowpass';
+          lp.frequency.value = 2550;
+
+          const gain = ctx.createGain();
+          const baseVol = Math.min(0.42, 0.24 + Math.min(0.18, this.storyApproachElapsed * 0.008));
+          const now = ctx.currentTime;
+          gain.gain.setValueAtTime(0.001, now);
+          gain.gain.linearRampToValueAtTime(baseVol, now + 0.06);
+          gain.gain.setValueAtTime(baseVol, now + Math.max(0.1, entry.dur - 0.14));
+          gain.gain.linearRampToValueAtTime(0.001, now + entry.dur);
+
+          src.connect(hp);
+          hp.connect(lp);
+          lp.connect(gain);
+          gain.connect(ctx.destination);
+
+          const startOffset = Math.max(0, Math.min(Math.max(0, buf.duration - 0.6), entry.offset || 0));
+          const playDur = Math.min(entry.dur, Math.max(0.4, buf.duration - startOffset));
+          src.start(now + 0.04, startOffset, playDur);
+          this._storyRadioSrc = src;
+          src.onended = () => {
+            if (this._storyRadioSrc === src) this._storyRadioSrc = null;
+          };
+        } catch (_err) {}
+      } else if (typeof Audio !== 'undefined') {
+        try {
+          if (!this._alertAudio) {
+            this._alertAudio = this._createAudioEl('assets/police.mp3', { loop: false, volume: 0.28 });
+          }
+          if (this._alertAudio) {
+            this._alertAudio.currentTime = Math.min(3.5, entry.offset || 0);
+            this._alertAudio.volume = 0.26;
+            this._alertAudio.play().catch(() => {});
+          }
+        } catch (_err) {}
+      }
+    }
+
+    this._storyRadioTimeout = setTimeout(() => {
+      this._storyRadioActive = false;
+      this._storyRadioTimeout = null;
+    }, Math.round((entry.dur + 0.6) * 1000));
+    return true;
+  }
+
+  startStoryApproach(host) {
+    if (!host || !Array.isArray(host.trafficCars)) return;
+    this.unlock();
+    this._preloadBuffers();
+    this.storyApproachActive = true;
+    this.storyApproachElapsed = 0;
+    this.storyRadioIdx = 0;
+    this.storyRadioCooldown = 3.2;
+    this._storyCruisers = [];
+
+    const cops = host.trafficCars.filter((tc) => tc && tc.isPolice);
+    const routes = [
+      // Approaching along Grand Ocean Blvd (East of Self-Storage)
+      {
+        startX: -5.5,
+        startZ: -18,
+        yaw: Math.PI,
+        waypoints: [
+          { x: -5.5, z: 68, speed: 17.5 },
+          { x: -5.5, z: 92, speed: 11.5 }
+        ],
+        holdX: -5.5,
+        holdZ: 90
+      },
+      // Approaching along South Cross St (South of Storage / Alley)
+      {
+        startX: 46,
+        startZ: 104.0,
+        yaw: Math.PI * 0.5,
+        waypoints: [
+          { x: -16, z: 104.0, speed: 18.0 },
+          { x: -46, z: 104.0, speed: 10.5 }
+        ],
+        holdX: -48,
+        holdZ: 104.0
+      },
+      // Approaching along West Ave (West of Suds & Spin Laundromat)
+      {
+        startX: -96.5,
+        startZ: -16,
+        yaw: Math.PI,
+        waypoints: [
+          { x: -96.5, z: 66, speed: 16.5 },
+          { x: -96.5, z: 86, speed: 9.5 }
+        ],
+        holdX: -96.5,
+        holdZ: 86
+      }
+    ];
+
+    for (let i = 0; i < Math.min(3, cops.length); i += 1) {
+      const tc = cops[i];
+      const spec = routes[i];
+      tc.copState = 'story_approach';
+      tc.x = spec.startX;
+      tc.z = spec.startZ;
+      tc.y = host.sampleElevationAt?.(tc.x, tc.z, 0) ?? 0;
+      tc.yaw = spec.yaw;
+      tc.fwdX = -Math.sin(tc.yaw);
+      tc.fwdZ = -Math.cos(tc.yaw);
+      tc.currentSpeed = 12.5;
+      tc.speed = 12.5;
+      tc.crashTimer = 0;
+      tc._strobeSeed = (i + 1) * 1.41;
+      tc._storyRoute = {
+        waypoints: spec.waypoints,
+        wpIdx: 0,
+        holdX: spec.holdX,
+        holdZ: spec.holdZ
+      };
+      if (tc.mesh) {
+        tc.mesh.visible = true;
+        tc.mesh.position.set(tc.x, tc.y, tc.z);
+        tc.mesh.rotation.set(0, tc.yaw + (tc.extraRotY || 0), 0);
+      }
+      this._storyCruisers.push(tc);
+    }
+  }
+
+  stopStoryApproach(host = null) {
+    this.storyApproachActive = false;
+    this.storyApproachElapsed = 0;
+    this._stopStoryRadioClip();
+    host?.cinematicUI?.hidePoliceRadio?.();
+    if (this.heatStars <= 0) {
+      this._pauseSirenLoop(true);
+    }
+    if (this._storyCruisers.length && host) {
+      for (let i = 0; i < this._storyCruisers.length; i += 1) {
+        const tc = this._storyCruisers[i];
+        delete tc._storyRoute;
+        this._snapCruiserBackToTraffic(tc, host);
+      }
+    }
+    this._storyCruisers = [];
+  }
+
+  _updateStoryApproach(dt, host) {
+    this.storyApproachElapsed += dt;
+    const px = host.isOnFoot ? host.playerX : host.carX;
+    const pz = host.isOnFoot ? host.playerZ : host.carZ;
+
+    let nearestDist = Infinity;
+    for (let i = 0; i < this._storyCruisers.length; i += 1) {
+      const tc = this._storyCruisers[i];
+      if (!tc) continue;
+      const route = tc._storyRoute;
+      if (route) {
+        const wp = route.waypoints[route.wpIdx] || { x: route.holdX, z: route.holdZ, speed: 6.5 };
+        const dx = wp.x - tc.x;
+        const dz = wp.z - tc.z;
+        const d = Math.hypot(dx, dz);
+        if (d < 3.4 && route.wpIdx < route.waypoints.length - 1) {
+          route.wpIdx += 1;
+        }
+        const curWp = route.waypoints[route.wpIdx] || wp;
+        const gx = curWp.x - tc.x;
+        const gz = curWp.z - tc.z;
+        const gd = Math.hypot(gx, gz) || 0.001;
+        const atHold = route.wpIdx >= route.waypoints.length - 1 && gd < 3.2;
+
+        const desiredYaw = Math.atan2(-gx, -gz);
+        let yDiff = desiredYaw - tc.yaw;
+        yDiff = Math.atan2(Math.sin(yDiff), Math.cos(yDiff));
+        if (!atHold) {
+          const maxTurn = 1.95 * dt;
+          tc.yaw += Math.max(-maxTurn, Math.min(maxTurn, yDiff));
+        }
+        tc.fwdX = -Math.sin(tc.yaw);
+        tc.fwdZ = -Math.cos(tc.yaw);
+
+        const targetSpd = atHold ? 0 : Math.min(curWp.speed, Math.max(4.5, gd * 0.8));
+        tc.currentSpeed = (tc.currentSpeed || 0) + (targetSpd - (tc.currentSpeed || 0)) * Math.min(1, 2.8 * dt);
+        tc.speed = tc.currentSpeed;
+        tc.x += tc.fwdX * tc.currentSpeed * dt;
+        tc.z += tc.fwdZ * tc.currentSpeed * dt;
+        tc.y = host.sampleElevationAt?.(tc.x, tc.z, 0) ?? 0;
+
+        if (tc.mesh) {
+          tc.mesh.visible = true;
+          tc.mesh.position.set(tc.x, tc.y, tc.z);
+          tc.mesh.rotation.set(0, tc.yaw + (tc.extraRotY || 0), 0);
+        }
+
+        const strobePhase = (this.flashClock * 4.2 + (tc._strobeSeed || 0)) % 1.0;
+        const redOn = strobePhase < 0.44 && (strobePhase < 0.16 || strobePhase > 0.24);
+        const blueOn = strobePhase >= 0.5 && (strobePhase < 0.66 || strobePhase > 0.74);
+        if (tc.policeRedMat) tc.policeRedMat.emissiveIntensity = redOn ? 4.4 : 0.14;
+        if (tc.policeBlueMat) tc.policeBlueMat.emissiveIntensity = blueOn ? 4.4 : 0.14;
+        if (tc.policeRedHalosGroup) tc.policeRedHalosGroup.visible = redOn;
+        if (tc.policeBlueHalosGroup) tc.policeBlueHalosGroup.visible = blueOn;
+        if (tc.policeRedPool) tc.policeRedPool.visible = redOn;
+        if (tc.policeBluePool) tc.policeBluePool.visible = blueOn;
+
+        host.updateTrafficVehicleLights?.(tc, {
+          isNotDay: host.isNotDaySky?.() ?? true,
+          forceHeadlightsOn: true,
+          braking: atHold || targetSpd < tc.currentSpeed - 1.2,
+          turnSig: 0,
+          blinkPhase: 0
+        });
+      }
+      const dist = Math.hypot(tc.x - px, tc.z - pz);
+      if (dist < nearestDist) nearestDist = dist;
+    }
+
+    // Distance-attenuated LONG WAIL siren + indoor wall attenuation
+    const soundOn = host?.isSoundEnabled ? Boolean(host.isSoundEnabled()) : Boolean(this.isSoundEnabled());
+    if (soundOn) {
+      const inStorage = px >= -48 && px <= -19 && pz >= 72.5 && pz <= 89.5;
+      const inLaundromat = px >= -88.5 && px <= -58 && pz >= 72 && pz <= 89.5;
+      const indoors = inStorage || inLaundromat;
+
+      const maxAudioRange = 170;
+      const clampedDist = Number.isFinite(nearestDist) ? Math.min(maxAudioRange, Math.max(10, nearestDist)) : 92;
+      const distFactor = Math.max(0, Math.min(1, 1 - clampedDist / maxAudioRange));
+      const buildup = Math.min(1, 0.28 + this.storyApproachElapsed * 0.055);
+
+      // Slow ~0.19 Hz (5.2s period) long-WAIL pitch + swell contour
+      const wailWave = 0.5 - 0.5 * Math.cos(this.flashClock * Math.PI * 2 * 0.19);
+      const wailEnv = 0.72 + 0.28 * wailWave;
+      const wailRate = 0.92 + 0.14 * wailWave;
+
+      let targetVol = (0.045 + 0.44 * Math.pow(distFactor, 1.35)) * buildup * wailEnv;
+      if (indoors) targetVol *= 0.64;
+      if (host._storyDialogueActive) targetVol *= 0.42;
+
+      this._ensureSirenLoopPlaying(Math.max(0.03, Math.min(0.48, targetVol)), {
+        cutoffHz: indoors ? 720 : 4600,
+        playbackRate: wailRate,
+        isLongWail: true
+      });
+    } else {
+      this._pauseSirenLoop(false);
+    }
+
+    // Staggered unscripted police radio transmissions (never simultaneous, never over character dialogue)
+    if (!this._storyRadioActive && !host._storyDialogueActive) {
+      this.storyRadioCooldown -= dt;
+      if (this.storyRadioCooldown <= 0) {
+        this.triggerStoryRadioTransmission(host);
+      }
+    }
+  }
+
   update(dt, host) {
     if (!host || !Array.isArray(host.trafficCars)) return;
     const cops = this._copsScratch || (this._copsScratch = []);
@@ -1149,6 +1566,11 @@ export class DrivePoliceSystem {
     if (cops.length === 0) return;
 
     this.flashClock += dt;
+
+    if (this.storyApproachActive && this.heatStars <= 0) {
+      this._updateStoryApproach(dt, host);
+      return;
+    }
 
     const chasePaused = Boolean(
       host.isInsideBuilding ||

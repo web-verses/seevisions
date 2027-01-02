@@ -141,11 +141,20 @@ export class DriveInteriorsController {
     this.coffeeCupMesh = null;
     this.zackPos = new THREE.Vector3(30.2, 0.14, -66.0);
     this.mickeyPos = new THREE.Vector3(-130.6, 0.14, -37.5);
+    this.man1Pos = new THREE.Vector3(-45.1, 0.14, 78.6);
+    this.man2Pos = new THREE.Vector3(-42.8, 0.14, 79.8);
+    this.skylarPos = new THREE.Vector3(-65.2, 0.14, 83.2);
     this.cottonClubEntrancePos = new THREE.Vector3(-113.0, 0.14, -46.0);
     this.coffeeShopEntrancePos = new THREE.Vector3(21.0, 0.14, -62.0);
     this.gunStoreEntrancePos = new THREE.Vector3(-21.0, 0.14, 57.0);
     this.storageEntrancePos = new THREE.Vector3(-19.0, 0.14, 81.0);
     this.clothingEntrancePos = new THREE.Vector3(-21.0, 0.14, 26.0);
+
+    this.missionLocker = null;
+    this.laundryStashDropProp = null;
+    this._missionNpcsLoadPromise = null;
+    this._npcFbxRawCache = {};
+    this._npcBulletTracers = [];
 
     this.npcs = []; // { id, name, group, mixer, action, idleTime, fallbackPhase }
     this._idleFbxClipRaw = null;
@@ -1513,6 +1522,7 @@ export class DriveInteriorsController {
       const bones = {};
       const restLocalQuats = new Map();
       const restLocalPositions = new Map();
+      const morphMeshes = [];
       model.traverse((obj) => {
         if (obj.isLight || obj.isCamera) return;
         if (obj.isBone) {
@@ -1529,6 +1539,9 @@ export class DriveInteriorsController {
           if (tintJacket && obj.material && !Array.isArray(obj.material)) {
             obj.material = obj.material.clone();
             obj.material.color.lerp(new THREE.Color(tintJacket), 0.35);
+          }
+          if (obj.morphTargetDictionary && Array.isArray(obj.morphTargetInfluences)) {
+            morphMeshes.push({ mesh: obj, dict: obj.morphTargetDictionary, inf: obj.morphTargetInfluences });
           }
         }
       });
@@ -1557,32 +1570,86 @@ export class DriveInteriorsController {
       root.add(model);
       this.moduleRef.scene.add(root);
 
-      if (typeof this.moduleRef.createWorldTagSprite === 'function') {
-        const tag = this.moduleRef.createWorldTagSprite(name, id === 'zack' ? 'Mission Contact' : 'Club Contact', '#52ecff', 0.52);
-        tag.position.set(0, 2.05, 0);
-        root.add(tag);
-      }
-
-      this.npcs.push({
+      const npcRecord = {
         id,
         name,
         root,
         model,
         mixer,
         bones,
+        morphMeshes,
         restLocalQuats,
         restLocalPositions,
         idleAction,
         walkAction: null,
+        pistolGrabAction: null,
+        pistolIdleAction: null,
+        pistolProp: null,
         walkLoadStarted: false,
+        combatClipsStarted: false,
         homePos: pos.clone(),
         homeYaw: yaw,
         phase: Math.random() * 6.28,
         cinematicState: null
-      });
+      };
+
+      if (typeof this.moduleRef.createWorldTagSprite === 'function' && (id === 'zack' || id === 'mickey' || id === 'skylar')) {
+        const sub = id === 'zack' ? 'Mission Contact' : (id === 'mickey' ? 'Club Contact' : 'Back Room');
+        const accent = id === 'skylar' ? '#ff9de2' : '#52ecff';
+        const tag = this.moduleRef.createWorldTagSprite(name, sub, accent, 0.52);
+        tag.position.set(0, 2.05, 0);
+        root.add(tag);
+      }
+
+      this.npcs.push(npcRecord);
+      return npcRecord;
     } catch (err) {
       console.warn('[DriveInteriorsBuilder] Failed spawning NPC', id, err);
+      return null;
     }
+  }
+
+  async _loadNpcGltfWithFallback(gltfLoader, urls = [], label = 'NPC') {
+    const THREE = this.THREE;
+    const skelMod = await this.moduleRef?.importAddon?.('utils/SkeletonUtils.js').catch(() => null);
+    const profile = getQualityProfile();
+    for (let i = 0; i < urls.length; i += 1) {
+      try {
+        const gltf = await loadGltfCached(THREE, gltfLoader, urls[i], {
+          skeletonUtils: skelMod,
+          clone: true,
+          maxTexSize: profile.maxTexSize,
+          dataTexSize: profile.dataTexSize,
+          stripDataMaps: Boolean(profile.ultraLiteFragment),
+          maxAnisotropy: profile.maxAnisotropy,
+          label
+        });
+        if (gltf?.scene) return { gltf, skelMod };
+      } catch (_err) {
+        // Try next candidate
+      }
+    }
+    return { gltf: null, skelMod };
+  }
+
+  async _spawnNpcMultiUrl({ id, name, urls, pos, yaw, fbxData }) {
+    if (this.getNpc(id)) return this.getNpc(id);
+    const gltfLoader = await this._getGltfLoader();
+    if (!gltfLoader) return null;
+    const skelMod = await this.moduleRef?.importAddon?.('utils/SkeletonUtils.js').catch(() => null);
+    for (let i = 0; i < urls.length; i += 1) {
+      const rec = await this._spawnNpc({
+        id,
+        name,
+        url: urls[i],
+        pos,
+        yaw,
+        fbxData,
+        skeletonUtils: skelMod
+      });
+      if (rec) return rec;
+    }
+    return null;
   }
 
   async ensureNpcsLoaded() {
@@ -1591,6 +1658,306 @@ export class DriveInteriorsController {
       await this._loadSharedIdleFbxAndAttachNpcs();
     }
     return this.npcs;
+  }
+
+  async ensureMissionNpcsLoaded() {
+    if (this.moduleRef && !this.moduleRef.isStoryInstance?.()) return [];
+    const existingAll = this.getNpc('man1') && this.getNpc('man2') && this.getNpc('skylar');
+    if (existingAll) return this.npcs;
+    if (this._missionNpcsLoadPromise) return this._missionNpcsLoadPromise;
+
+    this._missionNpcsLoadPromise = (async () => {
+      try {
+        if (!this._idleFbxClipRaw) {
+          const fbxLoader = await this._getFbxLoader().catch(() => null);
+          if (fbxLoader) {
+            const fbxObj = await loadFbxCached(fbxLoader, './assets/Breathing Idle.fbx', 'Breathing Idle.fbx').catch(() => null);
+            if (fbxObj?.animations?.length) {
+              this._idleFbxClipRaw = { fbxObj, anim: fbxObj.animations[0] };
+            }
+          }
+        }
+        const fbxData = this._idleFbxClipRaw;
+
+        const yaw1to2 = Math.atan2(-(this.man2Pos.x - this.man1Pos.x), -(this.man2Pos.z - this.man1Pos.z)) + Math.PI;
+        const yaw2to1 = Math.atan2(-(this.man1Pos.x - this.man2Pos.x), -(this.man1Pos.z - this.man2Pos.z)) + Math.PI;
+        const skyYaw = Math.PI * 0.5 + Math.PI; // facing +X toward back laundry door
+
+        await Promise.all([
+          this._spawnNpcMultiUrl({
+            id: 'man1',
+            name: 'Dealer 1',
+            urls: ['./assets/bad guy1.glb', './assets/zack.glb', './assets/character___rigged.glb'],
+            pos: this.man1Pos,
+            yaw: yaw1to2,
+            fbxData
+          }),
+          this._spawnNpcMultiUrl({
+            id: 'man2',
+            name: 'Dealer 2',
+            urls: ['./assets/bad guy2.glb', './assets/zack.glb', './assets/character___rigged.glb'],
+            pos: this.man2Pos,
+            yaw: yaw2to1,
+            fbxData
+          }),
+          this._spawnNpcMultiUrl({
+            id: 'skylar',
+            name: 'Skylar',
+            urls: ['./assets/skylar.glb', './assets/fashioncharacter___rigged.glb'],
+            pos: this.skylarPos,
+            yaw: skyYaw,
+            fbxData
+          })
+        ]);
+
+        const m1 = this.getNpc('man1');
+        const m2 = this.getNpc('man2');
+        const sky = this.getNpc('skylar');
+        await Promise.all([
+          m1 ? this.ensureNpcCombatClips(m1) : Promise.resolve(),
+          m2 ? this.ensureNpcCombatClips(m2) : Promise.resolve(),
+          m1 ? this._attachNpcPistol(m1) : Promise.resolve(),
+          m2 ? this._attachNpcPistol(m2) : Promise.resolve(),
+          sky ? this.ensureNpcWalkClip(sky) : Promise.resolve()
+        ]);
+      } catch (err) {
+        console.warn('[DriveInteriorsBuilder] Mission NPC load warning:', err);
+      } finally {
+        this._missionNpcsLoadPromise = null;
+      }
+      return this.npcs;
+    })();
+
+    return this._missionNpcsLoadPromise;
+  }
+
+  async _attachNpcPistol(npc) {
+    if (!npc || npc.pistolProp || !npc.bones?.mixamorigRightHand) return npc?.pistolProp || null;
+    try {
+      const THREE = this.THREE;
+      const gltfLoader = await this._getGltfLoader();
+      if (!gltfLoader) return null;
+      const gltf = await loadGltfCached(THREE, gltfLoader, './assets/glock_18c.glb', {
+        clone: true,
+        label: 'NPC Glock 18c'
+      });
+      if (!gltf?.scene || this.moduleRef?.disposed) return null;
+
+      const wrap = new THREE.Group();
+      const gun = gltf.scene;
+      const box = new THREE.Box3().setFromObject(gun);
+      const size = new THREE.Vector3();
+      box.getSize(size);
+      const maxDim = Math.max(0.001, size.x, size.y, size.z);
+      const targetLen = 0.23;
+      gun.scale.setScalar(targetLen / maxDim);
+      gun.rotation.set(Math.PI * 0.5, 0, Math.PI * 0.5);
+      gun.position.set(0.02, 0.08, 0.04);
+
+      const muzzleFlash = new THREE.Mesh(
+        new THREE.SphereGeometry(0.085, 8, 8),
+        new THREE.MeshBasicMaterial({ color: 0xffd27a, transparent: true, opacity: 0.92 })
+      );
+      muzzleFlash.position.set(0.02, 0.20, 0.08);
+      muzzleFlash.visible = false;
+
+      wrap.add(gun, muzzleFlash);
+      wrap.visible = false;
+      npc.bones.mixamorigRightHand.add(wrap);
+      npc.pistolProp = { root: wrap, muzzleFlash, flashTimer: 0 };
+      return npc.pistolProp;
+    } catch (_err) {
+      return null;
+    }
+  }
+
+  async ensureNpcCombatClips(npc) {
+    if (!npc || npc.combatClipsStarted || !npc.mixer || !npc.bones?.mixamorigHips) return;
+    npc.combatClipsStarted = true;
+    try {
+      const fbxLoader = await this._getFbxLoader().catch(() => null);
+      if (!fbxLoader) return;
+      const loadClip = async (path, label, loopOnce = false) => {
+        const fbx = await loadFbxCached(fbxLoader, path, label).catch(() => null);
+        const anim = fbx?.animations?.[0];
+        if (!anim) return null;
+        const baked = this._retargetIdleClip(
+          fbx,
+          anim,
+          npc.bones,
+          npc.restLocalQuats,
+          npc.restLocalPositions,
+          npc.model
+        );
+        if (!baked) return null;
+        const act = npc.mixer.clipAction(baked);
+        act.setLoop(loopOnce ? this.THREE.LoopOnce : this.THREE.LoopRepeat, loopOnce ? 1 : Infinity);
+        if (loopOnce) act.clampWhenFinished = true;
+        act.setEffectiveWeight(0);
+        act.play();
+        return act;
+      };
+      const [grabAct, pistolIdleAct] = await Promise.all([
+        loadClip('./assets/Grabbing Pistol.fbx', 'Grabbing Pistol.fbx', true),
+        loadClip('./assets/pistol idle.fbx', 'pistol idle.fbx', false)
+      ]);
+      npc.pistolGrabAction = grabAct;
+      npc.pistolIdleAction = pistolIdleAct;
+    } catch (_err) {}
+  }
+
+  drawNpcPistol(id) {
+    const npc = this.getNpc(id);
+    if (!npc) return;
+    if (!npc.cinematicState) {
+      npc.cinematicState = {
+        active: true,
+        targetPos: null,
+        targetYaw: null,
+        walkSpeed: 2.2,
+        gesture: null,
+        posture: 'standing',
+        talking: false,
+        talkAmp: 0,
+        talkPhase: 0,
+        expression: 'neutral',
+        expressionTimer: 0,
+        armed: false,
+        drawTimer: 0,
+        collapsed: false,
+        collapseProgress: 0,
+        collapseDirX: 0,
+        collapseDirZ: 1
+      };
+    }
+    npc.cinematicState.active = true;
+    npc.cinematicState.armed = true;
+    npc.cinematicState.drawTimer = 0.85;
+    if (npc.pistolProp?.root) npc.pistolProp.root.visible = true;
+    if (npc.pistolGrabAction) {
+      npc.pistolGrabAction.reset();
+      npc.pistolGrabAction.setEffectiveWeight(1);
+      npc.pistolGrabAction.play();
+    }
+  }
+
+  fireNpcShot(id, targetPos = null) {
+    const npc = this.getNpc(id);
+    if (!npc?.root) return;
+    if (npc.pistolProp) {
+      npc.pistolProp.root.visible = true;
+      if (npc.pistolProp.muzzleFlash) {
+        npc.pistolProp.muzzleFlash.visible = true;
+        npc.pistolProp.flashTimer = 0.10;
+      }
+    }
+    if (npc.cinematicState) {
+      npc.cinematicState.recoilTimer = 0.18;
+    }
+
+    // Play real gunshot audio via weaponsSystem if ready
+    const ws = this.moduleRef?.weaponsSystem;
+    if (ws && typeof ws._playFireSound === 'function') {
+      try {
+        ws._playFireSound('glock_18c');
+      } catch (_err) {}
+    } else {
+      this.moduleRef?.playInteractionAudio?.('impact', 0.95);
+    }
+
+    // Spawn brief bright bullet tracer between shooter and opponent
+    if (targetPos && this.moduleRef?.scene && this.THREE) {
+      const THREE = this.THREE;
+      const sx = npc.root.position.x;
+      const sy = npc.root.position.y + 1.38;
+      const sz = npc.root.position.z;
+      const tx = Number(targetPos.x ?? sx);
+      const ty = Number(targetPos.y ?? sy);
+      const tz = Number(targetPos.z ?? sz);
+      const geo = new THREE.BufferGeometry().setFromPoints([
+        new THREE.Vector3(sx, sy, sz),
+        new THREE.Vector3(tx, ty, tz)
+      ]);
+      const mat = new THREE.LineBasicMaterial({ color: 0xffe49e, transparent: true, opacity: 0.95 });
+      const line = new THREE.Line(geo, mat);
+      this.moduleRef.scene.add(line);
+      this._npcBulletTracers.push({ line, geo, mat, life: 0.11 });
+    }
+  }
+
+  collapseNpc(id, hitFromX = null, hitFromZ = null) {
+    const npc = this.getNpc(id);
+    if (!npc) return;
+    if (!npc.cinematicState) {
+      npc.cinematicState = { active: true, talking: false, talkAmp: 0, talkPhase: 0 };
+    }
+    const cs = npc.cinematicState;
+    cs.active = true;
+    cs.talking = false;
+    cs.talkAmp = 0;
+    cs.armed = false;
+    cs.collapsed = true;
+    cs.collapseProgress = 0;
+    if (Number.isFinite(hitFromX) && Number.isFinite(hitFromZ) && npc.root) {
+      const dx = npc.root.position.x - hitFromX;
+      const dz = npc.root.position.z - hitFromZ;
+      const len = Math.hypot(dx, dz) || 1;
+      cs.collapseDirX = dx / len;
+      cs.collapseDirZ = dz / len;
+    } else {
+      cs.collapseDirX = 0;
+      cs.collapseDirZ = -1;
+    }
+    if (npc.pistolProp?.root) npc.pistolProp.root.visible = false;
+  }
+
+  resetMissionActorsAndProps() {
+    const resetOne = (id, pos, yaw) => {
+      const npc = this.getNpc(id);
+      if (!npc) return;
+      npc.cinematicState = null;
+      if (npc.root) {
+        npc.root.visible = true;
+        npc.root.position.copy(pos);
+        npc.root.rotation.set(0, yaw, 0);
+      }
+      if (npc.idleAction) npc.idleAction.setEffectiveWeight(1);
+      if (npc.walkAction) npc.walkAction.setEffectiveWeight(0);
+      if (npc.pistolGrabAction) npc.pistolGrabAction.setEffectiveWeight(0);
+      if (npc.pistolIdleAction) npc.pistolIdleAction.setEffectiveWeight(0);
+      if (npc.pistolProp?.root) npc.pistolProp.root.visible = false;
+      this._resetNpcMorphs(npc);
+    };
+
+    const yaw1to2 = Math.atan2(-(this.man2Pos.x - this.man1Pos.x), -(this.man2Pos.z - this.man1Pos.z)) + Math.PI;
+    const yaw2to1 = Math.atan2(-(this.man1Pos.x - this.man2Pos.x), -(this.man1Pos.z - this.man2Pos.z)) + Math.PI;
+    resetOne('man1', this.man1Pos, yaw1to2);
+    resetOne('man2', this.man2Pos, yaw2to1);
+    resetOne('skylar', this.skylarPos, Math.PI * 0.5 + Math.PI);
+
+    if (this.missionLocker) {
+      this.missionLocker.openAmount = 0;
+      this.missionLocker.targetOpen = 0;
+      this.missionLocker.stashTaken = false;
+      this.missionLocker.inspectReady = false;
+      if (this.missionLocker.doorPivot) {
+        this.missionLocker.doorPivot.rotation.y = this.missionLocker.closedRotY;
+      }
+      if (this.missionLocker.stashGroup) this.missionLocker.stashGroup.visible = true;
+      if (this.missionLocker.interiorGlowMesh) this.missionLocker.interiorGlowMesh.visible = false;
+    }
+    if (this.laundryStashDropProp) {
+      this.laundryStashDropProp.visible = false;
+    }
+  }
+
+  _resetNpcMorphs(npc) {
+    if (!npc?.morphMeshes) return;
+    for (let i = 0; i < npc.morphMeshes.length; i += 1) {
+      const inf = npc.morphMeshes[i].inf;
+      if (!inf) continue;
+      for (let j = 0; j < inf.length; j += 1) inf[j] = 0;
+    }
   }
 
   getNpc(id) {
@@ -1639,7 +2006,14 @@ export class DriveInteriorsController {
         gesture: null,
         posture: 'standing',
         talking: false,
-        talkPhase: 0
+        talkAmp: 0,
+        talkPhase: 0,
+        expression: 'neutral',
+        expressionTimer: 0,
+        armed: false,
+        drawTimer: 0,
+        collapsed: false,
+        collapseProgress: 0
       };
     }
     const cs = npc.cinematicState;
@@ -1662,6 +2036,14 @@ export class DriveInteriorsController {
     }
     if (cmd.talking !== undefined) {
       cs.talking = Boolean(cmd.talking);
+      if (!cs.talking) cs.talkAmp = 0;
+    }
+    if (Number.isFinite(cmd.talkAmp)) {
+      cs.talkAmp = Math.max(0, Math.min(1, Number(cmd.talkAmp)));
+    }
+    if (cmd.expression) {
+      cs.expression = String(cmd.expression).toLowerCase();
+      cs.expressionTimer = Math.max(0.8, Number(cmd.expressionDuration || 3.2));
     }
     return true;
   }
@@ -1669,9 +2051,19 @@ export class DriveInteriorsController {
   clearNpcDirection(id = null) {
     const list = id ? [this.getNpc(id)].filter(Boolean) : this.npcs;
     list.forEach((npc) => {
+      if (npc.cinematicState?.collapsed) {
+        // Keep collapsed bodies down until mission reset
+        npc.cinematicState.talking = false;
+        npc.cinematicState.talkAmp = 0;
+        npc.cinematicState.gesture = null;
+        return;
+      }
       npc.cinematicState = null;
       if (npc.idleAction) npc.idleAction.setEffectiveWeight(1);
       if (npc.walkAction) npc.walkAction.setEffectiveWeight(0);
+      if (npc.pistolGrabAction) npc.pistolGrabAction.setEffectiveWeight(0);
+      if (npc.pistolIdleAction) npc.pistolIdleAction.setEffectiveWeight(0);
+      this._resetNpcMorphs(npc);
     });
   }
 
@@ -1982,6 +2374,19 @@ export class DriveInteriorsController {
       };
     }
 
+    // 2c. Openable Annex Cocaine Locker (during Storage Heist Grab phase)
+    const locker = this.missionLocker;
+    if (locker && locker.inspectReady && !locker.stashTaken) {
+      const dLocker = Math.hypot(px - locker.x, pz - locker.z);
+      if (dLocker < 2.65 && Math.abs(py - locker.y) < 1.5) {
+        return {
+          kind: 'mission_locker',
+          label: 'Inspect Open Locker',
+          action: () => this.moduleRef?.triggerStorageLockerGrab?.()
+        };
+      }
+    }
+
     // 3. Boutique 3D Clothing Stand
     const dStand = Math.hypot(px - this.boutiqueStandPos.x, pz - this.boutiqueStandPos.z);
     if (dStand < 2.7 && py < 2.0) {
@@ -2114,11 +2519,23 @@ export class DriveInteriorsController {
     }
 
     // 2b. Animate Hinged Facility & Laundromat Swinging Doors & update colliders
+    const pPos = playerState?.position;
+    const escapeAutoOpen = this.moduleRef?.streetMission?.stage === 'storage_escape';
     for (let i = 0; i < this.swingDoors.length; i += 1) {
       const d = this.swingDoors[i];
+      if (
+        escapeAutoOpen &&
+        pPos &&
+        (d.id === 'storage_back_door' || d.id === 'laundromat_back_door' || d.id === 'laundromat_inner_door') &&
+        d.targetOpen < 0.5 &&
+        Math.hypot(pPos.x - d.interactX, pPos.z - d.interactZ) < 2.35 &&
+        Math.abs(pPos.y - d.fy) < 1.5
+      ) {
+        d.targetOpen = 1;
+      }
       if (Math.abs(d.openAmount - d.targetOpen) > 0.005) {
         const dir = Math.sign(d.targetOpen - d.openAmount);
-        d.openAmount = Math.max(0, Math.min(1, d.openAmount + dir * dt * 3.1));
+        d.openAmount = Math.max(0, Math.min(1, d.openAmount + dir * dt * 3.4));
         if (d.pivot) {
           d.pivot.rotation.y = d.closedRotY + (d.openRotY - d.closedRotY) * d.openAmount;
         }
@@ -2130,10 +2547,41 @@ export class DriveInteriorsController {
       }
     }
 
+    // 2c. Animate Mission Stash Locker Door
+    if (this.missionLocker) {
+      const ml = this.missionLocker;
+      if (Math.abs(ml.openAmount - ml.targetOpen) > 0.004) {
+        const dir = Math.sign(ml.targetOpen - ml.openAmount);
+        ml.openAmount = Math.max(0, Math.min(1, ml.openAmount + dir * dt * 2.4));
+        if (ml.doorPivot) {
+          ml.doorPivot.rotation.y = ml.closedRotY + (ml.openRotY - ml.closedRotY) * ml.openAmount;
+        }
+      }
+      if (ml.interiorGlowMesh) {
+        ml.interiorGlowMesh.visible = ml.openAmount > 0.12 && !ml.stashTaken;
+      }
+    }
+
+    // 2d. Tick transient bullet tracers from NPC shootout
+    if (this._npcBulletTracers.length > 0) {
+      for (let i = this._npcBulletTracers.length - 1; i >= 0; i -= 1) {
+        const tr = this._npcBulletTracers[i];
+        tr.life -= dt;
+        if (tr.life <= 0) {
+          this.moduleRef?.scene?.remove?.(tr.line);
+          tr.geo?.dispose?.();
+          tr.mat?.dispose?.();
+          this._npcBulletTracers.splice(i, 1);
+        } else {
+          tr.mat.opacity = Math.max(0, tr.life / 0.11);
+        }
+      }
+    }
+
     // 3. Coffee cup visibility synced with mission stage
     if (this.coffeeCupMesh) {
       const stage = this.moduleRef?.streetMission?.stage;
-      this.coffeeCupMesh.visible = stage !== 'meet_zack' && stage !== 'text_mickey' && stage !== 'meet_mickey' && stage !== 'complete';
+      this.coffeeCupMesh.visible = stage !== 'meet_zack' && stage !== 'text_mickey' && stage !== 'meet_mickey' && stage !== 'storage_stash' && stage !== 'storage_grab' && stage !== 'storage_escape' && stage !== 'complete';
       if (this.coffeeCupMesh.visible) {
         this.coffeeCupMesh.rotation.y += dt * 1.1;
       }
@@ -2150,7 +2598,6 @@ export class DriveInteriorsController {
     }
 
     // Lazy-attach gun store display wall, Cotton Club facade & contact NPCs when player approaches
-    const pPos = playerState?.position;
     if (pPos) {
       if (!this._wallGunsAttached && !this._wallGunsLoading) {
         const dArmory = Math.hypot(pPos.x - -30, pPos.z - 57);
@@ -2172,14 +2619,46 @@ export class DriveInteriorsController {
           this._loadSharedIdleFbxAndAttachNpcs();
         }
       }
+      if (this.moduleRef?.isStoryInstance?.() && !this._missionNpcsLoadPromise) {
+        const mSt = this.moduleRef?.streetMission?.stage;
+        const nearStorageOrLaundry = Math.hypot(pPos.x - -52, pPos.z - 81) < 95;
+        if ((mSt === 'storage_stash' || mSt === 'storage_grab' || mSt === 'storage_escape') && nearStorageOrLaundry) {
+          if (!this.getNpc('man1') || !this.getNpc('skylar')) {
+            this.ensureMissionNpcsLoaded();
+          }
+        }
+      }
     }
 
-    // 5. Update NPCs (Zack & Mickey) when player is near or actively directed by cinematics
+    // 5. Update NPCs (Zack, Mickey, Man1, Man2, Skylar) when player is near or actively directed
     for (let i = 0; i < this.npcs.length; i += 1) {
       const npc = this.npcs[i];
       const cs = npc.cinematicState;
       const nearNpc = !pPos || cs?.active || (Math.hypot(pPos.x - npc.root.position.x, pPos.z - npc.root.position.z) < 42);
       if (!nearNpc) continue;
+
+      if (npc.pistolProp && npc.pistolProp.flashTimer > 0) {
+        npc.pistolProp.flashTimer -= dt;
+        if (npc.pistolProp.flashTimer <= 0 && npc.pistolProp.muzzleFlash) {
+          npc.pistolProp.muzzleFlash.visible = false;
+        }
+      }
+
+      if (cs?.collapsed && npc.root) {
+        cs.collapseProgress = Math.min(1, (cs.collapseProgress || 0) + dt * 3.1);
+        const ease = 1 - Math.pow(1 - cs.collapseProgress, 3);
+        const baseY = npc.homePos?.y ?? 0.14;
+        npc.root.position.y = baseY - 0.18 * ease;
+        npc.root.rotation.x = -Math.PI * 0.46 * ease;
+        npc.root.rotation.z = (npc.id === 'man1' ? 0.24 : -0.26) * ease;
+        if (npc.mixer) {
+          if (npc.idleAction) npc.idleAction.setEffectiveWeight(0.05);
+          if (npc.walkAction) npc.walkAction.setEffectiveWeight(0);
+          if (npc.pistolGrabAction) npc.pistolGrabAction.setEffectiveWeight(0);
+          if (npc.pistolIdleAction) npc.pistolIdleAction.setEffectiveWeight(0);
+        }
+        continue;
+      }
 
       let walkingNow = false;
       if (cs?.active && npc.root) {
@@ -2201,7 +2680,6 @@ export class DriveInteriorsController {
           }
         }
         if (!walkingNow && typeof cs.targetYaw === 'number') {
-          // Zack/Mickey GLB faces +Z at rotY=0 (model.rotation.y=0), so face-yaw is +Math.PI relative to -Z convention
           const glbYaw = cs.targetYaw + Math.PI;
           let yDiff = glbYaw - npc.root.rotation.y;
           yDiff = Math.atan2(Math.sin(yDiff), Math.cos(yDiff));
@@ -2210,23 +2688,47 @@ export class DriveInteriorsController {
       }
 
       if (npc.mixer) {
-        if (npc.idleAction && npc.walkAction) {
-          const wWalk = walkingNow ? 1 : 0;
-          const curW = npc.walkAction.getEffectiveWeight();
-          const nextW = curW + (wWalk - curW) * (1 - Math.exp(-10 * dt));
-          npc.walkAction.setEffectiveWeight(nextW);
-          npc.idleAction.setEffectiveWeight(1 - nextW);
+        let wWalk = walkingNow ? 1 : 0;
+        let wGrab = 0;
+        let wPistolIdle = 0;
+        if (!walkingNow && cs?.armed) {
+          if ((cs.drawTimer || 0) > 0 && npc.pistolGrabAction) {
+            cs.drawTimer = Math.max(0, cs.drawTimer - dt);
+            wGrab = 1;
+          } else if (npc.pistolIdleAction) {
+            wPistolIdle = 1;
+          }
         }
+        const wIdle = Math.max(0, 1 - wWalk - wGrab - wPistolIdle);
+        const blendRate = 1 - Math.exp(-10 * dt);
+        if (npc.idleAction) npc.idleAction.setEffectiveWeight(npc.idleAction.getEffectiveWeight() + (wIdle - npc.idleAction.getEffectiveWeight()) * blendRate);
+        if (npc.walkAction) npc.walkAction.setEffectiveWeight(npc.walkAction.getEffectiveWeight() + (wWalk - npc.walkAction.getEffectiveWeight()) * blendRate);
+        if (npc.pistolGrabAction) npc.pistolGrabAction.setEffectiveWeight(npc.pistolGrabAction.getEffectiveWeight() + (wGrab - npc.pistolGrabAction.getEffectiveWeight()) * blendRate);
+        if (npc.pistolIdleAction) npc.pistolIdleAction.setEffectiveWeight(npc.pistolIdleAction.getEffectiveWeight() + (wPistolIdle - npc.pistolIdleAction.getEffectiveWeight()) * blendRate);
         npc.mixer.update(dt);
       } else if (npc.root) {
-        npc.root.position.y = (npc.id === 'zack' ? this.zackPos.y : this.mickeyPos.y) + Math.sin(this._neonElapsed * 2.2 + npc.phase) * 0.015;
+        const baseY = npc.homePos?.y ?? 0.14;
+        npc.root.position.y = baseY + Math.sin(this._neonElapsed * 2.2 + npc.phase) * 0.015;
       }
 
       if (cs?.active && npc.bones) {
+        if ((cs.recoilTimer || 0) > 0) {
+          cs.recoilTimer = Math.max(0, cs.recoilTimer - dt);
+          const rec = Math.sin((cs.recoilTimer / 0.18) * Math.PI) * 0.36;
+          if (npc.bones.mixamorigRightArm) npc.bones.mixamorigRightArm.rotation.x -= rec;
+          if (npc.bones.mixamorigSpine) npc.bones.mixamorigSpine.rotation.x -= rec * 0.4;
+        }
         if (cs.talking) {
-          cs.talkPhase = (cs.talkPhase + dt * 5.2) % 62.8;
-          const nod = Math.sin(cs.talkPhase) * 0.07;
+          cs.talkPhase = (cs.talkPhase + dt * 11.5) % 62.8;
+          const liveAmp = Number.isFinite(cs.talkAmp) && cs.talkAmp > 0.01
+            ? cs.talkAmp
+            : (0.35 + 0.45 * Math.abs(Math.sin(cs.talkPhase)));
+          const nod = Math.sin(cs.talkPhase * 0.45) * 0.065 * (0.5 + liveAmp * 0.8);
           if (npc.bones.mixamorigHead) npc.bones.mixamorigHead.rotation.x += nod;
+          if (npc.bones.mixamorigJaw) npc.bones.mixamorigJaw.rotation.x += liveAmp * 0.24;
+          if (!cs.armed && npc.bones.mixamorigRightForeArm) {
+            npc.bones.mixamorigRightForeArm.rotation.x -= 0.12 * liveAmp;
+          }
         }
         if (cs.gesture) {
           cs.gesture.timer += dt;
@@ -2240,13 +2742,55 @@ export class DriveInteriorsController {
               npc.bones.mixamorigHead.rotation.x += Math.sin(p * Math.PI * 3.0) * 0.22 * env;
             } else if (g === 'shake_head' && npc.bones.mixamorigHead) {
               npc.bones.mixamorigHead.rotation.y += Math.sin(p * Math.PI * 4.0) * 0.28 * env;
-            } else if ((g === 'explain' || g === 'talk_gesture') && npc.bones.mixamorigRightForeArm) {
-              npc.bones.mixamorigRightForeArm.rotation.x -= 0.52 * env + Math.sin(p * Math.PI * 2.5) * 0.16 * env;
+            } else if ((g === 'explain' || g === 'talk_gesture' || g === 'wave') && npc.bones.mixamorigRightForeArm) {
+              npc.bones.mixamorigRightForeArm.rotation.x -= 0.52 * env + Math.sin(p * Math.PI * 2.5) * 0.18 * env;
             } else if (g === 'shrug' && npc.bones.mixamorigLeftArm && npc.bones.mixamorigRightArm) {
-              npc.bones.mixamorigLeftArm.rotation.z -= 0.22 * env;
-              npc.bones.mixamorigRightArm.rotation.z += 0.22 * env;
+              npc.bones.mixamorigLeftArm.rotation.z -= 0.24 * env;
+              npc.bones.mixamorigRightArm.rotation.z += 0.24 * env;
             }
           }
+        }
+      }
+
+      // Apply facial morph targets (audio-driven lip-sync + natural blinking + expression)
+      if (npc.morphMeshes?.length) {
+        const talking = Boolean(cs?.talking);
+        const rawAmp = talking
+          ? (Number.isFinite(cs.talkAmp) && cs.talkAmp > 0.01 ? cs.talkAmp : (0.35 + 0.5 * Math.abs(Math.sin(cs.talkPhase || 0))))
+          : 0;
+        const jawTarget = Math.max(0, Math.min(0.85, rawAmp * 0.9));
+        const ohTarget = talking ? Math.max(0, Math.sin((cs.talkPhase || 0) * 0.7) * 0.35 * rawAmp) : 0;
+        if (cs && cs.expressionTimer > 0) {
+          cs.expressionTimer = Math.max(0, cs.expressionTimer - dt);
+          if (cs.expressionTimer <= 0) cs.expression = 'neutral';
+        }
+        const expr = cs?.expression || 'neutral';
+        const blinkCycle = (this._neonElapsed + npc.phase) % 4.3;
+        const blink = blinkCycle < 0.12 ? Math.sin((blinkCycle / 0.12) * Math.PI) : 0;
+
+        for (let m = 0; m < npc.morphMeshes.length; m += 1) {
+          const { dict, inf } = npc.morphMeshes[m];
+          const setM = (name, val) => {
+            const idx = dict[name];
+            if (idx !== undefined) {
+              inf[idx] = inf[idx] + (val - inf[idx]) * Math.min(1, dt * 18);
+            }
+          };
+          setM('jawOpen', jawTarget);
+          setM('mouthOpen', jawTarget * 0.9);
+          setM('viseme_aa', jawTarget * 0.75);
+          setM('viseme_oh', ohTarget);
+          setM('eyeBlinkLeft', blink);
+          setM('eyeBlinkRight', blink);
+          setM('browDownLeft', (expr === 'angry' || expr === 'tense') ? 0.65 : 0);
+          setM('browDownRight', (expr === 'angry' || expr === 'tense') ? 0.65 : 0);
+          setM('browInnerUp', (expr === 'worried' || expr === 'shock') ? 0.7 : 0);
+          setM('eyeWideLeft', expr === 'shock' ? 0.55 : 0);
+          setM('eyeWideRight', expr === 'shock' ? 0.55 : 0);
+          setM('mouthFrownLeft', (expr === 'angry' || expr === 'worried') ? 0.45 : 0);
+          setM('mouthFrownRight', (expr === 'angry' || expr === 'worried') ? 0.45 : 0);
+          setM('mouthSmileLeft', (expr === 'relieved' || expr === 'smile') ? 0.45 : 0);
+          setM('mouthSmileRight', (expr === 'relieved' || expr === 'smile') ? 0.45 : 0);
         }
       }
     }

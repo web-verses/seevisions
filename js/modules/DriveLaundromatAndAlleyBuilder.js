@@ -179,12 +179,99 @@ function createCctvScreenTexture(THREE) {
   return tex;
 }
 
-function buildLockerBank(THREE, grp, { x, zStart, count = 4, facing = -1, floorY = 0.14, metalMat, darkMat, trimMat }) {
+function buildLockerBank(THREE, grp, { x, zStart, count = 4, facing = -1, floorY = 0.14, metalMat, darkMat, trimMat, openableIndex = -1, controller = null }) {
   const w = 0.54;
   const h = 1.92;
   const d = 0.48;
   for (let i = 0; i < count; i += 1) {
     const cz = zStart + i * (d + 0.04);
+    if (i === openableIndex && controller) {
+      // Hollow openable hero locker so player/camera can inspect the cocaine bricks inside
+      const cavityMat = new THREE.MeshStandardMaterial({ color: 0x1a2029, roughness: 0.72, metalness: 0.45 });
+      const backWall = new THREE.Mesh(new THREE.BoxGeometry(0.05, h, d), metalMat);
+      backWall.position.set(x - facing * (w * 0.5 - 0.025), floorY + h * 0.5, cz);
+      const topPlate = new THREE.Mesh(new THREE.BoxGeometry(w, 0.05, d), metalMat);
+      topPlate.position.set(x, floorY + h - 0.025, cz);
+      const botPlate = new THREE.Mesh(new THREE.BoxGeometry(w, 0.06, d), cavityMat);
+      botPlate.position.set(x, floorY + 0.03, cz);
+      const sideN = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.035), metalMat);
+      sideN.position.set(x, floorY + h * 0.5, cz - d * 0.5 + 0.018);
+      const sideS = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.035), metalMat);
+      sideS.position.set(x, floorY + h * 0.5, cz + d * 0.5 - 0.018);
+      const midShelf = new THREE.Mesh(new THREE.BoxGeometry(w - 0.08, 0.035, d - 0.07), cavityMat);
+      midShelf.position.set(x, floorY + 1.04, cz);
+      const topShelf = new THREE.Mesh(new THREE.BoxGeometry(w - 0.08, 0.03, d - 0.07), cavityMat);
+      topShelf.position.set(x, floorY + 1.48, cz);
+      grp.add(backWall, topPlate, botPlate, sideN, sideS, midShelf, topShelf);
+
+      // Subtle cool interior locker strip so contents read clearly when cracked open
+      const glowMat = new THREE.MeshBasicMaterial({ color: 0xcbeeff });
+      const interiorGlowMesh = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.04, d * 0.62), glowMat);
+      interiorGlowMesh.position.set(x - facing * 0.06, floorY + 1.44, cz);
+      interiorGlowMesh.visible = false;
+      grp.add(interiorGlowMesh);
+
+      // Cocaine stash props: wrapped kilo bricks + open brick + black zip duffel bag
+      const stashGroup = new THREE.Group();
+      stashGroup.position.set(x + facing * 0.02, floorY + 1.06, cz);
+      const brickWrapMat = new THREE.MeshStandardMaterial({ color: 0xf4f5f7, roughness: 0.42, metalness: 0.02 });
+      const tapeMat = new THREE.MeshStandardMaterial({ color: 0xb5894b, roughness: 0.68 });
+      const bagMat = new THREE.MeshStandardMaterial({ color: 0x181b22, roughness: 0.78, metalness: 0.08 });
+
+      const addBrick = (lx, ly, lz, ry = 0) => {
+        const bg = new THREE.Group();
+        bg.position.set(lx, ly, lz);
+        bg.rotation.y = ry;
+        const body = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.065, 0.24), brickWrapMat);
+        const tapeA = new THREE.Mesh(new THREE.BoxGeometry(0.166, 0.068, 0.035), tapeMat);
+        tapeA.position.z = -0.05;
+        const tapeB = new THREE.Mesh(new THREE.BoxGeometry(0.166, 0.068, 0.035), tapeMat);
+        tapeB.position.z = 0.05;
+        bg.add(body, tapeA, tapeB);
+        stashGroup.add(bg);
+      };
+      addBrick(-0.04, 0.034, -0.07, 0.08);
+      addBrick(-0.04, 0.102, -0.06, -0.05);
+      addBrick(0.05, 0.034, 0.10, 0.24);
+      const duffel = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.15, 0.34), bagMat);
+      duffel.position.set(0.0, 0.075 - 1.03 + 0.08, 0.0);
+      // Place duffel on bottom floor of locker, kilo bricks right at eye-level shelf
+      duffel.position.set(-0.02, -0.95, 0.0);
+      stashGroup.add(duffel);
+      grp.add(stashGroup);
+
+      // Hinged door pivoted along north edge so swinging negative opens outward into annex aisle
+      const doorX = x + facing * (w * 0.5 + 0.012);
+      const doorPivot = new THREE.Group();
+      doorPivot.position.set(doorX, floorY + h * 0.5, cz - d * 0.46);
+      const door = new THREE.Mesh(new THREE.BoxGeometry(0.028, h - 0.08, d - 0.05), darkMat);
+      door.position.set(0, 0, d * 0.46);
+      const vent = new THREE.Mesh(new THREE.BoxGeometry(0.034, 0.22, d * 0.56), trimMat);
+      vent.position.set(facing * 0.004, h * 0.5 - 0.34, d * 0.46);
+      const handle = new THREE.Mesh(new THREE.BoxGeometry(0.044, 0.14, 0.04), trimMat);
+      handle.position.set(facing * 0.018, 0.06, d * 0.74);
+      doorPivot.add(door, vent, handle);
+      grp.add(doorPivot);
+
+      controller.missionLocker = {
+        id: 'annex_cocaine_locker',
+        x,
+        y: floorY,
+        z: cz,
+        facing,
+        doorPivot,
+        closedRotY: 0,
+        openRotY: -Math.PI * 0.68,
+        openAmount: 0,
+        targetOpen: 0,
+        stashGroup,
+        interiorGlowMesh,
+        stashTaken: false,
+        inspectReady: false
+      };
+      continue;
+    }
+
     const body = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), metalMat);
     body.position.set(x, floorY + h * 0.5, cz);
     body.castShadow = true;
@@ -592,7 +679,9 @@ export function buildStorageFacilityUpgradesAndAnnex(controller, grp, mats) {
     floorY: f1Y,
     metalMat: lockerMat,
     darkMat: lockerDoorMat,
-    trimMat: steelMat
+    trimMat: steelMat,
+    openableIndex: 2,
+    controller
   });
   mod.addCityCollider(-41.7, -41.0, 85.1, 88.3, f1Y, f1Y + 2.0);
 
@@ -1051,6 +1140,25 @@ export function buildLaundromatComplex(controller, root, mats) {
     breakerBox.position.set(-64.6, f1Y + 1.55, 88.56);
     grp.add(cartTub, cartLinen, breakerBox);
     mod.addCityCollider(-67.05, -65.75, 86.85, 87.75, f1Y, f1Y + 1.1);
+
+    // Story-mode stash drop prop (revealed when Taleel leaves the package in the back laundry room)
+    const dropGroup = new THREE.Group();
+    dropGroup.position.set(-66.4, f1Y + 1.00, 87.3);
+    dropGroup.visible = false;
+    const dropDuffel = new THREE.Mesh(
+      new THREE.BoxGeometry(0.36, 0.20, 0.44),
+      new THREE.MeshStandardMaterial({ color: 0x181b22, roughness: 0.78 })
+    );
+    dropDuffel.position.set(0, 0.10, 0);
+    const dropBrick = new THREE.Mesh(
+      new THREE.BoxGeometry(0.18, 0.08, 0.25),
+      new THREE.MeshStandardMaterial({ color: 0xf4f5f7, roughness: 0.42 })
+    );
+    dropBrick.position.set(0.05, 0.24, -0.02);
+    dropBrick.rotation.y = 0.22;
+    dropGroup.add(dropDuffel, dropBrick);
+    grp.add(dropGroup);
+    controller.laundryStashDropProp = dropGroup;
 
     // Back Room Fluorescent Ceiling Lights
     [76.5, 85.0].forEach((lz) => {

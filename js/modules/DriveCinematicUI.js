@@ -10,6 +10,10 @@ const SPEAKER_ACCENTS = {
   iris: '#ff58cc',
   zack: '#ffd166',
   mickey: '#b388ff',
+  man1: '#ff7b6b',
+  man2: '#ffb057',
+  skylar: '#ff75d8',
+  sky: '#ff75d8',
   narrator: '#d8e4ff'
 };
 
@@ -31,8 +35,12 @@ export class DriveCinematicUI {
     this.choiceListEl = null;
     this.timerTrackEl = null;
     this.timerFillEl = null;
+    this.radioEl = null;
+    this.radioUnitEl = null;
+    this.radioTextEl = null;
 
     this._memoryTimer = null;
+    this._radioTimer = null;
     this._activeChoice = null; // { options, selectedIdx, timerRemaining, timerTotal, resolve, defaultChoiceId, sceneId }
     this._activeDialogue = null; // { resolve, waitForInput }
     this._letterboxOn = false;
@@ -74,6 +82,11 @@ export class DriveCinematicUI {
         </div>
         <div class="cinematic-choice-list"></div>
       </div>
+      <div class="cinematic-radio is-hidden" role="status" aria-live="off">
+        <span class="cinematic-radio-dot" aria-hidden="true"></span>
+        <span class="cinematic-radio-unit"></span>
+        <span class="cinematic-radio-text"></span>
+      </div>
       <div class="cinematic-dialogue is-hidden">
         <div class="cinematic-speaker"></div>
         <p class="cinematic-line"></p>
@@ -87,6 +100,9 @@ export class DriveCinematicUI {
     this.letterBotEl = root.querySelector('.cinematic-letterbox-bottom');
     this.memoryEl = root.querySelector('.cinematic-memory');
     this.memoryTextEl = root.querySelector('.cinematic-memory-text');
+    this.radioEl = root.querySelector('.cinematic-radio');
+    this.radioUnitEl = root.querySelector('.cinematic-radio-unit');
+    this.radioTextEl = root.querySelector('.cinematic-radio-text');
     this.choiceWrapEl = root.querySelector('.cinematic-choice-cluster');
     this.choiceListEl = root.querySelector('.cinematic-choice-list');
     this.timerTrackEl = root.querySelector('.cinematic-timer-track');
@@ -136,6 +152,29 @@ export class DriveCinematicUI {
         }, 260);
       }, Math.max(1200, Number(durationMs) || 3400));
     }
+  }
+
+  showPoliceRadio(unitLabel = 'DISPATCH', text = '', durationMs = 3600) {
+    if (!text || !this.radioEl || !this.radioUnitEl || !this.radioTextEl) return;
+    this.radioUnitEl.textContent = String(unitLabel || 'DISPATCH').toUpperCase();
+    this.radioTextEl.textContent = String(text);
+    this.radioEl.classList.remove('is-hidden', 'is-leaving');
+    clearTimeout(this._radioTimer);
+    this._radioTimer = setTimeout(() => {
+      if (!this.radioEl) return;
+      this.radioEl.classList.add('is-leaving');
+      setTimeout(() => {
+        this.radioEl?.classList.add('is-hidden');
+        this.radioEl?.classList.remove('is-leaving');
+      }, 240);
+    }, Math.max(1400, Number(durationMs) || 3600));
+  }
+
+  hidePoliceRadio() {
+    clearTimeout(this._radioTimer);
+    this._radioTimer = null;
+    this.radioEl?.classList.add('is-hidden');
+    this.radioEl?.classList.remove('is-leaving');
   }
 
   showDialogue({ speaker = '', text = '', speakerId = '', waitForInput = false } = {}) {
@@ -461,6 +500,7 @@ export class DriveCinematicUI {
     this.setLetterbox(false);
     this.hideDialogue();
     this.cancelChoices();
+    this.hidePoliceRadio();
     clearTimeout(this._memoryTimer);
     this.memoryEl?.classList.add('is-hidden');
   }
