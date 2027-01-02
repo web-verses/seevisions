@@ -566,6 +566,8 @@ export class DriveWorldBuilder {
     this.uniformScaleLock = false;
     this.precisionActive = false; // Shift held -> 0.1m / 1 deg / 0.22x fly precision
     this.flySpeedMultiplier = 1.0;
+    this.showColliders = false;
+    this.colliderPreviewGroup = null;
 
     this.gizmo = null;
     this.gizmoHelper = null;
@@ -1590,8 +1592,14 @@ export class DriveWorldBuilder {
         this._fitReplacementIntoGeomBox(THREE, rep, geomBox);
         container.add(rep);
         this.collectSelectableParts(group);
+        if (group.userData?.builderSource === 'builtin') {
+          this.syncBuiltInColliderOverride(group.userData.builderId);
+        } else if (group.userData?.builderSource === 'custom_item') {
+          this.rebuildCustomColliders();
+        }
         if (this.selectedRef?.group === group) {
           this.updateSelectionOutline();
+          this.updateColliderPreview();
         }
       })();
       this._pendingAttachPromises.add(loadP);
@@ -1742,6 +1750,467 @@ export class DriveWorldBuilder {
       }
     });
     return out;
+  }
+
+  normalizeCollisionConfigObj(rawCol, isPart = false) {
+    if (!rawCol || typeof rawCol !== 'object') return null;
+    const allowedModes = isPart
+      ? ['inherit', 'solid', 'floor', 'none']
+      : ['auto', 'solid', 'parts', 'floor', 'none'];
+    const fallbackMode = isPart ? 'inherit' : 'auto';
+    const rawMode = String(rawCol.mode || fallbackMode).trim().toLowerCase();
+    const mode = allowedModes.includes(rawMode) ? rawMode : fallbackMode;
+    const clampNum = (v, min, max, fb) => {
+      const n = Number(v);
+      return Number.isFinite(n) ? Math.max(min, Math.min(max, Math.round(n * 1000) / 1000)) : fb;
+    };
+    const sx = clampNum(rawCol.sx, 0.05, 5.0, 1);
+    const sy = clampNum(rawCol.sy, 0.05, 5.0, 1);
+    const sz = clampNum(rawCol.sz, 0.05, 5.0, 1);
+    const ox = clampNum(rawCol.ox, -100, 100, 0);
+    const oy = clampNum(rawCol.oy, -100, 100, 0);
+    const oz = clampNum(rawCol.oz, -100, 100, 0);
+    const hasAdj =
+      Math.abs(sx - 1) > 0.001 ||
+      Math.abs(sy - 1) > 0.001 ||
+      Math.abs(sz - 1) > 0.001 ||
+      Math.abs(ox) > 0.001 ||
+      Math.abs(oy) > 0.001 ||
+      Math.abs(oz) > 0.001;
+    if (mode === fallbackMode && !hasAdj) return null;
+    return {
+      mode,
+      ...(Math.abs(sx - 1) > 0.001 ? { sx } : {}),
+      ...(Math.abs(sy - 1) > 0.001 ? { sy } : {}),
+      ...(Math.abs(sz - 1) > 0.001 ? { sz } : {}),
+      ...(Math.abs(ox) > 0.001 ? { ox } : {}),
+      ...(Math.abs(oy) > 0.001 ? { oy } : {}),
+      ...(Math.abs(oz) > 0.001 ? { oz } : {})
+    };
+  }
+
+  readCollisionConfigObj(rawCol, isPart = false) {
+    const defMode = isPart ? 'inherit' : 'auto';
+    if (!rawCol || typeof rawCol !== 'object') {
+      return { mode: defMode, sx: 1, sy: 1, sz: 1, ox: 0, oy: 0, oz: 0 };
+    }
+    return {
+      mode: rawCol.mode || defMode,
+      sx: Number.isFinite(rawCol.sx) ? rawCol.sx : 1,
+      sy: Number.isFinite(rawCol.sy) ? rawCol.sy : 1,
+      sz: Number.isFinite(rawCol.sz) ? rawCol.sz : 1,
+      ox: Number.isFinite(rawCol.ox) ? rawCol.ox : 0,
+      oy: Number.isFinite(rawCol.oy) ? rawCol.oy : 0,
+      oz: Number.isFinite(rawCol.oz) ? rawCol.oz : 0
+    };
+  }
+
+  getCollisionConfigForSelected() {
+    if (!this.selectedRef || this.selectedRef.kind === 'road') return null;
+    const { kind, id, partIndex, targetObj, group } = this.selectedRef;
+    const isPart = Number.isInteger(partIndex) && targetObj && targetObj !== group;
+    if (isPart) {
+      const partEdits = this.getPartEditsMap(kind, id);
+      const saved = partEdits?.[String(partIndex)]?.collision || null;
+      return {
+        isPart: true,
+        hasSaved: Boolean(saved),
+        col: this.readCollisionConfigObj(saved, true)
+      };
+    }
+    if (kind === 'item') {
+      const rec = (this.layout.placedItems || []).find((it) => it.id === id);
+      const saved = rec?.collision || null;
+      return {
+        isPart: false,
+        hasSaved: Boolean(saved),
+        col: this.readCollisionConfigObj(saved, false)
+      };
+    }
+    if (kind === 'builtin') {
+      const saved = this.layout.overrides?.[id]?.collision || null;
+      return {
+        isPart: false,
+        hasSaved: Boolean(saved),
+        col: this.readCollisionConfigObj(saved, false)
+      };
+    }
+    return null;
+  }
+
+  setCollisionOnSelected(rawCol, { commit = true, beforeLayout = null, rebuildUi = true } = {}) {
+    if (!this.selectedRef?.group || this.selectedRef.kind === 'road') return null;
+    const { kind, id, group, partIndex, targetObj } = this.selectedRef;
+    const isPart = Number.isInteger(partIndex) && targetObj && targetObj !== group;
+    const clean = this.normalizeCollisionConfigObj(rawCol, isPart);
+
+    if (beforeLayout) {
+      this.undoStack.push(beforeLayout);
+      if (this.undoStack.length > 40) this.undoStack.shift();
+      this.redoStack = [];
+    }
+
+    if (isPart) {
+      const partEdits = this.getPartEditsMap(kind, id, { create: Boolean(clean) });
+      const key = String(partIndex);
+      if (partEdits) {
+        if (clean) {
+          const base = targetObj.userData?._basePartTf || {
+            x: Math.round(targetObj.position.x * 1000) / 1000,
+            y: Math.round(targetObj.position.y * 1000) / 1000,
+            z: Math.round(targetObj.position.z * 1000) / 1000,
+            rx: Math.round(targetObj.rotation.x * 1000) / 1000,
+            ry: Math.round(targetObj.rotation.y * 1000) / 1000,
+            rz: Math.round(targetObj.rotation.z * 1000) / 1000,
+            sx: Math.round(targetObj.scale.x * 1000) / 1000,
+            sy: Math.round(targetObj.scale.y * 1000) / 1000,
+            sz: Math.round(targetObj.scale.z * 1000) / 1000
+          };
+          const prev = partEdits[key] || { ...base };
+          prev.collision = clean;
+          partEdits[key] = prev;
+        } else if (partEdits[key]) {
+          delete partEdits[key].collision;
+        }
+      }
+    } else if (kind === 'item') {
+      const rec = (this.layout.placedItems || []).find((it) => it.id === id);
+      if (rec) {
+        if (clean) rec.collision = clean;
+        else delete rec.collision;
+      }
+    } else if (kind === 'builtin') {
+      let ov = this.layout.overrides?.[id];
+      if (!ov && clean) {
+        ov = {
+          x: Math.round(group.position.x * 100) / 100,
+          y: Math.round(group.position.y * 100) / 100,
+          z: Math.round(group.position.z * 100) / 100,
+          rotY: Math.round(group.rotation.y * 1000) / 1000,
+          sx: Math.round(group.scale.x * 1000) / 1000,
+          sy: Math.round(group.scale.y * 1000) / 1000,
+          sz: Math.round(group.scale.z * 1000) / 1000
+        };
+        this.layout.overrides[id] = ov;
+      }
+      if (ov) {
+        if (clean) ov.collision = clean;
+        else delete ov.collision;
+      }
+    }
+
+    if (kind === 'item') {
+      this.rebuildCustomColliders();
+    } else if (kind === 'builtin') {
+      this.syncBuiltInColliderOverride(id);
+    }
+
+    this.updateColliderPreview();
+    if (commit) {
+      this.markDirtyAndSaveDraft();
+    }
+    if (rebuildUi) {
+      this.syncInspectorValues();
+    }
+    return clean;
+  }
+
+  setShowColliders(enabled) {
+    this.showColliders = Boolean(enabled);
+    const btn = this.overlayEl?.querySelector('#btn-builder-colliders');
+    if (btn) btn.classList.toggle('is-active', this.showColliders);
+    this.updateColliderPreview();
+    this.syncInspectorValues();
+    this.setStatus(
+      this.showColliders
+        ? 'Collision Boxes ON — Green = Solid Wall, Cyan = Walkable Floor, Red = Pass-Through (press K to hide).'
+        : 'Collision Boxes hidden (wireframe still shows when editing an asset/part collision).'
+    );
+  }
+
+  computeOrientedBoxForNode(THREE, targetObj, baseGroup, colCfg = null, insetPad = 0) {
+    if (!THREE || !targetObj) return null;
+    if (baseGroup) baseGroup.updateMatrixWorld(true);
+    targetObj.updateMatrixWorld(true);
+
+    const rotY = (baseGroup?.rotation?.y || 0) + (targetObj !== baseGroup ? (targetObj.rotation?.y || 0) : 0);
+    const cos = Math.cos(rotY);
+    const sin = Math.sin(rotY);
+
+    let minLx = Infinity;
+    let maxLx = -Infinity;
+    let minLy = Infinity;
+    let maxLy = -Infinity;
+    let minLz = Infinity;
+    let maxLz = -Infinity;
+    let meshCount = 0;
+
+    const v = new THREE.Vector3();
+    targetObj.traverse((obj) => {
+      if (!obj.isMesh || !obj.visible || obj.userData?.isBuilderGizmo || obj.userData?.isGlbPlaceholder || obj.userData?.isPluginPlaceholder || obj.userData?._hiddenBySwap) {
+        return;
+      }
+      if (!obj.geometry) return;
+      if (!obj.geometry.boundingBox) obj.geometry.computeBoundingBox();
+      const bb = obj.geometry.boundingBox;
+      if (!bb || bb.isEmpty()) return;
+      meshCount += 1;
+      for (let xi = 0; xi < 2; xi += 1) {
+        const vx = xi === 0 ? bb.min.x : bb.max.x;
+        for (let yi = 0; yi < 2; yi += 1) {
+          const vy = yi === 0 ? bb.min.y : bb.max.y;
+          for (let zi = 0; zi < 2; zi += 1) {
+            const vz = zi === 0 ? bb.min.z : bb.max.z;
+            v.set(vx, vy, vz).applyMatrix4(obj.matrixWorld);
+            const lx = v.x * cos - v.z * sin;
+            const lz = v.x * sin + v.z * cos;
+            if (lx < minLx) minLx = lx;
+            if (lx > maxLx) maxLx = lx;
+            if (v.y < minLy) minLy = v.y;
+            if (v.y > maxLy) maxLy = v.y;
+            if (lz < minLz) minLz = lz;
+            if (lz > maxLz) maxLz = lz;
+          }
+        }
+      }
+    });
+
+    if (!meshCount || !Number.isFinite(minLx)) return null;
+
+    const colSx = Number.isFinite(colCfg?.sx) ? Math.max(0.05, colCfg.sx) : 1;
+    const colSy = Number.isFinite(colCfg?.sy) ? Math.max(0.05, colCfg.sy) : 1;
+    const colSz = Number.isFinite(colCfg?.sz) ? Math.max(0.05, colCfg.sz) : 1;
+    const colOx = Number.isFinite(colCfg?.ox) ? colCfg.ox : 0;
+    const colOy = Number.isFinite(colCfg?.oy) ? colCfg.oy : 0;
+    const colOz = Number.isFinite(colCfg?.oz) ? colCfg.oz : 0;
+
+    let halfW = Math.max(0.06, ((maxLx - minLx) * 0.5 - insetPad) * colSx);
+    let halfD = Math.max(0.06, ((maxLz - minLz) * 0.5 - insetPad) * colSz);
+    const halfH = Math.max(0.06, (maxLy - minLy) * 0.5 * colSy);
+    halfW = Math.max(0.06, halfW);
+    halfD = Math.max(0.06, halfD);
+
+    const cxL = (minLx + maxLx) * 0.5 + colOx;
+    const czL = (minLz + maxLz) * 0.5 + colOz;
+    const cy = (minLy + maxLy) * 0.5 + colOy;
+
+    return {
+      cx: cxL * cos + czL * sin,
+      cz: -cxL * sin + czL * cos,
+      halfW,
+      halfD,
+      rotY,
+      minY: cy - halfH,
+      maxY: cy + halfH
+    };
+  }
+
+  clearColliderPreview() {
+    if (!this.colliderPreviewGroup) return;
+    while (this.colliderPreviewGroup.children.length > 0) {
+      const ch = this.colliderPreviewGroup.children[0];
+      this.colliderPreviewGroup.remove(ch);
+      ch.geometry?.dispose?.();
+      ch.material?.dispose?.();
+    }
+  }
+
+  _addColliderWireframeBox({ cx, cz, halfW, halfD, rotY = 0, minY = 0, maxY = 2, color = 0x44ff88, opacity = 0.85 }) {
+    const THREE = this.getTHREE();
+    if (!THREE || !this.colliderPreviewGroup) return;
+    const w = Math.max(0.12, halfW * 2);
+    const d = Math.max(0.12, halfD * 2);
+    const h = Math.max(0.12, maxY - minY);
+    if (!this._sharedWireBoxEdgesGeo) {
+      this._sharedWireBoxEdgesGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1));
+    }
+    const mat = new THREE.LineBasicMaterial({
+      color,
+      transparent: true,
+      opacity,
+      depthTest: true
+    });
+    const line = new THREE.LineSegments(this._sharedWireBoxEdgesGeo, mat);
+    line.scale.set(w, h, d);
+    line.position.set(cx, minY + h * 0.5, cz);
+    line.rotation.y = rotY;
+    line.userData = { isBuilderGizmo: true, isSharedEdgeGeo: true };
+    this.colliderPreviewGroup.add(line);
+  }
+
+  updateColliderPreview() {
+    const THREE = this.getTHREE();
+    const host = this.host;
+    if (!THREE || !host?.scene) return;
+    if (!this.colliderPreviewGroup || this.colliderPreviewGroup.parent !== host.scene) {
+      this.colliderPreviewGroup = new THREE.Group();
+      this.colliderPreviewGroup.userData = { isBuilderGizmo: true };
+      host.scene.add(this.colliderPreviewGroup);
+    }
+
+    // Clear previous lines safely without disposing shared unit EdgesGeometry
+    while (this.colliderPreviewGroup.children.length > 0) {
+      const ch = this.colliderPreviewGroup.children[0];
+      this.colliderPreviewGroup.remove(ch);
+      if (!ch.userData?.isSharedEdgeGeo) ch.geometry?.dispose?.();
+      ch.material?.dispose?.();
+    }
+
+    if (!this.isActive) return;
+
+    const sel = this.selectedRef;
+    const selColInfo = this.getCollisionConfigForSelected();
+    const hasCustomSelCol = Boolean(
+      selColInfo?.hasSaved ||
+      (sel?.kind === 'item' && (this.layout.placedItems || []).find((p) => p.id === sel.id)?.collision) ||
+      (sel?.kind === 'builtin' && this.layout.overrides?.[sel.id]?.collision)
+    );
+
+    if (!this.showColliders && !hasCustomSelCol) return;
+
+    const drawColliderBox = (box, color, opacity) => {
+      if (box.obb) {
+        this._addColliderWireframeBox({
+          cx: box.obb.cx,
+          cz: box.obb.cz,
+          halfW: box.obb.halfW,
+          halfD: box.obb.halfD,
+          rotY: Math.atan2(box.obb.sin, box.obb.cos),
+          minY: box.minY ?? -0.5,
+          maxY: box.maxY ?? 4,
+          color,
+          opacity
+        });
+      } else {
+        this._addColliderWireframeBox({
+          cx: (box.minX + box.maxX) * 0.5,
+          cz: (box.minZ + box.maxZ) * 0.5,
+          halfW: (box.maxX - box.minX) * 0.5,
+          halfD: (box.maxZ - box.minZ) * 0.5,
+          rotY: 0,
+          minY: box.minY ?? -0.5,
+          maxY: box.maxY ?? 4,
+          color,
+          opacity
+        });
+      }
+    };
+
+    const drawFloorRect = (fr, color, opacity) => {
+      const y = fr.y ?? 0.14;
+      if (fr.obb) {
+        this._addColliderWireframeBox({
+          cx: fr.obb.cx,
+          cz: fr.obb.cz,
+          halfW: fr.obb.halfW,
+          halfD: fr.obb.halfD,
+          rotY: Math.atan2(fr.obb.sin, fr.obb.cos),
+          minY: y - 0.12,
+          maxY: y + 0.08,
+          color,
+          opacity
+        });
+      } else {
+        this._addColliderWireframeBox({
+          cx: (fr.minX + fr.maxX) * 0.5,
+          cz: (fr.minZ + fr.maxZ) * 0.5,
+          halfW: (fr.maxX - fr.minX) * 0.5,
+          halfD: (fr.maxZ - fr.minZ) * 0.5,
+          rotY: 0,
+          minY: y - 0.12,
+          maxY: y + 0.08,
+          color,
+          opacity
+        });
+      }
+    };
+
+    // 1. Highlight selected object/part colliders
+    if (sel?.group && sel.kind !== 'road') {
+      const isPart = Number.isInteger(sel.partIndex) && sel.targetObj && sel.targetObj !== sel.group;
+      const matchesSelCollider = (c) => {
+        if (sel.kind === 'item') {
+          if (c.builderItemId !== sel.id) return false;
+          if (isPart && Number.isInteger(c.builderPartIndex)) {
+            return c.builderPartIndex === sel.partIndex;
+          }
+          return true;
+        }
+        if (sel.kind === 'builtin') {
+          const customTag = `builder_builtin_col:${sel.id}`;
+          const isMatch = c.builderTag === sel.id || c.tag === sel.id || c.tag === customTag || c.builderItemId === sel.id;
+          if (!isMatch) return false;
+          if (isPart && Number.isInteger(c.builderPartIndex)) {
+            return c.builderPartIndex === sel.partIndex;
+          }
+          return true;
+        }
+        return false;
+      };
+
+      let drawnAny = false;
+      const cols = host.cityColliders || [];
+      for (let i = 0; i < cols.length; i += 1) {
+        const c = cols[i];
+        if (c.disabled) continue;
+        if (matchesSelCollider(c)) {
+          drawColliderBox(c, 0x44ff88, 0.95);
+          drawnAny = true;
+        }
+      }
+      const floors = host.interiorsController?.floorRects || [];
+      for (let i = 0; i < floors.length; i += 1) {
+        const fr = floors[i];
+        if (fr.disabled) continue;
+        if (matchesSelCollider(fr)) {
+          drawFloorRect(fr, 0x52ecff, 0.95);
+          drawnAny = true;
+        }
+      }
+
+      // If selected asset/part is Pass-Through ('none') or a part without dedicated box, draw coral wireframe indicator
+      if (selColInfo?.col?.mode === 'none' || (!drawnAny && isPart)) {
+        const targetOb = this.computeOrientedBoxForNode(THREE, sel.targetObj, sel.group, selColInfo?.col || null, 0);
+        if (targetOb) {
+          this._addColliderWireframeBox({
+            ...targetOb,
+            color: selColInfo?.col?.mode === 'none' ? 0xff5c7c : 0xffd36e,
+            opacity: 0.9
+          });
+        }
+      }
+    }
+
+    // 2. When global Colliders view is toggled ON, also draw nearby city & custom colliders around camera
+    if (this.showColliders) {
+      const maxDistSq = 120 * 120;
+      const cx = this.camPos.x || 0;
+      const cz = this.camPos.z || 0;
+      let count = 0;
+      const cols = host.cityColliders || [];
+      for (let i = 0; i < cols.length && count < 180; i += 1) {
+        const c = cols[i];
+        if (c.disabled) continue;
+        const bx = c.obb ? c.obb.cx : (c.minX + c.maxX) * 0.5;
+        const bz = c.obb ? c.obb.cz : (c.minZ + c.maxZ) * 0.5;
+        const dSq = (bx - cx) * (bx - cx) + (bz - cz) * (bz - cz);
+        if (dSq > maxDistSq) continue;
+        const isCustom = c.tag === 'builder_custom_item' || String(c.tag || '').startsWith('builder_builtin_col:');
+        drawColliderBox(c, isCustom ? 0x35e082 : 0x2a8fb3, isCustom ? 0.52 : 0.35);
+        count += 1;
+      }
+      const floors = host.interiorsController?.floorRects || [];
+      for (let i = 0; i < floors.length && count < 220; i += 1) {
+        const fr = floors[i];
+        if (fr.disabled) continue;
+        const bx = fr.obb ? fr.obb.cx : (fr.minX + fr.maxX) * 0.5;
+        const bz = fr.obb ? fr.obb.cz : (fr.minZ + fr.maxZ) * 0.5;
+        const dSq = (bx - cx) * (bx - cx) + (bz - cz) * (bz - cz);
+        if (dSq > maxDistSq) continue;
+        drawFloorRect(fr, 0x52ecff, 0.42);
+        count += 1;
+      }
+    }
   }
 
   clearMultiOutlineHelpers() {
@@ -1932,6 +2401,7 @@ export class DriveWorldBuilder {
     this.syncInspectorValues();
     this.syncAuthAndPublishUI();
     this.syncBrushUI();
+    this.updateColliderPreview();
     this.setPrecisionActive(false);
     this.setStatus(
       this.worldPaused
@@ -1983,6 +2453,7 @@ export class DriveWorldBuilder {
 
     this.deselect();
     this.clearMultiOutlineHelpers();
+    this.clearColliderPreview();
     if (this.selectionOutline) {
       this.selectionOutline.visible = false;
     }
@@ -2063,6 +2534,15 @@ export class DriveWorldBuilder {
       this.selectionOutline.material?.dispose?.();
       this.selectionOutline = null;
     }
+    if (this.colliderPreviewGroup) {
+      this.clearColliderPreview();
+      this.host?.scene?.remove(this.colliderPreviewGroup);
+      this.colliderPreviewGroup = null;
+    }
+    if (this._sharedWireBoxEdgesGeo) {
+      this._sharedWireBoxEdgesGeo.dispose?.();
+      this._sharedWireBoxEdgesGeo = null;
+    }
     this.builtInTargets.clear();
     this.customItemGroups.clear();
     this.customRoadGroups.clear();
@@ -2099,7 +2579,8 @@ export class DriveWorldBuilder {
             <button type="button" class="builder-tool-btn" id="btn-builder-partmode" title="Pick Individual Parts Inside Multi-Part Assets (G, or Alt+Click anytime)">Parts</button>
             <button type="button" class="builder-tool-btn" id="btn-builder-texpick" title="Pick any Terrain, Water, Road, Tree or Building Surface in 3D to edit or replace its texture (X)">Pick Tex</button>
             <button type="button" class="builder-tool-btn" id="btn-builder-mapsuf" title="Browse & edit all Map Textures, Terrain, Water & Buildings">Textures</button>
-            <button type="button" class="builder-tool-btn is-active" id="btn-builder-stack" title="Snap dragged & stamped items onto roofs, floors & decks">Stack</button>
+            <button type="button" class="builder-tool-btn is-active" id="btn-builder-stack" title="Snap dragged &amp; stamped items onto roofs, floors &amp; decks">Stack</button>
+            <button type="button" class="builder-tool-btn${this.showColliders ? ' is-active' : ''}" id="btn-builder-colliders" title="Show Live 3D Collision Wireframes (K)">Colliders</button>
             <button type="button" class="builder-tool-btn" id="btn-builder-space" title="Toggle World / Local Space (T)">World</button>
           </div>
           <div class="builder-snap-group">
@@ -2284,6 +2765,11 @@ export class DriveWorldBuilder {
           ? 'Surface Stacking ON — Dragged & stamped parts sit cleanly on top of roofs, floors & slabs.'
           : 'Surface Stacking OFF — Objects snap strictly to terrain & street level.'
       );
+      e.currentTarget.blur();
+    });
+
+    wrap.querySelector('#btn-builder-colliders')?.addEventListener('click', (e) => {
+      this.setShowColliders(!this.showColliders);
       e.currentTarget.blur();
     });
 
@@ -4872,6 +5358,63 @@ export class DriveWorldBuilder {
         </div>
       ` : ''}
 
+      ${kind !== 'road' ? (() => {
+        const colInfo = this.getCollisionConfigForSelected();
+        if (!colInfo) return '';
+        const { isPart, hasSaved: hasSavedCol, col } = colInfo;
+        const modes = isPart
+          ? [
+              { id: 'inherit', label: 'Inherit' },
+              { id: 'solid', label: 'Solid' },
+              { id: 'floor', label: 'Walkable' },
+              { id: 'none', label: 'Pass-Thru' }
+            ]
+          : [
+              { id: 'auto', label: 'Auto' },
+              { id: 'solid', label: 'Solid Box' },
+              { id: 'parts', label: 'By Parts' },
+              { id: 'floor', label: 'Walkable' },
+              { id: 'none', label: 'Pass-Thru' }
+            ];
+        const showBoxTune = col.mode !== 'none' && col.mode !== 'parts';
+        const modeHint = col.mode === 'none'
+          ? 'Players & cars pass right through (no collision).'
+          : col.mode === 'floor'
+            ? 'Walkable & drivable top deck (sides are open).'
+            : col.mode === 'parts'
+              ? 'Each visible mesh part builds its own tight collider.'
+              : isPart && col.mode === 'inherit'
+                ? 'Follows parent asset setting (or edit below to override).'
+                : 'Solid physical collider box (adjustable scale & offset).';
+        return `
+          <div class="builder-col-box">
+            <div class="builder-parts-head">
+              <span class="builder-parts-title">${isPart ? 'Part Collision' : 'Asset Collision'}</span>
+              <div class="builder-parts-btns">
+                <button type="button" class="builder-act-btn${this.showColliders ? ' is-active' : ''}" id="btn-bcol-preview" title="Toggle 3D collision wireframe boxes (K)">${this.showColliders ? '3D On' : 'View 3D'}</button>
+                ${hasSavedCol ? `<button type="button" class="builder-act-btn" id="btn-bcol-reset" title="Reset collision back to default">Reset</button>` : ''}
+              </div>
+            </div>
+            <div class="builder-col-modes">
+              ${modes.map((m) => `<button type="button" class="builder-col-mode-btn${col.mode === m.id ? ' is-active' : ''}${m.id === 'none' ? ' is-pass' : ''}" data-col-mode="${m.id}">${m.label}</button>`).join('')}
+            </div>
+            <div class="builder-col-hint">${modeHint}</div>
+            ${showBoxTune ? `
+              <div class="builder-prop-grid">
+                <label class="builder-prop-cell"><span>Box SX</span><input type="number" step="0.05" min="0.05" max="5" data-col-num="sx" value="${col.sx}"></label>
+                <label class="builder-prop-cell"><span>Box SY</span><input type="number" step="0.05" min="0.05" max="5" data-col-num="sy" value="${col.sy}"></label>
+                <label class="builder-prop-cell"><span>Box SZ</span><input type="number" step="0.05" min="0.05" max="5" data-col-num="sz" value="${col.sz}"></label>
+              </div>
+              <div class="builder-prop-grid">
+                <label class="builder-prop-cell"><span>Off X</span><input type="number" step="${this.precisionActive ? '0.05' : '0.2'}" min="-100" max="100" data-col-num="ox" value="${col.ox}"></label>
+                <label class="builder-prop-cell"><span>Off Y</span><input type="number" step="${this.precisionActive ? '0.05' : '0.2'}" min="-100" max="100" data-col-num="oy" value="${col.oy}"></label>
+                <label class="builder-prop-cell"><span>Off Z</span><input type="number" step="${this.precisionActive ? '0.05' : '0.2'}" min="-100" max="100" data-col-num="oz" value="${col.oz}"></label>
+              </div>
+            ` : ''}
+          </div>
+        `;
+      })() : ''}
+
       ${parts.length >= 2 ? `
         <div class="builder-parts-box">
           <div class="builder-parts-head">
@@ -4884,8 +5427,11 @@ export class DriveWorldBuilder {
           <div class="builder-parts-list">
             ${parts.map((p) => {
               const isSel = isPartSelected && p.idx === partIndex;
-              const isHidden = Boolean(partEdits?.[String(p.idx)]?.hidden || !p.mesh.visible);
-              return `<button type="button" class="builder-part-chip${isSel ? ' is-active' : ''}${isHidden ? ' is-hidden-part' : ''}" data-part-idx="${p.idx}" title="${p.label}">${p.idx + 1}. ${p.label}</button>`;
+              const pe = partEdits?.[String(p.idx)];
+              const isHidden = Boolean(pe?.hidden || !p.mesh.visible);
+              const cMode = pe?.collision?.mode;
+              const colTag = cMode === 'none' ? ' · Pass' : cMode === 'floor' ? ' · Walk' : cMode === 'solid' ? ' · Solid' : '';
+              return `<button type="button" class="builder-part-chip${isSel ? ' is-active' : ''}${isHidden ? ' is-hidden-part' : ''}${cMode && cMode !== 'inherit' ? ' is-col-edited' : ''}" data-part-idx="${p.idx}" title="${p.label}">${p.idx + 1}. ${p.label}${colTag}</button>`;
             }).join('')}
           </div>
         </div>
@@ -5277,6 +5823,8 @@ export class DriveWorldBuilder {
           if (partEntry?.mesh) partEntry.mesh.visible = true;
           this.markDirtyAndSaveDraft();
           if (kind === 'item') this.rebuildCustomColliders();
+          else if (kind === 'builtin') this.syncBuiltInColliderOverride(id);
+          this.updateColliderPreview();
         }
         if (isPartSelected && partIndex === idx) {
           this.selectByRef(kind, id, null);
@@ -5286,6 +5834,57 @@ export class DriveWorldBuilder {
         e.currentTarget.blur();
       });
     });
+
+    if (kind !== 'road') {
+      const readColFromInputs = (overrideMode = null) => {
+        const cur = this.getCollisionConfigForSelected()?.col || { mode: isPartSelected ? 'inherit' : 'auto', sx: 1, sy: 1, sz: 1, ox: 0, oy: 0, oz: 0 };
+        const getN = (k, fb) => {
+          const el = this.inspectorBodyEl?.querySelector(`[data-col-num="${k}"]`);
+          const v = el ? parseFloat(el.value) : NaN;
+          return Number.isFinite(v) ? v : fb;
+        };
+        return {
+          mode: overrideMode || cur.mode,
+          sx: getN('sx', cur.sx),
+          sy: getN('sy', cur.sy),
+          sz: getN('sz', cur.sz),
+          ox: getN('ox', cur.ox),
+          oy: getN('oy', cur.oy),
+          oz: getN('oz', cur.oz)
+        };
+      };
+
+      this.inspectorBodyEl.querySelector('#btn-bcol-preview')?.addEventListener('click', (e) => {
+        this.setShowColliders(!this.showColliders);
+        e.currentTarget.blur();
+      });
+
+      this.inspectorBodyEl.querySelector('#btn-bcol-reset')?.addEventListener('click', (e) => {
+        const before = cloneLayout(this.layout);
+        this.setCollisionOnSelected(null, { commit: true, beforeLayout: before, rebuildUi: true });
+        this.setStatus(`Reset ${isPartSelected ? 'part' : 'asset'} collision to default.`);
+        e.currentTarget.blur();
+      });
+
+      this.inspectorBodyEl.querySelectorAll('[data-col-mode]').forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+          const nextMode = btn.dataset.colMode;
+          const before = cloneLayout(this.layout);
+          const nextCol = readColFromInputs(nextMode);
+          this.setCollisionOnSelected(nextCol, { commit: true, beforeLayout: before, rebuildUi: true });
+          this.setStatus(`Set ${isPartSelected ? 'part' : 'asset'} collision to "${btn.textContent}".`);
+          e.currentTarget.blur();
+        });
+      });
+
+      this.inspectorBodyEl.querySelectorAll('[data-col-num]').forEach((inp) => {
+        inp.addEventListener('change', () => {
+          const before = cloneLayout(this.layout);
+          const nextCol = readColFromInputs();
+          this.setCollisionOnSelected(nextCol, { commit: true, beforeLayout: before, rebuildUi: true });
+        });
+      });
+    }
 
     const swapUploadBtn = this.inspectorBodyEl.querySelector('#btn-bswap-upload');
     const swapFileInp = this.inspectorBodyEl.querySelector('#inp-bswap-glb');
@@ -5370,6 +5969,7 @@ export class DriveWorldBuilder {
       }
       this.applyPartEditsToGroup(group, pEdits, this.getObjectMatForRef(kind, id));
       if (kind === 'item') this.rebuildCustomColliders();
+      else if (kind === 'builtin') this.syncBuiltInColliderOverride(id);
       this.markDirtyAndSaveDraft();
       this.selectByRef(kind, id, partIndex);
       this.setStatus(swapSpec ? `Swapped part #${partIndex + 1} to "${swapSpec.label}".` : `Restored original part #${partIndex + 1}.`);
@@ -5496,6 +6096,7 @@ export class DriveWorldBuilder {
       }
     }
     this.updateSelectionOutline();
+    this.updateColliderPreview();
     this.syncInspectorValues();
     this.refreshExplorer();
     if (resolvedPartIdx !== null) {
@@ -5518,6 +6119,7 @@ export class DriveWorldBuilder {
     if (this.selectionOutline) {
       this.selectionOutline.visible = false;
     }
+    this.updateColliderPreview();
     this.syncInspectorValues();
     this.refreshExplorer();
   }
@@ -5598,8 +6200,10 @@ export class DriveWorldBuilder {
       }
       this.applyPartEditsToGroup(group, partEdits, objectMat);
       if (kind === 'item') this.rebuildCustomColliders();
+      else if (kind === 'builtin') this.syncBuiltInColliderOverride(id);
       this.markDirtyAndSaveDraft();
       this.updateSelectionOutline();
+      this.updateColliderPreview();
       this.syncInspectorValues();
       this.setStatus(`Reset part #${partIndex + 1} transform.`);
     } else if (targetObj?.userData?._basePartTf) {
@@ -5611,6 +6215,7 @@ export class DriveWorldBuilder {
       targetObj.matrixAutoUpdate = true;
       targetObj.updateMatrix();
       this.updateSelectionOutline();
+      this.updateColliderPreview();
       this.syncInspectorValues();
     }
   }
@@ -5627,6 +6232,7 @@ export class DriveWorldBuilder {
         if (
           !pe.mat &&
           !pe.swap &&
+          !pe.collision &&
           Math.abs(pe.x) < 0.001 && Math.abs(pe.y) < 0.001 && Math.abs(pe.z) < 0.001 &&
           Math.abs(pe.rx) < 0.001 && Math.abs(pe.ry) < 0.001 && Math.abs(pe.rz) < 0.001 &&
           Math.abs(pe.sx - 1) < 0.001 && Math.abs(pe.sy - 1) < 0.001 && Math.abs(pe.sz - 1) < 0.001
@@ -5640,8 +6246,10 @@ export class DriveWorldBuilder {
       : this.builtInTargets.get(id)?.group;
     if (group) this.applyPartEditsToGroup(group, partEdits, this.getObjectMatForRef(kind, id));
     if (kind === 'item') this.rebuildCustomColliders();
+    else if (kind === 'builtin') this.syncBuiltInColliderOverride(id);
     this.markDirtyAndSaveDraft();
     this.updateSelectionOutline();
+    this.updateColliderPreview();
     this.syncInspectorValues();
     this.setStatus(`Restored ${restored} hidden part${restored === 1 ? '' : 's'}.`);
   }
@@ -5678,6 +6286,7 @@ export class DriveWorldBuilder {
         const key = String(partIndex);
         const prevMat = partEdits[key]?.mat;
         const prevSwap = partEdits[key]?.swap;
+        const prevCol = partEdits[key]?.collision;
         partEdits[key] = {
           x: Math.round(targetObj.position.x * 1000) / 1000,
           y: Math.round(targetObj.position.y * 1000) / 1000,
@@ -5690,13 +6299,15 @@ export class DriveWorldBuilder {
           sz: Math.round(targetObj.scale.z * 1000) / 1000,
           ...(targetObj.visible ? {} : { hidden: true }),
           ...(prevMat ? { mat: prevMat } : {}),
-          ...(prevSwap ? { swap: prevSwap } : {})
+          ...(prevSwap ? { swap: prevSwap } : {}),
+          ...(prevCol ? { collision: prevCol } : {})
         };
         if (kind === 'item') this.rebuildCustomColliders();
         else if (kind === 'builtin') this.syncBuiltInColliderOverride(id);
       }
       this.markDirtyAndSaveDraft();
       this.updateSelectionOutline();
+      this.updateColliderPreview();
       this.syncInspectorValues();
       this.refreshExplorer();
       this.host?.buildMinimapStaticLayer?.();
@@ -5727,6 +6338,7 @@ export class DriveWorldBuilder {
         const existingPartEdits = existingOv?.partEdits;
         const existingMat = existingOv?.mat;
         const existingSwapAsset = existingOv?.swapAsset;
+        const existingCollision = existingOv?.collision;
         this.layout.overrides[eId] = {
           x: rx,
           y: ry,
@@ -5737,7 +6349,8 @@ export class DriveWorldBuilder {
           sz: Math.round(eGroup.scale.z * 1000) / 1000,
           ...(existingPartEdits ? { partEdits: existingPartEdits } : {}),
           ...(existingMat ? { mat: existingMat } : {}),
-          ...(existingSwapAsset ? { swapAsset: existingSwapAsset } : {})
+          ...(existingSwapAsset ? { swapAsset: existingSwapAsset } : {}),
+          ...(existingCollision ? { collision: existingCollision } : {})
         };
         this.syncBuiltInColliderOverride(eId);
         anyBuiltinChanged = true;
@@ -5770,6 +6383,7 @@ export class DriveWorldBuilder {
 
     this.markDirtyAndSaveDraft();
     this.updateSelectionOutline();
+    this.updateColliderPreview();
     this.syncInspectorValues();
     this.refreshExplorer();
     this.host?.buildMinimapStaticLayer?.();
@@ -6050,6 +6664,7 @@ export class DriveWorldBuilder {
         y: Math.round((orig.y + stepH * i) * 1000) / 1000,
         ...(orig.partEdits ? { partEdits: JSON.parse(JSON.stringify(orig.partEdits)) } : {}),
         ...(orig.mat ? { mat: JSON.parse(JSON.stringify(orig.mat)) } : {}),
+        ...(orig.collision ? { collision: JSON.parse(JSON.stringify(orig.collision)) } : {}),
         ...(orig.builderConfig ? { builderConfig: JSON.parse(JSON.stringify(orig.builderConfig)) } : {}),
         ...(orig.swapAsset ? { swapAsset: JSON.parse(JSON.stringify(orig.swapAsset)) } : {})
       });
@@ -6090,6 +6705,7 @@ export class DriveWorldBuilder {
         z: Math.round((orig.z + stepZ) * 1000) / 1000,
         ...(orig.partEdits ? { partEdits: JSON.parse(JSON.stringify(orig.partEdits)) } : {}),
         ...(orig.mat ? { mat: JSON.parse(JSON.stringify(orig.mat)) } : {}),
+        ...(orig.collision ? { collision: JSON.parse(JSON.stringify(orig.collision)) } : {}),
         ...(orig.builderConfig ? { builderConfig: JSON.parse(JSON.stringify(orig.builderConfig)) } : {}),
         ...(orig.swapAsset ? { swapAsset: JSON.parse(JSON.stringify(orig.swapAsset)) } : {})
       };
@@ -6156,6 +6772,7 @@ export class DriveWorldBuilder {
               ...(it.glbUrl ? { glbUrl: it.glbUrl } : {}),
               ...(it.mat ? { mat: JSON.parse(JSON.stringify(it.mat)) } : {}),
               ...(it.partEdits ? { partEdits: JSON.parse(JSON.stringify(it.partEdits)) } : {}),
+              ...(it.collision ? { collision: JSON.parse(JSON.stringify(it.collision)) } : {}),
               ...(it.builderConfig ? { builderConfig: JSON.parse(JSON.stringify(it.builderConfig)) } : {}),
               ...(it.swapAsset ? { swapAsset: JSON.parse(JSON.stringify(it.swapAsset)) } : {})
             });
@@ -6200,6 +6817,7 @@ export class DriveWorldBuilder {
             ...(it.glbUrl ? { glbUrl: it.glbUrl } : {}),
             ...(it.mat ? { mat: JSON.parse(JSON.stringify(it.mat)) } : {}),
             ...(it.partEdits ? { partEdits: JSON.parse(JSON.stringify(it.partEdits)) } : {}),
+            ...(it.collision ? { collision: JSON.parse(JSON.stringify(it.collision)) } : {}),
             ...(it.builderConfig ? { builderConfig: JSON.parse(JSON.stringify(it.builderConfig)) } : {}),
             ...(it.swapAsset ? { swapAsset: JSON.parse(JSON.stringify(it.swapAsset)) } : {})
           });
@@ -6298,6 +6916,7 @@ export class DriveWorldBuilder {
           ...(p.glbUrl || spec?.glbUrl ? { glbUrl: p.glbUrl || spec?.glbUrl } : {}),
           ...(p.mat ? { mat: JSON.parse(JSON.stringify(p.mat)) } : {}),
           ...(p.partEdits ? { partEdits: JSON.parse(JSON.stringify(p.partEdits)) } : {}),
+          ...(p.collision ? { collision: JSON.parse(JSON.stringify(p.collision)) } : {}),
           ...(p.builderConfig ? { builderConfig: JSON.parse(JSON.stringify(p.builderConfig)) } : {}),
           ...(p.swapAsset ? { swapAsset: JSON.parse(JSON.stringify(p.swapAsset)) } : {})
         });
@@ -6342,6 +6961,7 @@ export class DriveWorldBuilder {
         z: orig.z + (inPlace ? 0 : 6),
         ...(orig.partEdits ? { partEdits: JSON.parse(JSON.stringify(orig.partEdits)) } : {}),
         ...(orig.mat ? { mat: JSON.parse(JSON.stringify(orig.mat)) } : {}),
+        ...(orig.collision ? { collision: JSON.parse(JSON.stringify(orig.collision)) } : {}),
         ...(orig.builderConfig ? { builderConfig: JSON.parse(JSON.stringify(orig.builderConfig)) } : {}),
         ...(orig.swapAsset ? { swapAsset: JSON.parse(JSON.stringify(orig.swapAsset)) } : {})
       };
@@ -6382,6 +7002,7 @@ export class DriveWorldBuilder {
         const key = String(partIndex);
         const prevMat = partEdits[key]?.mat;
         const prevSwap = partEdits[key]?.swap;
+        const prevCol = partEdits[key]?.collision;
         partEdits[key] = {
           x: Math.round(targetObj.position.x * 1000) / 1000,
           y: Math.round(targetObj.position.y * 1000) / 1000,
@@ -6394,11 +7015,13 @@ export class DriveWorldBuilder {
           sz: Math.round(targetObj.scale.z * 1000) / 1000,
           hidden: true,
           ...(prevMat ? { mat: prevMat } : {}),
-          ...(prevSwap ? { swap: prevSwap } : {})
+          ...(prevSwap ? { swap: prevSwap } : {}),
+          ...(prevCol ? { collision: prevCol } : {})
         };
         targetObj.visible = false;
         if (kind === 'item') this.rebuildCustomColliders();
         else if (kind === 'builtin') this.syncBuiltInColliderOverride(id);
+        this.updateColliderPreview();
         this.markDirtyAndSaveDraft();
         this.selectByRef(kind, id, null);
         this.setStatus(`Hid part #${partIndex + 1} (restore anytime in Inspector > Asset Parts).`);
@@ -6724,11 +7347,15 @@ export class DriveWorldBuilder {
     this.refreshExplorer();
     this.syncAuthAndPublishUI();
     this.updateSelectionOutline();
+    this.updateColliderPreview();
   }
 
   setBuiltInCollidersDisabled(builderId, disabled) {
     const host = this.host;
     if (!host) return;
+    if (disabled) {
+      host.clearCityCollidersByTag?.(`builder_builtin_col:${builderId}`);
+    }
     let changed = false;
     if (Array.isArray(host.cityColliders)) {
       for (let i = 0; i < host.cityColliders.length; i += 1) {
@@ -6767,13 +7394,153 @@ export class DriveWorldBuilder {
     if (changed) host._colliderGridDirty = true;
   }
 
+  _emitCustomNodeCollider(THREE, node, baseGroup, colCfg, { tag, itemId, partIndex = null, forceMode = null, insetPad = 0 } = {}) {
+    const host = this.host;
+    if (!THREE || !host || !node) return;
+    const mode = forceMode || colCfg?.mode || 'solid';
+    if (mode === 'none') return;
+    const ob = this.computeOrientedBoxForNode(THREE, node, baseGroup, colCfg, mode === 'floor' ? 0 : insetPad);
+    if (!ob) return;
+    if (mode === 'floor') {
+      const fr = host.interiorsController?.addFloorRect?.({
+        cx: ob.cx,
+        cz: ob.cz,
+        halfW: Math.max(0.2, ob.halfW),
+        halfD: Math.max(0.2, ob.halfD),
+        rotY: ob.rotY,
+        y: ob.maxY,
+        minYFilter: ob.minY - 2.0,
+        maxRoofY: null,
+        kind: 'interior',
+        tag,
+        builderTag: tag
+      });
+      if (fr) {
+        fr.builderItemId = itemId;
+        fr.builderPartIndex = partIndex;
+      }
+      return;
+    }
+    const cBox = host.addRotatedCityCollider?.(
+      ob.cx,
+      ob.cz,
+      Math.max(0.06, ob.halfW),
+      Math.max(0.06, ob.halfD),
+      ob.rotY,
+      ob.minY - 0.5,
+      ob.maxY + 0.5,
+      tag
+    );
+    if (cBox) {
+      cBox.builderItemId = itemId;
+      cBox.builderPartIndex = partIndex;
+    }
+  }
+
+  _emitPerPartCollidersForGroup(THREE, group, partEdits, { tag, itemId, skipDisabledOrHidden = true, onlyExplicitModes = null, insetPad = 0.02 } = {}) {
+    const parts = this.collectSelectableParts(group);
+    for (let i = 0; i < parts.length; i += 1) {
+      const p = parts[i];
+      const pe = partEdits?.[String(p.idx)];
+      if (skipDisabledOrHidden && (pe?.hidden || !p.mesh?.visible)) continue;
+      const pCol = pe?.collision || null;
+      const pMode = pCol?.mode || 'inherit';
+      if (pMode === 'none') continue;
+      if (onlyExplicitModes && !onlyExplicitModes.includes(pMode)) continue;
+      const effMode = pMode === 'floor' ? 'floor' : 'solid';
+      this._emitCustomNodeCollider(THREE, p.mesh, group, pCol, {
+        tag,
+        itemId,
+        partIndex: p.idx,
+        forceMode: effMode,
+        insetPad
+      });
+    }
+  }
+
   syncBuiltInColliderOverride(builderId) {
+    const THREE = this.getTHREE();
     const host = this.host;
     const tgt = this.builtInTargets.get(builderId);
     if (!host || !tgt) return;
 
-    this.setBuiltInCollidersDisabled(builderId, false);
+    const customTag = `builder_builtin_col:${builderId}`;
+    host.clearCityCollidersByTag?.(customTag);
+
     const ov = this.layout.overrides?.[builderId];
+    const colCfg = ov?.collision || null;
+    const colMode = colCfg?.mode || 'auto';
+    const partEdits = ov?.partEdits || null;
+    const parts = this.collectSelectableParts(tgt.group);
+    const hasPassThroughPart = Boolean(
+      partEdits &&
+      parts.length >= 2 &&
+      parts.some((p) => partEdits[String(p.idx)]?.collision?.mode === 'none')
+    );
+
+    if (colMode === 'none') {
+      this.setBuiltInCollidersDisabled(builderId, true);
+      if (THREE && partEdits) {
+        this._emitPerPartCollidersForGroup(THREE, tgt.group, partEdits, {
+          tag: customTag,
+          itemId: builderId,
+          onlyExplicitModes: ['solid', 'floor']
+        });
+      }
+      return;
+    }
+
+    if (colMode === 'solid') {
+      this.setBuiltInCollidersDisabled(builderId, true);
+      if (THREE) {
+        this._emitCustomNodeCollider(THREE, tgt.group, tgt.group, colCfg, {
+          tag: customTag,
+          itemId: builderId,
+          forceMode: 'solid',
+          insetPad: 0.08
+        });
+        if (partEdits) {
+          this._emitPerPartCollidersForGroup(THREE, tgt.group, partEdits, {
+            tag: customTag,
+            itemId: builderId,
+            onlyExplicitModes: ['floor']
+          });
+        }
+      }
+      return;
+    }
+
+    if (colMode === 'floor') {
+      this.setBuiltInCollidersDisabled(builderId, true);
+      if (THREE) {
+        this._emitCustomNodeCollider(THREE, tgt.group, tgt.group, colCfg, {
+          tag: customTag,
+          itemId: builderId,
+          forceMode: 'floor'
+        });
+        if (partEdits) {
+          this._emitPerPartCollidersForGroup(THREE, tgt.group, partEdits, {
+            tag: customTag,
+            itemId: builderId,
+            onlyExplicitModes: ['solid']
+          });
+        }
+      }
+      return;
+    }
+
+    if (colMode === 'parts' || (colMode === 'auto' && hasPassThroughPart)) {
+      this.setBuiltInCollidersDisabled(builderId, true);
+      if (THREE) {
+        this._emitPerPartCollidersForGroup(THREE, tgt.group, partEdits, {
+          tag: customTag,
+          itemId: builderId
+        });
+      }
+      return;
+    }
+
+    this.setBuiltInCollidersDisabled(builderId, false);
     const px = ov ? ov.x : tgt.defaultPos.x;
     const py = ov ? ov.y : tgt.defaultPos.y;
     const pz = ov ? ov.z : tgt.defaultPos.z;
@@ -6788,8 +7555,14 @@ export class DriveWorldBuilder {
     const relSx = sx / (tgt.defaultScale.x || 1);
     const relSy = sy / (tgt.defaultScale.y || 1);
     const relSz = sz / (tgt.defaultScale.z || 1);
+    const cSx = Number.isFinite(colCfg?.sx) ? colCfg.sx : 1;
+    const cSy = Number.isFinite(colCfg?.sy) ? colCfg.sy : 1;
+    const cSz = Number.isFinite(colCfg?.sz) ? colCfg.sz : 1;
+    const cOx = Number.isFinite(colCfg?.ox) ? colCfg.ox : 0;
+    const cOy = Number.isFinite(colCfg?.oy) ? colCfg.oy : 0;
+    const cOz = Number.isFinite(colCfg?.oz) ? colCfg.oz : 0;
 
-    const transformBox = (box) => {
+    const transformBox = (box, applyColAdjust = false) => {
       if (box._baseMinX === undefined) {
         box._baseMinX = box.minX;
         box._baseMaxX = box.maxX;
@@ -6799,6 +7572,12 @@ export class DriveWorldBuilder {
         box._baseMaxY = box.maxY;
         if (box.obb) box._baseObb = { ...box.obb };
       }
+      const bSx = applyColAdjust ? relSx * cSx : relSx;
+      const bSz = applyColAdjust ? relSz * cSz : relSz;
+      const bSy = applyColAdjust ? relSy * cSy : relSy;
+      const offWx = applyColAdjust ? (cOx * Math.cos(rotY) + cOz * Math.sin(rotY)) : 0;
+      const offWz = applyColAdjust ? (-cOx * Math.sin(rotY) + cOz * Math.cos(rotY)) : 0;
+      const offWy = applyColAdjust ? cOy : 0;
       const corners = [
         [box._baseMinX, box._baseMinZ],
         [box._baseMaxX, box._baseMinZ],
@@ -6810,10 +7589,10 @@ export class DriveWorldBuilder {
       let minZ = Infinity;
       let maxZ = -Infinity;
       for (let i = 0; i < 4; i += 1) {
-        const lx = (corners[i][0] - tgt.defaultPos.x) * relSx;
-        const lz = (corners[i][1] - tgt.defaultPos.z) * relSz;
-        const wx = px + lx * cosR + lz * sinR;
-        const wz = pz - lx * sinR + lz * cosR;
+        const lx = (corners[i][0] - tgt.defaultPos.x) * bSx;
+        const lz = (corners[i][1] - tgt.defaultPos.z) * bSz;
+        const wx = px + lx * cosR + lz * sinR + offWx;
+        const wz = pz - lx * sinR + lz * cosR + offWz;
         if (wx < minX) minX = wx;
         if (wx > maxX) maxX = wx;
         if (wz < minZ) minZ = wz;
@@ -6826,22 +7605,22 @@ export class DriveWorldBuilder {
       if (box._baseObb) {
         const lx = (box._baseObb.cx - tgt.defaultPos.x) * relSx;
         const lz = (box._baseObb.cz - tgt.defaultPos.z) * relSz;
-        const wx = px + lx * cosR + lz * sinR;
-        const wz = pz - lx * sinR + lz * cosR;
+        const wx = px + lx * cosR + lz * sinR + offWx;
+        const wz = pz - lx * sinR + lz * cosR + offWz;
         const nextAngle = Math.atan2(box._baseObb.sin, box._baseObb.cos) + dRot;
         box.obb = {
           cx: wx,
           cz: wz,
-          halfW: box._baseObb.halfW * Math.abs(relSx),
-          halfD: box._baseObb.halfD * Math.abs(relSz),
+          halfW: box._baseObb.halfW * Math.abs(bSx),
+          halfD: box._baseObb.halfD * Math.abs(bSz),
           cos: Math.cos(nextAngle),
           sin: Math.sin(nextAngle)
         };
       }
       if (box._baseMinY !== undefined) {
-        const dy = py - tgt.defaultPos.y;
-        box.minY = dy + box._baseMinY * relSy;
-        box.maxY = dy + box._baseMaxY * relSy;
+        const dy = py - tgt.defaultPos.y + offWy;
+        box.minY = dy + box._baseMinY * bSy;
+        box.maxY = dy + box._baseMaxY * bSy;
       }
     };
 
@@ -6850,7 +7629,7 @@ export class DriveWorldBuilder {
       for (let i = 0; i < host.cityColliders.length; i += 1) {
         const c = host.cityColliders[i];
         if (c.builderTag === builderId || c.tag === builderId) {
-          transformBox(c);
+          transformBox(c, true);
           dirty = true;
         }
       }
@@ -6861,7 +7640,7 @@ export class DriveWorldBuilder {
       for (let i = 0; i < host.curbAreas.length; i += 1) {
         const a = host.curbAreas[i];
         if (a.builderTag === builderId || a.tag === builderId) {
-          transformBox(a);
+          transformBox(a, false);
           a.y = py + 0.12;
         }
       }
@@ -6872,7 +7651,7 @@ export class DriveWorldBuilder {
       for (let i = 0; i < ic.floorRects.length; i += 1) {
         const fr = ic.floorRects[i];
         if (fr.builderTag !== builderId && fr.tag !== builderId) continue;
-        transformBox(fr);
+        transformBox(fr, false);
         if (fr._baseY === undefined) {
           fr._baseY = fr.y;
           fr._baseMaxRoofY = fr.maxRoofY;
@@ -6907,6 +7686,14 @@ export class DriveWorldBuilder {
         el.topY = dy + el._baseTopY * relSy;
         el.scaleY = relSy;
       }
+    }
+
+    if (THREE && partEdits) {
+      this._emitPerPartCollidersForGroup(THREE, tgt.group, partEdits, {
+        tag: customTag,
+        itemId: builderId,
+        onlyExplicitModes: ['solid', 'floor']
+      });
     }
   }
 
@@ -6977,9 +7764,67 @@ export class DriveWorldBuilder {
 
     this.customItemGroups.forEach((grp, id) => {
       const it = this.layout.placedItems.find((p) => p.id === id);
-      if (!it || it.presetId === 'neon_arch' || it.presetId === 'kit_garage_bay' || it.presetId === 'kit_neon_trim_bar') return;
+      if (!it) return;
 
+      const colCfg = it.collision || null;
+      const colMode = colCfg?.mode || 'auto';
+      const partEdits = it.partEdits || null;
       const walkSpec = grp.userData?.localWalkInSpec;
+      const isDefaultArch = it.presetId === 'neon_arch' || it.presetId === 'kit_garage_bay' || it.presetId === 'kit_neon_trim_bar';
+
+      if (colMode === 'none') {
+        if (partEdits) {
+          this._emitPerPartCollidersForGroup(THREE, grp, partEdits, {
+            tag: 'builder_custom_item',
+            itemId: id,
+            onlyExplicitModes: ['solid', 'floor']
+          });
+        }
+        return;
+      }
+
+      if (colMode === 'solid') {
+        this._emitCustomNodeCollider(THREE, grp, grp, colCfg, {
+          tag: 'builder_custom_item',
+          itemId: id,
+          forceMode: 'solid',
+          insetPad: it.kind === 'prop' ? 0.04 : 0.1
+        });
+        if (partEdits) {
+          this._emitPerPartCollidersForGroup(THREE, grp, partEdits, {
+            tag: 'builder_custom_item',
+            itemId: id,
+            onlyExplicitModes: ['floor']
+          });
+        }
+        return;
+      }
+
+      if (colMode === 'floor') {
+        this._emitCustomNodeCollider(THREE, grp, grp, colCfg, {
+          tag: 'builder_custom_item',
+          itemId: id,
+          forceMode: 'floor'
+        });
+        if (partEdits) {
+          this._emitPerPartCollidersForGroup(THREE, grp, partEdits, {
+            tag: 'builder_custom_item',
+            itemId: id,
+            onlyExplicitModes: ['solid']
+          });
+        }
+        return;
+      }
+
+      if (colMode === 'parts') {
+        this._emitPerPartCollidersForGroup(THREE, grp, partEdits, {
+          tag: 'builder_custom_item',
+          itemId: id
+        });
+        return;
+      }
+
+      // Auto mode: walkSpec interior buildings
       if (walkSpec && (walkSpec.colliders?.length || walkSpec.floorRects?.length)) {
         const px = grp.position.x || 0;
         const py = grp.position.y || 0;
@@ -6992,20 +7837,21 @@ export class DriveWorldBuilder {
         const sin = Math.sin(rotY);
 
         (walkSpec.colliders || []).forEach((c) => {
-          const lx = (c.lx || 0) * sx;
-          const lz = (c.lz || 0) * sz;
+          const lx = (c.lx || 0) * sx + (colCfg?.ox || 0);
+          const lz = (c.lz || 0) * sz + (colCfg?.oz || 0);
           const wx = px + lx * cos + lz * sin;
           const wz = pz - lx * sin + lz * cos;
-          host.addRotatedCityCollider?.(
+          const cBox = host.addRotatedCityCollider?.(
             wx,
             wz,
-            Math.max(0.15, (c.halfW || 0.5) * Math.abs(sx)),
-            Math.max(0.15, (c.halfD || 0.5) * Math.abs(sz)),
+            Math.max(0.15, (c.halfW || 0.5) * Math.abs(sx) * (colCfg?.sx || 1)),
+            Math.max(0.15, (c.halfD || 0.5) * Math.abs(sz) * (colCfg?.sz || 1)),
             rotY,
-            py + (c.minY ?? 0) * sy,
-            py + (c.maxY ?? 4) * sy,
+            py + (c.minY ?? 0) * sy + (colCfg?.oy || 0),
+            py + (c.maxY ?? 4) * sy + (colCfg?.oy || 0),
             'builder_custom_item'
           );
+          if (cBox) cBox.builderItemId = id;
         });
 
         (walkSpec.floorRects || []).forEach((fr) => {
@@ -7013,7 +7859,7 @@ export class DriveWorldBuilder {
           const lz = (fr.lz || 0) * sz;
           const wx = px + lx * cos + lz * sin;
           const wz = pz - lx * sin + lz * cos;
-          host.interiorsController?.addFloorRect?.({
+          const addedFr = host.interiorsController?.addFloorRect?.({
             cx: wx,
             cz: wz,
             halfW: Math.max(0.5, (fr.halfW || 1) * Math.abs(sx)),
@@ -7026,6 +7872,7 @@ export class DriveWorldBuilder {
             tag: 'builder_custom_item',
             builderTag: 'builder_custom_item'
           });
+          if (addedFr) addedFr.builderItemId = id;
         });
 
         (walkSpec.elevators || []).forEach((el) => {
@@ -7054,22 +7901,55 @@ export class DriveWorldBuilder {
             builderTag: 'builder_custom_item'
           });
         });
+
+        if (partEdits) {
+          this._emitPerPartCollidersForGroup(THREE, grp, partEdits, {
+            tag: 'builder_custom_item',
+            itemId: id,
+            onlyExplicitModes: ['solid', 'floor']
+          });
+        }
         return;
       }
 
-      const box = this.computeVisibleBox3(grp);
-      if (box.isEmpty()) return;
-      const pad = it.kind === 'prop' ? 0.05 : 0.2;
-      host.addCityCollider(
-        box.min.x + pad,
-        box.max.x - pad,
-        box.min.z + pad,
-        box.max.z - pad,
-        box.min.y - 1.0,
-        box.max.y + 1.0,
-        'builder_custom_item'
+      if (isDefaultArch) {
+        if (partEdits) {
+          this._emitPerPartCollidersForGroup(THREE, grp, partEdits, {
+            tag: 'builder_custom_item',
+            itemId: id,
+            onlyExplicitModes: ['solid', 'floor']
+          });
+        }
+        return;
+      }
+
+      // If any sub-part inside a non-walkSpec asset has an explicit collision override or is hidden, resolve by parts automatically
+      const parts = this.collectSelectableParts(grp);
+      const hasPartColOrHidden = Boolean(
+        partEdits &&
+        parts.length >= 2 &&
+        parts.some((p) => {
+          const pe = partEdits[String(p.idx)];
+          return pe?.hidden || pe?.collision;
+        })
       );
+      if (hasPartColOrHidden) {
+        this._emitPerPartCollidersForGroup(THREE, grp, partEdits, {
+          tag: 'builder_custom_item',
+          itemId: id
+        });
+        return;
+      }
+
+      this._emitCustomNodeCollider(THREE, grp, grp, colCfg, {
+        tag: 'builder_custom_item',
+        itemId: id,
+        forceMode: 'solid',
+        insetPad: it.kind === 'prop' ? 0.04 : 0.12
+      });
     });
+
+    this.updateColliderPreview();
   }
 
   createBuilderMaterials() {
@@ -7820,10 +8700,16 @@ export class DriveWorldBuilder {
         this.requestAssetThumbnail(glbSpec);
       }
       this.rebuildCustomColliders();
+      let bNode = targetGroup;
+      while (bNode && !bNode.userData?.builderId) bNode = bNode.parent;
+      if (bNode?.userData?.builderSource === 'builtin' && bNode.userData?.builderId) {
+        this.syncBuiltInColliderOverride(bNode.userData.builderId);
+      }
       this.host?.registerDayNightSubtree?.(targetGroup);
       this.host?.refreshDayNightAppearance?.();
-      if (this.selectedRef?.group === targetGroup) {
+      if (this.selectedRef?.group === targetGroup || this.selectedRef?.group === bNode) {
         this.updateSelectionOutline();
+        this.updateColliderPreview();
         this.syncInspectorValues();
       }
     })();
@@ -8283,6 +9169,11 @@ export class DriveWorldBuilder {
     if (e.code === 'KeyX') {
       e.preventDefault();
       if (!e.repeat) this.setTexturePickMode(!this.texturePickMode);
+      return true;
+    }
+    if (e.code === 'KeyK') {
+      e.preventDefault();
+      if (!e.repeat) this.setShowColliders(!this.showColliders);
       return true;
     }
     if (e.code === 'KeyF') {

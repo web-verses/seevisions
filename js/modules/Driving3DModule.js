@@ -11673,18 +11673,16 @@ export class Driving3DModule {
     const hd = Math.max(0.04, Math.abs(halfD));
     const normalizedRot = ((rotY % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
     if (normalizedRot < 0.0005 || Math.abs(normalizedRot - Math.PI * 2) < 0.0005 || Math.abs(normalizedRot - Math.PI) < 0.0005) {
-      this.addCityCollider(cx - hw, cx + hw, cz - hd, cz + hd, minY, maxY, tag);
-      return;
+      return this.addCityCollider(cx - hw, cx + hw, cz - hd, cz + hd, minY, maxY, tag);
     }
     if (Math.abs(normalizedRot - Math.PI * 0.5) < 0.0005 || Math.abs(normalizedRot - Math.PI * 1.5) < 0.0005) {
-      this.addCityCollider(cx - hd, cx + hd, cz - hw, cz + hw, minY, maxY, tag);
-      return;
+      return this.addCityCollider(cx - hd, cx + hd, cz - hw, cz + hw, minY, maxY, tag);
     }
     const cos = Math.cos(rotY);
     const sin = Math.sin(rotY);
     const extX = Math.abs(hw * cos) + Math.abs(hd * sin);
     const extZ = Math.abs(hw * sin) + Math.abs(hd * cos);
-    this.cityColliders.push({
+    const box = {
       minX: cx - extX,
       maxX: cx + extX,
       minZ: cz - extZ,
@@ -11696,8 +11694,10 @@ export class Driving3DModule {
       builderTag: this._activeBuilderTag || tag,
       disabled: false,
       _qStamp: 0
-    });
+    };
+    this.cityColliders.push(box);
     this._colliderGridDirty = true;
+    return box;
   }
 
   clearCityCollidersByTag(tag) {

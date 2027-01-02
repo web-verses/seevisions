@@ -220,6 +220,39 @@ function sanitizeBlueprintSpec(rawBp) {
   };
 }
 
+function sanitizeCollisionConfig(rawCol, { isPart = false } = {}) {
+  if (!rawCol || typeof rawCol !== 'object' || Array.isArray(rawCol)) return null;
+  const allowedModes = isPart
+    ? ['inherit', 'solid', 'floor', 'none']
+    : ['auto', 'solid', 'parts', 'floor', 'none'];
+  const fallbackMode = isPart ? 'inherit' : 'auto';
+  const rawMode = String(rawCol.mode || fallbackMode).trim().toLowerCase();
+  const mode = allowedModes.includes(rawMode) ? rawMode : fallbackMode;
+  const sx = clampFinite(rawCol.sx, 0.05, 5.0, 1);
+  const sy = clampFinite(rawCol.sy, 0.05, 5.0, 1);
+  const sz = clampFinite(rawCol.sz, 0.05, 5.0, 1);
+  const ox = clampFinite(rawCol.ox, -100, 100, 0);
+  const oy = clampFinite(rawCol.oy, -100, 100, 0);
+  const oz = clampFinite(rawCol.oz, -100, 100, 0);
+  const hasBoxAdjust =
+    Math.abs(sx - 1) > 0.001 ||
+    Math.abs(sy - 1) > 0.001 ||
+    Math.abs(sz - 1) > 0.001 ||
+    Math.abs(ox) > 0.001 ||
+    Math.abs(oy) > 0.001 ||
+    Math.abs(oz) > 0.001;
+  if (mode === fallbackMode && !hasBoxAdjust) return null;
+  return {
+    mode,
+    ...(Math.abs(sx - 1) > 0.001 ? { sx } : {}),
+    ...(Math.abs(sy - 1) > 0.001 ? { sy } : {}),
+    ...(Math.abs(sz - 1) > 0.001 ? { sz } : {}),
+    ...(Math.abs(ox) > 0.001 ? { ox } : {}),
+    ...(Math.abs(oy) > 0.001 ? { oy } : {}),
+    ...(Math.abs(oz) > 0.001 ? { oz } : {})
+  };
+}
+
 function sanitizePartEdits(rawMap) {
   if (!rawMap || typeof rawMap !== 'object' || Array.isArray(rawMap)) return null;
   const out = {};
@@ -230,6 +263,7 @@ function sanitizePartEdits(rawMap) {
     if (!/^\d{1,3}$/.test(idxStr) || !pe || typeof pe !== 'object') continue;
     const mat = sanitizeMatEdit(pe.mat);
     const swap = sanitizeSwapAsset(pe.swap);
+    const collision = sanitizeCollisionConfig(pe.collision, { isPart: true });
     const entry = {
       x: clampFinite(pe.x, -2000, 2000, 0),
       y: clampFinite(pe.y, -500, 500, 0),
@@ -244,6 +278,7 @@ function sanitizePartEdits(rawMap) {
     if (pe.hidden) entry.hidden = true;
     if (mat) entry.mat = mat;
     if (swap) entry.swap = swap;
+    if (collision) entry.collision = collision;
     out[idxStr] = entry;
   }
   return Object.keys(out).length > 0 ? out : null;
@@ -269,6 +304,7 @@ function sanitizePartEdits(rawMap) {
       const partEdits = sanitizePartEdits(ov.partEdits);
       const mat = sanitizeMatEdit(ov.mat);
       const swapAsset = sanitizeSwapAsset(ov.swapAsset);
+      const collision = sanitizeCollisionConfig(ov.collision, { isPart: false });
       overrides[key] = {
         x: clampFinite(ov.x, -2000, 2000, 0),
         y: clampFinite(ov.y, -100, 400, 0),
@@ -279,7 +315,8 @@ function sanitizePartEdits(rawMap) {
         sz: clampFinite(ov.sz, 0.1, 20, 1),
         ...(mat ? { mat } : {}),
         ...(partEdits ? { partEdits } : {}),
-        ...(swapAsset ? { swapAsset } : {})
+        ...(swapAsset ? { swapAsset } : {}),
+        ...(collision ? { collision } : {})
       };
     }
   }
@@ -297,6 +334,7 @@ function sanitizePartEdits(rawMap) {
       const partEdits = sanitizePartEdits(it.partEdits);
       const mat = sanitizeMatEdit(it.mat);
       const swapAsset = sanitizeSwapAsset(it.swapAsset);
+      const collision = sanitizeCollisionConfig(it.collision, { isPart: false });
       const builderConfig = sanitizeBuilderConfig(it.builderConfig);
       const blueprintSpec = sanitizeBlueprintSpec(it.blueprintSpec);
       placedItems.push({
@@ -319,6 +357,7 @@ function sanitizePartEdits(rawMap) {
         ...(mat ? { mat } : {}),
         ...(partEdits ? { partEdits } : {}),
         ...(swapAsset ? { swapAsset } : {}),
+        ...(collision ? { collision } : {}),
         ...(builderConfig ? { builderConfig } : {}),
         ...(blueprintSpec ? { blueprintSpec } : {})
       });
