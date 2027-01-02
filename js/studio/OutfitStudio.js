@@ -97,7 +97,9 @@ async function ensureStudioThreeDeps() {
 import {
   BONE_OPTIONS,
   SLOT_PRESETS,
+  inferSlotFromGlb,
   measureCharacterMetrics,
+  measureGarmentCoreMetrics,
   normalizeImportedGlb,
   computeAutoFitForSlot,
   normalizeBoneName,
@@ -105,14 +107,14 @@ import {
   buildCharacterSkinSampler,
   autoSkinItemToCharacter,
   applyAntiClipInflate
-} from './AutoFitAndSkinning.js?v=3';
+} from './AutoFitAndSkinning.js?v=4';
 import {
   createDefaultShapeParams,
   buildAvatarBodyProfile,
   ensurePristineShapeSnapshot,
   analyzeGarmentAutoShape,
   applyClothingBodyShape
-} from './ClothingBodyShaper.js?v=3';
+} from './ClothingBodyShaper.js?v=4';
 import {
   discoverCharacterMaterials,
   discoverStudioMaterials,
@@ -379,6 +381,12 @@ class OutfitStudioApp {
   }
 
   populateStaticControls() {
+    const slotSelect = document.getElementById('select-item-slot');
+    if (slotSelect) {
+      slotSelect.innerHTML = Object.entries(SLOT_PRESETS).map(
+        ([id, p]) => `<option value="${id}">${this.escapeHtml(p.label)}</option>`
+      ).join('');
+    }
     const boneSelect = document.getElementById('select-item-bone');
     if (boneSelect) {
       boneSelect.innerHTML = BONE_OPTIONS.map(
@@ -1087,8 +1095,7 @@ class OutfitStudioApp {
       this.showToast('Wait for avatar to finish loading first.');
       return null;
     }
-    const slotId = slotIdOverride || document.getElementById('select-slot-preset')?.value || 'head_hat';
-    const preset = SLOT_PRESETS[slotId] || SLOT_PRESETS.head_hat;
+    const requestedSlot = slotIdOverride || document.getElementById('select-slot-preset')?.value || 'auto';
 
     this.showLoading(`Fitting ${fileName}...`);
     try {
@@ -1101,6 +1108,11 @@ class OutfitStudioApp {
 
       // Check if downloaded GLB already has matching humanoid SkinnedMeshes in compatible rest pose
       const hasPreRig = tryBindPreRiggedClothing(THREE, rawScene, this.bones, this.modelRoot);
+
+      const slotId = requestedSlot === 'auto'
+        ? inferSlotFromGlb(THREE, fileName, rawScene, 'cloth_top')
+        : requestedSlot;
+      const preset = SLOT_PRESETS[slotId] || SLOT_PRESETS.head_hat;
 
       let contentGroup;
       let rawSize;
@@ -1134,7 +1146,10 @@ class OutfitStudioApp {
         contentGroup.name = 'PreRiggedItemContent';
         contentGroup.add(rawScene);
       } else {
-        const norm = normalizeImportedGlb(THREE, rawScene, preset.pivotMode);
+        const norm = normalizeImportedGlb(THREE, rawScene, preset.pivotMode, {
+          slotId,
+          autoOrient: !savedTransform
+        });
         contentGroup = norm.contentGroup;
         rawSize = norm.rawSize;
       }
@@ -1368,7 +1383,9 @@ class OutfitStudioApp {
       item.holder,
       this.modelRoot,
       this.primarySkeleton,
-      this.skinSampler
+      this.skinSampler,
+      this.avatarBodyProfile,
+      item.slotId
     );
     if (item.inflateMm) {
       applyAntiClipInflate(item.holder, item.inflateMm);
@@ -1623,6 +1640,12 @@ class OutfitStudioApp {
     inspector.classList.remove('is-hidden');
     const titleEl = document.getElementById('inspector-item-name');
     if (titleEl) titleEl.textContent = item.name;
+
+    const slotSel = document.getElementById('select-item-slot');
+    if (slotSel) {
+      slotSel.value = item.slotId || 'head_hat';
+      slotSel.disabled = Boolean(item.preRigged);
+    }
 
     const boneSel = document.getElementById('select-item-bone');
     if (boneSel) {
@@ -3410,6 +3433,86 @@ class OutfitStudioApp {
         shapeParams: item.shapeParams ? { ...item.shapeParams } : undefined
       });
     });
+
+    document.getElementById('select-item-slot')?.addEventListener('change', (e) => {
+      const item = this.getSelectedItem();
+      const newSlotId = e.target.value;
+      if (!item || item.preRigged || !SLOT_PRESETS[newSlotId]) return;
+      if (item.wasAutoSkinned) this.unbindItemAutoSkin(item, { silent: true });
+      item.shapeParams = createDefaultShapeParams();
+      if (this.avatarBodyProfile) {
+        applyClothingBodyShape(THREE, item.holder, this.avatarBodyProfile, item.shapeParams, item.slotId, 0);
+      }
+
+      // Recenter normalized pivot for new slot's pivotMode & recompute garment torso metrics
+      const preset = SLOT_PRESETS[newSlotId];
+      const innerPivot = item.contentGroup?.children?.[0];
+      if (innerPivot && innerPivot.isGroup) {
+        innerPivot.position.set(0, 0, 0);
+        item.contentGroup.updateMatrixWorld(true);
+        const box = new THREE.Box3().setFromObject(item.contentGroup);
+        const sz = new THREE.Vector3();
+        const ctr = new THREE.Vector3();
+        box.getSize(sz);
+        box.getCenter(ctr);
+        const offset = new THREE.Vector3(-ctr.x, -ctr.y, -ctr.z);
+        if (preset.pivotMode === 'bottom') offset.y = -box.min.y;
+        else if (preset.pivotMode === 'top') offset.y = -box.max.y;
+        innerPivot.position.copy(offset);
+        item.contentGroup.updateMatrixWorld(true);
+        const safeMax = Math.max(0.001, sz.x, sz.y, sz.z);
+        const gm = (newSlotId === 'cloth_top' || newSlotId === 'cloth_full' || newSlotId === 'torso_rigid')
+          ? measureGarmentCoreMetrics(THREE, item.contentGroup)
+          : null;
+        item.rawSize = {
+          x: Math.max(0.001, sz.x || safeMax),
+          y: Math.max(0.001, sz.y || safeMax),
+          z: Math.max(0.001, sz.z || safeMax),
+          max: safeMax,
+          garmentMetrics: gm
+        };
+      }
+
+      this.applyAutoFitToItem(item, newSlotId);
+      if (preset.clothingMode && this.avatarBodyProfile) {
+        this.runAutoShapeOnItem(item, { analyze: true, autoBind: false, silent: true });
+      }
+      item.thumbnail = this.captureObjectThumbnailDataUrl(item.holder) || item.thumbnail;
+      this.syncSelectedItemInspector();
+      this.refreshEquippedList();
+      this.showToast(`Re-fitted ${item.name} as ${preset.label}`);
+    });
+
+    const rotateSelectedAroundUp = (deg) => {
+      const item = this.getSelectedItem();
+      if (!item || item.preRigged || !item.holder?.parent) return;
+      if (item.wasAutoSkinned) this.unbindItemAutoSkin(item, { silent: true });
+      const hadShape = this.hasNonDefaultShape(item.shapeParams);
+      if (hadShape && this.avatarBodyProfile) {
+        applyClothingBodyShape(THREE, item.holder, this.avatarBodyProfile, createDefaultShapeParams(), item.slotId, 0);
+      }
+      item.holder.parent.updateMatrixWorld(true);
+      const upWorld = new THREE.Vector3(0, 1, 0);
+      const deltaW = new THREE.Quaternion().setFromAxisAngle(upWorld, THREE.MathUtils.degToRad(deg));
+      const parentW = new THREE.Quaternion();
+      const curW = new THREE.Quaternion();
+      item.holder.parent.getWorldQuaternion(parentW);
+      item.holder.getWorldQuaternion(curW);
+      const nextW = deltaW.multiply(curW);
+      item.holder.quaternion.copy(parentW.invert().multiply(nextW));
+      item.holder.updateMatrixWorld(true);
+
+      if (SLOT_PRESETS[item.slotId]?.clothingMode && this.avatarBodyProfile) {
+        this.runAutoShapeOnItem(item, { analyze: true, autoBind: false, silent: true });
+      } else if (hadShape && this.avatarBodyProfile) {
+        this.applyCurrentShapeToItem(item);
+      }
+      this.syncSelectedItemInspector();
+      this.showToast(`Turned ${item.name} ${deg}°`);
+    };
+
+    document.getElementById('btn-item-turn-90')?.addEventListener('click', () => rotateSelectedAroundUp(90));
+    document.getElementById('btn-item-flip-180')?.addEventListener('click', () => rotateSelectedAroundUp(180));
 
     document.getElementById('select-item-bone')?.addEventListener('change', (e) => {
       const item = this.getSelectedItem();

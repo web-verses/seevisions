@@ -2,10 +2,11 @@
    CORELITE OUTFIT STUDIO — AUTOMATIC CLOTHING POSE WARPER & BODY SHAPER
    - Samples the active avatar's true T-pose skin silhouette across 5 anatomical
      tubes (torso, left/right arms, left/right legs).
-   - Automatically detects A-pose / arms-down sleeve angles and leg stances on
-     uploaded .GLB garments, lifts sleeves cleanly into T-pose, and wraps the
-     garment around the avatar's body with adjustable fit, clearance, chest,
-     waist, hips, sleeve width, hem length, and leg spread sliders.
+   - Uses topological below-armpit mesh flood-fill + radial gap detection +
+     slanted armhole seams to cleanly separate baggy torsos from A-pose or
+     arms-down sleeves (zero batwings, zero drooped forearms/cuffs).
+   - Supports full -90°..+95° sleeve lift with true angular quaternion rotation
+     and automatic bent-elbow straightening onto T-pose arm axes.
    - Completely non-destructive: keeps pristine original vertices so users can
      adjust freely, reset anytime, and click Auto-Skin to bind to Mixamo bones.
    ========================================================================== */
@@ -183,7 +184,6 @@ export function buildAvatarBodyProfile(THREE, rigRoot, bones, modelRoot) {
   const charUp = new THREE.Vector3(0, 1, 0).applyQuaternion(charWorldQuat).normalize();
   const charLeft = new THREE.Vector3().crossVectors(charUp, charForward).normalize();
 
-  // Compute left-side sign relative to charLeft (positive along charLeft = character's left side)
   const shoulderHalfWidth = Math.max(0.11, lUpperArmPos.distanceTo(rUpperArmPos) * 0.5);
   const pelvisY = Math.min(lUpLegPos.y, rUpLegPos.y) - 0.05;
   const torsoTopY = neckPos.y + 0.03;
@@ -211,7 +211,6 @@ export function buildAvatarBodyProfile(THREE, rigRoot, bones, modelRoot) {
     rightLeg: createRadialGrid(22, 16, 0.08)
   };
 
-  // Orthonormal frames for radial angle projection around arms & legs
   const buildTubeFrame = (a, b) => {
     const dir = new THREE.Vector3().subVectors(b, a).normalize();
     const ref = Math.abs(dir.dot(charForward)) < 0.85 ? charForward : charUp;
@@ -316,7 +315,6 @@ export function buildAvatarBodyProfile(THREE, rigRoot, bones, modelRoot) {
     }
   });
 
-  // Compute target avatar arm angles (degrees above horizontal, e.g., ~0 deg for T-pose)
   const lArmDir = new THREE.Vector3().subVectors(lHandPos, lUpperArmPos);
   const lArmOut = Math.max(0.05, lArmDir.dot(charLeft));
   const leftArmAngleDeg = THREE.MathUtils.radToDeg(Math.atan2(lArmDir.y, lArmOut));
@@ -406,10 +404,338 @@ export function ensurePristineShapeSnapshot(itemHolder) {
   });
 }
 
+function buildMatrixSignature(itemHolder, meshEntries, profile, slotId) {
+  const parts = [slotId, (profile.height || 1.75).toFixed(4)];
+  for (let i = 0; i < meshEntries.length; i += 1) {
+    const els = meshEntries[i].obj.matrixWorld.elements;
+    for (let k = 0; k < 16; k += 1) {
+      parts.push(els[k].toFixed(4));
+    }
+  }
+  return parts.join(',');
+}
+
+/**
+ * Computes an anatomically accurate per-vertex sleeve weight (0 = torso, 1 = sleeve)
+ * across all meshes in `itemHolder` using:
+ * 1) Radial torso-wall & armpit air-gap detection from the garment's own geometry,
+ * 2) Below-armpit topological mesh flood-fill (welded across UV seams & multi-mesh joints)
+ *    so baggy torso sides/pockets/waistbands stay 0.0 and hanging forearms/cuffs stay 1.0,
+ * 3) Slanted deltoid/armhole plane transition above the armpit so shoulders blend smoothly.
+ */
+function computeGarmentTopologySegmentation(THREE, itemHolder, profile, slotId) {
+  const meshEntries = [];
+  itemHolder.traverse((obj) => {
+    if (!obj.isMesh || !obj.geometry) return;
+    const geo = obj.geometry;
+    const baseOrig = geo.userData?._studioOrigShapePos;
+    const posAttr = geo.attributes?.position;
+    if (!posAttr || !baseOrig) return;
+    meshEntries.push({ obj, geo, baseOrig, count: posAttr.count });
+  });
+
+  if (meshEntries.length === 0) {
+    return { meshMasks: new Map(), measuredTorsoHalfW: profile.shoulderHalfWidth * 0.9, armpitY: profile.chestY - 0.03 };
+  }
+
+  const sig = buildMatrixSignature(itemHolder, meshEntries, profile, slotId);
+  if (itemHolder.userData._studioTopoCache && itemHolder.userData._studioTopoCache.sig === sig) {
+    return itemHolder.userData._studioTopoCache.result;
+  }
+
+  const shw = profile.shoulderHalfWidth;
+  const torsoCx = profile.torsoCenterX;
+  const torsoCz = profile.torsoCenterZ;
+  const leftX = profile.charLeft.x;
+  const leftZ = profile.charLeft.z;
+  const fwdX = profile.charForward.x;
+  const fwdZ = profile.charForward.z;
+  const wPos = new THREE.Vector3();
+
+  // Flatten world coordinates & build quantized voxel index for seam welding
+  let totalVerts = 0;
+  for (let m = 0; m < meshEntries.length; m += 1) {
+    totalVerts += meshEntries[m].count;
+  }
+
+  const vx = new Float32Array(totalVerts);
+  const vy = new Float32Array(totalVerts);
+  const vz = new Float32Array(totalVerts);
+  const vLat = new Float32Array(totalVerts);
+  const vFwd = new Float32Array(totalVerts);
+  const meshOffsets = new Int32Array(meshEntries.length);
+
+  // Voxel welding (~1.5mm tolerance)
+  const voxelScale = 650;
+  const voxelMap = new Map();
+  const vertToVoxel = new Int32Array(totalVerts);
+  let voxelCount = 0;
+
+  // Also track per-height radial occupancy for gap & armpit detection
+  const armBandLowY = profile.waistY - 0.04;
+  const armBandHighY = profile.lUpperArmPos.y - 0.02;
+  const sliceCount = 14;
+  const radBinCount = 24; // 0..0.48m in 2cm bins
+  const radBinSize = 0.02;
+  const sliceHasL = new Uint8Array(sliceCount * radBinCount);
+  const sliceHasR = new Uint8Array(sliceCount * radBinCount);
+
+  let gMinY = Infinity;
+  let gMaxY = -Infinity;
+
+  let cursor = 0;
+  for (let m = 0; m < meshEntries.length; m += 1) {
+    const { obj, baseOrig, count } = meshEntries[m];
+    meshOffsets[m] = cursor;
+    const mat = obj.matrixWorld;
+
+    for (let i = 0; i < count; i += 1) {
+      const off = i * 3;
+      wPos.set(baseOrig[off], baseOrig[off + 1], baseOrig[off + 2]).applyMatrix4(mat);
+      const gi = cursor + i;
+      vx[gi] = wPos.x;
+      vy[gi] = wPos.y;
+      vz[gi] = wPos.z;
+      const dx = wPos.x - torsoCx;
+      const dz = wPos.z - torsoCz;
+      const lat = dx * leftX + dz * leftZ;
+      const fwd = dx * fwdX + dz * fwdZ;
+      vLat[gi] = lat;
+      vFwd[gi] = fwd;
+
+      if (wPos.y < gMinY) gMinY = wPos.y;
+      if (wPos.y > gMaxY) gMaxY = wPos.y;
+
+      const kx = Math.round(wPos.x * voxelScale);
+      const ky = Math.round(wPos.y * voxelScale);
+      const kz = Math.round(wPos.z * voxelScale);
+      // Pack 3 signed 20-bit ints cleanly into string key or BigInt? Fast numeric key if bounded, string is reliable:
+      const key = `${kx},${ky},${kz}`;
+      let vid = voxelMap.get(key);
+      if (vid === undefined) {
+        vid = voxelCount++;
+        voxelMap.set(key, vid);
+      }
+      vertToVoxel[gi] = vid;
+
+      if (wPos.y >= armBandLowY && wPos.y <= armBandHighY && Math.abs(fwd) < 0.30) {
+        const sIdx = clamp(Math.floor(((wPos.y - armBandLowY) / Math.max(0.05, armBandHighY - armBandLowY)) * sliceCount), 0, sliceCount - 1);
+        const rBin = Math.floor(Math.abs(lat) / radBinSize);
+        if (rBin >= 0 && rBin < radBinCount) {
+          if (lat >= 0) sliceHasL[sIdx * radBinCount + rBin] = 1;
+          else sliceHasR[sIdx * radBinCount + rBin] = 1;
+        }
+      }
+    }
+    cursor += count;
+  }
+
+  // Analyze each height slice on Left and Right to find torso outer edge & armpit gap height
+  const detectSideTorsoAndArmpit = (sliceBins) => {
+    let highestGapSlice = -1;
+    const gapEdges = [];
+    const minTorsoBin = Math.max(2, Math.floor((shw * 0.55) / radBinSize));
+    const maxTorsoBin = Math.min(radBinCount - 3, Math.ceil((shw * 1.25) / radBinSize));
+
+    for (let s = 0; s < sliceCount; s += 1) {
+      const row = s * radBinCount;
+      // Scan outward from torso core to find an empty radial gap followed by outer sleeve vertices
+      let gapStart = -1;
+      for (let b = minTorsoBin; b <= maxTorsoBin; b += 1) {
+        if (sliceBins[row + b] === 0) {
+          // Verify there is fabric further out (so we don't mistake open air outside a sleeveless vest for a sleeve gap)
+          let hasOuter = false;
+          for (let k = b + 1; k < radBinCount; k += 1) {
+            if (sliceBins[row + k] === 1) {
+              hasOuter = true;
+              break;
+            }
+          }
+          if (hasOuter) {
+            gapStart = b;
+            break;
+          }
+        }
+      }
+      if (gapStart !== -1) {
+        highestGapSlice = s;
+        gapEdges.push((gapStart + 0.5) * radBinSize);
+      }
+    }
+
+    const defaultArmpitY = profile.lUpperArmPos.y - 0.105;
+    let armpitY = defaultArmpitY;
+    if (highestGapSlice >= 0) {
+      const gapY = armBandLowY + ((highestGapSlice + 0.8) / sliceCount) * (armBandHighY - armBandLowY);
+      armpitY = clamp(gapY, profile.lUpperArmPos.y - 0.21, profile.lUpperArmPos.y - 0.045);
+    }
+
+    let torsoHalfW = shw * 0.92;
+    if (gapEdges.length > 0) {
+      gapEdges.sort((a, b) => a - b);
+      // Use upper-middle median gap edge to allow slightly roomy torso ribs while excluding arms
+      const med = gapEdges[Math.min(gapEdges.length - 1, Math.floor(gapEdges.length * 0.6))];
+      torsoHalfW = clamp(med, shw * 0.70, shw * 1.18);
+    }
+    return { armpitY, torsoHalfW, hadGap: gapEdges.length > 0 };
+  };
+
+  const leftInfo = detectSideTorsoAndArmpit(sliceHasL);
+  const rightInfo = detectSideTorsoAndArmpit(sliceHasR);
+  const armpitY = (leftInfo.armpitY + rightInfo.armpitY) * 0.5;
+  const measuredTorsoHalfW = (leftInfo.torsoHalfW + rightInfo.torsoHalfW) * 0.5;
+  const hadAnyGap = leftInfo.hadGap || rightInfo.hadGap;
+
+  // Build voxel summaries (min/max Y, max absLat) for BFS filtering
+  const voxMinY = new Float32Array(voxelCount).fill(Infinity);
+  const voxMaxY = new Float32Array(voxelCount).fill(-Infinity);
+  const voxLat = new Float32Array(voxelCount);
+  const voxSeen = new Uint8Array(voxelCount);
+  for (let i = 0; i < totalVerts; i += 1) {
+    const vid = vertToVoxel[i];
+    if (vy[i] < voxMinY[vid]) voxMinY[vid] = vy[i];
+    if (vy[i] > voxMaxY[vid]) voxMaxY[vid] = vy[i];
+    if (!voxSeen[vid]) {
+      voxSeen[vid] = 1;
+      voxLat[vid] = vLat[i];
+    }
+  }
+
+  // Build below-armpit voxel adjacency graph from mesh triangles
+  const cutY = armpitY + 0.006;
+  // Cap lateral flooding only weakly when gap was clean (allows baggy ribcage/pockets), tighter if webbed AI mesh
+  const maxFloodLat = hadAnyGap
+    ? Math.max(measuredTorsoHalfW + 0.045, shw * 1.12)
+    : Math.max(shw * 0.96, measuredTorsoHalfW);
+
+  const adj = Array.from({ length: voxelCount }, () => []);
+  const addEdge = (va, vb) => {
+    if (va === vb) return;
+    if (voxMinY[va] >= cutY || voxMinY[vb] >= cutY) return;
+    if (Math.abs(voxLat[va]) > maxFloodLat || Math.abs(voxLat[vb]) > maxFloodLat) return;
+    adj[va].push(vb);
+    adj[vb].push(va);
+  };
+
+  for (let m = 0; m < meshEntries.length; m += 1) {
+    const { geo, count } = meshEntries[m];
+    const baseOff = meshOffsets[m];
+    const idxAttr = geo.index;
+    if (idxAttr) {
+      const idxArr = idxAttr.array;
+      for (let t = 0; t + 2 < idxArr.length; t += 3) {
+        const va = vertToVoxel[baseOff + idxArr[t]];
+        const vb = vertToVoxel[baseOff + idxArr[t + 1]];
+        const vc = vertToVoxel[baseOff + idxArr[t + 2]];
+        addEdge(va, vb);
+        addEdge(vb, vc);
+        addEdge(vc, va);
+      }
+    } else {
+      for (let t = 0; t + 2 < count; t += 3) {
+        const va = vertToVoxel[baseOff + t];
+        const vb = vertToVoxel[baseOff + t + 1];
+        const vc = vertToVoxel[baseOff + t + 2];
+        addEdge(va, vb);
+        addEdge(vb, vc);
+        addEdge(vc, va);
+      }
+    }
+  }
+
+  // Seed BFS from torso center core below armpit (chest/sternum/spine/belly)
+  const seedLatLimit = Math.max(shw * 0.62, measuredTorsoHalfW * 0.68);
+  const isTorsoVoxel = new Uint8Array(voxelCount);
+  const queue = [];
+  for (let v = 0; v < voxelCount; v += 1) {
+    if (voxMinY[v] < cutY && Math.abs(voxLat[v]) <= seedLatLimit) {
+      isTorsoVoxel[v] = 1;
+      queue.push(v);
+    }
+  }
+
+  let head = 0;
+  while (head < queue.length) {
+    const cur = queue[head++];
+    const neighbors = adj[cur];
+    for (let k = 0; k < neighbors.length; k += 1) {
+      const nb = neighbors[k];
+      if (!isTorsoVoxel[nb]) {
+        isTorsoVoxel[nb] = 1;
+        queue.push(nb);
+      }
+    }
+  }
+
+  // Compute final smooth per-vertex sleeve weight wSleeve in [0, 1]
+  const seamBottomLatL = clamp(Math.max(leftInfo.torsoHalfW * 0.90, shw * 0.84), shw * 0.78, shw * 1.12);
+  const seamBottomLatR = clamp(Math.max(rightInfo.torsoHalfW * 0.90, shw * 0.84), shw * 0.78, shw * 1.12);
+  const seamTopLat = shw * 0.74;
+  const shoulderTopY = profile.lUpperArmPos.y + 0.045;
+  const armBandTransLo = armpitY - 0.04;
+  const armBandTransHi = armpitY + 0.025;
+
+  const meshMasks = new Map();
+  const isTopLike = slotId === 'cloth_top' || slotId === 'cloth_full' || slotId === 'torso_rigid';
+
+  for (let m = 0; m < meshEntries.length; m += 1) {
+    const { obj, count } = meshEntries[m];
+    const baseOff = meshOffsets[m];
+    const weights = new Float32Array(count);
+
+    if (isTopLike) {
+      for (let i = 0; i < count; i += 1) {
+        const gi = baseOff + i;
+        const y = vy[gi];
+        const lat = vLat[gi];
+        const absLat = Math.abs(lat);
+        const vid = vertToVoxel[gi];
+
+        // Exclude hood/high-collar core above neck from ever rotating with sleeves
+        if (y > profile.neckY + 0.01 && absLat < shw * 0.86) {
+          weights[i] = 0;
+          continue;
+        }
+
+        // Below-armpit weight from topological flood-fill
+        const wBelow = isTorsoVoxel[vid] ? 0 : (absLat > seedLatLimit * 0.92 ? 1 : 0);
+
+        // Above-armpit slanted armhole seam weight
+        const tShoulderY = clamp((y - armpitY) / Math.max(0.05, shoulderTopY - armpitY), 0, 1);
+        const seamBot = lat >= 0 ? seamBottomLatL : seamBottomLatR;
+        const seamLat = seamBot + (seamTopLat - seamBot) * tShoulderY;
+        let wShoulder = smoothstep(seamLat - 0.042, seamLat + 0.048, absLat);
+        // Protect collar/hood inner region near neck
+        if (y > profile.neckY - 0.015) {
+          const hoodProtect = smoothstep(shw * 0.95, shw * 0.72, absLat);
+          wShoulder *= 1 - hoodProtect * smoothstep(profile.neckY - 0.015, profile.neckY + 0.04, y);
+        }
+
+        const tBand = smoothstep(armBandTransLo, armBandTransHi, y);
+        weights[i] = clamp(wBelow * (1 - tBand) + wShoulder * tBand, 0, 1);
+      }
+    }
+
+    meshMasks.set(obj.uuid, weights);
+  }
+
+  const result = {
+    meshMasks,
+    measuredTorsoHalfW,
+    armpitY,
+    hadAnyGap,
+    garmentMinY: gMinY,
+    garmentMaxY: gMaxY
+  };
+
+  itemHolder.userData._studioTopoCache = { sig, result };
+  return result;
+}
+
 /**
  * Automatically analyzes a newly placed clothing .GLB in world space to detect
- * A-pose / arms-down sleeve angles, leg stance, and torso proportion mismatches,
- * returning smart starting shapeParams + vertical alignment nudge.
+ * A-pose / arms-down sleeve angles, leg stance, and collar/torso alignment,
+ * returning smart starting shapeParams + alignment nudges.
  */
 export function analyzeGarmentAutoShape(THREE, itemHolder, slotId, profile) {
   const params = createDefaultShapeParams();
@@ -418,20 +744,80 @@ export function analyzeGarmentAutoShape(THREE, itemHolder, slotId, profile) {
   ensurePristineShapeSnapshot(itemHolder);
   itemHolder.updateMatrixWorld(true);
 
+  const isTopLike = slotId === 'cloth_top' || slotId === 'cloth_full' || slotId === 'torso_rigid';
+  const isBottomLike = slotId === 'cloth_bottom' || slotId === 'cloth_full';
+
+  // Run topological segmentation first so we measure ONLY true sleeve vertices (even down to wrist/hip level!)
+  const topo = isTopLike
+    ? computeGarmentTopologySegmentation(THREE, itemHolder, profile, slotId)
+    : null;
+
   const wPos = new THREE.Vector3();
   const rel = new THREE.Vector3();
-  const shoulderLatMin = profile.shoulderHalfWidth * 1.15;
-  const shoulderLatMax = profile.shoulderHalfWidth * 3.4;
+  const lPivot = new THREE.Vector3().lerpVectors(profile.lShoulderPos, profile.lUpperArmPos, 0.90);
+  const rPivot = new THREE.Vector3().lerpVectors(profile.rShoulderPos, profile.rUpperArmPos, 0.90);
 
-  // Measure sleeve slope on both sides (for A-pose -> T-pose detection)
+  // Pass 1: measure torso shoulder shelf & center Z BEFORE computing sleeve angle so vertical offset doesn't skew droop angle
+  let shoulderLineMaxY = -Infinity;
+  let torsoCoreMaxY = -Infinity;
+  let torsoMinZ = Infinity;
+  let torsoMaxZ = -Infinity;
+  const shoulderShelfLo = profile.shoulderHalfWidth * 0.42;
+  const shoulderShelfHi = profile.shoulderHalfWidth * 0.92;
+
+  itemHolder.traverse((obj) => {
+    if (!obj.isMesh || !obj.geometry) return;
+    const posAttr = obj.geometry.attributes?.position;
+    if (!posAttr) return;
+    const mask = topo?.meshMasks?.get(obj.uuid) || null;
+    const step = posAttr.count > 12000 ? 2 : 1;
+
+    for (let i = 0; i < posAttr.count; i += step) {
+      wPos.fromBufferAttribute(posAttr, i).applyMatrix4(obj.matrixWorld);
+      rel.set(wPos.x - profile.torsoCenterX, 0, wPos.z - profile.torsoCenterZ);
+      const lat = rel.dot(profile.charLeft);
+      const absLat = Math.abs(lat);
+      const wSleeve = mask ? mask[i] : 0;
+
+      if (wSleeve < 0.45 && absLat >= shoulderShelfLo && absLat <= shoulderShelfHi) {
+        if (wPos.y > shoulderLineMaxY) shoulderLineMaxY = wPos.y;
+      }
+      if (wSleeve < 0.25 && absLat < profile.shoulderHalfWidth * 0.90) {
+        if (wPos.y > torsoCoreMaxY) torsoCoreMaxY = wPos.y;
+        if (wPos.y >= profile.pelvisY - 0.12 && wPos.y <= profile.chestY + 0.12) {
+          if (wPos.z < torsoMinZ) torsoMinZ = wPos.z;
+          if (wPos.z > torsoMaxZ) torsoMaxZ = wPos.z;
+        }
+      }
+    }
+  });
+
+  let offsetY = 0;
+  let offsetZ = 0;
+  if (isTopLike && slotId !== 'cloth_full') {
+    const refTopY = Number.isFinite(shoulderLineMaxY) ? shoulderLineMaxY : torsoCoreMaxY;
+    if (Number.isFinite(refTopY)) {
+      const targetShoulderY = profile.neckY - 0.015;
+      const deltaY = targetShoulderY - refTopY;
+      if (Math.abs(deltaY) < 0.35) offsetY = deltaY;
+    }
+  }
+  if (Number.isFinite(torsoMinZ) && Number.isFinite(torsoMaxZ)) {
+    const clothCenterZ = (torsoMinZ + torsoMaxZ) * 0.5;
+    const deltaZ = profile.torsoCenterZ - clothCenterZ;
+    if (Math.abs(deltaZ) < 0.25) offsetZ = deltaZ;
+  }
+
   let lSumOut = 0;
   let lSumDy = 0;
+  let lWeightSum = 0;
   let lCount = 0;
+
   let rSumOut = 0;
   let rSumDy = 0;
+  let rWeightSum = 0;
   let rCount = 0;
 
-  // Measure leg slope below crotch
   const crotchY = Math.min(profile.lUpLegPos.y, profile.rUpLegPos.y) - 0.03;
   let lLegSumLat = 0;
   let lLegSumDown = 0;
@@ -440,57 +826,48 @@ export function analyzeGarmentAutoShape(THREE, itemHolder, slotId, profile) {
   let rLegSumDown = 0;
   let rLegCnt = 0;
 
-  // Measure torso bounds
-  let torsoMinY = Infinity;
-  let torsoMaxY = -Infinity;
-  let torsoMinZ = Infinity;
-  let torsoMaxZ = -Infinity;
-  let torsoMaxAbsLat = 0;
-
   itemHolder.traverse((obj) => {
     if (!obj.isMesh || !obj.geometry) return;
     const posAttr = obj.geometry.attributes?.position;
     if (!posAttr) return;
-    const step = posAttr.count > 10000 ? 3 : 1;
+    const mask = topo?.meshMasks?.get(obj.uuid) || null;
+    const step = posAttr.count > 12000 ? 2 : 1;
 
     for (let i = 0; i < posAttr.count; i += step) {
       wPos.fromBufferAttribute(posAttr, i).applyMatrix4(obj.matrixWorld);
+      wPos.y += offsetY;
+      wPos.z += offsetZ;
       rel.set(wPos.x - profile.torsoCenterX, 0, wPos.z - profile.torsoCenterZ);
       const lat = rel.dot(profile.charLeft);
-      const absLat = Math.abs(lat);
+      const wSleeve = mask ? mask[i] : 0;
 
-      if (absLat < profile.shoulderHalfWidth * 0.95) {
-        if (wPos.y < torsoMinY) torsoMinY = wPos.y;
-        if (wPos.y > torsoMaxY) torsoMaxY = wPos.y;
-        if (wPos.z < torsoMinZ) torsoMinZ = wPos.z;
-        if (wPos.z > torsoMaxZ) torsoMaxZ = wPos.z;
-      }
-      if (absLat < profile.shoulderHalfWidth * 1.25 && wPos.y >= profile.waistY && wPos.y <= profile.chestY + 0.14) {
-        if (absLat > torsoMaxAbsLat) torsoMaxAbsLat = absLat;
-      }
-
-      // Sleeve sample band (exclude far-below shirt hems near hips)
-      if (absLat > shoulderLatMin && absLat < shoulderLatMax && wPos.y <= profile.neckY + 0.14 && wPos.y >= profile.pelvisY - 0.1) {
+      // True sleeve measurement using topological mask (captures forearm + cuffs even at hip level!)
+      if (isTopLike && wSleeve > 0.72 && wPos.y <= profile.neckY + 0.14 && wPos.y >= profile.lFootPos.y + 0.30) {
         if (lat > 0) {
-          const out = lat - profile.shoulderHalfWidth * 0.95;
-          const dy = wPos.y - profile.lUpperArmPos.y;
-          if (out > 0.03) {
-            lSumOut += out;
-            lSumDy += dy;
+          const out = wPos.clone().sub(lPivot).dot(profile.charLeft);
+          const dy = wPos.y - lPivot.y;
+          const dist = Math.hypot(out, dy);
+          if (dist > 0.08) {
+            const w = clamp((dist - 0.06) / 0.22, 0.2, 1.5);
+            lSumOut += out * w;
+            lSumDy += dy * w;
+            lWeightSum += w;
             lCount += 1;
           }
         } else {
-          const out = -lat - profile.shoulderHalfWidth * 0.95;
-          const dy = wPos.y - profile.rUpperArmPos.y;
-          if (out > 0.03) {
-            rSumOut += out;
-            rSumDy += dy;
+          const out = -wPos.clone().sub(rPivot).dot(profile.charLeft);
+          const dy = wPos.y - rPivot.y;
+          const dist = Math.hypot(out, dy);
+          if (dist > 0.08) {
+            const w = clamp((dist - 0.06) / 0.22, 0.2, 1.5);
+            rSumOut += out * w;
+            rSumDy += dy * w;
+            rWeightSum += w;
             rCount += 1;
           }
         }
       }
 
-      // Leg sample band
       if (wPos.y < crotchY - 0.08 && wPos.y > profile.lFootPos.y - 0.15) {
         const down = crotchY - wPos.y;
         if (lat > 0.025) {
@@ -506,18 +883,19 @@ export function analyzeGarmentAutoShape(THREE, itemHolder, slotId, profile) {
     }
   });
 
-  const isTopLike = slotId === 'cloth_top' || slotId === 'cloth_full' || slotId === 'torso_rigid';
-  const isBottomLike = slotId === 'cloth_bottom' || slotId === 'cloth_full';
-
-  if (isTopLike && (lCount > 12 || rCount > 12)) {
-    const lAngleDeg = lCount > 12 ? THREE.MathUtils.radToDeg(Math.atan2(lSumDy / lCount, Math.max(0.05, lSumOut / lCount))) : null;
-    const rAngleDeg = rCount > 12 ? THREE.MathUtils.radToDeg(Math.atan2(rSumDy / rCount, Math.max(0.05, rSumOut / rCount))) : null;
+  if (isTopLike && (lCount > 8 || rCount > 8)) {
+    const lAngleDeg = lCount > 8 && lWeightSum > 0
+      ? THREE.MathUtils.radToDeg(Math.atan2(lSumDy / lWeightSum, Math.max(0.002, lSumOut / lWeightSum)))
+      : null;
+    const rAngleDeg = rCount > 8 && rWeightSum > 0
+      ? THREE.MathUtils.radToDeg(Math.atan2(rSumDy / rWeightSum, Math.max(0.002, rSumOut / rWeightSum)))
+      : null;
     const validAngles = [lAngleDeg, rAngleDeg].filter((v) => v !== null && Number.isFinite(v));
     if (validAngles.length > 0) {
       const avgGarmentArmDeg = validAngles.reduce((a, b) => a + b, 0) / validAngles.length;
       const liftNeeded = profile.avatarArmAngleDeg - avgGarmentArmDeg;
-      if (Math.abs(liftNeeded) > 4) {
-        params.sleeveAngleDeg = Math.round(clamp(liftNeeded, -65, 65));
+      if (Math.abs(liftNeeded) > 3) {
+        params.sleeveAngleDeg = Math.round(clamp(liftNeeded, -90, 95));
       }
     }
   }
@@ -535,22 +913,7 @@ export function analyzeGarmentAutoShape(THREE, itemHolder, slotId, profile) {
     }
   }
 
-  // Compute gentle torso Z centering and Y shoulder alignment nudge
-  let offsetY = 0;
-  let offsetZ = 0;
-  if (Number.isFinite(torsoMaxY) && isTopLike && slotId !== 'cloth_full') {
-    const targetTopY = profile.neckY + 0.015;
-    const deltaY = targetTopY - torsoMaxY;
-    if (Math.abs(deltaY) < 0.25) offsetY = deltaY;
-  }
-  if (Number.isFinite(torsoMinZ) && Number.isFinite(torsoMaxZ)) {
-    const clothCenterZ = (torsoMinZ + torsoMaxZ) * 0.5;
-    const deltaZ = profile.torsoCenterZ - clothCenterZ;
-    if (Math.abs(deltaZ) < 0.22) offsetZ = deltaZ;
-  }
-
-  // Default balanced silhouette wrap
-  params.fitTightness = 0.68;
+  params.fitTightness = 0.65;
   params.clearanceMm = slotId === 'cloth_top' ? 14 : 12;
 
   return { params, offsetY, offsetZ };
@@ -576,33 +939,30 @@ export function applyClothingBodyShape(THREE, itemHolder, profile, rawParams, sl
   const hipScale = clamp(Number(p.hipScale) || 1, 0.5, 1.8);
   const hemStretch = clamp(Number(p.hemStretch) || 0, -0.35, 0.35);
 
-  const lShoulderPivot = new THREE.Vector3().lerpVectors(profile.lShoulderPos, profile.lUpperArmPos, 0.65);
-  const rShoulderPivot = new THREE.Vector3().lerpVectors(profile.rShoulderPos, profile.rUpperArmPos, 0.65);
+  const isTopLike = slotId === 'cloth_top' || slotId === 'cloth_full' || slotId === 'torso_rigid';
+  const isBottomLike = slotId === 'cloth_bottom' || slotId === 'cloth_full';
+
+  const topo = isTopLike
+    ? computeGarmentTopologySegmentation(THREE, itemHolder, profile, slotId)
+    : null;
+
+  const lShoulderPivot = new THREE.Vector3().lerpVectors(profile.lShoulderPos, profile.lUpperArmPos, 0.90);
+  const rShoulderPivot = new THREE.Vector3().lerpVectors(profile.rShoulderPos, profile.rUpperArmPos, 0.90);
   const lHipPivot = profile.lUpLegPos.clone();
   const rHipPivot = profile.rUpLegPos.clone();
 
-  const lSleeveQuat = new THREE.Quaternion().setFromAxisAngle(profile.charForward, sleeveRad);
-  const rSleeveQuat = new THREE.Quaternion().setFromAxisAngle(profile.charForward, -sleeveRad);
-  const lLegQuat = new THREE.Quaternion().setFromAxisAngle(profile.charForward, -legSpreadRad);
-  const rLegQuat = new THREE.Quaternion().setFromAxisAngle(profile.charForward, legSpreadRad);
-
-  const shoulderLatStart = profile.shoulderHalfWidth * 0.72;
-  const shoulderLatFull = profile.shoulderHalfWidth * 1.18;
   const crotchY = Math.min(profile.lUpLegPos.y, profile.rUpLegPos.y) - 0.02;
+  const segs = profile.segments;
 
   const wPos = new THREE.Vector3();
   const relPivot = new THREE.Vector3();
-  const rotated = new THREE.Vector3();
   const projPt = new THREE.Vector3();
   const radVec = new THREE.Vector3();
   const wrappedVec = new THREE.Vector3();
   const finalWorld = new THREE.Vector3();
   const invMat = new THREE.Matrix4();
+  const qPartial = new THREE.Quaternion();
 
-  const isTopLike = slotId === 'cloth_top' || slotId === 'cloth_full' || slotId === 'torso_rigid';
-  const isBottomLike = slotId === 'cloth_bottom' || slotId === 'cloth_full';
-
-  const segs = profile.segments;
   const computeWrappedRadiusPoint = (segKey, pt) => {
     const seg = segs[segKey];
     const t = closestPointOnSegment(pt, seg.start, seg.end, projPt);
@@ -619,6 +979,82 @@ export function applyClothingBodyShape(THREE, itemHolder, profile, rawParams, sl
     wrappedVec.copy(projPt).addScaledVector(radVec, finalR / curR);
     return { pt: wrappedVec.clone(), distToAxis: curR };
   };
+
+  // Pre-pass: measure any residual elbow bend after shoulder rotation so bent-elbow A-pose hoodies straighten cleanly
+  let lElbowFix = null;
+  let rElbowFix = null;
+  if (isTopLike && (Math.abs(sleeveRad) > 0.05 || fitT > 0.15) && topo) {
+    const accumSide = (isLeft) => {
+      const pivot = isLeft ? lShoulderPivot : rShoulderPivot;
+      const outAxis = isLeft ? profile.charLeft : profile.charLeft.clone().negate();
+      const targetDir = new THREE.Vector3().subVectors(
+        isLeft ? segs.leftArm.end : segs.rightArm.end,
+        pivot
+      ).normalize();
+
+      const prox = new THREE.Vector3();
+      const dist = new THREE.Vector3();
+      let proxCnt = 0;
+      let distCnt = 0;
+
+      itemHolder.traverse((obj) => {
+        if (!obj.isMesh || !obj.geometry) return;
+        const baseOrig = obj.geometry.userData?._studioOrigShapePos;
+        const posAttr = obj.geometry.attributes?.position;
+        const mask = topo.meshMasks.get(obj.uuid);
+        if (!baseOrig || !posAttr || !mask) return;
+
+        const step = posAttr.count > 10000 ? 3 : 1;
+        for (let i = 0; i < posAttr.count; i += step) {
+          const wS = mask[i];
+          if (wS < 0.85) continue;
+          const off = i * 3;
+          wPos.set(baseOrig[off], baseOrig[off + 1], baseOrig[off + 2]).applyMatrix4(obj.matrixWorld);
+          const lat = (wPos.x - profile.torsoCenterX) * profile.charLeft.x + (wPos.z - profile.torsoCenterZ) * profile.charLeft.z;
+          if ((lat >= 0) !== isLeft) continue;
+
+          qPartial.setFromAxisAngle(profile.charForward, (isLeft ? sleeveRad : -sleeveRad) * wS);
+          relPivot.subVectors(wPos, pivot).applyQuaternion(qPartial);
+          const dOut = relPivot.dot(outAxis);
+          if (dOut >= 0.08 && dOut <= 0.20) {
+            prox.add(relPivot);
+            proxCnt += 1;
+          } else if (dOut > 0.24) {
+            dist.add(relPivot);
+            distCnt += 1;
+          }
+        }
+      });
+
+      if (proxCnt < 6 || distCnt < 6) return null;
+      prox.divideScalar(proxCnt);
+      dist.divideScalar(distCnt);
+      const elbowPivotLocal = outAxis.clone().multiplyScalar(0.22);
+      const forearmDir = new THREE.Vector3().subVectors(dist, elbowPivotLocal);
+      if (forearmDir.lengthSq() < 1e-4) return null;
+      forearmDir.normalize();
+      const dot = clamp(forearmDir.dot(targetDir), -1, 1);
+      const bendAngle = Math.acos(dot);
+      if (bendAngle < 0.08 || bendAngle > 1.45) return null; // Ignore straight arms (< ~4.5°) or noisy extremes
+      const bendAxis = new THREE.Vector3().crossVectors(forearmDir, targetDir);
+      if (bendAxis.lengthSq() < 1e-6) return null;
+      bendAxis.normalize();
+      const strength = Math.abs(sleeveRad) > 0.08 ? 0.92 : clamp(fitT * 1.15, 0, 0.92);
+      return {
+        pivotWorld: pivot.clone().add(elbowPivotLocal),
+        outAxis,
+        bendAxis,
+        bendAngle: bendAngle * strength
+      };
+    };
+
+    lElbowFix = accumSide(true);
+    rElbowFix = accumSide(false);
+  }
+
+  const lProjTmp = new THREE.Vector3();
+  const rProjTmp = new THREE.Vector3();
+  const footFloorY = Math.min(profile.lFootPos.y, profile.rFootPos.y);
 
   itemHolder.traverse((obj) => {
     if (!obj.isMesh || !obj.geometry) return;
@@ -638,29 +1074,25 @@ export function applyClothingBodyShape(THREE, itemHolder, profile, rawParams, sl
       geo.setAttribute('normal', new THREE.Float32BufferAttribute(normArr, 3));
     }
 
+    const mask = topo?.meshMasks?.get(obj.uuid) || null;
+    const vertSleeveWeights = new Float32Array(posAttr.count);
     invMat.copy(obj.matrixWorld).invert();
     const count = posAttr.count;
-    const footFloorY = Math.min(profile.lFootPos.y, profile.rFootPos.y);
-    const lProjTmp = new THREE.Vector3();
-    const rProjTmp = new THREE.Vector3();
 
     for (let i = 0; i < count; i += 1) {
       const off = i * 3;
       wPos.set(baseOrig[off], baseOrig[off + 1], baseOrig[off + 2]).applyMatrix4(obj.matrixWorld);
 
-      // 1. Torso tailoring (chest / waist / hip width & hem stretch)
       const dx = wPos.x - profile.torsoCenterX;
       const dz = wPos.z - profile.torsoCenterZ;
       const lat = dx * profile.charLeft.x + dz * profile.charLeft.z;
-      const absLat = Math.abs(lat);
-
-      // Sleeve separation mask: vertices outside shoulder edge and above deep hip level belong to sleeves
-      const wLat = smoothstep(shoulderLatStart, shoulderLatFull, absLat);
-      const wVertSleeve = smoothstep(profile.pelvisY - 0.14, profile.chestY - 0.06, wPos.y);
-      const wSleeve = isTopLike ? clamp(wLat * wVertSleeve, 0, 1) : 0;
+      const fwd = dx * profile.charForward.x + dz * profile.charForward.z;
+      const wSleeve = isTopLike && mask ? mask[i] : 0;
+      vertSleeveWeights[i] = wSleeve;
       const wTorsoCore = 1 - wSleeve;
 
-      if (wTorsoCore > 0.01 && wPos.y >= profile.pelvisY - 0.25 && wPos.y <= profile.neckY + 0.08) {
+      // 1. Torso tailoring (chest / waist / hip width & hem stretch)
+      if (wTorsoCore > 0.01 && wPos.y >= profile.pelvisY - 0.28 && wPos.y <= profile.neckY + 0.08) {
         const wChest = smoothstep(profile.waistY, profile.chestY + 0.04, wPos.y);
         const wHip = 1 - smoothstep(profile.pelvisY, profile.waistY, wPos.y);
         const wWaist = clamp(1 - wChest - wHip, 0, 1);
@@ -672,18 +1104,29 @@ export function applyClothingBodyShape(THREE, itemHolder, profile, rawParams, sl
 
       if (Math.abs(hemStretch) > 0.001) {
         const topAnchorY = isBottomLike && !isTopLike ? profile.waistY : profile.chestY;
-        const wHem = smoothstep(topAnchorY, profile.pelvisY - 0.18, wPos.y);
+        const wHem = smoothstep(topAnchorY, profile.pelvisY - 0.18, wPos.y) * (isTopLike ? wTorsoCore : 1);
         wPos.y -= hemStretch * wHem;
       }
 
-      // 2. Smooth Sleeve A-Pose <-> T-Pose rotation & sleeve width
+      // 2. Smooth Sleeve A-Pose <-> T-Pose angular rotation, elbow straightening, & sleeve width
       if (wSleeve > 0.001) {
         const isLeft = lat >= 0;
         const pivot = isLeft ? lShoulderPivot : rShoulderPivot;
-        const qRot = isLeft ? lSleeveQuat : rSleeveQuat;
-        relPivot.subVectors(wPos, pivot);
-        rotated.copy(relPivot).applyQuaternion(qRot).add(pivot);
-        wPos.lerp(rotated, wSleeve);
+        if (Math.abs(sleeveRad) > 0.0005) {
+          const partialAngle = (isLeft ? sleeveRad : -sleeveRad) * wSleeve;
+          qPartial.setFromAxisAngle(profile.charForward, partialAngle);
+          wPos.sub(pivot).applyQuaternion(qPartial).add(pivot);
+        }
+
+        const elbowFix = isLeft ? lElbowFix : rElbowFix;
+        if (elbowFix) {
+          const dOut = wPos.clone().sub(pivot).dot(elbowFix.outAxis);
+          const wElbow = wSleeve * smoothstep(0.14, 0.25, dOut);
+          if (wElbow > 0.01) {
+            qPartial.setFromAxisAngle(elbowFix.bendAxis, elbowFix.bendAngle * wElbow);
+            wPos.sub(elbowFix.pivotWorld).applyQuaternion(qPartial).add(elbowFix.pivotWorld);
+          }
+        }
 
         if (Math.abs(sleeveWidth - 1) > 0.01) {
           const armSeg = isLeft ? segs.leftArm : segs.rightArm;
@@ -694,28 +1137,27 @@ export function applyClothingBodyShape(THREE, itemHolder, profile, rawParams, sl
         }
       }
 
-      // 3. Smooth Leg Spread rotation
+      // 3. Smooth Leg Spread angular rotation
       if (isBottomLike && Math.abs(legSpreadRad) > 0.001 && wPos.y < crotchY + 0.04) {
         const wLeg = smoothstep(crotchY + 0.04, crotchY - 0.08, wPos.y);
         const isLeft = lat >= 0;
         const pivot = isLeft ? lHipPivot : rHipPivot;
-        const qRot = isLeft ? lLegQuat : rLegQuat;
-        relPivot.subVectors(wPos, pivot);
-        rotated.copy(relPivot).applyQuaternion(qRot).add(pivot);
-        wPos.lerp(rotated, wLeg);
+        const partialLegAngle = (isLeft ? -legSpreadRad : legSpreadRad) * wLeg;
+        qPartial.setFromAxisAngle(profile.charForward, partialLegAngle);
+        wPos.sub(pivot).applyQuaternion(qPartial).add(pivot);
       }
 
       // 4. Body-Silhouette Envelope Wrap + Automatic Anti-Clip
       if (fitT > 0.005) {
-        // Determine segment blend weights cleanly without seam pinching
         const isHeadRegion = wPos.y > profile.neckY + 0.055;
         if (!isHeadRegion) {
           const newLat = (wPos.x - profile.torsoCenterX) * profile.charLeft.x + (wPos.z - profile.torsoCenterZ) * profile.charLeft.z;
-          const isArmRegion = isTopLike && Math.abs(newLat) > profile.shoulderHalfWidth * 0.88 && wPos.y >= profile.chestY - 0.24;
+          const isArmRegion = isTopLike && (wSleeve > 0.05 || (Math.abs(newLat) > profile.shoulderHalfWidth * 0.88 && wPos.y >= profile.chestY - 0.24));
           const isLegRegion = isBottomLike && wPos.y < crotchY + 0.01;
 
           if (isArmRegion) {
-            const wArm = smoothstep(profile.shoulderHalfWidth * 0.84, profile.shoulderHalfWidth * 1.18, Math.abs(newLat));
+            const wArmLat = smoothstep(profile.shoulderHalfWidth * 0.84, profile.shoulderHalfWidth * 1.18, Math.abs(newLat));
+            const wArm = Math.max(wSleeve, wArmLat);
             const armRes = computeWrappedRadiusPoint(newLat >= 0 ? 'leftArm' : 'rightArm', wPos);
             const torsoRes = computeWrappedRadiusPoint('torso', wPos);
             finalWorld.lerpVectors(torsoRes.pt, armRes.pt, wArm);
@@ -731,8 +1173,14 @@ export function applyClothingBodyShape(THREE, itemHolder, profile, rawParams, sl
             finalWorld.lerpVectors(torsoRes.pt, nearestLegRes.pt, wBelowCrotch);
             wPos.lerp(finalWorld, wAnkle);
           } else if (wPos.y >= profile.pelvisY - 0.16 && wPos.y <= profile.neckY + 0.055) {
-            const torsoRes = computeWrappedRadiusPoint('torso', wPos);
-            wPos.copy(torsoRes.pt);
+            // Gently relax torso wrap near back of neck so hoodie collars/hoods drape instead of pinching forward
+            const backHoodFade = wPos.y > profile.neckY - 0.015 && fwd < -0.02
+              ? 1 - smoothstep(profile.neckY - 0.015, profile.neckY + 0.05, wPos.y)
+              : 1;
+            if (backHoodFade > 0.01) {
+              const torsoRes = computeWrappedRadiusPoint('torso', wPos);
+              wPos.lerp(torsoRes.pt, backHoodFade);
+            }
           }
         }
       }
@@ -740,6 +1188,9 @@ export function applyClothingBodyShape(THREE, itemHolder, profile, rawParams, sl
       wPos.applyMatrix4(invMat);
       posAttr.setXYZ(i, wPos.x, wPos.y, wPos.z);
     }
+
+    // Store computed sleeve weights so Auto-Skinning can guarantee sleeves bind to arm bones
+    geo.userData._studioLastSleeveWeights = vertSleeveWeights;
 
     posAttr.needsUpdate = true;
     geo.computeVertexNormals();

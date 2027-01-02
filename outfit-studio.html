@@ -189,6 +189,7 @@
 
           <label class="field-label" for="select-slot-preset">Target Slot / Attachment</label>
           <select id="select-slot-preset" class="studio-select studio-select-full">
+            <option value="auto" selected>Auto-Detect Slot (Recommended)</option>
             <optgroup label="Rigid Bone Accessories (100% Auto-Snap)">
               <option value="head_hat">Head — Hat / Cap / Hair (mixamorigHead)</option>
               <option value="head_glasses">Eyes — Glasses / Shades (mixamorigHead)</option>
@@ -261,6 +262,9 @@
             </div>
           </div>
 
+          <label class="field-label" for="select-item-slot">Target Slot / Category</label>
+          <select id="select-item-slot" class="studio-select studio-select-full"></select>
+
           <label class="field-label" for="select-item-bone">Attached Bone / Rig Mode</label>
           <select id="select-item-bone" class="studio-select studio-select-full"></select>
 
@@ -294,7 +298,7 @@
             </div>
             <div class="slider-row">
               <label>Sleeve Angle (A &harr; T) <span id="val-shape-sleeve-ang">0°</span></label>
-              <input type="range" id="range-shape-sleeve-ang" min="-65" max="65" step="1" value="0">
+              <input type="range" id="range-shape-sleeve-ang" min="-90" max="95" step="1" value="0">
             </div>
             <div class="slider-row">
               <label>Sleeve Width <span id="val-shape-sleeve-w">1.00×</span></label>
@@ -363,7 +367,13 @@
           </div>
 
           <div class="transform-group">
-            <div class="group-subhead">Rotation (Degrees)</div>
+            <div class="panel-header-row">
+              <div class="group-subhead" style="margin-bottom:0;">Rotation (Degrees)</div>
+              <div class="inline-actions">
+                <button type="button" id="btn-item-turn-90" class="mini-btn" title="Rotate item 90° around avatar up axis">Turn 90°</button>
+                <button type="button" id="btn-item-flip-180" class="mini-btn is-accent" title="Flip item 180° (front/back)">Flip 180°</button>
+              </div>
+            </div>
             <div class="slider-row">
               <label>Tilt (X) <span id="val-rot-x">0°</span></label>
               <input type="range" id="range-rot-x" min="-180" max="180" step="1" value="0">
@@ -758,6 +768,6 @@
   <!-- Toast Notification -->
   <div id="studio-toast" class="studio-toast" role="status" aria-live="polite"></div>
 
-  <script type="module" src="js/studio/OutfitStudio.js?v=8"></script>
+  <script type="module" src="js/studio/OutfitStudio.js?v=9"></script>
 </body>
 </html>
