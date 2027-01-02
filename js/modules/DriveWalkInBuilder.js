@@ -277,21 +277,57 @@ export function buildWalkInShell(THREE, moduleRef, grp, opts = {}) {
     }
   };
 
+  const buildWindowedWall = (axis, sign, wallName) => {
+    const spanLen = axis === 'Z' ? width : depth - t * 2;
+    const coord = axis === 'Z' ? sign * (halfD - t * 0.5) : sign * (halfW - t * 0.5);
+    const sillH = 0.85;
+    const headerH = Math.max(0.55, wallHeight * 0.2);
+    const winH = Math.max(1.1, wallHeight - sillH - headerH);
+    const sidePier = Math.max(0.95, spanLen * 0.16);
+    const glassSpan = Math.max(1.2, spanLen - sidePier * 2);
+
+    const placePiece = (along, yMin, yMax, len, thickOverride = t, matOverride = extMat, suffix = '') => {
+      const lx = axis === 'Z' ? along : coord;
+      const lz = axis === 'Z' ? coord : along;
+      const wSpan = axis === 'Z' ? len : thickOverride;
+      const dSpan = axis === 'Z' ? thickOverride : len;
+      addWallSpan(lx, lz, wSpan, dSpan, yMin, yMax, `${wallName}${suffix}`, false, matOverride);
+    };
+
+    // Single clean collider across entire wall so physics remain solid while visuals are open
+    if (axis === 'Z') {
+      registerWalkInBoxCollider(moduleRef, grp, origin, 0, coord, spanLen * 0.5, t * 0.5, floorY - 0.4, floorY + wallHeight + 0.4, registerWorld);
+    } else {
+      registerWalkInBoxCollider(moduleRef, grp, origin, coord, 0, t * 0.5, spanLen * 0.5, floorY - 0.4, floorY + wallHeight + 0.4, registerWorld);
+    }
+
+    placePiece(0, floorY, floorY + sillH, spanLen, t, extMat, '_Sill');
+    placePiece(0, floorY + sillH + winH, floorY + wallHeight, spanLen, t, extMat, '_Header');
+    placePiece(-glassSpan * 0.5 - sidePier * 0.5, floorY + sillH, floorY + sillH + winH, sidePier, t, extMat, '_PierA');
+    placePiece(glassSpan * 0.5 + sidePier * 0.5, floorY + sillH, floorY + sillH + winH, sidePier, t, extMat, '_PierB');
+    // Center mullion if wide
+    if (glassSpan > 3.6) {
+      placePiece(0, floorY + sillH, floorY + sillH + winH, 0.14, t * 0.75, frMat, '_Mullion');
+    }
+    // Transparent glazing
+    placePiece(0, floorY + sillH, floorY + sillH + winH, glassSpan, 0.08, glMat, '_WindowGlass');
+  };
+
   // Front / South (+Z)
   if (doorSide === '+Z') buildSplitDoorWall('Z', 1, `${partPrefix}_FrontWall`);
-  else addWallSpan(0, halfD - t * 0.5, width, t, floorY, floorY + wallHeight, `${partPrefix}_WallNorth`);
+  else buildWindowedWall('Z', 1, `${partPrefix}_WallNorth`);
 
   // Back / North (-Z)
   if (doorSide === '-Z') buildSplitDoorWall('Z', -1, `${partPrefix}_BackWall`);
-  else addWallSpan(0, -halfD + t * 0.5, width, t, floorY, floorY + wallHeight, `${partPrefix}_WallSouth`);
+  else buildWindowedWall('Z', -1, `${partPrefix}_WallSouth`);
 
   // Right / East (+X)
   if (doorSide === '+X') buildSplitDoorWall('X', 1, `${partPrefix}_EastWall`);
-  else addWallSpan(halfW - t * 0.5, 0, t, depth - t * 2, floorY, floorY + wallHeight, `${partPrefix}_WallEast`);
+  else buildWindowedWall('X', 1, `${partPrefix}_WallEast`);
 
   // Left / West (-X)
   if (doorSide === '-X') buildSplitDoorWall('X', -1, `${partPrefix}_WestWall`);
-  else addWallSpan(-halfW + t * 0.5, 0, t, depth - t * 2, floorY, floorY + wallHeight, `${partPrefix}_WallWest`);
+  else buildWindowedWall('X', -1, `${partPrefix}_WallWest`);
 
   // Subtle threshold mat at entrance
   const matMesh = new THREE.Mesh(
@@ -423,7 +459,7 @@ export function furnishInteriorByTheme(THREE, moduleRef, grp, opts = {}) {
     return;
   }
 
-  if (theme === 'hospital') {
+  if (theme === 'hospital' || theme === 'medical') {
     addDesk(0, backSign * (halfD - 3.2), Math.min(8.5, width * 0.48), 1.1, 1.4, im.plasterWall, im.cyanGlow, 'Interior_TriageDesk');
     const crossV = new THREE.Mesh(new THREE.BoxGeometry(0.42, 1.5, 0.14), im.redCrossMat);
     crossV.position.set(0, floorY + 3.0, backSign * (halfD - 0.6));
@@ -437,6 +473,84 @@ export function furnishInteriorByTheme(THREE, moduleRef, grp, opts = {}) {
       addLocalPart(grp, bench, `Interior_WaitingBench_${i + 1}`);
       registerWalkInBoxCollider(moduleRef, grp, origin, wx, 1.4, 1.7, 0.45, floorY, floorY + 0.9, registerWorld);
     });
+    return;
+  }
+
+  if (theme === 'bank') {
+    const czCounter = backSign * (halfD - 2.9);
+    const tellerW = Math.min(9.5, width * 0.62);
+    addDesk(0, czCounter, tellerW, 1.15, 1.3, im.granite, im.goldTrim, 'Interior_BankTellerCounter');
+    // Bulletproof teller glass divider & brass bars
+    const shield = new THREE.Mesh(new THREE.BoxGeometry(tellerW - 0.4, 1.1, 0.1), im.glassClear);
+    shield.position.set(0, floorY + 1.75, czCounter + (-backSign) * 0.4);
+    addLocalPart(grp, shield, 'Interior_TellerGlass');
+    // Gold vault door frame on rear wall
+    const vaultFrame = new THREE.Mesh(new THREE.CylinderGeometry(1.25, 1.25, 0.26, 16), im.goldTrim);
+    vaultFrame.rotation.x = Math.PI * 0.5;
+    vaultFrame.position.set(0, floorY + 1.75, backSign * (halfD - 0.55));
+    addLocalPart(grp, vaultFrame, 'Interior_BankVaultDoor');
+    if (width >= 10) {
+      [-halfW + 2.4, halfW - 2.4].forEach((sx, i) => {
+        addDesk(sx, 0.6, 2.2, 0.78, 1.2, im.woodCounter, im.granite, `Interior_AdvisorDesk_${i + 1}`);
+      });
+    }
+    return;
+  }
+
+  if (theme === 'showroom') {
+    // Rotating luxury vehicle display turntable plinth + spotlight ring + sales counter
+    const plinthR = Math.min(3.4, Math.min(width, depth) * 0.24);
+    const plinth = new THREE.Mesh(new THREE.CylinderGeometry(plinthR, plinthR + 0.3, 0.32, 24), im.granite);
+    plinth.position.set(0, floorY + 0.16, 0.4);
+    addLocalPart(grp, plinth, 'Interior_ShowroomTurntable');
+    const rim = new THREE.Mesh(new THREE.CylinderGeometry(plinthR + 0.08, plinthR + 0.08, 0.08, 24), im.cyanGlow);
+    rim.position.set(0, floorY + 0.33, 0.4);
+    addLocalPart(grp, rim, 'Interior_TurntableGlow');
+    registerWalkInBoxCollider(moduleRef, grp, origin, 0, 0.4, plinthR * 0.85, plinthR * 0.85, floorY, floorY + 0.6, registerWorld);
+    addDesk(-halfW * 0.28, backSign * (halfD - 2.4), Math.min(5.0, width * 0.36), 1.05, 1.2, im.darkMetal, im.chrome, 'Interior_SalesDesk');
+    addDesk(halfW * 0.28, backSign * (halfD - 2.4), 2.4, 0.76, 1.1, im.glassClear, im.chrome, 'Interior_LoungeTable');
+    return;
+  }
+
+  if (theme === 'hotel') {
+    const deskW = Math.min(7.2, width * 0.45);
+    addDesk(0, backSign * (halfD - 2.8), deskW, 1.1, 1.35, im.woodCounter, im.goldTrim, 'Interior_ConciergeDesk');
+    [-halfW + 2.6, halfW - 2.6].forEach((sx, idx) => {
+      const sofa = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.76, 1.25), idx === 0 ? im.velvetRed : im.velvetNavy);
+      sofa.position.set(sx, floorY + 0.38, 0.6);
+      addLocalPart(grp, sofa, `Interior_HotelSofa_${idx + 1}`);
+      const table = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.46, 0.85), im.marbleFloor);
+      table.position.set(sx, floorY + 0.23, 2.0);
+      addLocalPart(grp, table, `Interior_HotelCoffeeTable_${idx + 1}`);
+      registerWalkInBoxCollider(moduleRef, grp, origin, sx, 1.1, 1.5, 1.3, floorY, floorY + 1.0, registerWorld);
+    });
+    return;
+  }
+
+  if (theme === 'apartment') {
+    // Leasing lounge / living sofa + kitchen island + dining set
+    const islandW = Math.min(4.2, width * 0.3);
+    addDesk(-halfW * 0.24, backSign * (halfD - 2.6), islandW, 1.02, 1.15, im.plasterWall, im.marbleFloor, 'Interior_KitchenIsland');
+    const sofa = new THREE.Mesh(new THREE.BoxGeometry(Math.min(3.4, width * 0.26), 0.78, 1.2), im.leatherTan);
+    sofa.position.set(halfW * 0.26, floorY + 0.39, 0.4);
+    addLocalPart(grp, sofa, 'Interior_LivingSofa');
+    const rug = new THREE.Mesh(new THREE.BoxGeometry(Math.min(4.2, width * 0.35), 0.04, Math.min(3.2, depth * 0.28)), im.velvetNavy);
+    rug.position.set(halfW * 0.26, floorY + 0.02, 0.9);
+    addLocalPart(grp, rug, 'Interior_AreaRug');
+    registerWalkInBoxCollider(moduleRef, grp, origin, halfW * 0.26, 0.4, 1.5, 0.65, floorY, floorY + 1.0, registerWorld);
+    return;
+  }
+
+  if (theme === 'office' || theme === 'studio') {
+    const deskCount = width >= 14 ? 2 : 1;
+    for (let i = 0; i < deskCount; i += 1) {
+      const dx = deskCount === 1 ? 0 : (i === 0 ? -halfW * 0.34 : halfW * 0.34);
+      addDesk(dx, 0.2, Math.min(3.6, width * 0.26), 0.78, 1.4, im.darkMetal, im.woodCounter, `Interior_Workstation_${i + 1}`);
+      const monitor = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.56, 0.08), theme === 'studio' ? im.pinkGlow : im.cyanGlow);
+      monitor.position.set(dx, floorY + 1.12, 0.1);
+      addLocalPart(grp, monitor, `Interior_Monitor_${i + 1}`);
+    }
+    addDesk(0, backSign * (halfD - 2.4), Math.min(5.2, width * 0.36), 1.04, 1.15, im.slateWall, im.goldTrim, 'Interior_FrontReception');
     return;
   }
 

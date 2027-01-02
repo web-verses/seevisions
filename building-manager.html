@@ -77,10 +77,15 @@
         <input type="search" id="inp-lib-search" class="bm-input" placeholder="Search repo GLBs, kit pieces, props...">
         <div class="bm-pill-row" id="lib-filter-pills">
           <button type="button" class="bm-pill-btn is-active" data-libcat="all">All</button>
-          <button type="button" class="bm-pill-btn" data-libcat="glb">Repo GLBs</button>
+          <button type="button" class="bm-pill-btn" data-libcat="miami">Miami</button>
+          <button type="button" class="bm-pill-btn" data-libcat="glb">GLBs</button>
           <button type="button" class="bm-pill-btn" data-libcat="kit">Kit</button>
           <button type="button" class="bm-pill-btn" data-libcat="prop">Props</button>
-          <button type="button" class="bm-pill-btn" data-libcat="published">Published</button>
+          <button type="button" class="bm-pill-btn" data-libcat="published">Saved</button>
+        </div>
+        <div class="bm-grid2">
+          <select id="sel-lib-district" class="bm-select" title="Filter by Miami District"></select>
+          <select id="sel-lib-miami-type" class="bm-select" title="Filter by Building Type"></select>
         </div>
         <div id="lib-asset-list" class="bm-scroll-list"></div>
       </section>
@@ -149,10 +154,11 @@
       </div>
     </section>
 
-    <!-- Right Rail: 4 Studio Inspector Tabs -->
+    <!-- Right Rail: 5 Studio Inspector Tabs -->
     <aside class="bm-right-rail">
       <div class="bm-tabs" role="tablist">
         <button type="button" class="bm-tab-btn is-active" data-rtab="sculpt">Sculpt</button>
+        <button type="button" class="bm-tab-btn" data-rtab="blueprints">Blueprints</button>
         <button type="button" class="bm-tab-btn" data-rtab="assemble">Assemble</button>
         <button type="button" class="bm-tab-btn" data-rtab="textures">Textures</button>
         <button type="button" class="bm-tab-btn" data-rtab="publish">Publish</button>
@@ -401,7 +407,89 @@
         </section>
       </div>
 
-      <!-- TAB 4: PUBLISH TO 3D DRIVE & SAVED BUILDS -->
+      <!-- TAB 4: EDITABLE MIAMI BLUEPRINTS -->
+      <div id="pane-blueprints" class="bm-tab-pane is-hidden">
+        <section class="bm-card">
+          <div class="bm-card-head">
+            <h3>Editable Blueprints</h3>
+            <div class="bm-lib-actions">
+              <button type="button" id="btn-bp-new" class="bm-btn bm-btn-xs">+ Blank</button>
+              <button type="button" id="btn-bp-import-json" class="bm-btn bm-btn-xs">Import JSON</button>
+              <input type="file" id="inp-bp-json-file" accept=".json,application/json" hidden>
+            </div>
+          </div>
+          <label class="bm-field"><span>Load Blueprint Preset / Saved</span>
+            <select id="sel-bp-preset" class="bm-select"></select>
+          </label>
+          <div class="bm-grid2">
+            <button type="button" id="btn-bp-load" class="bm-btn bm-btn-secondary bm-btn-xs">Load into Viewport</button>
+            <button type="button" id="btn-bp-explode" class="bm-btn bm-btn-xs" title="Break blueprint floors, balconies &amp; crowns into separate Sims-editable parts">Explode to Parts</button>
+          </div>
+        </section>
+
+        <section class="bm-card">
+          <div class="bm-card-head">
+            <h3>Shape, Windows &amp; 3D Interior</h3>
+            <label class="bm-field-inline" style="font-size:10.5px;"><input type="checkbox" id="chk-bp-live" checked><span>Live Rebuild</span></label>
+          </div>
+          <div class="bm-grid2">
+            <label class="bm-field"><span>Blueprint Name</span><input type="text" id="inp-bp-label" class="bm-input" maxlength="56" value="Brickell Neon Spire"></label>
+            <label class="bm-field"><span>District</span><select id="sel-bp-district" class="bm-select"></select></label>
+            <label class="bm-field"><span>Building Type</span><select id="sel-bp-category" class="bm-select"></select></label>
+            <label class="bm-field"><span>Silhouette Shape</span><select id="sel-bp-shape" class="bm-select"></select></label>
+          </div>
+
+          <label class="bm-slider-row"><span>Width X</span><input type="range" id="rng-bp-w" min="8" max="44" step="1" value="20"><span class="bm-slider-val" id="val-bp-w">20m</span></label>
+          <label class="bm-slider-row"><span>Depth Z</span><input type="range" id="rng-bp-d" min="8" max="44" step="1" value="16"><span class="bm-slider-val" id="val-bp-d">16m</span></label>
+          <label class="bm-slider-row"><span>Stories</span><input type="range" id="rng-bp-floors" min="1" max="18" step="1" value="5"><span class="bm-slider-val" id="val-bp-floors">5</span></label>
+          <label class="bm-slider-row"><span>Story Ht</span><input type="range" id="rng-bp-flh" min="3.1" max="5.5" step="0.1" value="3.9"><span class="bm-slider-val" id="val-bp-flh">3.9m</span></label>
+          <label class="bm-slider-row"><span>Win Bays</span><input type="range" id="rng-bp-windens" min="1" max="5" step="1" value="3"><span class="bm-slider-val" id="val-bp-windens">3</span></label>
+
+          <div class="bm-grid2">
+            <label class="bm-field"><span>Window Style</span><select id="sel-bp-winpat" class="bm-select"></select></label>
+            <label class="bm-field"><span>Balconies</span><select id="sel-bp-balcony" class="bm-select"></select></label>
+            <label class="bm-field"><span>Ledges / Trim</span><select id="sel-bp-ledge" class="bm-select"></select></label>
+            <label class="bm-field"><span>Roof Crown</span><select id="sel-bp-roof" class="bm-select"></select></label>
+            <label class="bm-field"><span>3D Interior</span><select id="sel-bp-interior" class="bm-select"></select></label>
+            <label class="bm-field"><span>Street Feature</span>
+              <select id="sel-bp-patio" class="bm-select">
+                <option value="plaza_palms">Palm Planters</option>
+                <option value="dining_patio">Dining Patio &amp; Umbrellas</option>
+                <option value="colonnade">Colonnade Pillars</option>
+                <option value="drive_canopy">Porte-Cochere Canopy</option>
+                <option value="none">None</option>
+              </select>
+            </label>
+          </div>
+
+          <div class="bm-grid2">
+            <label class="bm-field"><span>Sign Title</span><input type="text" id="inp-bp-sign" class="bm-input" maxlength="26" value="MIAMI TOWER"></label>
+            <label class="bm-field"><span>Sign Subtitle</span><input type="text" id="inp-bp-sub" class="bm-input" maxlength="32" value="OCEAN DRIVE"></label>
+          </div>
+
+          <div class="bm-grid4">
+            <label class="bm-field"><span>Wall</span><input type="color" id="inp-bp-c1" value="#f2e6d8" style="width:100%;height:26px;"></label>
+            <label class="bm-field"><span>Accent</span><input type="color" id="inp-bp-c2" value="#2c3d59" style="width:100%;height:26px;"></label>
+            <label class="bm-field"><span>Trim</span><input type="color" id="inp-bp-c3" value="#ffffff" style="width:100%;height:26px;"></label>
+            <label class="bm-field"><span>Neon</span><input type="color" id="inp-bp-c4" value="#52ecff" style="width:100%;height:26px;"></label>
+          </div>
+
+          <div class="bm-grid3">
+            <label class="bm-field-inline"><input type="checkbox" id="chk-bp-upperint" checked><span>Upper Rooms</span></label>
+            <label class="bm-field-inline"><input type="checkbox" id="chk-bp-elevator"><span>Elevator</span></label>
+            <label class="bm-field-inline"><input type="checkbox" id="chk-bp-blade"><span>Blade Sign</span></label>
+          </div>
+
+          <div class="bm-grid2">
+            <button type="button" id="btn-bp-apply" class="bm-btn bm-btn-primary bm-btn-xs">Rebuild Blueprint</button>
+            <button type="button" id="btn-bp-save" class="bm-btn bm-btn-accent bm-btn-xs">Save Editable Blueprint</button>
+            <button type="button" id="btn-bp-export-json" class="bm-btn bm-btn-xs">Export .JSON</button>
+            <button type="button" id="btn-bp-delete" class="bm-btn bm-btn-danger bm-btn-xs">Delete Saved</button>
+          </div>
+        </section>
+      </div>
+
+      <!-- TAB 5: PUBLISH TO 3D DRIVE & SAVED BUILDS -->
       <div id="pane-publish" class="bm-tab-pane is-hidden">
         <section class="bm-card">
           <div class="bm-card-head">

@@ -183,6 +183,43 @@ function sanitizeBuilderConfig(rawCfg) {
   };
 }
 
+function sanitizeBlueprintSpec(rawBp) {
+  if (!rawBp || typeof rawBp !== 'object' || Array.isArray(rawBp)) return null;
+  const hex = (v, fb) => (/^#[0-9a-fA-F]{6}$/.test(String(v || '').trim()) ? String(v).trim() : fb);
+  return {
+    id: String(rawBp.id || 'ubp_custom').trim().slice(0, 64),
+    label: String(rawBp.label || 'Custom Miami Blueprint').trim().slice(0, 64),
+    district: String(rawBp.district || 'ocean_drive').trim().slice(0, 32),
+    category: String(rawBp.category || 'business').trim().slice(0, 32),
+    desc: String(rawBp.desc || '').trim().slice(0, 160),
+    width: clampFinite(rawBp.width, 3, 48, 18),
+    depth: clampFinite(rawBp.depth, 3, 48, 14),
+    floors: Math.round(clampFinite(rawBp.floors, 1, 20, 3)),
+    storyHeight: Math.round(clampFinite(rawBp.storyHeight, 3.0, 6.0, 3.8) * 10) / 10,
+    lobbyHeight: Math.round(clampFinite(rawBp.lobbyHeight, 3.4, 7.5, 4.6) * 10) / 10,
+    footprintShape: String(rawBp.footprintShape || 'stepped_podium').trim().slice(0, 32),
+    windowPattern: String(rawBp.windowPattern || 'panoramic').trim().slice(0, 32),
+    windowDensity: Math.round(clampFinite(rawBp.windowDensity, 1, 5, 3)),
+    balconyStyle: String(rawBp.balconyStyle || 'front_glass').trim().slice(0, 32),
+    ledgeStyle: String(rawBp.ledgeStyle || 'deco_eyebrows').trim().slice(0, 32),
+    roofStyle: String(rawBp.roofStyle || 'flat_parapet').trim().slice(0, 32),
+    interiorTheme: String(rawBp.interiorTheme || 'lobby').trim().slice(0, 32),
+    multiFloorInteriors: rawBp.multiFloorInteriors !== false,
+    hasElevator: Boolean(rawBp.hasElevator),
+    doorSide: ['+Z', '-Z', '+X', '-X'].includes(rawBp.doorSide) ? rawBp.doorSide : '+Z',
+    primaryColor: hex(rawBp.primaryColor, '#f2e6d8'),
+    secondaryColor: hex(rawBp.secondaryColor, '#2a3a54'),
+    trimColor: hex(rawBp.trimColor, '#ffffff'),
+    accentColor: hex(rawBp.accentColor, '#52ecff'),
+    signTitle: String(rawBp.signTitle || rawBp.label || 'MIAMI').trim().slice(0, 28),
+    signSubtitle: String(rawBp.signSubtitle || '').trim().slice(0, 36),
+    bladeSign: Boolean(rawBp.bladeSign),
+    patioFeature: String(rawBp.patioFeature || 'plaza_palms').trim().slice(0, 32),
+    wallPattern: String(rawBp.wallPattern || 'stucco_plaster').trim().slice(0, 32),
+    ...(rawBp.isPropType ? { isPropType: String(rawBp.isPropType).trim().slice(0, 32) } : {})
+  };
+}
+
 function sanitizePartEdits(rawMap) {
   if (!rawMap || typeof rawMap !== 'object' || Array.isArray(rawMap)) return null;
   const out = {};
@@ -261,6 +298,7 @@ function sanitizePartEdits(rawMap) {
       const mat = sanitizeMatEdit(it.mat);
       const swapAsset = sanitizeSwapAsset(it.swapAsset);
       const builderConfig = sanitizeBuilderConfig(it.builderConfig);
+      const blueprintSpec = sanitizeBlueprintSpec(it.blueprintSpec);
       placedItems.push({
         id,
         kind: String(it.kind || 'building').slice(0, 24),
@@ -281,7 +319,8 @@ function sanitizePartEdits(rawMap) {
         ...(mat ? { mat } : {}),
         ...(partEdits ? { partEdits } : {}),
         ...(swapAsset ? { swapAsset } : {}),
-        ...(builderConfig ? { builderConfig } : {})
+        ...(builderConfig ? { builderConfig } : {}),
+        ...(blueprintSpec ? { blueprintSpec } : {})
       });
     }
   }

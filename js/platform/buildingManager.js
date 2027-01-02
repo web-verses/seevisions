@@ -98,6 +98,23 @@ import {
   autoAssembleBuilding
 } from '../modules/DriveBuildingSculptor.js?v=1';
 import {
+  MIAMI_DISTRICTS,
+  MIAMI_CATEGORIES,
+  FOOTPRINT_SHAPES,
+  WINDOW_PATTERNS,
+  BALCONY_STYLES,
+  LEDGE_STYLES,
+  ROOF_STYLES,
+  INTERIOR_THEMES,
+  loadEditableBlueprints,
+  saveEditableBlueprint,
+  deleteEditableBlueprint,
+  exportBlueprintJson,
+  importBlueprintJson,
+  normalizeBlueprintSpec,
+  buildMiamiBlueprintBuilding
+} from '../modules/DriveMiamiBlueprints.js?v=1';
+import {
   serializeObjectToGlbBuffer,
   exportObjectAsGlb
 } from '../studio/StudioExporter.js?v=1';
@@ -203,8 +220,12 @@ class BuildingStudioApp {
     this.uniformScale = false;
     this.buildKind = 'building';
     this.libFilter = 'all';
+    this.libDistrict = 'all';
+    this.libMiamiType = 'all';
     this.libSearch = '';
     this.outlinerSearch = '';
+    this.activeBlueprint = null;
+    this.editableBlueprints = [];
 
     this.undoStack = [];
     this.redoStack = [];
@@ -516,6 +537,7 @@ class BuildingStudioApp {
       ).join('');
     }
 
+    this.initBlueprintEditorUI();
     await this.refreshServerAssets();
   }
 
@@ -706,6 +728,25 @@ class BuildingStudioApp {
       { id: 'prop_vendor_awning', label: 'Vendor Kiosk Booth', category: 'prop', kind: 'prop', desc: 'Counter booth with angled canopy', source: 'prop' }
     );
 
+    // Miami District Buildings, Skyscrapers, Apartments, Restaurants, Real Businesses & Editable Blueprints
+    this.editableBlueprints = loadEditableBlueprints();
+    this.editableBlueprints.forEach((bp) => {
+      const distLabel = MIAMI_DISTRICTS.find((d) => d.id === bp.district)?.label || bp.district;
+      items.push({
+        id: `miami_bp:${bp.id}`,
+        blueprintId: bp.id,
+        blueprintSpec: bp,
+        label: bp.label,
+        category: bp.category === 'prop' ? 'prop' : 'miami',
+        isMiamiBlueprint: true,
+        district: bp.district,
+        miamiType: bp.category,
+        kind: bp.category === 'prop' ? 'prop' : 'building',
+        desc: `${distLabel} · ${bp.floors}F · ${bp.desc}`,
+        source: 'miami_blueprint'
+      });
+    });
+
     // Extra palette entries that are GLB backed (like Miami Condo / Vizcayne)
     BUILDER_CUSTOM_ASSETS_PALETTE.forEach((p) => {
       if (p.glbUrl && !items.some((x) => x.url === p.glbUrl)) {
@@ -751,14 +792,24 @@ class BuildingStudioApp {
 
     const q = this.libSearch.trim().toLowerCase();
     const items = this.getAllLibraryItems().filter((it) => {
-      if (this.libFilter !== 'all' && it.category !== this.libFilter) return false;
-      if (q && !`${it.label} ${it.desc} ${it.category}`.toLowerCase().includes(q)) return false;
+      if (this.libFilter === 'miami') {
+        if (!it.isMiamiBlueprint) return false;
+      } else if (this.libFilter !== 'all' && it.category !== this.libFilter) {
+        return false;
+      }
+      if (this.libDistrict !== 'all') {
+        if (!it.isMiamiBlueprint || it.district !== this.libDistrict) return false;
+      }
+      if (this.libMiamiType !== 'all') {
+        if (!it.isMiamiBlueprint || it.miamiType !== this.libMiamiType) return false;
+      }
+      if (q && !`${it.label} ${it.desc} ${it.category} ${it.district || ''} ${it.miamiType || ''}`.toLowerCase().includes(q)) return false;
       return true;
     });
 
     if (badgeEl) badgeEl.textContent = String(items.length);
     if (!items.length) {
-      listEl.innerHTML = `<div class="bm-hint" style="padding:8px;">No matching assets. Import a .GLB or clear search.</div>`;
+      listEl.innerHTML = `<div class="bm-hint" style="padding:8px;">No matching assets. Import a .GLB or clear filters.</div>`;
       return;
     }
 
@@ -769,6 +820,7 @@ class BuildingStudioApp {
           <span class="bm-lib-sub" title="${escapeHtml(it.desc)}">${escapeHtml(it.desc)}</span>
         </div>
         <div class="bm-lib-actions">
+          ${it.isMiamiBlueprint ? `<button type="button" class="bm-btn bm-btn-xs" data-lib-edit-bp="${escapeHtml(it.blueprintId)}" title="Load &amp; Edit in Blueprints tab">Edit</button>` : ''}
           <button type="button" class="bm-btn bm-btn-xs bm-btn-secondary" data-lib-add="${escapeHtml(it.id)}" title="Add to viewport">+Add</button>
           <button type="button" class="bm-btn bm-btn-xs" data-lib-top="${escapeHtml(it.id)}" title="Stack flush on top of selection">Top</button>
           <button type="button" class="bm-btn bm-btn-xs" data-lib-swap="${escapeHtml(it.id)}" title="Swap selected part with this asset">Swap</button>
@@ -776,6 +828,9 @@ class BuildingStudioApp {
       </div>
     `).join('');
 
+    listEl.querySelectorAll('[data-lib-edit-bp]').forEach((b) => {
+      b.addEventListener('click', () => this.openBlueprintInEditor(b.dataset.libEditBp));
+    });
     listEl.querySelectorAll('[data-lib-add]').forEach((b) => {
       b.addEventListener('click', () => this.spawnLibraryItem(b.dataset.libAdd, { snapTop: false }));
     });
@@ -949,6 +1004,11 @@ class BuildingStudioApp {
 
   async buildLibraryNode(item) {
     if (!item) return null;
+    if (item.isMiamiBlueprint && item.blueprintSpec) {
+      const grp = buildMiamiBlueprintBuilding(THREE, null, item.blueprintSpec, { registerWorld: false });
+      grp.name = (item.label || 'Miami_Blueprint').replace(/\s+/g, '_');
+      return grp;
+    }
     if (item.url) {
       const buildRecord = item.source === 'published'
         ? this.publishedBuilds.find((b) => b.id === item.buildId) || null
@@ -1048,7 +1108,164 @@ class BuildingStudioApp {
   // --------------------------------------------------------------------------
 
   async runDefaultAssembly() {
-    await this.runRecipeAssembly('miami_artdeco_tower', { recordUndo: false });
+    this.openBlueprintInEditor('miami_oceandrive_deco_apt', { switchTab: false, frame: true });
+  }
+
+  // --------------------------------------------------------------------------
+  // EDITABLE MIAMI BLUEPRINTS ENGINE
+  // --------------------------------------------------------------------------
+
+  initBlueprintEditorUI() {
+    const fillSelect = (id, list) => {
+      const el = $(id);
+      if (!el) return;
+      el.innerHTML = list.map((o) => `<option value="${escapeHtml(o.id)}">${escapeHtml(o.label)}</option>`).join('');
+    };
+
+    fillSelect('sel-lib-district', MIAMI_DISTRICTS);
+    fillSelect('sel-lib-miami-type', MIAMI_CATEGORIES);
+    fillSelect('sel-bp-district', MIAMI_DISTRICTS.filter((d) => d.id !== 'all'));
+    fillSelect('sel-bp-category', MIAMI_CATEGORIES.filter((c) => c.id !== 'all'));
+    fillSelect('sel-bp-shape', FOOTPRINT_SHAPES);
+    fillSelect('sel-bp-winpat', WINDOW_PATTERNS);
+    fillSelect('sel-bp-balcony', BALCONY_STYLES);
+    fillSelect('sel-bp-ledge', LEDGE_STYLES);
+    fillSelect('sel-bp-roof', ROOF_STYLES);
+    fillSelect('sel-bp-interior', INTERIOR_THEMES);
+
+    this.refreshBlueprintPresetSelect();
+    if (!this.activeBlueprint) {
+      const starter = this.editableBlueprints.find((b) => b.id === 'miami_oceandrive_deco_apt') || this.editableBlueprints[0];
+      if (starter) this.syncBlueprintControlsFromSpec(starter);
+    }
+  }
+
+  refreshBlueprintPresetSelect() {
+    this.editableBlueprints = loadEditableBlueprints();
+    const sel = $('sel-bp-preset');
+    if (!sel) return;
+    const curVal = this.activeBlueprint?.id || sel.value;
+    sel.innerHTML = this.editableBlueprints.map((bp) => {
+      const tag = bp.isUserBlueprint ? '[Saved] ' : `[${MIAMI_DISTRICTS.find((d) => d.id === bp.district)?.label || bp.district}] `;
+      return `<option value="${escapeHtml(bp.id)}">${escapeHtml(tag + bp.label)}</option>`;
+    }).join('');
+    if (curVal && this.editableBlueprints.some((b) => b.id === curVal)) {
+      sel.value = curVal;
+    }
+  }
+
+  syncBlueprintControlsFromSpec(rawSpec) {
+    const spec = normalizeBlueprintSpec(rawSpec);
+    this.activeBlueprint = { ...spec };
+    const setVal = (id, val) => { const el = $(id); if (el) el.value = val; };
+    const setChk = (id, val) => { const el = $(id); if (el) el.checked = Boolean(val); };
+    const setTxt = (id, val) => { const el = $(id); if (el) el.textContent = val; };
+
+    setVal('sel-bp-preset', spec.id);
+    setVal('inp-bp-label', spec.label);
+    setVal('sel-bp-district', spec.district);
+    setVal('sel-bp-category', spec.category);
+    setVal('sel-bp-shape', spec.footprintShape);
+    setVal('rng-bp-w', spec.width);
+    setTxt('val-bp-w', `${spec.width}m`);
+    setVal('rng-bp-d', spec.depth);
+    setTxt('val-bp-d', `${spec.depth}m`);
+    setVal('rng-bp-floors', spec.floors);
+    setTxt('val-bp-floors', String(spec.floors));
+    setVal('rng-bp-flh', spec.storyHeight);
+    setTxt('val-bp-flh', `${Number(spec.storyHeight).toFixed(1)}m`);
+    setVal('rng-bp-windens', spec.windowDensity);
+    setTxt('val-bp-windens', String(spec.windowDensity));
+    setVal('sel-bp-winpat', spec.windowPattern);
+    setVal('sel-bp-balcony', spec.balconyStyle);
+    setVal('sel-bp-ledge', spec.ledgeStyle);
+    setVal('sel-bp-roof', spec.roofStyle);
+    setVal('sel-bp-interior', spec.interiorTheme);
+    setVal('sel-bp-patio', spec.patioFeature);
+    setVal('inp-bp-sign', spec.signTitle);
+    setVal('inp-bp-sub', spec.signSubtitle);
+    setVal('inp-bp-c1', spec.primaryColor);
+    setVal('inp-bp-c2', spec.secondaryColor);
+    setVal('inp-bp-c3', spec.trimColor);
+    setVal('inp-bp-c4', spec.accentColor);
+    setChk('chk-bp-upperint', spec.multiFloorInteriors);
+    setChk('chk-bp-elevator', spec.hasElevator);
+    setChk('chk-bp-blade', spec.bladeSign);
+
+    const delBtn = $('btn-bp-delete');
+    if (delBtn) delBtn.disabled = !spec.isUserBlueprint;
+  }
+
+  readBlueprintControls() {
+    const base = this.activeBlueprint || {};
+    return normalizeBlueprintSpec({
+      ...base,
+      label: $('inp-bp-label')?.value || 'Custom Miami Building',
+      district: $('sel-bp-district')?.value || 'ocean_drive',
+      category: $('sel-bp-category')?.value || 'business',
+      footprintShape: $('sel-bp-shape')?.value || 'stepped_podium',
+      width: parseFloat($('rng-bp-w')?.value) || 18,
+      depth: parseFloat($('rng-bp-d')?.value) || 14,
+      floors: parseInt($('rng-bp-floors')?.value, 10) || 4,
+      storyHeight: parseFloat($('rng-bp-flh')?.value) || 3.8,
+      windowDensity: parseInt($('rng-bp-windens')?.value, 10) || 3,
+      windowPattern: $('sel-bp-winpat')?.value || 'panoramic',
+      balconyStyle: $('sel-bp-balcony')?.value || 'front_glass',
+      ledgeStyle: $('sel-bp-ledge')?.value || 'deco_eyebrows',
+      roofStyle: $('sel-bp-roof')?.value || 'flat_parapet',
+      interiorTheme: $('sel-bp-interior')?.value || 'lobby',
+      patioFeature: $('sel-bp-patio')?.value || 'plaza_palms',
+      signTitle: $('inp-bp-sign')?.value || '',
+      signSubtitle: $('inp-bp-sub')?.value || '',
+      primaryColor: $('inp-bp-c1')?.value || '#f2e6d8',
+      secondaryColor: $('inp-bp-c2')?.value || '#2c3d59',
+      trimColor: $('inp-bp-c3')?.value || '#ffffff',
+      accentColor: $('inp-bp-c4')?.value || '#52ecff',
+      multiFloorInteriors: Boolean($('chk-bp-upperint')?.checked),
+      hasElevator: Boolean($('chk-bp-elevator')?.checked),
+      bladeSign: Boolean($('chk-bp-blade')?.checked)
+    });
+  }
+
+  buildCurrentBlueprintInScene({ explode = false, pushUndo = true, frame = false } = {}) {
+    const spec = this.readBlueprintControls();
+    this.activeBlueprint = spec;
+    if (pushUndo) this.pushUndoState();
+    this.clearSceneNodes({ skipUndo: true });
+    $('inp-build-name').value = spec.label;
+    this.setBuildKind(spec.category === 'prop' ? 'prop' : 'building');
+
+    const built = buildMiamiBlueprintBuilding(THREE, null, spec, { registerWorld: false });
+    if (explode) {
+      built.children.slice().forEach((part) => {
+        built.remove(part);
+        this.assemblyRoot.add(part);
+      });
+    } else {
+      this.assemblyRoot.add(built);
+    }
+
+    this.selectedNodes = this.assemblyRoot.children.length ? [this.assemblyRoot.children[0]] : [];
+    this.refreshOutliner();
+    this.refreshSelectionVisuals();
+    this.syncInspectorFromSelection();
+    this.updateMetrics();
+    if (frame) this.frameCameraToAssembly();
+    this.setStatus(`${explode ? 'Exploded' : 'Built'} "${spec.label}" (${spec.floors}F · transparent windows + 3D interior).`);
+  }
+
+  openBlueprintInEditor(bpId, { switchTab = true, frame = true } = {}) {
+    this.editableBlueprints = loadEditableBlueprints();
+    const bp = this.editableBlueprints.find((b) => b.id === bpId) || this.editableBlueprints[0];
+    if (!bp) return;
+    this.syncBlueprintControlsFromSpec(bp);
+    this.buildCurrentBlueprintInScene({ explode: false, pushUndo: false, frame });
+    if (switchTab) {
+      document.querySelectorAll('[data-rtab]').forEach((x) => x.classList.toggle('is-active', x.dataset.rtab === 'blueprints'));
+      ['sculpt', 'blueprints', 'assemble', 'textures', 'publish'].forEach((k) => {
+        $(`pane-${k}`)?.classList.toggle('is-hidden', k !== 'blueprints');
+      });
+    }
   }
 
   async runRecipeAssembly(recipeId, { recordUndo = true } = {}) {
@@ -2132,6 +2349,14 @@ class BuildingStudioApp {
       this.libSearch = e.target.value || '';
       this.renderLibraryList();
     });
+    $('sel-lib-district')?.addEventListener('change', (e) => {
+      this.libDistrict = e.target.value || 'all';
+      this.renderLibraryList();
+    });
+    $('sel-lib-miami-type')?.addEventListener('change', (e) => {
+      this.libMiamiType = e.target.value || 'all';
+      this.renderLibraryList();
+    });
     document.querySelectorAll('[data-libcat]').forEach((b) => {
       b.addEventListener('click', () => {
         this.libFilter = b.dataset.libcat || 'all';
@@ -2221,9 +2446,123 @@ class BuildingStudioApp {
       tabBtn.addEventListener('click', () => {
         const target = tabBtn.dataset.rtab;
         document.querySelectorAll('[data-rtab]').forEach((x) => x.classList.toggle('is-active', x === tabBtn));
-        ['sculpt', 'assemble', 'textures', 'publish'].forEach((k) => {
+        ['sculpt', 'blueprints', 'assemble', 'textures', 'publish'].forEach((k) => {
           $(`pane-${k}`)?.classList.toggle('is-hidden', k !== target);
         });
+      });
+    });
+
+    // Blueprint Editor Tab Bindings
+    $('sel-bp-preset')?.addEventListener('change', (e) => {
+      this.openBlueprintInEditor(e.target.value, { switchTab: false, frame: true });
+    });
+    $('btn-bp-load')?.addEventListener('click', () => {
+      const id = $('sel-bp-preset')?.value;
+      if (id) this.openBlueprintInEditor(id, { switchTab: false, frame: true });
+    });
+    $('btn-bp-explode')?.addEventListener('click', () => {
+      this.buildCurrentBlueprintInScene({ explode: true, pushUndo: true, frame: false });
+    });
+    $('btn-bp-apply')?.addEventListener('click', () => {
+      this.buildCurrentBlueprintInScene({ explode: false, pushUndo: true, frame: false });
+    });
+    $('btn-bp-new')?.addEventListener('click', () => {
+      const blank = normalizeBlueprintSpec({
+        id: `ubp_${Date.now().toString(36)}`,
+        label: 'Custom Miami Building',
+        district: 'ocean_drive',
+        category: 'business',
+        width: 16,
+        depth: 14,
+        floors: 3,
+        footprintShape: 'stepped_podium',
+        windowPattern: 'panoramic',
+        balconyStyle: 'front_glass',
+        ledgeStyle: 'deco_eyebrows',
+        roofStyle: 'flat_parapet',
+        interiorTheme: 'lobby',
+        signTitle: 'MY MIAMI PLACE',
+        signSubtitle: 'CUSTOM BLUEPRINT',
+        isUserBlueprint: true
+      });
+      this.syncBlueprintControlsFromSpec(blank);
+      this.buildCurrentBlueprintInScene({ explode: false, pushUndo: true, frame: true });
+    });
+    $('btn-bp-save')?.addEventListener('click', () => {
+      const spec = this.readBlueprintControls();
+      const saved = saveEditableBlueprint({
+        ...spec,
+        id: spec.isUserBlueprint ? spec.id : `ubp_${Date.now().toString(36)}`
+      });
+      this.activeBlueprint = saved;
+      this.refreshBlueprintPresetSelect();
+      this.syncBlueprintControlsFromSpec(saved);
+      this.renderLibraryList();
+      this.setStatus(`Saved Editable Blueprint "${saved.label}" — ready here & in 3D Drive!`);
+    });
+    $('btn-bp-delete')?.addEventListener('click', () => {
+      if (!this.activeBlueprint?.isUserBlueprint) return;
+      deleteEditableBlueprint(this.activeBlueprint.id);
+      this.refreshBlueprintPresetSelect();
+      this.renderLibraryList();
+      const first = this.editableBlueprints[0];
+      if (first) this.syncBlueprintControlsFromSpec(first);
+      this.setStatus('Deleted saved blueprint.');
+    });
+    $('btn-bp-export-json')?.addEventListener('click', () => {
+      const spec = this.readBlueprintControls();
+      const blob = new Blob([exportBlueprintJson(spec)], { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `${(spec.label || 'miami-blueprint').toLowerCase().replace(/[^a-z0-9]+/g, '-')}.json`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+      this.setStatus(`Exported "${spec.label}" blueprint JSON.`);
+    });
+    $('btn-bp-import-json')?.addEventListener('click', () => $('inp-bp-json-file')?.click());
+    $('inp-bp-json-file')?.addEventListener('change', async (e) => {
+      const f = e.target?.files?.[0];
+      e.target.value = '';
+      if (!f) return;
+      try {
+        const text = await f.text();
+        const imported = importBlueprintJson(text);
+        this.refreshBlueprintPresetSelect();
+        this.openBlueprintInEditor(imported.id, { switchTab: true, frame: true });
+        this.renderLibraryList();
+        this.setStatus(`Imported editable blueprint "${imported.label}"!`);
+      } catch (err) {
+        this.setStatus(`Invalid blueprint JSON: ${err?.message || 'error'}`);
+      }
+    });
+
+    const bpLiveSliders = [
+      ['rng-bp-w', 'val-bp-w', (v) => `${Math.round(v)}m`],
+      ['rng-bp-d', 'val-bp-d', (v) => `${Math.round(v)}m`],
+      ['rng-bp-floors', 'val-bp-floors', (v) => `${Math.round(v)}`],
+      ['rng-bp-flh', 'val-bp-flh', (v) => `${Number(v).toFixed(1)}m`],
+      ['rng-bp-windens', 'val-bp-windens', (v) => `${Math.round(v)}`]
+    ];
+    bpLiveSliders.forEach(([id, vid, fmt]) => {
+      $(id)?.addEventListener('input', (e) => {
+        const ve = $(vid);
+        if (ve) ve.textContent = fmt(parseFloat(e.target.value));
+        if ($('chk-bp-live')?.checked) {
+          this.buildCurrentBlueprintInScene({ explode: false, pushUndo: false, frame: false });
+        }
+      });
+    });
+    [
+      'inp-bp-label', 'sel-bp-district', 'sel-bp-category', 'sel-bp-shape',
+      'sel-bp-winpat', 'sel-bp-balcony', 'sel-bp-ledge', 'sel-bp-roof',
+      'sel-bp-interior', 'sel-bp-patio', 'inp-bp-sign', 'inp-bp-sub',
+      'inp-bp-c1', 'inp-bp-c2', 'inp-bp-c3', 'inp-bp-c4',
+      'chk-bp-upperint', 'chk-bp-elevator', 'chk-bp-blade'
+    ].forEach((id) => {
+      $(id)?.addEventListener('change', () => {
+        if ($('chk-bp-live')?.checked) {
+          this.buildCurrentBlueprintInScene({ explode: false, pushUndo: false, frame: false });
+        }
       });
     });
 

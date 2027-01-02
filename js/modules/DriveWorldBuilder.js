@@ -44,6 +44,21 @@ import {
   buildConfigurableBuildingGroup
 } from './DriveWalkInBuilder.js';
 import {
+  MIAMI_DISTRICTS,
+  MIAMI_CATEGORIES,
+  FOOTPRINT_SHAPES,
+  WINDOW_PATTERNS,
+  BALCONY_STYLES,
+  LEDGE_STYLES,
+  ROOF_STYLES,
+  INTERIOR_THEMES,
+  loadEditableBlueprints,
+  saveEditableBlueprint,
+  deleteEditableBlueprint,
+  normalizeBlueprintSpec,
+  buildMiamiBlueprintBuilding
+} from './DriveMiamiBlueprints.js?v=1';
+import {
   DriveBuilderThumbnailService,
   buildSvgFallbackThumbnail
 } from './DriveBuilderThumbnails.js?v=1';
@@ -610,8 +625,11 @@ export class DriveWorldBuilder {
     // DOM UI refs
     this.overlayEl = null;
     this.paletteFilter = 'all';
+    this.paletteDistrict = 'all';
+    this.paletteMiamiType = 'all';
     this.paletteSearch = '';
     this.explorerTab = 'placed';
+    this.builderStudioMode = 'miami';
     this.statusEl = null;
     this.inspectorBodyEl = null;
     this.explorerListEl = null;
@@ -632,6 +650,7 @@ export class DriveWorldBuilder {
     this._surfaceUndoSnapshot = null;
     this._pendingAttachPromises = new Set();
 
+    this.miamiDraftSpec = normalizeBlueprintSpec(loadEditableBlueprints()[0] || {});
     this.builderDraftConfig = {
       template: 'modern_tower',
       width: 18,
@@ -752,11 +771,31 @@ export class DriveWorldBuilder {
     }
   }
 
+  getMiamiBlueprintPaletteItems() {
+    return loadEditableBlueprints().map((bp) => ({
+      id: bp.id,
+      kind: bp.category === 'prop' ? 'prop' : 'building',
+      category: bp.category === 'prop' ? 'props' : 'buildings',
+      isMiamiBlueprint: true,
+      isUserBlueprint: Boolean(bp.isUserBlueprint),
+      district: bp.district || 'ocean_drive',
+      miamiType: bp.category || 'business',
+      label: bp.label,
+      desc: bp.desc,
+      w: bp.width || 18,
+      l: bp.depth || 14,
+      h: Math.max(4, (bp.floors || 1) * (bp.storyHeight || 3.8) + 2),
+      color: bp.accentColor || '#52ecff',
+      blueprintSpec: bp
+    }));
+  }
+
   getPalette() {
-    if (!this.discoveredAssets.length) return BUILDER_PALETTE;
+    const miamiItems = this.getMiamiBlueprintPaletteItems();
     const topGlbs = BUILDER_PALETTE.slice(0, 2);
     const restBuiltin = BUILDER_PALETTE.slice(2);
-    return [...topGlbs, ...this.discoveredAssets, ...restBuiltin];
+    if (!this.discoveredAssets.length) return [...topGlbs, ...miamiItems, ...restBuiltin];
+    return [...topGlbs, ...this.discoveredAssets, ...miamiItems, ...restBuiltin];
   }
 
   async fetchAssetsDirectFromGitHub() {
@@ -1297,6 +1336,16 @@ export class DriveWorldBuilder {
         color: '#52ecff',
         builderConfig: cfg
       }, this.getArchPack(), mats);
+    } else if (presetId === 'miami_blueprint') {
+      const bp = this.miamiDraftSpec || {};
+      preview = this.buildItemGroup(THREE, {
+        presetId: 'miami_blueprint',
+        w: bp.width || 18,
+        l: bp.depth || 14,
+        h: (bp.floors || 3) * (bp.storyHeight || 3.8),
+        color: bp.accentColor || '#52ecff',
+        blueprintSpec: bp
+      }, this.getArchPack(), mats);
     } else {
       const spec = this.getPalette().find((p) => p.id === presetId);
       if (!spec) return null;
@@ -1315,7 +1364,8 @@ export class DriveWorldBuilder {
           l: spec.l || 10,
           h: spec.h || 8,
           color: spec.color,
-          glbUrl: spec.glbUrl || ''
+          glbUrl: spec.glbUrl || '',
+          ...(spec.blueprintSpec ? { blueprintSpec: spec.blueprintSpec } : {})
         }, this.getArchPack(), mats);
       }
     }
@@ -2114,13 +2164,22 @@ export class DriveWorldBuilder {
         </div>
         <div class="builder-cat-tabs" id="builder-cat-tabs">
           <button type="button" class="builder-cat-btn is-active" data-bcat="all">All</button>
+          <button type="button" class="builder-cat-btn" data-bcat="miami" title="Miami District Skyscrapers, Apartments, Restaurants, Businesses &amp; Props">Miami</button>
           <button type="button" class="builder-cat-btn" data-bcat="custom" title="Buildings &amp; props published from Buildings &amp; Props Studio">My Builds</button>
-          <button type="button" class="builder-cat-btn" data-bcat="builder" title="Build custom multi-story walk-in buildings with plug-in slots">Build</button>
+          <button type="button" class="builder-cat-btn" data-bcat="builder" title="Editable Blueprint Architect &amp; Modular Walk-In Builder">Build</button>
           <button type="button" class="builder-cat-btn" data-bcat="buildings">Buildings</button>
           <button type="button" class="builder-cat-btn" data-bcat="kit">Build Kit</button>
           <button type="button" class="builder-cat-btn" data-bcat="blueprints">Blueprints</button>
           <button type="button" class="builder-cat-btn" data-bcat="roads">Roads</button>
           <button type="button" class="builder-cat-btn" data-bcat="props">Props</button>
+        </div>
+        <div class="builder-miami-filters is-hidden" id="builder-miami-filters">
+          <select id="select-builder-district" title="Filter by Miami District">
+            ${MIAMI_DISTRICTS.map((d) => `<option value="${d.id}">${d.label}</option>`).join('')}
+          </select>
+          <select id="select-builder-miami-type" title="Filter by Building / Prop Type">
+            ${MIAMI_CATEGORIES.map((c) => `<option value="${c.id}">${c.label}</option>`).join('')}
+          </select>
         </div>
         <div class="builder-brush-bar is-hidden" id="builder-brush-bar">
           <div class="builder-brush-top">
@@ -2312,6 +2371,18 @@ export class DriveWorldBuilder {
         this.refreshPalette();
         btn.blur();
       });
+    });
+
+    wrap.querySelector('#select-builder-district')?.addEventListener('change', (e) => {
+      this.paletteDistrict = e.target.value || 'all';
+      this.refreshPalette();
+      e.target.blur();
+    });
+
+    wrap.querySelector('#select-builder-miami-type')?.addEventListener('change', (e) => {
+      this.paletteMiamiType = e.target.value || 'all';
+      this.refreshPalette();
+      e.target.blur();
     });
 
     wrap.querySelectorAll('[data-bexp]').forEach((btn) => {
@@ -2529,7 +2600,8 @@ export class DriveWorldBuilder {
           l: spec.l || 10,
           h: spec.h || 8,
           color: spec.color,
-          glbUrl: spec.glbUrl || ''
+          glbUrl: spec.glbUrl || '',
+          ...(spec.blueprintSpec ? { blueprintSpec: spec.blueprintSpec } : {})
         }, this.getArchPack(), mats);
       }
       return { THREE, obj };
@@ -2712,8 +2784,266 @@ export class DriveWorldBuilder {
     return out;
   }
 
+  openBlueprintInDriveEditor(rawSpec) {
+    if (!rawSpec) return;
+    this.miamiDraftSpec = normalizeBlueprintSpec(rawSpec);
+    this.builderStudioMode = 'miami';
+    this.paletteFilter = 'builder';
+    this.overlayEl?.querySelectorAll('[data-bcat]').forEach((b) => {
+      b.classList.toggle('is-active', b.dataset.bcat === 'builder');
+    });
+    this.refreshPalette();
+    this.setStatus(`Editing Blueprint: "${this.miamiDraftSpec.label}" — Adjust sliders, Drop, or Update Selected.`);
+  }
+
   renderBuildingBuilderStudio() {
     if (!this.paletteGridEl) return;
+    const selItem = this.selectedRef?.kind === 'item'
+      ? (this.layout.placedItems || []).find((it) => it.id === this.selectedRef.id)
+      : null;
+
+    if (this.builderStudioMode !== 'modular') {
+      const bp = normalizeBlueprintSpec(this.miamiDraftSpec || {});
+      this.miamiDraftSpec = bp;
+      const allBps = loadEditableBlueprints();
+      const canUpdateSel = Boolean(selItem && (selItem.blueprintSpec || selItem.presetId === 'miami_blueprint'));
+      const isStampActive = this.stampPresetId === 'miami_blueprint';
+
+      this.paletteGridEl.innerHTML = `
+        <div class="builder-studio-form">
+          <div class="builder-studio-modebar">
+            <button type="button" class="builder-studio-modebtn is-active" data-bs-mode="miami">Editable Blueprints</button>
+            <button type="button" class="builder-studio-modebtn" data-bs-mode="modular">Plug-In (.GLB)</button>
+          </div>
+          <div class="builder-studio-sec">
+            <span class="builder-studio-title">Load Template Blueprint</span>
+            <div class="builder-studio-row2">
+              <select id="sel-dbp-load" style="grid-column:1 / -1; width:100%; padding:0.24rem 0.34rem; border-radius:5px; border:1px solid rgba(120,165,230,0.3); background:rgba(9,14,28,0.94); color:#eef5ff; font-size:0.63rem;">
+                ${allBps.map((item) => `<option value="${item.id}"${item.id === bp.id ? ' selected' : ''}>${item.isUserBlueprint ? '★ ' : ''}${item.label} (${item.floors}F)</option>`).join('')}
+              </select>
+            </div>
+            <label class="builder-studio-field">
+              <span>Name</span>
+              <input type="text" id="inp-dbp-label" maxlength="64" value="${bp.label.replace(/"/g, '&quot;')}" />
+            </label>
+            <div class="builder-studio-row2">
+              <label class="builder-studio-field">
+                <span>District</span>
+                <select id="sel-dbp-district">
+                  ${MIAMI_DISTRICTS.filter((d) => d.id !== 'all').map((d) => `<option value="${d.id}"${bp.district === d.id ? ' selected' : ''}>${d.label}</option>`).join('')}
+                </select>
+              </label>
+              <label class="builder-studio-field">
+                <span>Type</span>
+                <select id="sel-dbp-cat">
+                  ${MIAMI_CATEGORIES.filter((c) => c.id !== 'all').map((c) => `<option value="${c.id}"${bp.category === c.id ? ' selected' : ''}>${c.label}</option>`).join('')}
+                </select>
+              </label>
+            </div>
+          </div>
+
+          <div class="builder-studio-sec">
+            <span class="builder-studio-title">Shape, Size &amp; Windows</span>
+            <div class="builder-studio-row2">
+              <label class="builder-studio-field">
+                <span>Footprint Shape</span>
+                <select id="sel-dbp-shape">
+                  ${FOOTPRINT_SHAPES.map((s) => `<option value="${s.id}"${bp.footprintShape === s.id ? ' selected' : ''}>${s.label}</option>`).join('')}
+                </select>
+              </label>
+              <label class="builder-studio-field">
+                <span>Window Style</span>
+                <select id="sel-dbp-winpat">
+                  ${WINDOW_PATTERNS.map((w) => `<option value="${w.id}"${bp.windowPattern === w.id ? ' selected' : ''}>${w.label}</option>`).join('')}
+                </select>
+              </label>
+            </div>
+            <div class="builder-studio-row2">
+              <label class="builder-studio-field">
+                <span>Width (m)</span>
+                <input type="number" id="inp-dbp-width" min="4" max="48" step="1" value="${bp.width}" />
+              </label>
+              <label class="builder-studio-field">
+                <span>Depth (m)</span>
+                <input type="number" id="inp-dbp-depth" min="4" max="48" step="1" value="${bp.depth}" />
+              </label>
+            </div>
+            <div class="builder-studio-row2">
+              <label class="builder-studio-field">
+                <span>Stories</span>
+                <input type="number" id="inp-dbp-floors" min="1" max="20" step="1" value="${bp.floors}" />
+              </label>
+              <label class="builder-studio-field">
+                <span>Win Density (1-5)</span>
+                <input type="number" id="inp-dbp-windens" min="1" max="5" step="1" value="${bp.windowDensity}" />
+              </label>
+            </div>
+            <div class="builder-studio-row2">
+              <label class="builder-studio-field">
+                <span>Balconies</span>
+                <select id="sel-dbp-balcony">
+                  ${BALCONY_STYLES.map((b) => `<option value="${b.id}"${bp.balconyStyle === b.id ? ' selected' : ''}>${b.label}</option>`).join('')}
+                </select>
+              </label>
+              <label class="builder-studio-field">
+                <span>Ledges</span>
+                <select id="sel-dbp-ledge">
+                  ${LEDGE_STYLES.map((l) => `<option value="${l.id}"${bp.ledgeStyle === l.id ? ' selected' : ''}>${l.label}</option>`).join('')}
+                </select>
+              </label>
+            </div>
+            <div class="builder-studio-row2">
+              <label class="builder-studio-field">
+                <span>Roof Crown</span>
+                <select id="sel-dbp-roof">
+                  ${ROOF_STYLES.map((r) => `<option value="${r.id}"${bp.roofStyle === r.id ? ' selected' : ''}>${r.label}</option>`).join('')}
+                </select>
+              </label>
+              <label class="builder-studio-field">
+                <span>3D Interior</span>
+                <select id="sel-dbp-interior">
+                  ${INTERIOR_THEMES.map((t) => `<option value="${t.id}"${bp.interiorTheme === t.id ? ' selected' : ''}>${t.label}</option>`).join('')}
+                </select>
+              </label>
+            </div>
+            <div class="builder-studio-row2">
+              <label class="builder-studio-field">
+                <span>Signage Title</span>
+                <input type="text" id="inp-dbp-sign" maxlength="28" value="${(bp.signTitle || '').replace(/"/g, '&quot;')}" />
+              </label>
+              <label class="builder-studio-field">
+                <span>Frontage</span>
+                <select id="sel-dbp-patio">
+                  <option value="plaza_palms"${bp.patioFeature === 'plaza_palms' ? ' selected' : ''}>Palm Planters</option>
+                  <option value="dining_patio"${bp.patioFeature === 'dining_patio' ? ' selected' : ''}>Dining Patio</option>
+                  <option value="colonnade"${bp.patioFeature === 'colonnade' ? ' selected' : ''}>Colonnade</option>
+                  <option value="drive_canopy"${bp.patioFeature === 'drive_canopy' ? ' selected' : ''}>Drive Canopy</option>
+                  <option value="none"${bp.patioFeature === 'none' ? ' selected' : ''}>Clean Curb</option>
+                </select>
+              </label>
+            </div>
+            <div class="builder-studio-colors">
+              <label class="builder-studio-colorcell"><span>Walls</span><input type="color" id="col-dbp-pri" value="${bp.primaryColor}" /></label>
+              <label class="builder-studio-colorcell"><span>Podium</span><input type="color" id="col-dbp-sec" value="${bp.secondaryColor}" /></label>
+              <label class="builder-studio-colorcell"><span>Trim</span><input type="color" id="col-dbp-trim" value="${bp.trimColor}" /></label>
+              <label class="builder-studio-colorcell"><span>Neon</span><input type="color" id="col-dbp-acc" value="${bp.accentColor}" /></label>
+            </div>
+          </div>
+
+          <div class="builder-studio-actions">
+            <button type="button" class="builder-pal-spawn" id="btn-dbp-drop">Build &amp; Drop</button>
+            <button type="button" class="builder-pal-stamp${isStampActive ? ' is-active' : ''}" id="btn-dbp-stamp">${isStampActive ? 'Aiming Map...' : 'Place on Map'}</button>
+            <button type="button" class="builder-pal-brush" id="btn-dbp-save" style="grid-column:1 / -1">Save Editable Blueprint</button>
+            ${canUpdateSel ? `<button type="button" class="builder-pal-spawn is-full-span" id="btn-dbp-update-sel">Update Selected Building</button>` : ''}
+          </div>
+        </div>
+      `;
+
+      const syncMiamiDraftFromForm = () => {
+        const g = this.paletteGridEl;
+        if (!g) return bp;
+        const next = normalizeBlueprintSpec({
+          ...this.miamiDraftSpec,
+          label: g.querySelector('#inp-dbp-label')?.value || bp.label,
+          district: g.querySelector('#sel-dbp-district')?.value || bp.district,
+          category: g.querySelector('#sel-dbp-cat')?.value || bp.category,
+          footprintShape: g.querySelector('#sel-dbp-shape')?.value || bp.footprintShape,
+          windowPattern: g.querySelector('#sel-dbp-winpat')?.value || bp.windowPattern,
+          width: parseFloat(g.querySelector('#inp-dbp-width')?.value) || bp.width,
+          depth: parseFloat(g.querySelector('#inp-dbp-depth')?.value) || bp.depth,
+          floors: parseFloat(g.querySelector('#inp-dbp-floors')?.value) || bp.floors,
+          windowDensity: parseFloat(g.querySelector('#inp-dbp-windens')?.value) || bp.windowDensity,
+          balconyStyle: g.querySelector('#sel-dbp-balcony')?.value || bp.balconyStyle,
+          ledgeStyle: g.querySelector('#sel-dbp-ledge')?.value || bp.ledgeStyle,
+          roofStyle: g.querySelector('#sel-dbp-roof')?.value || bp.roofStyle,
+          interiorTheme: g.querySelector('#sel-dbp-interior')?.value || bp.interiorTheme,
+          signTitle: g.querySelector('#inp-dbp-sign')?.value ?? bp.signTitle,
+          patioFeature: g.querySelector('#sel-dbp-patio')?.value || bp.patioFeature,
+          primaryColor: g.querySelector('#col-dbp-pri')?.value || bp.primaryColor,
+          secondaryColor: g.querySelector('#col-dbp-sec')?.value || bp.secondaryColor,
+          trimColor: g.querySelector('#col-dbp-trim')?.value || bp.trimColor,
+          accentColor: g.querySelector('#col-dbp-acc')?.value || bp.accentColor
+        });
+        this.miamiDraftSpec = next;
+        if (this.stampPresetId === 'miami_blueprint') {
+          this.clearStampGhost();
+        }
+        return next;
+      };
+
+      this.paletteGridEl.querySelectorAll('[data-bs-mode]').forEach((b) => {
+        b.addEventListener('click', () => {
+          this.builderStudioMode = b.dataset.bsMode === 'modular' ? 'modular' : 'miami';
+          this.renderBuildingBuilderStudio();
+        });
+      });
+
+      this.paletteGridEl.querySelector('#sel-dbp-load')?.addEventListener('change', (e) => {
+        const picked = loadEditableBlueprints().find((x) => x.id === e.target.value);
+        if (picked) {
+          this.miamiDraftSpec = normalizeBlueprintSpec(picked);
+          this.renderBuildingBuilderStudio();
+          this.setStatus(`Loaded Blueprint "${picked.label}" — customize sliders or Drop onto map.`);
+        }
+      });
+
+      this.paletteGridEl.querySelectorAll('input:not(#sel-dbp-load), select:not(#sel-dbp-load)').forEach((el) => {
+        el.addEventListener('change', syncMiamiDraftFromForm);
+      });
+
+      this.paletteGridEl.querySelector('#btn-dbp-drop')?.addEventListener('click', (e) => {
+        syncMiamiDraftFromForm();
+        this.stampPresetId = null;
+        this.clearStampGhost();
+        this.hideGroundTarget();
+        this.spawnPresetInFrontOfCamera('miami_blueprint');
+        e.currentTarget.blur();
+      });
+
+      this.paletteGridEl.querySelector('#btn-dbp-stamp')?.addEventListener('click', (e) => {
+        syncMiamiDraftFromForm();
+        this.stampPresetId = this.stampPresetId === 'miami_blueprint' ? null : 'miami_blueprint';
+        if (!this.stampPresetId) {
+          this.clearStampGhost();
+          this.hideGroundTarget();
+        } else {
+          if (this.gizmoMode === 'brush') this.setGizmoMode('translate');
+          this.setStatus(`Aim on the map & click to place "${this.miamiDraftSpec.label}" (R rotates, Esc cancels).`);
+        }
+        this.updateStampBanner();
+        this.renderBuildingBuilderStudio();
+        e.currentTarget.blur();
+      });
+
+      this.paletteGridEl.querySelector('#btn-dbp-save')?.addEventListener('click', (e) => {
+        const next = syncMiamiDraftFromForm();
+        const saved = saveEditableBlueprint(next);
+        this.miamiDraftSpec = saved;
+        this.renderBuildingBuilderStudio();
+        this.setStatus(`Saved Editable Blueprint "${saved.label}" — available in Drive & Studio!`);
+        e.currentTarget.blur();
+      });
+
+      this.paletteGridEl.querySelector('#btn-dbp-update-sel')?.addEventListener('click', (e) => {
+        const next = syncMiamiDraftFromForm();
+        if (!selItem) return;
+        this.pushUndoSnapshot();
+        selItem.presetId = 'miami_blueprint';
+        selItem.blueprintSpec = JSON.parse(JSON.stringify(next));
+        selItem.label = next.label || selItem.label;
+        selItem.w = next.width || 18;
+        selItem.l = next.depth || 14;
+        selItem.h = Math.max(4, (next.floors || 1) * (next.storyHeight || 3.8) + 2);
+        delete selItem.partEdits;
+        this.markDirtyAndSaveDraft();
+        this.applyLayout({ rebuildMinimap: true });
+        this.selectByRef('item', selItem.id);
+        this.setStatus(`Updated "${selItem.label}" blueprint with live windows & 3D interior!`);
+        e.currentTarget.blur();
+      });
+      return;
+    }
+
     const cfg = this.builderDraftConfig;
     const pluginChoices = [
       { id: '', label: 'None (Standard)', glbUrl: '', kind: 'prop' },
@@ -2729,14 +3059,15 @@ export class DriveWorldBuilder {
       }).join('');
     };
 
-    const selItem = this.selectedRef?.kind === 'item'
-      ? (this.layout.placedItems || []).find((it) => it.id === this.selectedRef.id)
-      : null;
     const canUpdateSel = Boolean(selItem && selItem.presetId === 'custom_building');
     const isStampActive = this.stampPresetId === 'custom_building';
 
     this.paletteGridEl.innerHTML = `
       <div class="builder-studio-form">
+        <div class="builder-studio-modebar">
+          <button type="button" class="builder-studio-modebtn" data-bs-mode="miami">Editable Blueprints</button>
+          <button type="button" class="builder-studio-modebtn is-active" data-bs-mode="modular">Plug-In (.GLB)</button>
+        </div>
         <div class="builder-studio-sec">
           <span class="builder-studio-title">Building Blueprint</span>
           <label class="builder-studio-field">
@@ -2822,6 +3153,13 @@ export class DriveWorldBuilder {
         </div>
       </div>
     `;
+
+    this.paletteGridEl.querySelectorAll('[data-bs-mode]').forEach((b) => {
+      b.addEventListener('click', () => {
+        this.builderStudioMode = b.dataset.bsMode === 'modular' ? 'modular' : 'miami';
+        this.renderBuildingBuilderStudio();
+      });
+    });
 
     const syncDraftFromForm = () => {
       const form = this.paletteGridEl;
@@ -2924,6 +3262,11 @@ export class DriveWorldBuilder {
   refreshPalette() {
     if (!this.paletteGridEl) return;
     const q = this.paletteSearch || '';
+    const filterBar = this.overlayEl?.querySelector('#builder-miami-filters');
+    const showMiamiBar = ['miami', 'blueprints', 'buildings', 'props', 'all'].includes(this.paletteFilter);
+    if (filterBar) {
+      filterBar.classList.toggle('is-hidden', !showMiamiBar);
+    }
 
     if (this.paletteFilter === 'builder') {
       this.renderBuildingBuilderStudio();
@@ -2931,15 +3274,51 @@ export class DriveWorldBuilder {
     }
 
     if (this.paletteFilter === 'blueprints') {
+      const miamiItems = this.getMiamiBlueprintPaletteItems().filter((p) => {
+        if (this.paletteDistrict !== 'all' && p.district !== this.paletteDistrict) return false;
+        if (this.paletteMiamiType !== 'all' && p.miamiType !== this.paletteMiamiType) return false;
+        if (q) {
+          const hay = `${p.label || ''} ${p.desc || ''} ${p.district || ''} ${p.miamiType || ''}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
       const bps = this.loadSavedBlueprints().filter((b) => {
         if (!q) return true;
         return `${b.label || ''} ${b.desc || ''}`.toLowerCase().includes(q);
       });
-      if (bps.length === 0) {
-        this.paletteGridEl.innerHTML = `<div class="builder-empty-msg">No saved blueprints match. Select modular objects &amp; click "Save Blueprint" in Inspector!</div>`;
+      if (miamiItems.length === 0 && bps.length === 0) {
+        this.paletteGridEl.innerHTML = `<div class="builder-empty-msg">No saved blueprints match your filter.</div>`;
         return;
       }
-      this.paletteGridEl.innerHTML = bps.map((bp) => {
+
+      const miamiHtml = miamiItems.map((p) => {
+        const bp = p.blueprintSpec;
+        const activeStamp = this.stampPresetId === p.id ? ' is-stamping' : '';
+        const cachedThumb = this.thumbService.getCached(p.id) || buildSvgFallbackThumbnail(p);
+        const distObj = MIAMI_DISTRICTS.find((d) => d.id === p.district);
+        const badgeTxt = `${(distObj?.label || p.district || 'MIAMI').toUpperCase().slice(0, 9)} · ${bp.floors}F`;
+        return `
+          <div class="builder-pal-card${activeStamp}" data-palette-id="${p.id}">
+            <div class="builder-pal-thumb-wrap" data-drag-place-id="${p.id}" title="Click to Stamp on Ground or Drag onto 3D Map">
+              <img class="builder-pal-thumb" data-thumb-id="${p.id}" src="${cachedThumb}" alt="${p.label}" draggable="false" />
+              <span class="builder-pal-tag is-miami">${badgeTxt}</span>
+              ${p.isUserBlueprint ? `<button type="button" class="builder-bp-del" data-del-eb="${p.id}" title="Delete Saved Editable Blueprint">&times;</button>` : ''}
+            </div>
+            <div class="builder-pal-info">
+              <span class="builder-pal-name" title="${p.label}">${p.label}</span>
+              <span class="builder-pal-desc" title="${p.desc}">${p.desc}</span>
+            </div>
+            <div class="builder-pal-actions">
+              <button type="button" class="builder-pal-edit" data-edit-eb="${p.id}" title="Edit Blueprint dimensions, windows &amp; interior">Edit</button>
+              <button type="button" class="builder-pal-spawn" data-spawn-id="${p.id}" title="Drop right in front of camera">Drop</button>
+              <button type="button" class="builder-pal-stamp" data-stamp-id="${p.id}" title="Aim mouse on ground to place">Place</button>
+            </div>
+          </div>
+        `;
+      }).join('');
+
+      const prefabHtml = bps.map((bp) => {
         const stampKey = `bp:${bp.id}`;
         const activeStamp = this.stampPresetId === stampKey ? ' is-stamping' : '';
         const thumb = buildSvgFallbackThumbnail({ id: bp.id, kind: 'building', category: 'buildings', label: bp.label, color: bp.color || '#5effb2' });
@@ -2961,6 +3340,28 @@ export class DriveWorldBuilder {
           </div>
         `;
       }).join('');
+
+      this.paletteGridEl.innerHTML = miamiHtml + prefabHtml;
+      miamiItems.forEach((p) => this.requestAssetThumbnail(p));
+
+      this.paletteGridEl.querySelectorAll('[data-del-eb]').forEach((btn) => {
+        btn.addEventListener('pointerdown', (e) => e.stopPropagation());
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          deleteEditableBlueprint(btn.dataset.delEb);
+          this.refreshPalette();
+          this.setStatus('Deleted saved editable blueprint.');
+        });
+      });
+
+      this.paletteGridEl.querySelectorAll('[data-edit-eb]').forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const match = loadEditableBlueprints().find((x) => x.id === btn.dataset.editEb);
+          if (match) this.openBlueprintInDriveEditor(match);
+          btn.blur();
+        });
+      });
 
       this.paletteGridEl.querySelectorAll('[data-del-bp]').forEach((btn) => {
         btn.addEventListener('pointerdown', (e) => e.stopPropagation());
@@ -2992,13 +3393,19 @@ export class DriveWorldBuilder {
     } else {
       const allItems = this.getPalette();
       const items = allItems.filter((p) => {
-        if (this.paletteFilter === 'custom') {
+        if (this.paletteFilter === 'miami') {
+          if (!p.isMiamiBlueprint) return false;
+        } else if (this.paletteFilter === 'custom') {
           if (!p.isCustomBuild && p.category !== 'custom') return false;
         } else if (this.paletteFilter !== 'all' && p.category !== this.paletteFilter) {
           return false;
         }
+        if (showMiamiBar && (this.paletteDistrict !== 'all' || this.paletteMiamiType !== 'all')) {
+          if (this.paletteDistrict !== 'all' && p.district !== this.paletteDistrict) return false;
+          if (this.paletteMiamiType !== 'all' && p.miamiType !== this.paletteMiamiType) return false;
+        }
         if (q) {
-          const hay = `${p.label || ''} ${p.desc || ''} ${p.id || ''} ${p.category || ''}`.toLowerCase();
+          const hay = `${p.label || ''} ${p.desc || ''} ${p.id || ''} ${p.category || ''} ${p.district || ''} ${p.miamiType || ''}`.toLowerCase();
           if (!hay.includes(q)) return false;
         }
         return true;
@@ -3007,13 +3414,15 @@ export class DriveWorldBuilder {
       if (items.length === 0) {
         this.paletteGridEl.innerHTML = this.paletteFilter === 'custom'
           ? `<div class="builder-empty-msg">No published Building Studio builds yet. Open <a href="building-manager.html" style="color:#52ecff;text-decoration:underline">Buildings &amp; Props Studio</a> to sculpt, assemble &amp; publish custom buildings or props, then click Rescan!</div>`
-          : `<div class="builder-empty-msg">No matching assets. Clear search or click Rescan.</div>`;
+          : `<div class="builder-empty-msg">No matching assets. Clear search or district filters.</div>`;
         return;
       }
 
       this.paletteGridEl.innerHTML = items.map((p) => {
-        const badge = p.isCustomBuild ? 'STUDIO' : p.category === 'roads' ? 'ROAD' : p.category === 'kit' ? 'KIT' : p.category === 'props' ? 'PROP' : 'BLDG';
-        const tagClass = p.isCustomBuild ? 'is-custom' : `is-${p.category}`;
+        const badge = p.isMiamiBlueprint
+          ? `${String(p.district || 'MIAMI').replace('_', ' ').toUpperCase().slice(0, 7)} · ${p.blueprintSpec?.floors || 1}F`
+          : p.isCustomBuild ? 'STUDIO' : p.category === 'roads' ? 'ROAD' : p.category === 'kit' ? 'KIT' : p.category === 'props' ? 'PROP' : 'BLDG';
+        const tagClass = p.isMiamiBlueprint ? 'is-miami' : p.isCustomBuild ? 'is-custom' : `is-${p.category}`;
         const activeStamp = this.stampPresetId === p.id ? ' is-stamping' : '';
         const activeBrush = (this.gizmoMode === 'brush' && this.brushPresetId === p.id) ? ' is-brushing' : '';
         const autoChip = p.isAutoAsset ? '<span class="builder-pal-auto">GLB</span>' : '';
@@ -3030,9 +3439,10 @@ export class DriveWorldBuilder {
               <span class="builder-pal-desc" title="${p.desc}">${p.desc}</span>
             </div>
             <div class="builder-pal-actions">
+              ${p.isMiamiBlueprint ? `<button type="button" class="builder-pal-edit" data-edit-eb="${p.id}" title="Customize Blueprint">Edit</button>` : ''}
               <button type="button" class="builder-pal-spawn" data-spawn-id="${p.id}" title="Spawn right in front of camera">Drop</button>
               <button type="button" class="builder-pal-stamp" data-stamp-id="${p.id}" title="Aim mouse on ground to place">Place</button>
-              <button type="button" class="builder-pal-brush" data-brush-id="${p.id}" title="Hold Left Click & paint along ground">Brush</button>
+              ${!p.isMiamiBlueprint ? `<button type="button" class="builder-pal-brush" data-brush-id="${p.id}" title="Hold Left Click & paint along ground">Brush</button>` : ''}
             </div>
           </div>
         `;
@@ -3041,11 +3451,20 @@ export class DriveWorldBuilder {
       items.forEach((p) => {
         this.requestAssetThumbnail(p);
       });
+
+      this.paletteGridEl.querySelectorAll('[data-edit-eb]').forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const match = loadEditableBlueprints().find((x) => x.id === btn.dataset.editEb);
+          if (match) this.openBlueprintInDriveEditor(match);
+          btn.blur();
+        });
+      });
     }
 
     this.paletteGridEl.querySelectorAll('[data-drag-place-id]').forEach((thumbWrap) => {
       thumbWrap.addEventListener('pointerdown', (e) => {
-        if (e.button !== 0 || e.target.closest('[data-del-bp]')) return;
+        if (e.button !== 0 || e.target.closest('[data-del-bp],[data-del-eb]')) return;
         e.preventDefault();
         e.stopPropagation();
         const id = thumbWrap.dataset.dragPlaceId;
@@ -4316,6 +4735,36 @@ export class DriveWorldBuilder {
         </div>
       ` : ''}
 
+      ${!isPartSelected && (itemRec?.blueprintSpec || itemRec?.presetId === 'miami_blueprint') ? (() => {
+        const bp = normalizeBlueprintSpec(itemRec.blueprintSpec || {});
+        return `
+          <div class="builder-insp-bp-card">
+            <div class="builder-parts-head">
+              <span class="builder-parts-title">Editable Blueprint</span>
+              <button type="button" class="builder-act-btn" id="btn-binsp-bp-open">Full Editor</button>
+            </div>
+            <div class="builder-insp-bp-meta">${bp.district.replace('_', ' ').toUpperCase()} · ${bp.footprintShape} · ${bp.windowPattern} windows</div>
+            <div class="builder-studio-row2">
+              <label class="builder-studio-field"><span>Stories</span><input type="number" id="inp-binsp-bp-floors" min="1" max="20" step="1" value="${bp.floors}" /></label>
+              <label class="builder-studio-field"><span>Sign</span><input type="text" id="inp-binsp-bp-sign" maxlength="28" value="${(bp.signTitle || '').replace(/"/g, '&quot;')}" /></label>
+            </div>
+            <div class="builder-studio-row2">
+              <label class="builder-studio-field"><span>Interior</span>
+                <select id="sel-binsp-bp-int">
+                  ${INTERIOR_THEMES.map((t) => `<option value="${t.id}"${bp.interiorTheme === t.id ? ' selected' : ''}>${t.label}</option>`).join('')}
+                </select>
+              </label>
+              <label class="builder-studio-field"><span>Roof</span>
+                <select id="sel-binsp-bp-roof">
+                  ${ROOF_STYLES.map((r) => `<option value="${r.id}"${bp.roofStyle === r.id ? ' selected' : ''}>${r.label}</option>`).join('')}
+                </select>
+              </label>
+            </div>
+            <button type="button" class="builder-act-btn builder-act-publish" id="btn-binsp-bp-apply">Apply Blueprint Changes</button>
+          </div>
+        `;
+      })() : ''}
+
       <div class="builder-inspector-actions">
         ${isPartSelected
           ? `<button type="button" class="builder-act-btn" id="btn-bpart-whole">Whole Asset</button>
@@ -4519,6 +4968,36 @@ export class DriveWorldBuilder {
       rotateQuick(1);
       e.currentTarget.blur();
     });
+
+    if (itemRec && (itemRec.blueprintSpec || itemRec.presetId === 'miami_blueprint')) {
+      this.inspectorBodyEl.querySelector('#btn-binsp-bp-open')?.addEventListener('click', (e) => {
+        this.openBlueprintInDriveEditor(itemRec.blueprintSpec || {});
+        e.currentTarget.blur();
+      });
+      this.inspectorBodyEl.querySelector('#btn-binsp-bp-apply')?.addEventListener('click', (e) => {
+        const prev = normalizeBlueprintSpec(itemRec.blueprintSpec || {});
+        const floorsVal = parseFloat(this.inspectorBodyEl.querySelector('#inp-binsp-bp-floors')?.value);
+        const signVal = this.inspectorBodyEl.querySelector('#inp-binsp-bp-sign')?.value;
+        const intVal = this.inspectorBodyEl.querySelector('#sel-binsp-bp-int')?.value;
+        const roofVal = this.inspectorBodyEl.querySelector('#sel-binsp-bp-roof')?.value;
+        const nextBp = normalizeBlueprintSpec({
+          ...prev,
+          ...(Number.isFinite(floorsVal) ? { floors: floorsVal } : {}),
+          ...(signVal !== undefined ? { signTitle: signVal } : {}),
+          ...(intVal ? { interiorTheme: intVal } : {}),
+          ...(roofVal ? { roofStyle: roofVal } : {})
+        });
+        this.pushUndoSnapshot();
+        itemRec.blueprintSpec = nextBp;
+        itemRec.h = Math.max(4, (nextBp.floors || 1) * (nextBp.storyHeight || 3.8) + 2);
+        delete itemRec.partEdits;
+        this.markDirtyAndSaveDraft();
+        this.applyLayout({ rebuildMinimap: true });
+        this.selectByRef('item', itemRec.id);
+        this.setStatus(`Updated "${itemRec.label}" blueprint.`);
+        e.currentTarget.blur();
+      });
+    }
 
     if (roadRec) {
       this.inspectorBodyEl.querySelectorAll('[data-broad]').forEach((inp) => {
@@ -5360,6 +5839,53 @@ export class DriveWorldBuilder {
       return itemRec;
     }
 
+    if (presetId === 'miami_blueprint') {
+      if (this.layout.placedItems.length >= 600) {
+        this.setStatus('Maximum placed object limit (600) reached.');
+        return null;
+      }
+      if (!opts?.skipUndo) {
+        this.pushUndoSnapshot();
+      }
+      const bp = normalizeBlueprintSpec(opts.blueprintSpec || this.miamiDraftSpec || {});
+      const id = makeShortId('obj');
+      const itemRec = {
+        id,
+        kind: bp.category === 'prop' ? 'prop' : 'building',
+        presetId: 'miami_blueprint',
+        label: bp.label || 'Miami Blueprint',
+        x: Number.isFinite(pose.x) ? pose.x : 0,
+        y: Number.isFinite(pose.y) ? pose.y : 0,
+        z: Number.isFinite(pose.z) ? pose.z : 0,
+        rotY: Number.isFinite(pose.rotY) ? pose.rotY : 0,
+        sx: 1,
+        sy: 1,
+        sz: 1,
+        color: bp.accentColor || '#52ecff',
+        w: bp.width || 18,
+        l: bp.depth || 14,
+        h: Math.max(4, (bp.floors || 1) * (bp.storyHeight || 3.8) + 2),
+        blueprintSpec: bp
+      };
+      this.layout.placedItems.push(itemRec);
+      if (opts?.appendOnly) {
+        this.ensureSceneRoots();
+        this.mountSinglePlacedItem(itemRec);
+        this.layoutDirty = true;
+      } else {
+        this.markDirtyAndSaveDraft();
+        this.applyLayout({ rebuildMinimap: !opts?.skipMinimap });
+      }
+      if (!opts?.skipSelect) {
+        this.explorerTab = 'placed';
+        this.selectByRef('item', id);
+      }
+      if (!opts?.quiet) {
+        this.setStatus(`Built & Placed: ${itemRec.label} (${bp.floors}F · ${bp.interiorTheme} interior + windows)`);
+      }
+      return itemRec;
+    }
+
     const spec = this.getPalette().find((p) => p.id === presetId);
     if (!spec) return null;
 
@@ -5431,7 +5957,8 @@ export class DriveWorldBuilder {
       w: spec.w || 10,
       l: spec.l || 10,
       h: spec.h || 8,
-      ...(spec.glbUrl ? { glbUrl: spec.glbUrl } : {})
+      ...(spec.glbUrl ? { glbUrl: spec.glbUrl } : {}),
+      ...(spec.blueprintSpec ? { blueprintSpec: JSON.parse(JSON.stringify(spec.blueprintSpec)) } : {})
     };
     this.layout.placedItems.push(itemRec);
     if (appendOnly) {
@@ -6951,6 +7478,15 @@ export class DriveWorldBuilder {
       });
       this._attachPendingPluginGlbs(built);
       return built;
+    }
+
+    if (pid === 'miami_blueprint' || item.blueprintSpec || pid.startsWith('miami_') || pid.startsWith('ubp_')) {
+      const bpSpec = item.blueprintSpec
+        || loadEditableBlueprints().find((b) => b.id === pid)
+        || this.miamiDraftSpec;
+      if (bpSpec) {
+        return buildMiamiBlueprintBuilding(THREE, noopHost, bpSpec, { registerWorld: false });
+      }
     }
 
     const customAssetGroup = buildCustomBuilderAsset(THREE, pid, item, this.host);

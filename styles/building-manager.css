@@ -532,8 +532,8 @@ body {
 /* Right Inspector Tabs */
 .bm-tabs {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 4px;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 3px;
   padding: 4px;
   background: rgba(16, 20, 34, 0.95);
   border: 1px solid rgba(255, 255, 255, 0.08);
@@ -541,15 +541,16 @@ body {
 }
 
 .bm-tab-btn {
-  padding: 7px 6px;
+  padding: 7px 3px;
   border-radius: 6px;
   border: none;
   background: transparent;
   color: rgba(210, 222, 244, 0.68);
-  font-size: 11.5px;
+  font-size: 10.5px;
   font-weight: 700;
   cursor: pointer;
   transition: 0.15s ease;
+  white-space: nowrap;
 }
 
 .bm-tab-btn.is-active {
