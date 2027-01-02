@@ -7,6 +7,7 @@ import {
   createEpoxyConcreteTexture,
   createCorrugatedSidingTexture
 } from './DriveLaundromatAndAlleyBuilder.js?v=1';
+import { DriveShelterAndBoothsController } from './DriveShelterAndBooths.js?v=1';
 
 function createSignCanvasTexture(THREE, title, subtitle, primary = '#ff4ad8', secondary = '#52ecff', bg = '#120d22') {
   const c = document.createElement('canvas');
@@ -88,6 +89,7 @@ export class DriveInteriorsController {
     const THREE = this.THREE;
     this.gltfLoader = moduleRef.gltfLoader || null;
     this.fbxLoader = moduleRef.fbxLoader || null;
+    this.shelterAndBooths = new DriveShelterAndBoothsController(moduleRef);
 
     this.floorRects = []; // { minX, maxX, minZ, maxZ, minYFilter, y, maxRoofY?, obb?, tag?, disabled?, kind? }
     this.extraElevators = []; // { id, tag, builderTag, cx, cz, cos, sin, halfW, halfD, floorY, topY, y, targetY, moving, cabGroup, cabBaseY, scaleY, callX, callZ, label, disabled }
@@ -572,6 +574,7 @@ export class DriveInteriorsController {
     buildLaundromatComplex(this, root, mats);
     this.buildCoffeeShopInterior(root, mats);
     this.buildNightClubInterior(root, mats);
+    this.shelterAndBooths?.buildAll(root, mats);
     this.moduleRef.worldBuilder?.applyLayout?.({ rebuildMinimap: false });
     this._npcsLoadStarted = false;
     const profile = getQualityProfile();
@@ -2028,11 +2031,15 @@ export class DriveInteriorsController {
       };
     }
 
+    const shelterOrBooth = this.shelterAndBooths?.getNearestInteractable(playerPos);
+    if (shelterOrBooth) return shelterOrBooth;
+
     return null;
   }
 
   update(dt, playerState = null) {
     this._neonElapsed += dt;
+    this.shelterAndBooths?.update?.(dt);
 
     // 1. Animate Elevator vertical motion + carry player smoothly
     const el = this.elevator;

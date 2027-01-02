@@ -813,6 +813,14 @@ export class DriveWorldBuilder {
       'irishawaian.glb',
       'taleeldress.glb',
       'irisdress.glb',
+      'zack.glb',
+      'anothony.glb',
+      'zachnew.glb',
+      'skylar.glb',
+      'dez.glb',
+      'promoter.glb',
+      'bad guy1.glb',
+      'bad guy2.glb',
       'miami_style_condominium.glb',
       'the_vizcayne_miami.glb'
     ]);

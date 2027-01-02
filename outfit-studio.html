@@ -53,13 +53,26 @@
       <label class="studio-compact-field" for="select-character">
         <span>Avatar</span>
         <select id="select-character" class="studio-select">
-          <option value="assets/ntaleel.glb">Taleel · Default</option>
-          <option value="assets/niris.glb">Iris · Default</option>
-          <option value="assets/taleeldress.glb">Taleel · Formal</option>
-          <option value="assets/irisdress.glb">Iris · Formal</option>
-          <option value="assets/character___rigged.glb">Classic Taleel Rig</option>
-          <option value="assets/fashioncharacter___rigged.glb">Classic Iris Rig</option>
-          <option value="assets/zack.glb">Zack</option>
+          <optgroup label="Playable Story &amp; Online">
+            <option value="assets/ntaleel.glb">Taleel · Default</option>
+            <option value="assets/niris.glb">Iris · Default</option>
+            <option value="assets/anothony.glb">Anthony (Online)</option>
+            <option value="assets/taleeldress.glb">Taleel · Formal</option>
+            <option value="assets/irisdress.glb">Iris · Formal</option>
+          </optgroup>
+          <optgroup label="City NPCs &amp; Named Characters">
+            <option value="assets/zack.glb">Zack</option>
+            <option value="assets/zachnew.glb">Zach (New)</option>
+            <option value="assets/skylar.glb">Skylar</option>
+            <option value="assets/dez.glb">Dez</option>
+            <option value="assets/promoter.glb">Promoter</option>
+            <option value="assets/bad guy1.glb">Bad Guy 1</option>
+            <option value="assets/bad guy2.glb">Bad Guy 2</option>
+          </optgroup>
+          <optgroup label="Classic Rigs">
+            <option value="assets/character___rigged.glb">Classic Taleel Rig</option>
+            <option value="assets/fashioncharacter___rigged.glb">Classic Iris Rig</option>
+          </optgroup>
         </select>
       </label>
 
@@ -551,14 +564,32 @@
           </div>
         </div>
 
-        <!-- Save Taleel / Iris Textured Part as 3D Drive Clothing Option -->
+        <!-- Saved Texture Pieces (Reusable across avatars & garments) -->
+        <div id="saved-texture-pieces-box" class="panel-section">
+          <div class="panel-header-row">
+            <h2 class="panel-title">Saved Texture Pieces</h2>
+            <span id="saved-tex-pieces-count" class="panel-count">0</span>
+          </div>
+          <p class="panel-help-xs">
+            Save any character cloth or item material (fabric, folds, patterns &amp; logos) to reuse later on Anthony or any other garment.
+          </p>
+          <div class="inline-field-row">
+            <input type="text" id="input-tex-piece-name" class="studio-input" maxlength="48" placeholder="e.g. Zack Jacket Camo">
+            <button type="button" id="btn-save-tex-piece" class="studio-btn studio-btn-primary studio-btn-sm">Save Tex</button>
+          </div>
+          <div id="saved-texture-pieces-list" class="item-list">
+            <div class="empty-state">No saved texture pieces yet. Pick any material above and click Save Tex.</div>
+          </div>
+        </div>
+
+        <!-- Save Character Clothing Part as 3D Drive Clothing Option -->
         <div id="avatar-clothing-publish-box" class="panel-section avatar-cloth-box">
           <div class="panel-header-row">
-            <h2 class="panel-title">Save Taleel / Iris Part as Clothing</h2>
+            <h2 class="panel-title">Save Character Part as Clothing</h2>
             <span class="panel-badge">3D Drive</span>
           </div>
           <p class="panel-help-xs">
-            Export textured Taleel or Iris clothing parts directly to <strong>Neon Threads Boutique</strong> as a wearable, rigged clothing option.
+            Export textured character clothing parts directly to <strong>Neon Threads Boutique</strong> as a wearable, rigged clothing option.
           </p>
           <label class="field-label" for="select-avatar-cloth-scope">Parts to Export</label>
           <select id="select-avatar-cloth-scope" class="studio-select studio-select-full">
@@ -575,9 +606,10 @@
               <label class="field-label" for="select-avatar-cloth-target">Character</label>
               <select id="select-avatar-cloth-target" class="studio-select studio-select-full">
                 <option value="auto">Current Avatar (Auto)</option>
+                <option value="both">All Characters (Story &amp; Online)</option>
+                <option value="online">Online · Anthony</option>
                 <option value="taleel">Taleel Only</option>
                 <option value="iris">Iris Only</option>
-                <option value="both">Both Taleel &amp; Iris</option>
               </select>
             </div>
             <div>
@@ -609,6 +641,26 @@
           </div>
           <div id="saved-presets-list" class="item-list">
             <div class="empty-state">No saved studio outfits yet.</div>
+          </div>
+        </div>
+
+        <div class="panel-section npc-outfits-box">
+          <div class="panel-header-row">
+            <h2 class="panel-title">NPC Outfits &amp; Piece Extractor</h2>
+            <span id="saved-npc-outfits-count" class="panel-count">0</span>
+          </div>
+          <p class="panel-help-xs">
+            Extract clothing &amp; texture pieces from the active NPC (Zack, Skylar, Dez, Promoter, etc.) or save their full outfit to put on Anthony later.
+          </p>
+          <div class="inline-field-row">
+            <input type="text" id="input-npc-outfit-name" class="studio-input" maxlength="48" placeholder="e.g. Skylar Club Fit">
+            <button type="button" id="btn-save-npc-outfit" class="studio-btn studio-btn-primary studio-btn-sm">Save NPC Fit</button>
+          </div>
+          <button type="button" id="btn-extract-npc-clothes" class="studio-btn studio-btn-accent studio-btn-sm studio-btn-full" style="margin-bottom: 8px;">
+            Extract NPC Clothing Parts to 3D Items
+          </button>
+          <div id="saved-npc-outfits-list" class="item-list">
+            <div class="empty-state">No saved NPC outfits yet. Pick an NPC avatar and click Save NPC Fit.</div>
           </div>
         </div>
 
@@ -719,7 +771,8 @@
           <div>
             <label class="field-label" for="pub-item-target">Available For</label>
             <select id="pub-item-target" class="studio-select studio-select-full">
-              <option value="both">Both Taleel &amp; Iris</option>
+              <option value="both">All Characters (Story &amp; Online)</option>
+              <option value="online">Online · Anthony</option>
               <option value="taleel">Taleel Only</option>
               <option value="iris">Iris Only</option>
             </select>

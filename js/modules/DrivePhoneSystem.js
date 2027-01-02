@@ -241,12 +241,115 @@ function createInitialThreads() {
   };
 }
 
+function createInitialOnlineThreads(ownerName = 'Anthony') {
+  return {
+    hope_shelter: {
+      contactId: 'hope_shelter',
+      unread: true,
+      messages: [
+        { from: 'them', text: `Welcome to City Hope Shelter, ${ownerName}. Free hot soup & coffee are at the NW counter, bunks are open, and your personal locker is by the mirror.`, time: '11:05 PM' },
+        { from: 'them', text: 'Grab your parked car outside on Main St whenever you are ready to hit the city.', time: '11:06 PM' }
+      ],
+      replies: [
+        { label: 'Grabbing a meal & heading out', reply: 'Kitchen stays open all night. Stay safe out there!' },
+        { label: 'Thanks for the bunk', reply: 'Your locker stays reserved for you anytime you swing back.' }
+      ]
+    },
+    courier: {
+      contactId: 'courier',
+      unread: true,
+      messages: [
+        { from: 'them', text: `Hey ${ownerName}, night courier routes are paying instant cash across Downtown & Biscayne. Open Bank in your phone for Freelance Payouts.`, time: '11:14 PM' }
+      ],
+      replies: [
+        { label: 'On the grind tonight', reply: 'Tap Courier Bonus in Bank every 45s or run deliveries for steady cash.' },
+        { label: 'Where is the hotspot?', reply: 'Main St & Cross St have heavy late-night traffic right outside the shelter.' }
+      ]
+    },
+    marcus: {
+      contactId: 'marcus',
+      unread: false,
+      messages: [
+        { from: 'them', text: 'CoreLite Customs is 1 block north on Cross St. Swing by if you need a tow, wrap, or engine tune on your starter ride.', time: '10:40 PM' }
+      ],
+      replies: [
+        { label: 'Rolling to the bay soon', reply: 'Pull straight up to the bay door, sensor opens automatically.' },
+        { label: 'Need rims & paint later', reply: 'We got fresh satin, chrome, and underglow kits stocked.' }
+      ]
+    },
+    booth: {
+      contactId: 'booth',
+      unread: false,
+      messages: [
+        { from: 'them', text: 'Spot an illuminated Telephone Booth on the sidewalk? Walk up and press [E] to jump over to Taleel & Iris Story Mode anytime.', time: '10:15 PM' }
+      ],
+      replies: [
+        { label: 'Staying Online for now', reply: 'Clean copy — booths stay online 24/7 on every major block.' }
+      ]
+    }
+  };
+}
+
+const ONLINE_CONTACTS = [
+  {
+    id: 'hope_shelter',
+    name: 'City Hope Shelter',
+    role: 'Shelter Desk & Kitchen · 24/7',
+    phone: '(305) 555-0131',
+    color: '#52ecff',
+    initials: 'CH',
+    status: 'Hot soup & bunks open'
+  },
+  {
+    id: 'courier',
+    name: 'Metro Dispatch',
+    role: 'Online Freelance Gigs',
+    phone: '(305) 555-0175',
+    color: '#5effb2',
+    initials: 'MD',
+    status: 'Night shifts active'
+  },
+  {
+    id: 'marcus',
+    name: 'Marcus @ Customs',
+    role: 'CoreLite Customs Lead Tech',
+    phone: '(305) 555-0192',
+    color: '#4be8ff',
+    initials: 'MC',
+    status: 'Bay open 24/7'
+  },
+  {
+    id: 'fuels',
+    name: '24H Fuels Dispatch',
+    role: 'Fuel & Mini-Mart',
+    phone: '(305) 555-0164',
+    color: '#ffba66',
+    initials: '24',
+    status: 'Open all night'
+  },
+  {
+    id: 'booth',
+    name: 'City Payphone Net',
+    role: 'Story <-> Online Switch',
+    phone: '(305) 555-0100',
+    color: '#ff58d6',
+    initials: 'PB',
+    status: '5 Street Booths Live'
+  }
+];
+
 export class DrivePhoneSystem {
   constructor(THREE, callbacks = {}) {
     this.THREE = THREE;
     this.getCash = callbacks.getCash || (() => 3500);
     this.addCash = callbacks.addCash || (() => {});
     this.getWalletState = callbacks.getWalletState || null;
+    this.getPlayerIdentity = callbacks.getPlayerIdentity || (() => ({
+      isOnline: false,
+      characterId: 'taleel',
+      name: 'Taleel',
+      subtitle: 'Story Mode'
+    }));
     this.onSetWalletMode = callbacks.onSetWalletMode || (() => {});
     this.onDepositJointSavings = callbacks.onDepositJointSavings || (() => ({ ok: false }));
     this.getRadioState = callbacks.getRadioState || (() => null);
@@ -276,8 +379,9 @@ export class DrivePhoneSystem {
     this.mechanicNotice = '';
     this.mechanicNoticeOk = true;
     this.mechanicNoticeUntil = 0;
-    this.activeThreadId = 'iris';
-    this.activeContactId = 'iris';
+    const initOnline = Boolean(this.getPlayerIdentity()?.isOnline);
+    this.activeThreadId = initOnline ? 'hope_shelter' : 'iris';
+    this.activeContactId = initOnline ? 'hope_shelter' : 'iris';
     this.scrollY = 0;
     this.maxScrollY = 0;
     this.focusedId = null;
@@ -320,6 +424,7 @@ export class DrivePhoneSystem {
 
   _loadState() {
     const defaults = createInitialThreads();
+    const onlineDefaults = createInitialOnlineThreads(this.getPlayerIdentity?.()?.name || 'Anthony');
     try {
       const raw = localStorage.getItem(PHONE_STORAGE_KEY);
       if (raw) {
@@ -327,6 +432,13 @@ export class DrivePhoneSystem {
         const threads = parsed.threads && typeof parsed.threads === 'object' ? parsed.threads : {};
         if (!threads.zack) threads.zack = defaults.zack;
         if (!threads.mickey) threads.mickey = defaults.mickey;
+        const onlineThreads = parsed.onlineThreads && typeof parsed.onlineThreads === 'object'
+          ? parsed.onlineThreads
+          : {};
+        if (!onlineThreads.hope_shelter) onlineThreads.hope_shelter = onlineDefaults.hope_shelter;
+        if (!onlineThreads.courier) onlineThreads.courier = onlineDefaults.courier;
+        if (!onlineThreads.marcus) onlineThreads.marcus = onlineDefaults.marcus;
+        if (!onlineThreads.booth) onlineThreads.booth = onlineDefaults.booth;
         return {
           wallpaperId: PHONE_WALLPAPERS.some((w) => w.id === parsed.wallpaperId)
             ? parsed.wallpaperId
@@ -341,6 +453,7 @@ export class DrivePhoneSystem {
                 { id: 't2', label: 'Moonlight Ramen', amount: -16.5, time: '10:42 PM' }
               ],
           threads,
+          onlineThreads,
           mickeyUnlocked: Boolean(parsed.mickeyUnlocked),
           lastBonusAt: Number(parsed.lastBonusAt) || 0
         };
@@ -356,6 +469,7 @@ export class DrivePhoneSystem {
         { id: 't2', label: 'Moonlight Ramen', amount: -16.5, time: '10:42 PM' }
       ],
       threads: defaults,
+      onlineThreads: onlineDefaults,
       mickeyUnlocked: false,
       lastBonusAt: 0
     };
@@ -515,8 +629,44 @@ export class DrivePhoneSystem {
     this.phoneGroup = root;
   }
 
+  _getOwnerIdentity() {
+    const raw = typeof this.getPlayerIdentity === 'function' ? this.getPlayerIdentity() : null;
+    const isOnline = raw?.isOnline !== undefined ? Boolean(raw.isOnline) : !this._resolveWalletSnapshot().storyInstance;
+    return {
+      isOnline,
+      characterId: String(raw?.characterId || (isOnline ? 'anthony' : 'taleel')),
+      name: String(raw?.name || (isOnline ? 'Anthony' : 'Taleel')).trim() || (isOnline ? 'Anthony' : 'Taleel'),
+      subtitle: String(raw?.subtitle || (isOnline ? 'City Hope Shelter' : 'Room 114 · Story')).trim()
+    };
+  }
+
+  _getActiveContacts() {
+    const id = this._getOwnerIdentity();
+    if (id.isOnline) {
+      return ONLINE_CONTACTS;
+    }
+    return DEFAULT_CONTACTS.filter((c) => c.id !== 'mickey' || this.state.mickeyUnlocked);
+  }
+
+  _getActiveThreads() {
+    const id = this._getOwnerIdentity();
+    if (id.isOnline) {
+      if (!this.state.onlineThreads || typeof this.state.onlineThreads !== 'object') {
+        this.state.onlineThreads = createInitialOnlineThreads(id.name);
+      }
+      return this.state.onlineThreads;
+    }
+    return this.state.threads || {};
+  }
+
   getUnreadCount() {
-    return Object.values(this.state.threads || {}).filter((t) => t?.unread).length;
+    const id = this._getOwnerIdentity();
+    const threads = this._getActiveThreads();
+    return Object.values(threads).filter((t) => {
+      if (!t?.unread) return false;
+      if (!id.isOnline && t.contactId === 'mickey' && !this.state.mickeyUnlocked) return false;
+      return true;
+    }).length;
   }
 
   getWallpaper() {
@@ -1152,12 +1302,14 @@ export class DrivePhoneSystem {
 
   _renderHome(ctx, wp) {
     const w = this._resolveWalletSnapshot();
-    const isOnline = w.activeMode === 'online';
+    const owner = this._getOwnerIdentity();
+    const isOnline = owner.isOnline || w.activeMode === 'online';
     const activeBalance = isOnline ? w.onlineBalance : w.storyBalance;
     const radio = this.getRadioState();
     const unread = this.getUnreadCount();
+    const activeContacts = this._getActiveContacts();
 
-    // Top Clock & Dual Balance Glance Card
+    // Top Clock & Account Glance Card
     this._roundRect(ctx, 28, 84, CANVAS_W - 56, 174, 28);
     ctx.fillStyle = 'rgba(10, 14, 28, 0.68)';
     ctx.fill();
@@ -1168,30 +1320,30 @@ export class DrivePhoneSystem {
     ctx.fillStyle = wp.accent;
     ctx.font = '700 17px Inter, system-ui, sans-serif';
     ctx.textAlign = 'left';
-    ctx.fillText('CORELITE MOBILE OS', 52, 114);
+    ctx.fillText(owner.isOnline ? `${owner.name.toUpperCase()} · CITIZEN OS` : 'CORELITE MOBILE OS', 52, 114);
 
     // Active mode pill
-    const pillText = isOnline ? 'ONLINE BAL' : 'STORY BAL';
-    this._roundRect(ctx, CANVAS_W - 186, 98, 134, 34, 14);
-    ctx.fillStyle = isOnline ? 'rgba(75, 232, 255, 0.18)' : 'rgba(94, 255, 178, 0.18)';
+    const pillText = owner.isOnline ? 'ONLINE CITIZEN' : 'STORY BAL';
+    this._roundRect(ctx, CANVAS_W - 196, 98, 144, 34, 14);
+    ctx.fillStyle = owner.isOnline ? 'rgba(75, 232, 255, 0.18)' : 'rgba(94, 255, 178, 0.18)';
     ctx.fill();
-    ctx.fillStyle = isOnline ? '#4be8ff' : '#5effb2';
-    ctx.font = '800 15px Inter, system-ui, sans-serif';
+    ctx.fillStyle = owner.isOnline ? '#4be8ff' : '#5effb2';
+    ctx.font = '800 14px Inter, system-ui, sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText(pillText, CANVAS_W - 119, 116);
+    ctx.fillText(pillText, CANVAS_W - 124, 116);
 
     ctx.textAlign = 'left';
     ctx.fillStyle = '#ffffff';
     ctx.font = activeBalance >= 100000 ? '800 40px Inter, system-ui, sans-serif' : '800 46px Inter, system-ui, sans-serif';
     ctx.fillText(this._formatUsd(activeBalance), 52, 168);
 
-    ctx.fillStyle = '#ffcf86';
+    ctx.fillStyle = owner.isOnline ? '#82f2ff' : '#ffcf86';
     ctx.font = '700 15px Inter, system-ui, sans-serif';
     const jointShort = `$${Math.round(w.jointSavings).toLocaleString('en-US')}/$10k`;
     ctx.fillText(
-      w.storyInstance
-        ? `Story $${Math.round(w.storyBalance).toLocaleString('en-US')}  ·  Vault ${jointShort}`
-        : `Online $${Math.round(w.onlineBalance).toLocaleString('en-US')}  ·  Story $${Math.round(w.storyBalance).toLocaleString('en-US')}`,
+      owner.isOnline
+        ? `${owner.name} · ${owner.subtitle || 'City Hope Shelter'}`
+        : `Story $${Math.round(w.storyBalance).toLocaleString('en-US')}  ·  Vault ${jointShort}`,
       52,
       208
     );
@@ -1226,13 +1378,13 @@ export class DrivePhoneSystem {
       {
         id: 'app_bank',
         label: 'Bank',
-        sub: w.storyInstance ? `Vault $${Math.round(w.jointSavings).toLocaleString('en-US')}/$10k` : 'Online Bal',
+        sub: owner.isOnline ? 'Online Checking' : `Vault $${Math.round(w.jointSavings).toLocaleString('en-US')}/$10k`,
         bg: '#0c7c59',
         glyph: '$',
         onTap: () => this.navigateTo('bank')
       },
       { id: 'app_messages', label: 'Messages', sub: unread > 0 ? `${unread} Unread` : 'Inbox', bg: '#1677ff', glyph: 'MSG', badge: unread, onTap: () => this.navigateTo('messages') },
-      { id: 'app_contacts', label: 'Contacts', sub: `${DEFAULT_CONTACTS.length} Saved`, bg: '#5a43e8', glyph: 'TEL', onTap: () => this.navigateTo('contacts') },
+      { id: 'app_contacts', label: 'Contacts', sub: `${activeContacts.length} Saved`, bg: '#5a43e8', glyph: 'TEL', onTap: () => this.navigateTo('contacts') },
       { id: 'app_radio', label: 'Car Audio', sub: radio?.enabled ? radio.station?.freq : 'Off', bg: '#b81d78', glyph: 'FM', onTap: () => this.navigateTo('radio') },
       { id: 'app_crew', label: 'Online Crew', sub: crewSub, bg: '#0a7a8f', glyph: 'CREW', badge: mp?.storyInstance ? 0 : (mp?.peers?.length || 0), onTap: () => this.navigateTo('crew') },
       { id: 'app_settings', label: 'Settings', sub: 'Wallpaper', bg: '#3e475c', glyph: 'SET', onTap: () => this.navigateTo('settings') },
@@ -1322,10 +1474,16 @@ export class DrivePhoneSystem {
 
   _renderBank(ctx, wp) {
     const w = this._resolveWalletSnapshot();
-    const activeIsOnline = w.activeMode === 'online';
-    const activeBalance = activeIsOnline ? w.onlineBalance : w.storyBalance;
+    const owner = this._getOwnerIdentity();
+    const onlineInstance = owner.isOnline || !w.storyInstance;
+    const activeIsOnline = onlineInstance || w.activeMode === 'online';
     const syncLabel = w.isSignedIn ? 'Cloud Synced' : 'Local Save';
-    this._drawAppHeader(ctx, 'CoreLite Bank', `2 Balances · ${syncLabel}`, wp);
+    this._drawAppHeader(
+      ctx,
+      onlineInstance ? 'Citizen Checking' : 'CoreLite Bank',
+      onlineInstance ? `${owner.name} · ${syncLabel}` : `2 Balances · ${syncLabel}`,
+      wp
+    );
 
     ctx.save();
     ctx.beginPath();
@@ -1334,264 +1492,289 @@ export class DrivePhoneSystem {
 
     const sy = this.scrollY;
     let cy = 176 - sy;
-
-    // 1. Dual Checking Cards (Online vs Story — strictly isolated by Story vs Online instance)
-    const storyLocked = Boolean(w.storyLocked);
-    const onlineInstance = !w.storyInstance;
-    const cardW = 234;
-    const cardH = 142;
-    const accounts = [
-      {
-        id: 'bank_mode_online',
-        mode: 'online',
-        title: 'ONLINE BALANCE',
-        sub: storyLocked ? 'Locked during Story' : 'Free Drive & Crew',
-        bal: w.onlineBalance,
-        active: (activeIsOnline && !storyLocked) || onlineInstance,
-        locked: storyLocked,
-        accent: '#4be8ff',
-        bgTop: '#0d2638',
-        bgBot: '#091524',
-        x: 28
-      },
-      {
-        id: 'bank_mode_story',
-        mode: 'story',
-        title: 'STORY BALANCE',
-        sub: onlineInstance ? 'Story Mode Only' : 'Room 114 & Vault',
-        bal: w.storyBalance,
-        active: (!activeIsOnline && !onlineInstance) || storyLocked,
-        locked: onlineInstance,
-        accent: '#5effb2',
-        bgTop: '#0e2d24',
-        bgBot: '#081814',
-        x: 278
-      }
-    ];
-
-    accounts.forEach((acc) => {
-      const g = ctx.createLinearGradient(acc.x, cy, acc.x + cardW, cy + cardH);
-      g.addColorStop(0, acc.bgTop);
-      g.addColorStop(1, acc.bgBot);
-      this._roundRect(ctx, acc.x, cy, cardW, cardH, 22);
-      ctx.fillStyle = g;
-      ctx.fill();
-      ctx.strokeStyle = acc.active ? acc.accent : (acc.locked ? 'rgba(255,130,150,0.35)' : 'rgba(255,255,255,0.16)');
-      ctx.lineWidth = acc.active ? 3 : 1.5;
-      ctx.stroke();
-
-      ctx.textAlign = 'left';
-      ctx.fillStyle = acc.locked ? 'rgba(180,200,225,0.55)' : acc.accent;
-      ctx.font = '800 14px Inter, system-ui, sans-serif';
-      ctx.fillText(acc.title, acc.x + 16, cy + 28);
-
-      // Active, Locked, or Tap badge
-      this._roundRect(ctx, acc.x + cardW - 88, cy + 14, 74, 24, 10);
-      ctx.fillStyle = acc.active ? acc.accent : (acc.locked ? 'rgba(255,120,145,0.2)' : 'rgba(255,255,255,0.1)');
-      ctx.fill();
-      ctx.textAlign = 'center';
-      ctx.fillStyle = acc.active ? '#061219' : (acc.locked ? '#ff9db0' : 'rgba(220,234,250,0.75)');
-      ctx.font = '800 12px Inter, system-ui, sans-serif';
-      ctx.fillText(acc.active ? 'ACTIVE' : (acc.locked ? 'LOCKED' : 'SELECT'), acc.x + cardW - 51, cy + 27);
-
-      ctx.textAlign = 'left';
-      ctx.fillStyle = acc.locked ? 'rgba(255,255,255,0.55)' : '#ffffff';
-      ctx.font = acc.bal >= 100000 ? '800 24px Inter, system-ui, sans-serif' : '800 29px Inter, system-ui, sans-serif';
-      ctx.fillText(this._formatUsd(acc.bal), acc.x + 16, cy + 78);
-
-      ctx.fillStyle = acc.locked ? '#ff9db0' : 'rgba(205, 222, 245, 0.72)';
-      ctx.font = '600 15px Inter, system-ui, sans-serif';
-      ctx.fillText(acc.sub, acc.x + 16, cy + 116);
-
-      this._drawFocusOutline(ctx, acc.id, acc.x, cy, cardW, cardH, 22, acc.accent);
-      this._registerHitbox(acc.id, acc.x, cy, cardW, cardH, () => {
-        if (acc.locked) {
-          this.bankNotice = acc.mode === 'online'
-            ? 'Online money cannot be used during Story'
-            : 'Joint Savings & Story cash require Story Mode';
-          this.bankNoticeOk = false;
-          this.bankNoticeUntil = performance.now() + 2800;
-          this._playUiTone('back');
-          this.dirty = true;
-          return;
-        }
-        this.onSetWalletMode(acc.mode);
-        this.bankNotice = `Active wallet set to ${acc.mode === 'online' ? 'Online' : 'Story'} Balance`;
-        this.bankNoticeOk = true;
-        this.bankNoticeUntil = performance.now() + 2600;
-        this.dirty = true;
-      });
-    });
-
-    cy += cardH + 18;
-
-    // 2. Taleel & Iris Joint Savings Account (Deposit-Only Vault, Goal #1: $10,000, Story Mode ONLY)
-    const goal = Math.max(10000, w.jointGoal || 10000);
-    const savedAmt = Math.max(0, w.jointSavings || 0);
-    const pctRaw = (savedAmt / goal) * 100;
-    const pctDisplay = Math.min(100, Math.floor(pctRaw));
-    const goalMet = savedAmt >= goal;
     const hasNotice = this.bankNotice && performance.now() < this.bankNoticeUntil;
-    const vaultH = hasNotice ? 344 : 308;
 
-    const vaultGrad = ctx.createLinearGradient(28, cy, CANVAS_W - 28, cy + vaultH);
-    vaultGrad.addColorStop(0, '#221436');
-    vaultGrad.addColorStop(0.55, '#131d32');
-    vaultGrad.addColorStop(1, '#1a2722');
-    this._roundRect(ctx, 28, cy, CANVAS_W - 56, vaultH, 26);
-    ctx.fillStyle = vaultGrad;
-    ctx.fill();
-    ctx.strokeStyle = goalMet ? '#5effb2' : (onlineInstance ? 'rgba(255, 118, 148, 0.55)' : 'rgba(255, 186, 102, 0.72)');
-    ctx.lineWidth = 2.4;
-    ctx.stroke();
-
-    ctx.textAlign = 'left';
-    ctx.fillStyle = '#ffba66';
-    ctx.font = '800 15px Inter, system-ui, sans-serif';
-    ctx.fillText('JOINT SAVINGS · TALEEL & IRIS', 48, cy + 32);
-
-    // Deposit-Only Lock Pill
-    this._roundRect(ctx, CANVAS_W - 208, cy + 16, 162, 28, 12);
-    ctx.fillStyle = onlineInstance ? 'rgba(255, 118, 148, 0.20)' : 'rgba(255, 186, 102, 0.18)';
-    ctx.fill();
-    ctx.textAlign = 'center';
-    ctx.fillStyle = onlineInstance ? '#ff9db0' : '#ffd699';
-    ctx.font = '800 12px Inter, system-ui, sans-serif';
-    ctx.fillText(onlineInstance ? 'STORY MODE ONLY' : 'STORY CASH ONLY', CANVAS_W - 127, cy + 31);
-
-    ctx.textAlign = 'left';
-    ctx.fillStyle = '#ffffff';
-    ctx.font = '800 42px Inter, system-ui, sans-serif';
-    ctx.fillText(this._formatUsd(savedAmt), 48, cy + 84);
-
-    ctx.fillStyle = 'rgba(255, 214, 153, 0.85)';
-    ctx.font = '600 15px Inter, system-ui, sans-serif';
-    ctx.fillText(
-      onlineInstance
-        ? 'Locked in Online Mode — enter Story Mode to deposit'
-        : 'Locked vault — Story Balance deposits only',
-      48,
-      cy + 114
-    );
-
-    // Goal #1 ($10k) Progress Bar
-    ctx.fillStyle = goalMet ? '#5effb2' : '#ffffff';
-    ctx.font = '700 16px Inter, system-ui, sans-serif';
-    ctx.fillText(goalMet ? 'FIRST GOAL REACHED ($10k)!' : 'FIRST GOAL: $10,000.00', 48, cy + 146);
-
-    ctx.textAlign = 'right';
-    ctx.fillStyle = goalMet ? '#5effb2' : '#ffba66';
-    ctx.font = '800 16px Inter, system-ui, sans-serif';
-    ctx.fillText(`${pctDisplay}%  (${this._formatUsd(savedAmt)} / $10k)`, CANVAS_W - 48, cy + 146);
-
-    const barX = 48;
-    const barY = cy + 162;
-    const barW = CANVAS_W - 96;
-    const barH = 14;
-    this._roundRect(ctx, barX, barY, barW, barH, 7);
-    ctx.fillStyle = 'rgba(255,255,255,0.12)';
-    ctx.fill();
-
-    const fillW = Math.max(savedAmt > 0 ? 14 : 0, Math.min(barW, (savedAmt / goal) * barW));
-    if (fillW > 0) {
-      const fillGrad = ctx.createLinearGradient(barX, barY, barX + barW, barY);
-      fillGrad.addColorStop(0, '#ffba66');
-      fillGrad.addColorStop(1, '#5effb2');
-      this._roundRect(ctx, barX, barY, fillW, barH, 7);
-      ctx.fillStyle = fillGrad;
+    if (onlineInstance) {
+      // Online Citizen standalone checking & Shelter stipend info (isolated from Taleel & Iris)
+      const citizenGrad = ctx.createLinearGradient(28, cy, CANVAS_W - 28, cy + 178);
+      citizenGrad.addColorStop(0, '#0c273b');
+      citizenGrad.addColorStop(1, '#081421');
+      this._roundRect(ctx, 28, cy, CANVAS_W - 56, 178, 26);
+      ctx.fillStyle = citizenGrad;
       ctx.fill();
-    }
-
-    ctx.textAlign = 'left';
-    ctx.fillStyle = 'rgba(202, 220, 245, 0.72)';
-    ctx.font = '600 14px Inter, system-ui, sans-serif';
-    ctx.fillText(
-      'Story Vault Rule: Online money cannot go in Joint Savings',
-      48,
-      cy + 196
-    );
-
-    const storyAvail = Math.max(0, Number(w.storyBalance) || 0);
-    const onlineBlocked = activeIsOnline || onlineInstance;
-    ctx.fillStyle = onlineBlocked ? '#ff9db0' : '#5effb2';
-    ctx.font = '700 15px Inter, system-ui, sans-serif';
-    ctx.fillText(
-      onlineInstance
-        ? 'Joint Savings is locked while playing Online Free Drive'
-        : onlineBlocked
-          ? `Switch to Story Balance above to deposit (${this._formatUsd(storyAvail)})`
-          : `Deposit from Story Balance (${this._formatUsd(storyAvail)}):`,
-      48,
-      cy + 224
-    );
-
-    // Deposit Preset Buttons (Story Mode + Story Balance ONLY — Online Cash blocked)
-    const depPresets = [
-      { id: 'bank_dep_100', label: '+$100', amount: 100 },
-      { id: 'bank_dep_500', label: '+$500', amount: 500 },
-      { id: 'bank_dep_1000', label: '+$1K', amount: 1000 },
-      { id: 'bank_dep_all', label: 'All', amount: storyAvail }
-    ];
-    const dBtnW = 104;
-    const dGap = 10;
-    const dStartX = 48;
-    const dBtnY = cy + 240;
-    const dBtnH = 52;
-
-    depPresets.forEach((btn, idx) => {
-      const bx = dStartX + idx * (dBtnW + dGap);
-      const canDeposit = !onlineBlocked && btn.amount > 0.005 && storyAvail + 0.0001 >= btn.amount;
-
-      this._roundRect(ctx, bx, dBtnY, dBtnW, dBtnH, 14);
-      ctx.fillStyle = canDeposit ? 'rgba(255, 186, 102, 0.22)' : 'rgba(255, 255, 255, 0.06)';
-      ctx.fill();
-      ctx.strokeStyle = canDeposit ? '#ffba66' : 'rgba(255,255,255,0.12)';
-      ctx.lineWidth = 1.8;
+      ctx.strokeStyle = '#4be8ff';
+      ctx.lineWidth = 2.4;
       ctx.stroke();
 
-      ctx.textAlign = 'center';
-      ctx.fillStyle = canDeposit ? '#ffffff' : 'rgba(200,215,235,0.42)';
-      ctx.font = '800 19px Inter, system-ui, sans-serif';
-      ctx.fillText(btn.label, bx + dBtnW * 0.5, dBtnY + 27);
-
-      this._drawFocusOutline(ctx, btn.id, bx, dBtnY, dBtnW, dBtnH, 14, '#ffba66');
-      this._registerHitbox(btn.id, bx, dBtnY, dBtnW, dBtnH, () => {
-        if (onlineBlocked) {
-          this.bankNotice = 'Online money blocked — Joint Savings is Story Mode only';
-          this.bankNoticeOk = false;
-          this.bankNoticeUntil = performance.now() + 3400;
-          this._playUiTone('back');
-          this.dirty = true;
-          return;
-        }
-        const res = this.onDepositJointSavings(btn.amount, 'story');
-        if (res?.ok) {
-          this.bankNotice = res.goalReachedNow
-            ? `Goal #1 ($10k) reached! +${this._formatUsd(res.deposited)} locked in Vault`
-            : `Locked +${this._formatUsd(res.deposited)} from Story into Joint Savings`;
-          this.bankNoticeOk = true;
-          this._playUiTone('notify');
-        } else {
-          this.bankNotice = res?.reason || 'Insufficient Story funds';
-          this.bankNoticeOk = false;
-          this._playUiTone('back');
-        }
-        this.bankNoticeUntil = performance.now() + 3400;
-        this.dirty = true;
-      });
-    });
-
-    if (hasNotice) {
       ctx.textAlign = 'left';
-      ctx.fillStyle = this.bankNoticeOk ? '#5effb2' : '#ff8a9c';
-      ctx.font = '700 14px Inter, system-ui, sans-serif';
-      ctx.fillText(this.bankNotice.slice(0, 52), 48, cy + 322);
-    }
+      ctx.fillStyle = '#4be8ff';
+      ctx.font = '800 15px Inter, system-ui, sans-serif';
+      ctx.fillText(`ONLINE CITIZEN · ${owner.name.toUpperCase()}`, 48, cy + 32);
 
-    cy += vaultH + 18;
+      this._roundRect(ctx, CANVAS_W - 144, cy + 16, 98, 28, 12);
+      ctx.fillStyle = '#4be8ff';
+      ctx.fill();
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#061219';
+      ctx.font = '800 13px Inter, system-ui, sans-serif';
+      ctx.fillText('ONLINE', CANVAS_W - 95, cy + 31);
+
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '800 44px Inter, system-ui, sans-serif';
+      ctx.fillText(this._formatUsd(w.onlineBalance), 48, cy + 90);
+
+      ctx.fillStyle = 'rgba(205, 224, 248, 0.78)';
+      ctx.font = '600 16px Inter, system-ui, sans-serif';
+      ctx.fillText('Independent checking · Shelter, Shops & Freelance', 48, cy + 138);
+      cy += 196;
+
+      // Shelter & Telephone Booth notice card
+      const tipH = hasNotice ? 132 : 98;
+      this._roundRect(ctx, 28, cy, CANVAS_W - 56, tipH, 20);
+      ctx.fillStyle = 'rgba(18, 26, 44, 0.88)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(82, 236, 255, 0.25)';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#9beeff';
+      ctx.font = '700 16px Inter, system-ui, sans-serif';
+      ctx.fillText('SHELTER & TELECOM BRIDGE', 46, cy + 28);
+      ctx.fillStyle = 'rgba(205, 222, 245, 0.76)';
+      ctx.font = '500 15px Inter, system-ui, sans-serif';
+      ctx.fillText('Free meals & bunks at City Hope Shelter. Use any street', 46, cy + 56);
+      ctx.fillText('Telephone Booth [E] to switch to Story Mode (Taleel & Iris).', 46, cy + 78);
+      if (hasNotice) {
+        ctx.fillStyle = this.bankNoticeOk ? '#5effb2' : '#ff8a9c';
+        ctx.font = '700 15px Inter, system-ui, sans-serif';
+        ctx.fillText(this.bankNotice.slice(0, 52), 46, cy + 110);
+      }
+      cy += tipH + 18;
+    } else {
+      // Story Mode: Dual Checking + Taleel & Iris Joint Savings
+      const storyLocked = Boolean(w.storyLocked);
+      const cardW = 234;
+      const cardH = 142;
+      const accounts = [
+        {
+          id: 'bank_mode_online',
+          mode: 'online',
+          title: 'ONLINE BALANCE',
+          sub: storyLocked ? 'Locked during Story' : 'Free Drive & Crew',
+          bal: w.onlineBalance,
+          active: activeIsOnline && !storyLocked,
+          locked: storyLocked,
+          accent: '#4be8ff',
+          bgTop: '#0d2638',
+          bgBot: '#091524',
+          x: 28
+        },
+        {
+          id: 'bank_mode_story',
+          mode: 'story',
+          title: 'STORY BALANCE',
+          sub: 'Room 114 & Vault',
+          bal: w.storyBalance,
+          active: !activeIsOnline || storyLocked,
+          locked: false,
+          accent: '#5effb2',
+          bgTop: '#0e2d24',
+          bgBot: '#081814',
+          x: 278
+        }
+      ];
+
+      accounts.forEach((acc) => {
+        const g = ctx.createLinearGradient(acc.x, cy, acc.x + cardW, cy + cardH);
+        g.addColorStop(0, acc.bgTop);
+        g.addColorStop(1, acc.bgBot);
+        this._roundRect(ctx, acc.x, cy, cardW, cardH, 22);
+        ctx.fillStyle = g;
+        ctx.fill();
+        ctx.strokeStyle = acc.active ? acc.accent : (acc.locked ? 'rgba(255,130,150,0.35)' : 'rgba(255,255,255,0.16)');
+        ctx.lineWidth = acc.active ? 3 : 1.5;
+        ctx.stroke();
+
+        ctx.textAlign = 'left';
+        ctx.fillStyle = acc.locked ? 'rgba(180,200,225,0.55)' : acc.accent;
+        ctx.font = '800 14px Inter, system-ui, sans-serif';
+        ctx.fillText(acc.title, acc.x + 16, cy + 28);
+
+        this._roundRect(ctx, acc.x + cardW - 88, cy + 14, 74, 24, 10);
+        ctx.fillStyle = acc.active ? acc.accent : (acc.locked ? 'rgba(255,120,145,0.2)' : 'rgba(255,255,255,0.1)');
+        ctx.fill();
+        ctx.textAlign = 'center';
+        ctx.fillStyle = acc.active ? '#061219' : (acc.locked ? '#ff9db0' : 'rgba(220,234,250,0.75)');
+        ctx.font = '800 12px Inter, system-ui, sans-serif';
+        ctx.fillText(acc.active ? 'ACTIVE' : (acc.locked ? 'LOCKED' : 'SELECT'), acc.x + cardW - 51, cy + 27);
+
+        ctx.textAlign = 'left';
+        ctx.fillStyle = acc.locked ? 'rgba(255,255,255,0.55)' : '#ffffff';
+        ctx.font = acc.bal >= 100000 ? '800 24px Inter, system-ui, sans-serif' : '800 29px Inter, system-ui, sans-serif';
+        ctx.fillText(this._formatUsd(acc.bal), acc.x + 16, cy + 78);
+
+        ctx.fillStyle = acc.locked ? '#ff9db0' : 'rgba(205, 222, 245, 0.72)';
+        ctx.font = '600 15px Inter, system-ui, sans-serif';
+        ctx.fillText(acc.sub, acc.x + 16, cy + 116);
+
+        this._drawFocusOutline(ctx, acc.id, acc.x, cy, cardW, cardH, 22, acc.accent);
+        this._registerHitbox(acc.id, acc.x, cy, cardW, cardH, () => {
+          if (acc.locked) {
+            this.bankNotice = 'Online money cannot be used during Story';
+            this.bankNoticeOk = false;
+            this.bankNoticeUntil = performance.now() + 2800;
+            this._playUiTone('back');
+            this.dirty = true;
+            return;
+          }
+          this.onSetWalletMode(acc.mode);
+          this.bankNotice = `Active wallet set to ${acc.mode === 'online' ? 'Online' : 'Story'} Balance`;
+          this.bankNoticeOk = true;
+          this.bankNoticeUntil = performance.now() + 2600;
+          this.dirty = true;
+        });
+      });
+
+      cy += cardH + 18;
+
+      // Taleel & Iris Joint Savings Account (Story Mode ONLY)
+      const goal = Math.max(10000, w.jointGoal || 10000);
+      const savedAmt = Math.max(0, w.jointSavings || 0);
+      const pctRaw = (savedAmt / goal) * 100;
+      const pctDisplay = Math.min(100, Math.floor(pctRaw));
+      const goalMet = savedAmt >= goal;
+      const vaultH = hasNotice ? 344 : 308;
+
+      const vaultGrad = ctx.createLinearGradient(28, cy, CANVAS_W - 28, cy + vaultH);
+      vaultGrad.addColorStop(0, '#221436');
+      vaultGrad.addColorStop(0.55, '#131d32');
+      vaultGrad.addColorStop(1, '#1a2722');
+      this._roundRect(ctx, 28, cy, CANVAS_W - 56, vaultH, 26);
+      ctx.fillStyle = vaultGrad;
+      ctx.fill();
+      ctx.strokeStyle = goalMet ? '#5effb2' : 'rgba(255, 186, 102, 0.72)';
+      ctx.lineWidth = 2.4;
+      ctx.stroke();
+
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#ffba66';
+      ctx.font = '800 15px Inter, system-ui, sans-serif';
+      ctx.fillText('JOINT SAVINGS · TALEEL & IRIS', 48, cy + 32);
+
+      this._roundRect(ctx, CANVAS_W - 208, cy + 16, 162, 28, 12);
+      ctx.fillStyle = 'rgba(255, 186, 102, 0.18)';
+      ctx.fill();
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#ffd699';
+      ctx.font = '800 12px Inter, system-ui, sans-serif';
+      ctx.fillText('STORY CASH ONLY', CANVAS_W - 127, cy + 31);
+
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '800 42px Inter, system-ui, sans-serif';
+      ctx.fillText(this._formatUsd(savedAmt), 48, cy + 84);
+
+      ctx.fillStyle = 'rgba(255, 214, 153, 0.85)';
+      ctx.font = '600 15px Inter, system-ui, sans-serif';
+      ctx.fillText('Locked vault — Story Balance deposits only', 48, cy + 114);
+
+      ctx.fillStyle = goalMet ? '#5effb2' : '#ffffff';
+      ctx.font = '700 16px Inter, system-ui, sans-serif';
+      ctx.fillText(goalMet ? 'FIRST GOAL REACHED ($10k)!' : 'FIRST GOAL: $10,000.00', 48, cy + 146);
+
+      ctx.textAlign = 'right';
+      ctx.fillStyle = goalMet ? '#5effb2' : '#ffba66';
+      ctx.font = '800 16px Inter, system-ui, sans-serif';
+      ctx.fillText(`${pctDisplay}%  (${this._formatUsd(savedAmt)} / $10k)`, CANVAS_W - 48, cy + 146);
+
+      const barX = 48;
+      const barY = cy + 162;
+      const barW = CANVAS_W - 96;
+      const barH = 14;
+      this._roundRect(ctx, barX, barY, barW, barH, 7);
+      ctx.fillStyle = 'rgba(255,255,255,0.12)';
+      ctx.fill();
+
+      const fillW = Math.max(savedAmt > 0 ? 14 : 0, Math.min(barW, (savedAmt / goal) * barW));
+      if (fillW > 0) {
+        const fillGrad = ctx.createLinearGradient(barX, barY, barX + barW, barY);
+        fillGrad.addColorStop(0, '#ffba66');
+        fillGrad.addColorStop(1, '#5effb2');
+        this._roundRect(ctx, barX, barY, fillW, barH, 7);
+        ctx.fillStyle = fillGrad;
+        ctx.fill();
+      }
+
+      ctx.textAlign = 'left';
+      ctx.fillStyle = 'rgba(202, 220, 245, 0.72)';
+      ctx.font = '600 14px Inter, system-ui, sans-serif';
+      ctx.fillText('Story Vault Rule: Online money cannot go in Joint Savings', 48, cy + 196);
+
+      const storyAvail = Math.max(0, Number(w.storyBalance) || 0);
+      ctx.fillStyle = '#5effb2';
+      ctx.font = '700 15px Inter, system-ui, sans-serif';
+      ctx.fillText(`Deposit from Story Balance (${this._formatUsd(storyAvail)}):`, 48, cy + 224);
+
+      const depPresets = [
+        { id: 'bank_dep_100', label: '+$100', amount: 100 },
+        { id: 'bank_dep_500', label: '+$500', amount: 500 },
+        { id: 'bank_dep_1000', label: '+$1K', amount: 1000 },
+        { id: 'bank_dep_all', label: 'All', amount: storyAvail }
+      ];
+      const dBtnW = 104;
+      const dGap = 10;
+      const dStartX = 48;
+      const dBtnY = cy + 240;
+      const dBtnH = 52;
+
+      depPresets.forEach((btn, idx) => {
+        const bx = dStartX + idx * (dBtnW + dGap);
+        const canDeposit = btn.amount > 0.005 && storyAvail + 0.0001 >= btn.amount;
+
+        this._roundRect(ctx, bx, dBtnY, dBtnW, dBtnH, 14);
+        ctx.fillStyle = canDeposit ? 'rgba(255, 186, 102, 0.22)' : 'rgba(255, 255, 255, 0.06)';
+        ctx.fill();
+        ctx.strokeStyle = canDeposit ? '#ffba66' : 'rgba(255,255,255,0.12)';
+        ctx.lineWidth = 1.8;
+        ctx.stroke();
+
+        ctx.textAlign = 'center';
+        ctx.fillStyle = canDeposit ? '#ffffff' : 'rgba(200,215,235,0.42)';
+        ctx.font = '800 19px Inter, system-ui, sans-serif';
+        ctx.fillText(btn.label, bx + dBtnW * 0.5, dBtnY + 27);
+
+        this._drawFocusOutline(ctx, btn.id, bx, dBtnY, dBtnW, dBtnH, 14, '#ffba66');
+        this._registerHitbox(btn.id, bx, dBtnY, dBtnW, dBtnH, () => {
+          const res = this.onDepositJointSavings(btn.amount, 'story');
+          if (res?.ok) {
+            this.bankNotice = res.goalReachedNow
+              ? `Goal #1 ($10k) reached! +${this._formatUsd(res.deposited)} locked in Vault`
+              : `Locked +${this._formatUsd(res.deposited)} from Story into Joint Savings`;
+            this.bankNoticeOk = true;
+            this._playUiTone('notify');
+          } else {
+            this.bankNotice = res?.reason || 'Insufficient Story funds';
+            this.bankNoticeOk = false;
+            this._playUiTone('back');
+          }
+          this.bankNoticeUntil = performance.now() + 3400;
+          this.dirty = true;
+        });
+      });
+
+      if (hasNotice) {
+        ctx.textAlign = 'left';
+        ctx.fillStyle = this.bankNoticeOk ? '#5effb2' : '#ff8a9c';
+        ctx.font = '700 14px Inter, system-ui, sans-serif';
+        ctx.fillText(this.bankNotice.slice(0, 52), 48, cy + 322);
+      }
+
+      cy += vaultH + 18;
+    }
 
     // 3. Claim Night Courier Payout button (credits active checking balance: Online or Story)
-    const sourceLabel = activeIsOnline && !storyLocked ? 'Online' : 'Story';
+    const sourceLabel = onlineInstance ? 'Online' : 'Story';
     const cooldownLeft = Math.max(0, Math.ceil((45000 - (Date.now() - this.state.lastBonusAt)) / 1000));
     const ready = cooldownLeft <= 0;
     this._roundRect(ctx, 28, cy, CANVAS_W - 56, 72, 20);
@@ -1628,7 +1811,10 @@ export class DrivePhoneSystem {
     ctx.fillText('RECENT TRANSACTIONS', 32, cy + 14);
     cy += 34;
 
-    const list = w.transactions || [];
+    const allTx = w.transactions || [];
+    const list = onlineInstance
+      ? allTx.filter((tx) => tx?.account === 'online')
+      : allTx.filter((tx) => tx?.account !== 'online');
     list.forEach((tx, idx) => {
       const ty = cy + idx * 88;
       this._roundRect(ctx, 28, ty, CANVAS_W - 56, 76, 18);
@@ -1671,11 +1857,14 @@ export class DrivePhoneSystem {
     ctx.rect(0, 158, CANVAS_W, CANVAS_H - 274);
     ctx.clip();
 
-    const entries = Object.values(this.state.threads || {}).filter((t) => t.contactId !== 'mickey' || this.state.mickeyUnlocked);
+    const owner = this._getOwnerIdentity();
+    const contacts = this._getActiveContacts();
+    const activeThreads = this._getActiveThreads();
+    const entries = Object.values(activeThreads).filter((t) => owner.isOnline || t.contactId !== 'mickey' || this.state.mickeyUnlocked);
     let cy = 180 - this.scrollY;
 
     entries.forEach((thread) => {
-      const contact = DEFAULT_CONTACTS.find((c) => c.id === thread.contactId) || DEFAULT_CONTACTS[0];
+      const contact = contacts.find((c) => c.id === thread.contactId) || contacts[0];
       const lastMsg = thread.messages[thread.messages.length - 1];
       const rowH = 132;
 
@@ -1751,13 +1940,15 @@ export class DrivePhoneSystem {
   }
 
   _renderThread(ctx, wp) {
-    const thread = this.state.threads[this.activeThreadId] || Object.values(this.state.threads)[0];
+    const contacts = this._getActiveContacts();
+    const activeThreads = this._getActiveThreads();
+    const thread = activeThreads[this.activeThreadId] || Object.values(activeThreads)[0];
     if (!thread) {
       this.navigateTo('messages');
       return;
     }
     thread.unread = false;
-    const contact = DEFAULT_CONTACTS.find((c) => c.id === thread.contactId) || DEFAULT_CONTACTS[0];
+    const contact = contacts.find((c) => c.id === thread.contactId) || contacts[0];
     this._drawAppHeader(ctx, contact.name, contact.role, wp);
 
     ctx.save();
@@ -1843,8 +2034,14 @@ export class DrivePhoneSystem {
   }
 
   _renderContacts(ctx, wp) {
-    const visibleContacts = DEFAULT_CONTACTS.filter((c) => c.id !== 'mickey' || this.state.mickeyUnlocked);
-    this._drawAppHeader(ctx, 'Contacts', `${visibleContacts.length} Boulevard Contacts`, wp);
+    const owner = this._getOwnerIdentity();
+    const visibleContacts = this._getActiveContacts();
+    this._drawAppHeader(
+      ctx,
+      'Contacts',
+      `${visibleContacts.length} ${owner.isOnline ? `${owner.name} Contacts` : 'Boulevard Contacts'}`,
+      wp
+    );
 
     ctx.save();
     ctx.beginPath();
@@ -1892,7 +2089,9 @@ export class DrivePhoneSystem {
   }
 
   _renderContactDetail(ctx, wp) {
-    const c = DEFAULT_CONTACTS.find((item) => item.id === this.activeContactId) || DEFAULT_CONTACTS[0];
+    const contacts = this._getActiveContacts();
+    const activeThreads = this._getActiveThreads();
+    const c = contacts.find((item) => item.id === this.activeContactId) || contacts[0];
     this._drawAppHeader(ctx, c.name, c.role, wp);
 
     ctx.save();
@@ -1932,7 +2131,7 @@ export class DrivePhoneSystem {
     });
 
     // Message Button
-    const hasThread = Boolean(this.state.threads[c.id]);
+    const hasThread = Boolean(activeThreads[c.id]);
     this._roundRect(ctx, 36, 638, CANVAS_W - 72, 86, 22);
     ctx.fillStyle = '#1666d8';
     ctx.fill();
@@ -1941,7 +2140,7 @@ export class DrivePhoneSystem {
     this._drawFocusOutline(ctx, 'btn_text', 36, 638, CANVAS_W - 72, 86, 22, wp.accent);
     this._registerHitbox('btn_text', 36, 638, CANVAS_W - 72, 86, () => {
       if (!hasThread) {
-        this.state.threads[c.id] = {
+        activeThreads[c.id] = {
           contactId: c.id,
           unread: false,
           messages: [{ from: 'them', text: `${c.name}: Hey, what's up?`, time: 'Now' }],
@@ -1995,7 +2194,9 @@ export class DrivePhoneSystem {
   }
 
   _renderCall(ctx, wp, nowMs) {
-    const c = DEFAULT_CONTACTS.find((item) => item.id === this.activeContactId) || DEFAULT_CONTACTS[0];
+    const contacts = this._getActiveContacts();
+    const c = contacts.find((item) => item.id === this.activeContactId) || contacts[0];
+    const md = typeof this.getMapData === 'function' ? this.getMapData() : null;
     const elapsedSec = Math.max(0, Math.floor((nowMs - this.callStartedAt) / 1000));
     const ringing = elapsedSec < 3;
     const pulse = 0.5 + 0.5 * Math.sin(nowMs * 0.008);
@@ -2026,7 +2227,8 @@ export class DrivePhoneSystem {
     const secs = Math.max(0, elapsedSec - 3);
     const mm = String(Math.floor(secs / 60)).padStart(2, '0');
     const ss = String(secs % 60).padStart(2, '0');
-    ctx.fillText(ringing ? 'Calling via Car Bluetooth...' : `Connected · ${mm}:${ss}`, CANVAS_W * 0.5, 492);
+    const ringLabel = md?.isOnFoot ? 'Calling via Mobile Carrier...' : 'Calling via Car Bluetooth...';
+    ctx.fillText(ringing ? ringLabel : `Connected · ${mm}:${ss}`, CANVAS_W * 0.5, 492);
 
     if (c.id === 'marcus') {
       const mInfo = this.getMechanicDeliveryInfo?.() || { fee: 75, canAfford: true };

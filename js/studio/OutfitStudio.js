@@ -124,13 +124,19 @@ import {
 import {
   saveBlobRecord,
   loadBlobRecord,
+  saveTexturePieceRecord,
+  loadAllTexturePieces,
+  deleteTexturePieceRecord,
+  saveNpcOutfitRecord,
+  loadAllNpcOutfits,
+  deleteNpcOutfitRecord,
   loadSavedStudioPresets,
   saveStudioPreset,
   deleteStudioPreset,
   serializeObjectToGlbBuffer,
   exportObjectAsGlb,
   exportRecipeAsJson
-} from './StudioExporter.js?v=3';
+} from './StudioExporter.js?v=4';
 import {
   isHairMeshNode,
   getDefaultOutfitPartKey,
@@ -222,11 +228,23 @@ class OutfitStudioApp {
     this.isBald = false;
     this.hiddenAvatarParts = new Set();
     this.publishedDriveItems = [];
+    this.savedTexturePieces = [];
+    this.savedNpcOutfits = [];
+
+    const urlParams = new URLSearchParams(window.location.search);
+    const avatarParam = urlParams.get('avatar');
+    if (avatarParam) {
+      this.currentCharacterUrl = avatarParam;
+      const charSel = document.getElementById('select-character');
+      if (charSel) charSel.value = avatarParam;
+    }
 
     this.initThree();
     this.populateStaticControls();
     this.bindUI();
     this.renderSavedPresetsList();
+    void this.refreshSavedTexturePieces();
+    void this.refreshSavedNpcOutfits();
     AccountService.init();
     this._lastCloudUid = null;
     AccountService.onChange((acc) => {
@@ -2285,6 +2303,623 @@ class OutfitStudioApp {
     `).join('');
   }
 
+  getCharacterDisplayName(url = '') {
+    const clean = String(url || '').toLowerCase();
+    if (clean.includes('anothony') || clean.includes('anthony')) return 'Anthony';
+    if (clean.includes('ntaleel') || clean.includes('taleel')) return 'Taleel';
+    if (clean.includes('niris') || clean.includes('iris')) return 'Iris';
+    if (clean.includes('zachnew')) return 'Zach (New)';
+    if (clean.includes('zack')) return 'Zack';
+    if (clean.includes('skylar')) return 'Skylar';
+    if (clean.includes('dez')) return 'Dez';
+    if (clean.includes('promoter')) return 'Promoter';
+    if (clean.includes('bad guy1')) return 'Bad Guy 1';
+    if (clean.includes('bad guy2')) return 'Bad Guy 2';
+    const base = String(url || 'Character').split('/').pop().replace(/\.(glb|gltf)$/i, '');
+    return base.replace(/[_-]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()) || 'Character';
+  }
+
+  _serializeMaterialState(state) {
+    const st = state || createDefaultMaterialState();
+    return {
+      tintHex: st.tintHex || '#ffffff',
+      tintStrength: Number(st.tintStrength) || 0,
+      preserveFolds: st.preserveFolds !== false,
+      finish: st.finish || 'default',
+      decals: (st.decals || []).map((d) => ({
+        name: d.name || 'Layer',
+        patternId: d.patternId || null,
+        dataUrl: d.dataUrl || null,
+        x: d.x ?? 0.5,
+        y: d.y ?? 0.5,
+        size: d.size ?? 0.35,
+        rotDeg: d.rotDeg ?? 0,
+        alpha: d.alpha ?? 1,
+        blend: d.blend || 'source-over',
+        tile: Boolean(d.tile)
+      }))
+    };
+  }
+
+  _renderEntryBakedTextureDataUrl(entry, state = null, size = 512) {
+    if (!entry?.mat) return null;
+    const mat = entry.mat;
+    const st = state || this.materialStates.get(entry.id) || createDefaultMaterialState();
+    renderMaterialTexture(THREE, entry, st);
+
+    const out = document.createElement('canvas');
+    out.width = size;
+    out.height = size;
+    const ctx = out.getContext('2d');
+    if (!ctx) return null;
+
+    const workCanvas = mat.userData?._studioWorkCanvas || mat.userData?._origMap?.image || null;
+    if (workCanvas) {
+      try {
+        ctx.drawImage(workCanvas, 0, 0, size, size);
+        return out.toDataURL('image/png');
+      } catch (_taintErr) {}
+    }
+    const hex = `#${(mat.userData?._origColorHex ?? 0xffffff).toString(16).padStart(6, '0')}`;
+    ctx.fillStyle = st.tintStrength > 0.05 ? (st.tintHex || hex) : hex;
+    ctx.fillRect(0, 0, size, size);
+    return out.toDataURL('image/png');
+  }
+
+  async saveActiveTexturePiece(customName = '') {
+    const entry = this.getActiveMaterialEntry();
+    if (!entry) {
+      this.showToast('Load an avatar or item material first.');
+      return null;
+    }
+    const state = this.getActiveMaterialState() || createDefaultMaterialState();
+    const charLabel = this.getCharacterDisplayName(this.currentCharacterUrl);
+    const defaultName = `${charLabel} ${entry.rawLabel || 'Texture'}`.trim().slice(0, 48);
+    const name = String(customName || '').trim() || defaultName;
+
+    const bakedMapDataUrl = this._renderEntryBakedTextureDataUrl(entry, state, 512);
+    let thumbDataUrl = bakedMapDataUrl;
+    if (bakedMapDataUrl) {
+      try {
+        const im = await new Promise((resolve, reject) => {
+          const img = new Image();
+          img.onload = () => resolve(img);
+          img.onerror = () => reject(new Error('thumb fail'));
+          img.src = bakedMapDataUrl;
+        });
+        const tc = document.createElement('canvas');
+        tc.width = 128;
+        tc.height = 128;
+        const tctx = tc.getContext('2d');
+        if (tctx) {
+          tctx.drawImage(im, 0, 0, 128, 128);
+          thumbDataUrl = tc.toDataURL('image/webp', 0.85);
+        }
+      } catch (_thumbErr) {}
+    }
+
+    const record = {
+      id: `tex_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+      name,
+      sourceAvatar: charLabel,
+      sourceMaterial: entry.rawLabel || entry.label || 'Surface',
+      savedAtMs: Date.now(),
+      savedAt: new Date().toISOString(),
+      thumbnail: thumbDataUrl,
+      bakedMapDataUrl,
+      state: this._serializeMaterialState(state)
+    };
+
+    const ok = await saveTexturePieceRecord(record);
+    if (!ok) {
+      this.showToast('Could not save texture piece locally.');
+      return null;
+    }
+    await this.refreshSavedTexturePieces();
+    this.showToast(`Saved texture piece "${name}" — reuse it on any character!`);
+    return record;
+  }
+
+  async applySavedTexturePiece(pieceId, mode = 'fabric') {
+    const piece = this.savedTexturePieces.find((p) => p.id === pieceId);
+    if (!piece) return;
+    let entry = this.getActiveMaterialEntry();
+    if (!entry && this.materials.length > 0) {
+      entry = this.materials[0];
+      this.selectedMatId = entry.id;
+      const sel = document.getElementById('select-target-material');
+      if (sel) sel.value = entry.id;
+    }
+    if (!entry) {
+      this.showToast('Load an avatar or clothing item first to apply this texture.');
+      return;
+    }
+    const st = this.getActiveMaterialState();
+    if (!st) return;
+
+    const loadImg = (url) => new Promise((resolve) => {
+      if (!url) { resolve(null); return; }
+      const im = new Image();
+      im.onload = () => resolve(im);
+      im.onerror = () => resolve(null);
+      im.src = url;
+    });
+
+    if (mode === 'stamp') {
+      const img = await loadImg(piece.bakedMapDataUrl);
+      if (img) {
+        this.addDecalLayer({
+          name: piece.name || 'Saved Tex',
+          imageEl: img,
+          dataUrl: piece.bakedMapDataUrl,
+          tile: false
+        });
+        this.showToast(`Stamped "${piece.name}" onto ${entry.rawLabel || 'surface'}!`);
+      }
+      return;
+    }
+
+    st.tintHex = '#ffffff';
+    st.tintStrength = 0;
+    st.preserveFolds = piece.state?.preserveFolds !== false;
+    st.finish = piece.state?.finish || 'default';
+    st.decals = [];
+
+    if (piece.bakedMapDataUrl) {
+      const img = await loadImg(piece.bakedMapDataUrl);
+      if (img) {
+        const dec = {
+          id: `dec_${this.nextDecalSeq++}`,
+          name: piece.name || 'Fabric Texture',
+          imageEl: img,
+          dataUrl: piece.bakedMapDataUrl,
+          patternId: null,
+          x: 0.5,
+          y: 0.5,
+          size: 1.0,
+          rotDeg: 0,
+          alpha: 1.0,
+          blend: 'source-over',
+          tile: false
+        };
+        st.decals.push(dec);
+        this.selectedDecalId = dec.id;
+      }
+    } else if (piece.state) {
+      st.tintHex = piece.state.tintHex || '#ffffff';
+      st.tintStrength = Number(piece.state.tintStrength) || 0;
+    }
+
+    this.refreshTextureInspector();
+    this.showToast(`Applied texture "${piece.name}" to ${entry.rawLabel || entry.label}!`);
+  }
+
+  async refreshSavedTexturePieces() {
+    this.savedTexturePieces = await loadAllTexturePieces();
+    this.renderSavedTexturePieces();
+  }
+
+  renderSavedTexturePieces() {
+    const list = document.getElementById('saved-texture-pieces-list');
+    const count = document.getElementById('saved-tex-pieces-count');
+    if (count) count.textContent = String(this.savedTexturePieces.length);
+    if (!list) return;
+
+    if (this.savedTexturePieces.length === 0) {
+      list.innerHTML = '<div class="empty-state">No saved texture pieces yet. Pick any material above and click Save Tex.</div>';
+      return;
+    }
+
+    list.innerHTML = this.savedTexturePieces.map((p) => `
+      <div class="item-card" data-tex-piece-id="${this.escapeHtml(p.id)}">
+        <div class="item-card-main">
+          ${p.thumbnail
+            ? `<img class="item-card-thumb" src="${p.thumbnail}" alt="">`
+            : '<span class="item-card-thumb-fallback">Tex</span>'}
+          <div class="item-card-meta">
+            <span class="item-card-name">${this.escapeHtml(p.name)}</span>
+            <span class="item-card-sub">${this.escapeHtml(p.sourceAvatar || 'Avatar')} &bull; ${this.escapeHtml(p.sourceMaterial || 'Material')}</span>
+          </div>
+        </div>
+        <div class="item-card-actions">
+          <button type="button" class="mini-btn is-accent" data-apply-tex-piece="${this.escapeHtml(p.id)}" title="Replace active material texture with this piece">Apply</button>
+          <button type="button" class="mini-btn" data-stamp-tex-piece="${this.escapeHtml(p.id)}" title="Add as a draggable decal/patch">Patch</button>
+          <button type="button" class="mini-btn is-danger" data-del-tex-piece="${this.escapeHtml(p.id)}" title="Delete texture piece">Del</button>
+        </div>
+      </div>
+    `).join('');
+  }
+
+  async _extractAvatarPartsAsGlbBuffers({ includeHair = false } = {}) {
+    if (!this.modelRoot) return [];
+    const groups = this.getAvatarPartGroups();
+    const skipKeys = new Set(['body', 'head', 'face']);
+    if (!includeHair) skipKeys.add('hair');
+
+    const extractable = groups.filter((g) => {
+      if (skipKeys.has(g.key)) return false;
+      if (g.key.startsWith('mesh:') && groups.length === 1) return false;
+      return Array.isArray(g.meshes) && g.meshes.length > 0;
+    });
+    if (extractable.length === 0) return [];
+
+    const prevAnim = this.currentAnimUrl;
+    const wasMixed = Boolean(this.mixer);
+    const prevRigRot = this.rigRoot.rotation.y;
+    const prevModelRotY = this.modelRoot.rotation.y;
+
+    const detachedEquipped = [];
+    this.items.forEach((it) => {
+      if (it.holder?.parent) {
+        detachedEquipped.push({ obj: it.holder, parent: it.holder.parent });
+        it.holder.parent.remove(it.holder);
+      }
+      if (it.autoSkinnedGroup?.parent) {
+        detachedEquipped.push({ obj: it.autoSkinnedGroup, parent: it.autoSkinnedGroup.parent });
+        it.autoSkinnedGroup.parent.remove(it.autoSkinnedGroup);
+      }
+    });
+
+    const results = [];
+    try {
+      if (this.mixer) {
+        this.mixer.stopAllAction();
+        this.mixer = null;
+        this.currentAction = null;
+      }
+      this.resetBonesToRest();
+      this.rigRoot.updateMatrixWorld(true);
+
+      const origMeshes = [];
+      this.modelRoot.traverse((obj) => {
+        if (obj.isMesh) origMeshes.push(obj);
+      });
+
+      const slotMap = {
+        top: 'cloth_top',
+        bottom: 'cloth_bottom',
+        shoes: 'cloth_full',
+        hair: 'head_hat',
+        earrings: 'head_hat'
+      };
+
+      const cloneFn = typeof SkeletonUtils?.clone === 'function'
+        ? (root) => SkeletonUtils.clone(root)
+        : (root) => root.clone(true);
+
+      for (const grp of extractable) {
+        const targetSet = new Set(grp.meshes);
+        const thumbnail = this.captureObjectThumbnailDataUrl(this.modelRoot, { onlyMeshes: targetSet });
+
+        this.rigRoot.rotation.set(0, 0, 0);
+        this.modelRoot.rotation.set(0, 0, 0);
+        this.rigRoot.updateMatrixWorld(true);
+
+        const keepFlags = origMeshes.map((m) => targetSet.has(m));
+        const cloneRoot = cloneFn(this.modelRoot);
+        const cloneMeshes = [];
+        cloneRoot.traverse((obj) => {
+          if (obj.isMesh) cloneMeshes.push(obj);
+        });
+        for (let i = 0; i < cloneMeshes.length; i += 1) {
+          if (!keepFlags[i]) {
+            cloneMeshes[i].parent?.remove(cloneMeshes[i]);
+          } else {
+            cloneMeshes[i].visible = true;
+          }
+        }
+
+        const nearIdentityRoot =
+          this.modelRoot.position.lengthSq() < 1e-6 &&
+          Math.abs(this.modelRoot.scale.x - 1) < 1e-4 &&
+          Math.abs(this.modelRoot.scale.y - 1) < 1e-4 &&
+          Math.abs(this.modelRoot.scale.z - 1) < 1e-4;
+
+        let exportTarget = cloneRoot;
+        if (nearIdentityRoot && cloneRoot.children.length > 0) {
+          const exportScene = new THREE.Scene();
+          exportScene.name = 'Scene';
+          exportScene.children.push(...cloneRoot.children);
+          exportTarget = exportScene;
+        }
+
+        const glbBuffer = await serializeObjectToGlbBuffer(THREE, exportTarget);
+        const slotId = slotMap[grp.key] || this._inferSlotForMeshName(grp.label, 0, 'cloth_top');
+        results.push({
+          partKey: grp.key,
+          label: grp.label,
+          slotId,
+          glbBuffer,
+          thumbnail
+        });
+      }
+    } finally {
+      detachedEquipped.forEach(({ obj, parent }) => parent.add(obj));
+      if (this.modelRoot) {
+        this.modelRoot.rotation.set(0, prevModelRotY, 0);
+      }
+      this.rigRoot.rotation.y = prevRigRot;
+      this.rigRoot.updateMatrixWorld(true);
+      if (wasMixed && prevAnim && prevAnim !== 'tpose') {
+        void this.setAnimation(prevAnim);
+      }
+    }
+
+    return results;
+  }
+
+  async extractCurrentNpcClothingPiecesToItems() {
+    if (!this.modelRoot) {
+      this.showToast('Wait for the character to finish loading first.');
+      return;
+    }
+    const charLabel = this.getCharacterDisplayName(this.currentCharacterUrl);
+    this.showLoading(`Extracting ${charLabel} clothing pieces...`);
+    try {
+      const parts = await this._extractAvatarPartsAsGlbBuffers({ includeHair: false });
+      if (parts.length === 0) {
+        this.showToast(`${charLabel} uses a single merged mesh — use "Save Tex" in Texture Studio to save its textures!`);
+        return;
+      }
+      let added = 0;
+      for (const part of parts) {
+        const loaded = await this.addGlbItemFromBuffer(
+          part.glbBuffer,
+          `${charLabel} ${part.label}`,
+          part.slotId,
+          { thumbnail: part.thumbnail || null }
+        );
+        if (loaded) added += 1;
+      }
+      this.activateTab('accessories');
+      this.showToast(`Extracted ${added} ${charLabel} clothing piece(s) into 3D Items — switch to Anthony or Send to 3D Drive!`);
+    } catch (err) {
+      console.error('NPC clothing extraction failed:', err);
+      this.showToast(`Could not extract parts: ${err?.message || 'Error'}`);
+    } finally {
+      this.hideLoading();
+    }
+  }
+
+  async saveCurrentNpcOutfit(customName = '') {
+    if (!this.modelRoot) {
+      this.showToast('Wait for the character to finish loading first.');
+      return null;
+    }
+    const charLabel = this.getCharacterDisplayName(this.currentCharacterUrl);
+    const name = String(customName || '').trim() || `${charLabel} Fit`;
+    this.showLoading(`Saving NPC Outfit "${name}"...`);
+    try {
+      const thumbnail = this.captureObjectThumbnailDataUrl(this.rigRoot);
+      const extractedParts = await this._extractAvatarPartsAsGlbBuffers({ includeHair: false });
+
+      const equippedItems = [];
+      for (const it of this.items) {
+        if (!it?.blobKey) continue;
+        const glbBuffer = await loadBlobRecord(it.blobKey);
+        if (!glbBuffer) continue;
+        equippedItems.push({
+          name: it.name,
+          slotId: it.slotId,
+          boneName: it.boneName,
+          glbBuffer,
+          thumbnail: it.thumbnail || null,
+          position: { x: it.holder.position.x, y: it.holder.position.y, z: it.holder.position.z },
+          rotationDeg: {
+            x: THREE.MathUtils.radToDeg(it.holder.rotation.x),
+            y: THREE.MathUtils.radToDeg(it.holder.rotation.y),
+            z: THREE.MathUtils.radToDeg(it.holder.rotation.z)
+          },
+          scaleU: it.scaleU,
+          scaleVec: { ...it.scaleVec },
+          tintHex: it.tintHex,
+          roughness: it.roughness,
+          metalness: it.metalness,
+          wasAutoSkinned: it.wasAutoSkinned,
+          inflateMm: it.inflateMm,
+          shapeParams: it.shapeParams ? { ...it.shapeParams } : undefined
+        });
+      }
+
+      const materialTextures = [];
+      this.materials.forEach((m) => {
+        if (m.ownerType !== 'avatar') return;
+        const st = this.materialStates.get(m.id) || createDefaultMaterialState();
+        const bakedMapDataUrl = this._renderEntryBakedTextureDataUrl(m, st, 512);
+        materialTextures.push({
+          matLabel: m.rawLabel || m.label,
+          meshName: m.meshName || '',
+          bakedMapDataUrl,
+          state: this._serializeMaterialState(st)
+        });
+      });
+
+      const record = {
+        id: `npcfit_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+        name,
+        avatarUrl: this.currentCharacterUrl,
+        avatarLabel: charLabel,
+        characterBlobKey: this.currentCharacterBlobKey || null,
+        isBald: Boolean(this.isBald),
+        hiddenAvatarParts: Array.from(this.hiddenAvatarParts),
+        savedAtMs: Date.now(),
+        savedAt: new Date().toISOString(),
+        thumbnail,
+        extractedParts,
+        equippedItems,
+        materialTextures
+      };
+
+      const ok = await saveNpcOutfitRecord(record);
+      if (!ok) {
+        this.showToast('Could not save NPC outfit locally.');
+        return null;
+      }
+      await this.refreshSavedNpcOutfits();
+      this.showToast(
+        `Saved "${name}" (${extractedParts.length} clothing parts, ${materialTextures.length} textures)!`
+      );
+      return record;
+    } catch (err) {
+      console.error('Save NPC outfit failed:', err);
+      this.showToast(`Save NPC outfit failed: ${err?.message || 'Error'}`);
+      return null;
+    } finally {
+      this.hideLoading();
+    }
+  }
+
+  async applyNpcOutfitClothesToCurrentAvatar(outfitId) {
+    const outfit = this.savedNpcOutfits.find((o) => o.id === outfitId);
+    if (!outfit) return;
+    if (!this.modelRoot) {
+      this.showToast('Load an avatar first (e.g. Anthony).');
+      return;
+    }
+    this.showLoading(`Applying "${outfit.name}" pieces...`);
+    try {
+      let appliedPieces = 0;
+      const parts = Array.isArray(outfit.extractedParts) ? outfit.extractedParts : [];
+      for (const part of parts) {
+        if (!part?.glbBuffer) continue;
+        if (part.partKey === 'top' || part.partKey === 'bottom' || part.partKey === 'shoes') {
+          this.hiddenAvatarParts.add(part.partKey);
+        }
+        const loaded = await this.addGlbItemFromBuffer(
+          part.glbBuffer,
+          `${outfit.avatarLabel || 'NPC'} ${part.label || 'Piece'}`,
+          part.slotId || 'cloth_top',
+          { thumbnail: part.thumbnail || null }
+        );
+        if (loaded) appliedPieces += 1;
+      }
+
+      const eqItems = Array.isArray(outfit.equippedItems) ? outfit.equippedItems : [];
+      for (const it of eqItems) {
+        if (!it?.glbBuffer) continue;
+        const loaded = await this.addGlbItemFromBuffer(it.glbBuffer, it.name, it.slotId, it);
+        if (loaded) appliedPieces += 1;
+      }
+
+      if (parts.length > 0) {
+        this.applyAvatarPartsVisibility();
+      }
+
+      if (appliedPieces === 0 && Array.isArray(outfit.materialTextures) && outfit.materialTextures.length > 0) {
+        const clothTex = outfit.materialTextures.find(
+          (mt) => /(cloth|shirt|top|hoodie|jacket|outfit|coat)/i.test(`${mt.matLabel} ${mt.meshName}`)
+        ) || outfit.materialTextures[0];
+        if (clothTex?.bakedMapDataUrl) {
+          const targetMat = this.materials.find(
+            (m) => m.ownerType === 'avatar' && /(cloth|shirt|top|hoodie|jacket|outfit|body)/i.test(`${m.rawLabel} ${m.meshName}`)
+          ) || this.getActiveMaterialEntry() || this.materials[0];
+          if (targetMat) {
+            this.selectedMatId = targetMat.id;
+            const st = this.getActiveMaterialState();
+            const img = await new Promise((resolve) => {
+              const im = new Image();
+              im.onload = () => resolve(im);
+              im.onerror = () => resolve(null);
+              im.src = clothTex.bakedMapDataUrl;
+            });
+            if (st && img) {
+              st.decals = [{
+                id: `dec_${this.nextDecalSeq++}`,
+                name: `${outfit.name} Texture`,
+                imageEl: img,
+                dataUrl: clothTex.bakedMapDataUrl,
+                patternId: null,
+                x: 0.5,
+                y: 0.5,
+                size: 1.0,
+                rotDeg: 0,
+                alpha: 1.0,
+                blend: 'source-over',
+                tile: false
+              }];
+              this.refreshTextureInspector();
+              appliedPieces = 1;
+            }
+          }
+        }
+      }
+
+      this.showToast(
+        appliedPieces > 0
+          ? `Applied "${outfit.name}" (${appliedPieces} piece(s)) onto ${this.getCharacterDisplayName(this.currentCharacterUrl)}!`
+          : `No wearable pieces found in "${outfit.name}".`
+      );
+    } finally {
+      this.hideLoading();
+    }
+  }
+
+  async loadFullNpcOutfit(outfitId) {
+    const outfit = this.savedNpcOutfits.find((o) => o.id === outfitId);
+    if (!outfit) return;
+    const materialsObj = {};
+    (outfit.materialTextures || []).forEach((mt) => {
+      if (mt?.matLabel && mt?.state) {
+        materialsObj[mt.matLabel] = mt.state;
+      }
+    });
+    const fakeRecipe = {
+      name: outfit.name,
+      characterUrl: outfit.avatarUrl,
+      characterBlobKey: outfit.characterBlobKey || null,
+      isBald: Boolean(outfit.isBald),
+      hiddenAvatarParts: outfit.hiddenAvatarParts || [],
+      materials: materialsObj,
+      items: []
+    };
+    await this.applyRecipe(fakeRecipe);
+
+    for (const it of (outfit.equippedItems || [])) {
+      if (!it?.glbBuffer) continue;
+      await this.addGlbItemFromBuffer(it.glbBuffer, it.name, it.slotId, it);
+    }
+  }
+
+  async refreshSavedNpcOutfits() {
+    this.savedNpcOutfits = await loadAllNpcOutfits();
+    this.renderSavedNpcOutfits();
+  }
+
+  renderSavedNpcOutfits() {
+    const list = document.getElementById('saved-npc-outfits-list');
+    const count = document.getElementById('saved-npc-outfits-count');
+    if (count) count.textContent = String(this.savedNpcOutfits.length);
+    if (!list) return;
+
+    if (this.savedNpcOutfits.length === 0) {
+      list.innerHTML = '<div class="empty-state">No saved NPC outfits yet. Pick an NPC avatar and click Save NPC Fit.</div>';
+      return;
+    }
+
+    list.innerHTML = this.savedNpcOutfits.map((o) => {
+      const partCount = (o.extractedParts || []).length + (o.equippedItems || []).length;
+      const texCount = (o.materialTextures || []).length;
+      return `
+        <div class="item-card" data-npc-outfit-id="${this.escapeHtml(o.id)}">
+          <div class="item-card-main">
+            ${o.thumbnail
+              ? `<img class="item-card-thumb" src="${o.thumbnail}" alt="">`
+              : '<span class="item-card-thumb-fallback">NPC</span>'}
+            <div class="item-card-meta">
+              <span class="item-card-name">${this.escapeHtml(o.name)}</span>
+              <span class="item-card-sub">${this.escapeHtml(o.avatarLabel || 'NPC')} &bull; ${partCount} pieces &bull; ${texCount} tex</span>
+            </div>
+          </div>
+          <div class="item-card-actions">
+            <button type="button" class="mini-btn is-drive" data-apply-npc-clothes="${this.escapeHtml(o.id)}" title="Wear this NPC's clothing/texture pieces on current avatar">Wear Pieces</button>
+            <button type="button" class="mini-btn is-accent" data-load-npc-outfit="${this.escapeHtml(o.id)}" title="Load original NPC with outfit">Load</button>
+            <button type="button" class="mini-btn is-danger" data-del-npc-outfit="${this.escapeHtml(o.id)}">Del</button>
+          </div>
+        </div>
+      `;
+    }).join('');
+  }
+
   async handleExportFullGlb() {
     if (!this.modelRoot) return;
     this.showLoading('Exporting Full .GLB...');
@@ -2600,7 +3235,10 @@ class OutfitStudioApp {
     const modal = document.getElementById('publish-drive-modal');
     if (!modal) return;
 
-    const isIrisAvatar = /iris/i.test(this.currentCharacterUrl || '');
+    const charUrlLower = String(this.currentCharacterUrl || '').toLowerCase();
+    const isIrisAvatar = /iris/.test(charUrlLower);
+    const isOnlineAvatar = /anothony|anthony/.test(charUrlLower);
+    const defaultTarget = isOnlineAvatar ? 'online' : (isIrisAvatar ? 'iris' : 'both');
     const titleEl = document.getElementById('pub-modal-title');
     const subEl = document.getElementById('pub-modal-sub');
     const batchBox = document.getElementById('pub-batch-summary');
@@ -2617,7 +3255,7 @@ class OutfitStudioApp {
         batchBox.innerHTML = `<strong>${this.items.length} Individual Items Ready:</strong><br>` +
           this.items.map((it) => `&bull; ${this.escapeHtml(it.name)} <em>(${this.escapeHtml(SLOT_PRESETS[it.slotId]?.label || it.slotId)})</em>`).join('<br>');
       }
-      document.getElementById('pub-item-target').value = isIrisAvatar ? 'iris' : 'both';
+      document.getElementById('pub-item-target').value = defaultTarget;
       document.getElementById('pub-item-price').value = '50';
     } else {
       if (titleEl) titleEl.textContent = 'Add to 3D Drive Clothing & Accessories Shop';
@@ -2631,7 +3269,7 @@ class OutfitStudioApp {
 
       document.getElementById('pub-item-name').value = item.name || 'Studio Item';
       document.getElementById('pub-item-slot').value = slotId;
-      document.getElementById('pub-item-target').value = isIrisAvatar ? 'iris' : 'both';
+      document.getElementById('pub-item-target').value = defaultTarget;
       document.getElementById('pub-item-rig-mode').value = item.preRigged
         ? 'auto'
         : (item.wasAutoSkinned || isCloth ? 'auto' : 'rigid');
@@ -2956,7 +3594,9 @@ class OutfitStudioApp {
     }
 
     const resolvedTarget = targetCharacter === 'auto'
-      ? (/iris/i.test(this.currentCharacterUrl || '') ? 'iris' : 'taleel')
+      ? (/anothony|anthony/i.test(this.currentCharacterUrl || '')
+          ? 'online'
+          : (/iris/i.test(this.currentCharacterUrl || '') ? 'iris' : 'both'))
       : targetCharacter;
 
     const hasTop = scope === 'top' || scope === 'full' || targetMeshes.some((m) => getDefaultOutfitPartKey(m) === 'top');
@@ -2977,7 +3617,7 @@ class OutfitStudioApp {
           : scope === 'shoes'
             ? 'Custom Kicks'
             : 'Custom Full Fit';
-    const itemName = String(name || '').trim() || `${resolvedTarget === 'iris' ? 'Iris' : 'Taleel'} ${scopeLabel}`;
+    const itemName = String(name || '').trim() || `${this.getCharacterDisplayName(this.currentCharacterUrl)} ${scopeLabel}`;
 
     this.showLoading(`Exporting "${itemName}" for 3D Drive...`);
     this.transformControls.detach();
@@ -3867,6 +4507,68 @@ class OutfitStudioApp {
       if (loadEl) {
         const preset = loadSavedStudioPresets().find((p) => p.id === loadEl.dataset.loadPreset);
         if (preset) await this.applyRecipe(preset);
+      }
+    });
+
+    // Saved Texture Pieces
+    document.getElementById('btn-save-tex-piece')?.addEventListener('click', async () => {
+      const inp = document.getElementById('input-tex-piece-name');
+      const saved = await this.saveActiveTexturePiece(inp?.value || '');
+      if (saved && inp) inp.value = '';
+    });
+
+    document.getElementById('saved-texture-pieces-list')?.addEventListener('click', async (e) => {
+      const delBtn = e.target.closest('[data-del-tex-piece]');
+      if (delBtn) {
+        e.stopPropagation();
+        await deleteTexturePieceRecord(delBtn.dataset.delTexPiece);
+        await this.refreshSavedTexturePieces();
+        this.showToast('Deleted texture piece.');
+        return;
+      }
+      const stampBtn = e.target.closest('[data-stamp-tex-piece]');
+      if (stampBtn) {
+        e.stopPropagation();
+        await this.applySavedTexturePiece(stampBtn.dataset.stampTexPiece, 'stamp');
+        return;
+      }
+      const applyBtn = e.target.closest('[data-apply-tex-piece]');
+      if (applyBtn) {
+        e.stopPropagation();
+        await this.applySavedTexturePiece(applyBtn.dataset.applyTexPiece, 'fabric');
+      }
+    });
+
+    // NPC Outfits & Piece Extractor
+    document.getElementById('btn-save-npc-outfit')?.addEventListener('click', async () => {
+      const inp = document.getElementById('input-npc-outfit-name');
+      const saved = await this.saveCurrentNpcOutfit(inp?.value || '');
+      if (saved && inp) inp.value = '';
+    });
+
+    document.getElementById('btn-extract-npc-clothes')?.addEventListener('click', () => {
+      void this.extractCurrentNpcClothingPiecesToItems();
+    });
+
+    document.getElementById('saved-npc-outfits-list')?.addEventListener('click', async (e) => {
+      const delBtn = e.target.closest('[data-del-npc-outfit]');
+      if (delBtn) {
+        e.stopPropagation();
+        await deleteNpcOutfitRecord(delBtn.dataset.delNpcOutfit);
+        await this.refreshSavedNpcOutfits();
+        this.showToast('Deleted saved NPC outfit.');
+        return;
+      }
+      const wearBtn = e.target.closest('[data-apply-npc-clothes]');
+      if (wearBtn) {
+        e.stopPropagation();
+        await this.applyNpcOutfitClothesToCurrentAvatar(wearBtn.dataset.applyNpcClothes);
+        return;
+      }
+      const loadBtn = e.target.closest('[data-load-npc-outfit]');
+      if (loadBtn) {
+        e.stopPropagation();
+        await this.loadFullNpcOutfit(loadBtn.dataset.loadNpcOutfit);
       }
     });
 

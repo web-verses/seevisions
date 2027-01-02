@@ -7,7 +7,10 @@
 
 const PRESETS_STORAGE_KEY = 'corelite_outfit_studio_presets_v1';
 const DB_NAME = 'corelite_studio_blobs_v1';
+const DB_VERSION = 2;
 const STORE_NAME = 'blobs';
+const TEXTURE_PIECES_STORE = 'texture_pieces';
+const NPC_OUTFITS_STORE = 'npc_outfits';
 const THREE_JSDELIVR_BASE = 'https://cdn.jsdelivr.net/npm/three@0.188.0';
 const THREE_ESMSH_BASE = 'https://esm.sh/three@0.188.0';
 
@@ -38,16 +41,97 @@ function openBlobDb() {
       resolve(null);
       return;
     }
-    const req = indexedDB.open(DB_NAME, 1);
+    const req = indexedDB.open(DB_NAME, DB_VERSION);
     req.onupgradeneeded = () => {
       const db = req.result;
       if (!db.objectStoreNames.contains(STORE_NAME)) {
         db.createObjectStore(STORE_NAME);
       }
+      if (!db.objectStoreNames.contains(TEXTURE_PIECES_STORE)) {
+        db.createObjectStore(TEXTURE_PIECES_STORE, { keyPath: 'id' });
+      }
+      if (!db.objectStoreNames.contains(NPC_OUTFITS_STORE)) {
+        db.createObjectStore(NPC_OUTFITS_STORE, { keyPath: 'id' });
+      }
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
   });
+}
+
+async function idbPutNamedRecord(storeName, record) {
+  if (!record?.id) return false;
+  try {
+    const db = await openBlobDb();
+    if (!db || !db.objectStoreNames.contains(storeName)) return false;
+    return await new Promise((resolve) => {
+      const tx = db.transaction(storeName, 'readwrite');
+      tx.objectStore(storeName).put(record);
+      tx.oncomplete = () => resolve(true);
+      tx.onerror = () => resolve(false);
+    });
+  } catch (_err) {
+    return false;
+  }
+}
+
+async function idbGetAllNamedRecords(storeName) {
+  try {
+    const db = await openBlobDb();
+    if (!db || !db.objectStoreNames.contains(storeName)) return [];
+    return await new Promise((resolve) => {
+      const tx = db.transaction(storeName, 'readonly');
+      const req = tx.objectStore(storeName).getAll();
+      req.onsuccess = () => {
+        const list = Array.isArray(req.result) ? req.result : [];
+        list.sort((a, b) => Number(b.savedAtMs || 0) - Number(a.savedAtMs || 0));
+        resolve(list);
+      };
+      req.onerror = () => resolve([]);
+    });
+  } catch (_err) {
+    return [];
+  }
+}
+
+async function idbDeleteNamedRecord(storeName, id) {
+  if (!id) return false;
+  try {
+    const db = await openBlobDb();
+    if (!db || !db.objectStoreNames.contains(storeName)) return false;
+    return await new Promise((resolve) => {
+      const tx = db.transaction(storeName, 'readwrite');
+      tx.objectStore(storeName).delete(id);
+      tx.oncomplete = () => resolve(true);
+      tx.onerror = () => resolve(false);
+    });
+  } catch (_err) {
+    return false;
+  }
+}
+
+export async function saveTexturePieceRecord(piece) {
+  return idbPutNamedRecord(TEXTURE_PIECES_STORE, piece);
+}
+
+export async function loadAllTexturePieces() {
+  return idbGetAllNamedRecords(TEXTURE_PIECES_STORE);
+}
+
+export async function deleteTexturePieceRecord(pieceId) {
+  return idbDeleteNamedRecord(TEXTURE_PIECES_STORE, pieceId);
+}
+
+export async function saveNpcOutfitRecord(outfit) {
+  return idbPutNamedRecord(NPC_OUTFITS_STORE, outfit);
+}
+
+export async function loadAllNpcOutfits() {
+  return idbGetAllNamedRecords(NPC_OUTFITS_STORE);
+}
+
+export async function deleteNpcOutfitRecord(outfitId) {
+  return idbDeleteNamedRecord(NPC_OUTFITS_STORE, outfitId);
 }
 
 export async function saveBlobRecord(key, arrayBuffer) {

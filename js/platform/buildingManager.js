@@ -548,7 +548,8 @@ class BuildingStudioApp {
       'ac_-_bmw_1m_free.glb', 'nissan_silvia_s14.glb', 'police car1.glb',
       'character___rigged.glb', 'fashioncharacter___rigged.glb',
       'ntaleel.glb', 'niris.glb', 'rigged_arms.glb',
-      'taleelhawaian.glb', 'irishawaian.glb', 'taleeldress.glb', 'irisdress.glb', 'zack.glb'
+      'taleelhawaian.glb', 'irishawaian.glb', 'taleeldress.glb', 'irisdress.glb', 'zack.glb',
+      'anothony.glb', 'zachnew.glb', 'skylar.glb', 'dez.glb', 'promoter.glb', 'bad guy1.glb', 'bad guy2.glb'
     ]);
     const res = await fetch(`https://api.github.com/repos/${repo}/git/trees/${branch}?recursive=1`, { cache: 'no-store' });
     if (!res.ok) return [];

@@ -16,6 +16,7 @@ import { AccountService } from '../services/AccountService.js?v=35';
 
 export const OUTFIT_STORAGE_KEY = 'corelite_outfits_v2';
 export const LEGACY_OUTFIT_STORAGE_KEY = 'corelite_outfits_v1';
+export const ONLINE_PROFILE_STORAGE_KEY = 'corelite_online_profile_v1';
 export const STUDIO_ITEMS_PING_KEY = 'corelite_studio_items_ping_v1';
 export const STUDIO_ITEMS_CHANNEL = 'corelite_studio_items';
 
@@ -268,6 +269,159 @@ export const CHARACTER_MODELS = [
   }
 ];
 
+export const ONLINE_CHARACTER_ROSTER = [
+  {
+    id: 'anthony',
+    name: 'Anthony',
+    role: 'City Hope Shelter · Survivor',
+    url: 'assets/anothony.glb',
+    unlocked: true,
+    accent: '#52ecff',
+    tagline: 'Playable Online Character · Ready for custom Studio gear'
+  },
+  {
+    id: 'zack',
+    name: 'Zack',
+    role: 'Midnight Roast Regular',
+    url: 'assets/zack.glb',
+    unlocked: false,
+    accent: '#ffba52',
+    tagline: 'Locked · Only Anthony is playable for now'
+  },
+  {
+    id: 'zach_new',
+    name: 'Zach (New)',
+    role: 'Boulevard Runner',
+    url: 'assets/zachnew.glb',
+    unlocked: false,
+    accent: '#ffba52',
+    tagline: 'Locked · Only Anthony is playable for now'
+  },
+  {
+    id: 'skylar',
+    name: 'Skylar',
+    role: 'Galleria Stylist',
+    url: 'assets/skylar.glb',
+    unlocked: false,
+    accent: '#ff4ad8',
+    tagline: 'Locked · Only Anthony is playable for now'
+  },
+  {
+    id: 'dez',
+    name: 'Dez',
+    role: 'Customs Crew',
+    url: 'assets/dez.glb',
+    unlocked: false,
+    accent: '#c47dff',
+    tagline: 'Locked · Only Anthony is playable for now'
+  },
+  {
+    id: 'promoter',
+    name: 'Promoter',
+    role: 'Cotton Club Host',
+    url: 'assets/promoter.glb',
+    unlocked: false,
+    accent: '#ff4ad8',
+    tagline: 'Locked · Only Anthony is playable for now'
+  },
+  {
+    id: 'bad_guy_1',
+    name: 'Bad Guy 1',
+    role: 'Syndicate Enforcer',
+    url: 'assets/bad guy1.glb',
+    unlocked: false,
+    accent: '#ff5277',
+    tagline: 'Locked · Only Anthony is playable for now'
+  },
+  {
+    id: 'bad_guy_2',
+    name: 'Bad Guy 2',
+    role: 'Syndicate Lookout',
+    url: 'assets/bad guy2.glb',
+    unlocked: false,
+    accent: '#ff5277',
+    tagline: 'Locked · Only Anthony is playable for now'
+  },
+  {
+    id: 'taleel_default',
+    name: 'Taleel',
+    role: 'Story Mode Lead',
+    url: 'assets/ntaleel.glb',
+    unlocked: false,
+    accent: '#5effb2',
+    tagline: 'Story Mode Only · Locked in Online'
+  },
+  {
+    id: 'iris_default',
+    name: 'Iris',
+    role: 'Story Mode Partner',
+    url: 'assets/niris.glb',
+    unlocked: false,
+    accent: '#ff7be8',
+    tagline: 'Story Mode Only · Locked in Online'
+  }
+];
+
+export const FULL_CHARACTER_CATALOG = [
+  { id: 'taleel_default', name: 'Taleel · Default', url: 'assets/ntaleel.glb' },
+  { id: 'iris_default', name: 'Iris · Default', url: 'assets/niris.glb' },
+  { id: 'anthony', name: 'Anthony', url: 'assets/anothony.glb' },
+  { id: 'zack', name: 'Zack', url: 'assets/zack.glb' },
+  { id: 'zach_new', name: 'Zach (New)', url: 'assets/zachnew.glb' },
+  { id: 'skylar', name: 'Skylar', url: 'assets/skylar.glb' },
+  { id: 'dez', name: 'Dez', url: 'assets/dez.glb' },
+  { id: 'promoter', name: 'Promoter', url: 'assets/promoter.glb' },
+  { id: 'bad_guy_1', name: 'Bad Guy 1', url: 'assets/bad guy1.glb' },
+  { id: 'bad_guy_2', name: 'Bad Guy 2', url: 'assets/bad guy2.glb' },
+  { id: 'taleel_formal', name: 'Taleel · Formal', url: 'assets/taleeldress.glb' },
+  { id: 'iris_formal', name: 'Iris · Formal', url: 'assets/irisdress.glb' },
+  { id: 'classic_taleel', name: 'Classic Taleel Rig', url: 'assets/character___rigged.glb' },
+  { id: 'classic_iris', name: 'Classic Iris Rig', url: 'assets/fashioncharacter___rigged.glb' }
+];
+
+export function getOnlineCharacterSpec(charId = 'anthony') {
+  const hit = ONLINE_CHARACTER_ROSTER.find((c) => c.id === charId && c.unlocked);
+  return hit || ONLINE_CHARACTER_ROSTER[0];
+}
+
+export function loadOnlineProfile() {
+  const fallback = {
+    characterId: 'anthony',
+    handle: 'Anthony',
+    hasSelectedCharacter: false
+  };
+  try {
+    const raw = localStorage.getItem(ONLINE_PROFILE_STORAGE_KEY);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw);
+    const spec = getOnlineCharacterSpec(parsed?.characterId);
+    const cleanHandle = String(parsed?.handle || spec.name).trim().slice(0, 24) || spec.name;
+    return {
+      characterId: spec.id,
+      handle: cleanHandle,
+      hasSelectedCharacter: Boolean(parsed?.hasSelectedCharacter)
+    };
+  } catch (_err) {
+    return fallback;
+  }
+}
+
+export function saveOnlineProfile(profile) {
+  const cur = loadOnlineProfile();
+  const spec = getOnlineCharacterSpec(profile?.characterId || cur.characterId);
+  const next = {
+    characterId: spec.id,
+    handle: String(profile?.handle ?? cur.handle).trim().slice(0, 24) || spec.name,
+    hasSelectedCharacter: profile?.hasSelectedCharacter !== undefined
+      ? Boolean(profile.hasSelectedCharacter)
+      : cur.hasSelectedCharacter
+  };
+  try {
+    localStorage.setItem(ONLINE_PROFILE_STORAGE_KEY, JSON.stringify(next));
+  } catch (_err) {}
+  return next;
+}
+
 export const CHARACTER_OUTFITS = [
   {
     id: 'original_fit',
@@ -287,8 +441,16 @@ export function getAvatarModelSpec(modelId) {
   return CHARACTER_MODELS.find((m) => m.id === modelId) || CHARACTER_MODELS[0];
 }
 
-export function resolveAvatarModelUrl(modelSpec, isIris = false) {
+export function resolveAvatarModelUrl(modelSpec, isIrisOrTarget = false) {
   const spec = typeof modelSpec === 'string' ? getAvatarModelSpec(modelSpec) : (modelSpec || CHARACTER_MODELS[0]);
+  if (isIrisOrTarget === 'online') {
+    if (!spec || spec.id === 'default_avatar') {
+      const profile = loadOnlineProfile();
+      return getOnlineCharacterSpec(profile.characterId).url;
+    }
+    return spec.onlineUrl || spec.taleelUrl || getOnlineCharacterSpec('anthony').url;
+  }
+  const isIris = isIrisOrTarget === true || isIrisOrTarget === 'iris';
   return isIris ? (spec.irisUrl || CHARACTER_MODELS[0].irisUrl) : (spec.taleelUrl || CHARACTER_MODELS[0].taleelUrl);
 }
 
@@ -540,7 +702,8 @@ export async function deleteStudioDriveItem(itemId) {
   _studioItemsCache = _studioItemsCache.filter((it) => it.id !== id);
   // Clean up local saved state references
   const st = loadSavedOutfitState();
-  ['taleel', 'iris'].forEach((k) => {
+  ['taleel', 'iris', 'online'].forEach((k) => {
+    if (!st[k]) return;
     st[k].ownedStudioItems = (st[k].ownedStudioItems || []).filter((x) => x !== id);
     st[k].equippedStudioItems = (st[k].equippedStudioItems || []).filter((x) => x !== id);
   });
@@ -561,6 +724,15 @@ export function loadSavedOutfitState() {
       isBald: false
     },
     iris: {
+      owned: ['original_fit'],
+      equipped: 'original_fit',
+      ownedModels: ['default_avatar'],
+      equippedModel: 'default_avatar',
+      ownedStudioItems: [],
+      equippedStudioItems: [],
+      isBald: false
+    },
+    online: {
       owned: ['original_fit'],
       equipped: 'original_fit',
       ownedModels: ['default_avatar'],
@@ -620,7 +792,8 @@ export function loadSavedOutfitState() {
     };
     return {
       taleel: normalizeTarget(parsed?.taleel),
-      iris: normalizeTarget(parsed?.iris)
+      iris: normalizeTarget(parsed?.iris),
+      online: normalizeTarget(parsed?.online)
     };
   } catch (_err) {
     return fallback;
@@ -643,7 +816,9 @@ export function saveOutfitState(state) {
 export function equipStudioItemInSavedState(studioItem, target = 'both', equipped = true, catalog = null) {
   if (!studioItem?.id) return loadSavedOutfitState();
   const state = loadSavedOutfitState();
-  const targets = target === 'both' ? ['taleel', 'iris'] : [target === 'iris' ? 'iris' : 'taleel'];
+  const targets = target === 'both'
+    ? ['taleel', 'iris', 'online']
+    : [target === 'iris' ? 'iris' : target === 'online' ? 'online' : 'taleel'];
   const list = Array.isArray(catalog) && catalog.length ? catalog : _studioItemsCache;
   const slotById = new Map(list.map((it) => [it.id, it.slotId]));
 

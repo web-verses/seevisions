@@ -47,7 +47,7 @@ import {
   CrashFxManager
 } from './DriveCrashPhysics.js?v=1';
 import { DriveRadioSynth } from './DriveRadioSynth.js?v=3';
-import { DrivePhoneSystem } from './DrivePhoneSystem.js?v=6';
+import { DrivePhoneSystem } from './DrivePhoneSystem.js?v=7';
 import {
   createArchitectureAssetPack,
   buildNeighborhoodHouse,
@@ -155,10 +155,14 @@ import {
   CHARACTER_MODELS,
   CHARACTER_OUTFITS,
   OUTFIT_STORAGE_KEY,
+  ONLINE_CHARACTER_ROSTER,
   STUDIO_ITEMS_PING_KEY,
   STUDIO_ITEMS_CHANNEL,
   getAvatarModelSpec,
   resolveAvatarModelUrl,
+  getOnlineCharacterSpec,
+  loadOnlineProfile,
+  saveOnlineProfile,
   getOutfitSpec,
   loadSavedOutfitState,
   saveOutfitState,
@@ -168,7 +172,7 @@ import {
   applyStudioItemsToCharacterRig,
   loadStudioThumbnailsMap,
   getCachedStudioThumbnailsMap
-} from './DriveOutfits.js?v=5';
+} from './DriveOutfits.js?v=8';
 import {
   DrivePoliceSystem,
   HEAT_MAX_STARS,
@@ -192,7 +196,8 @@ import {
   AMMO_PACK_PRICE,
   AMMO_PACK_ROUNDS
 } from './DriveWeaponsSystem.js?v=3';
-import { DriveInteriorsController } from './DriveInteriorsBuilder.js?v=3';
+import { DriveInteriorsController } from './DriveInteriorsBuilder.js?v=4';
+import { SHELTER_ANCHORS } from './DriveShelterAndBooths.js?v=1';
 import { DriveMotelRoomSystem, ROOM114_BOUNDS } from './DriveMotelRoomSystem.js?v=2';
 import {
   EAST_ISLAND_MIN_X,
@@ -2192,11 +2197,13 @@ export class Driving3DModule {
     this.customSlotTargets = { car: [], road: [], buildings: [], traffic: [] };
     this.textureEdits = {};
     this.createdTextureSets = new Map();
-    this.carX = 3.5;
-    this.carZ = 34;
+    const isStoryLaunch = this.isStoryInstance(config);
+    this.onlineProfile = isStoryLaunch ? null : loadOnlineProfile();
+    this.carX = isStoryLaunch ? 3.5 : SHELTER_ANCHORS.parkedCar.x;
+    this.carZ = isStoryLaunch ? 34 : SHELTER_ANCHORS.parkedCar.z;
     this.carY = 0;
-    this.carYaw = 0;
-    this.camYaw = 0;
+    this.carYaw = isStoryLaunch ? 0 : SHELTER_ANCHORS.parkedCar.yaw;
+    this.camYaw = isStoryLaunch ? 0 : SHELTER_ANCHORS.parkedCar.yaw;
     this.forwardSpeed = 0;
     this.lateralSpeed = 0;
     this.steerAngle = 0;
@@ -2206,14 +2213,14 @@ export class Driving3DModule {
     this.speed = 0;
     this.shakeTimer = 0;
     this.flashCooldown = 0;
-    this.isOnFoot = false;
-    this.playerX = 3.5;
-    this.playerY = 0;
-    this.playerZ = 34;
-    this.playerYaw = 0;
+    this.isOnFoot = !isStoryLaunch;
+    this.playerX = isStoryLaunch ? 3.5 : SHELTER_ANCHORS.spawn.x;
+    this.playerY = isStoryLaunch ? 0 : SHELTER_ANCHORS.spawn.y;
+    this.playerZ = isStoryLaunch ? 34 : SHELTER_ANCHORS.spawn.z;
+    this.playerYaw = isStoryLaunch ? 0 : SHELTER_ANCHORS.spawn.yaw;
     this.playerPitch = 0;
-    this.footCamYaw = 0;
-    this.footCamPitch = 0;
+    this.footCamYaw = isStoryLaunch ? 0 : SHELTER_ANCHORS.spawn.yaw;
+    this.footCamPitch = isStoryLaunch ? 0 : 0.14;
     this.footSpeed = 0;
     this.footVelX = 0;
     this.footVelZ = 0;
@@ -2228,7 +2235,7 @@ export class Driving3DModule {
     this._carEnterTimer = null;
     this.footBobPhase = 0;
     this.footDragging = false;
-    this.footThirdPerson = false;
+    this.footThirdPerson = !isStoryLaunch;
     this.isPointerLocked = false;
     this.partnerL2Active = false;
     this._partnerKeyL2Held = false;
@@ -2445,7 +2452,9 @@ export class Driving3DModule {
     }
     this._lastHeatUiKey = '';
     this.outfitState = loadSavedOutfitState();
-    this.boutiqueTarget = 'taleel';
+    this.boutiqueTarget = isStoryLaunch ? 'taleel' : 'online';
+    this._charSelectModalOpen = false;
+    this._phoneBoothModalOpen = false;
     this.selectedRaceTrackId = 'silver_ring';
     this.raceSubMode = 'solo';
     this.cityRaceCircuit = null;
@@ -2583,6 +2592,18 @@ export class Driving3DModule {
         this.fadeLabelEl.textContent = 'Preparing GPU textures & shaders...';
       }
       this.refreshDayNightAppearance();
+      if (!this.isStoryInstance(config)) {
+        this.playerY = Math.max(
+          SHELTER_ANCHORS.spawn.y,
+          this.sampleElevationAt?.(this.playerX, this.playerZ, SHELTER_ANCHORS.spawn.y) ?? SHELTER_ANCHORS.spawn.y
+        );
+        this.carY = this.sampleElevationAt?.(this.carX, this.carZ, this.carY || 0) ?? (this.carY || 0);
+        if (this.playerCar) {
+          this.playerCar.position.set(this.carX, this.carY, this.carZ);
+          this.playerCar.rotation.set(0, this.carYaw, 0);
+        }
+        this.syncFootModeUI();
+      }
       this.updateWorldStreaming(true);
 
       driveDiagnostics.markStep('running_live');
@@ -2657,6 +2678,8 @@ export class Driving3DModule {
       } else if ((urlShop === 'wardrobe' || urlShop === 'boutique') && !this._consumedUrlShop) {
         this._consumedUrlShop = true;
         void this.openWardrobeBoutique();
+      } else if (!this.isStoryInstance(config) && !loadOnlineProfile().hasSelectedCharacter) {
+        this.openOnlineCharacterSelectModal({ firstEntry: true });
       } else if (driveDiagnostics.previousInterrupted) {
         this.showPickupToast('Last session closed early — check Perf & Crash in 3D Studio (or F8) for details.', 'warning');
       }
@@ -2686,6 +2709,7 @@ export class Driving3DModule {
   async initFirstPersonArms(token) {
     if (!this.THREE || !this.scene || !this.isActive || this.launchToken !== token) return;
     if (this.firstPersonArms) return;
+    const isStory = this.isStoryInstance();
     const arms = new DriveFirstPersonArms(this.THREE);
     if (this.phoneSystem?.phoneGroup) {
       arms.setPhoneGroup(this.phoneSystem.phoneGroup);
@@ -2695,8 +2719,8 @@ export class Driving3DModule {
     }
     this.firstPersonArms = arms;
 
-    // Always instantiate Iris so Boutique Stand ("Look at Iris") works in both Story & Free Drive
-    const iris = new DriveIrisPassenger(this.THREE);
+    // Only instantiate Iris companion in Story Mode (Online spawns the player alone at City Hope Shelter)
+    const iris = isStory ? new DriveIrisPassenger(this.THREE) : null;
     this.irisPassenger = iris;
 
     try {
@@ -2711,26 +2735,28 @@ export class Driving3DModule {
         return;
       }
 
-      const taleelEntry = this.outfitState?.taleel || {};
+      const playerTarget = isStory ? 'taleel' : 'online';
+      const playerEntry = this.outfitState?.[playerTarget] || {};
       const irisEntry = this.outfitState?.iris || {};
-      const taleelModelSpec = getAvatarModelSpec(taleelEntry.equippedModel);
+      const playerModelSpec = getAvatarModelSpec(playerEntry.equippedModel);
       const irisModelSpec = getAvatarModelSpec(irisEntry.equippedModel);
-      const taleelUrl = resolveAvatarModelUrl(taleelModelSpec, false) || 'assets/ntaleel.glb';
+      const playerUrl = resolveAvatarModelUrl(playerModelSpec, isStory ? false : 'online')
+        || (isStory ? 'assets/ntaleel.glb' : 'assets/anothony.glb');
       const irisUrl = resolveAvatarModelUrl(irisModelSpec, true) || 'assets/niris.glb';
       const qp = this._qualityProfile || getQualityProfile();
 
-      if (qp.mobile) {
+      if (qp.mobile || !iris) {
         await arms.load(
           loader,
           this.scene,
-          taleelUrl,
+          playerUrl,
           fbxLoader,
           DEFAULT_IDLE_FBX_URL,
           DEFAULT_WALK_FBX_URL,
           DEFAULT_RUN_FBX_URL,
           { skeletonUtils }
         ).catch((err) => {
-          console.warn('Taleel character rig load failed:', err);
+          console.warn('Player character rig load failed:', err);
           return false;
         });
         if (!this.isActive || this.launchToken !== token || this.firstPersonArms !== arms) {
@@ -2738,38 +2764,40 @@ export class Driving3DModule {
           iris?.dispose();
           return;
         }
-        await new Promise((resolve) => setTimeout(resolve, 40));
-        if (!this.isActive || this.launchToken !== token || this.firstPersonArms !== arms) {
-          arms.dispose();
-          iris?.dispose();
-          return;
-        }
-        await iris.load(
-          loader,
-          this.scene,
-          irisUrl,
-          fbxLoader,
-          DEFAULT_IDLE_FBX_URL,
-          DEFAULT_WALK_FBX_URL,
-          DEFAULT_RUN_FBX_URL,
-          { skeletonUtils }
-        ).catch((err) => {
-          console.warn('Iris character rig load failed:', err);
-          return false;
-        });
-      } else {
-        const loadTasks = [
-          arms.load(
+        if (iris) {
+          await new Promise((resolve) => setTimeout(resolve, 40));
+          if (!this.isActive || this.launchToken !== token || this.firstPersonArms !== arms) {
+            arms.dispose();
+            iris?.dispose();
+            return;
+          }
+          await iris.load(
             loader,
             this.scene,
-            taleelUrl,
+            irisUrl,
             fbxLoader,
             DEFAULT_IDLE_FBX_URL,
             DEFAULT_WALK_FBX_URL,
             DEFAULT_RUN_FBX_URL,
             { skeletonUtils }
           ).catch((err) => {
-            console.warn('Taleel character rig load failed:', err);
+            console.warn('Iris character rig load failed:', err);
+            return false;
+          });
+        }
+      } else {
+        const loadTasks = [
+          arms.load(
+            loader,
+            this.scene,
+            playerUrl,
+            fbxLoader,
+            DEFAULT_IDLE_FBX_URL,
+            DEFAULT_WALK_FBX_URL,
+            DEFAULT_RUN_FBX_URL,
+            { skeletonUtils }
+          ).catch((err) => {
+            console.warn('Player character rig load failed:', err);
             return false;
           }),
           iris.load(
@@ -2803,13 +2831,21 @@ export class Driving3DModule {
       }
       // Fetch published Outfit Studio items and apply saved clothing/accessories + hair state
       await fetchStudioDriveItems({ force: true }).catch(() => []);
-      if (qp.mobile) {
-        await arms.applyOutfit(getOutfitSpec(taleelEntry.equipped), taleelModelSpec, taleelEntry).catch(() => false);
-        await (iris ? iris.applyOutfit(getOutfitSpec(irisEntry.equipped), irisModelSpec, irisEntry).catch(() => false) : Promise.resolve());
+      if (qp.mobile || !iris) {
+        await arms.applyOutfit(getOutfitSpec(playerEntry.equipped), playerModelSpec, {
+          ...playerEntry,
+          targetOverride: isStory ? 'taleel' : 'online'
+        }).catch(() => false);
+        if (iris) {
+          await iris.applyOutfit(getOutfitSpec(irisEntry.equipped), irisModelSpec, irisEntry).catch(() => false);
+        }
       } else {
         await Promise.all([
-          arms.applyOutfit(getOutfitSpec(taleelEntry.equipped), taleelModelSpec, taleelEntry).catch(() => false),
-          iris ? iris.applyOutfit(getOutfitSpec(irisEntry.equipped), irisModelSpec, irisEntry).catch(() => false) : Promise.resolve()
+          arms.applyOutfit(getOutfitSpec(playerEntry.equipped), playerModelSpec, {
+            ...playerEntry,
+            targetOverride: isStory ? 'taleel' : 'online'
+          }).catch(() => false),
+          iris.applyOutfit(getOutfitSpec(irisEntry.equipped), irisModelSpec, irisEntry).catch(() => false)
         ]);
       }
       if (this.streetMission?.stage === 'meet_zack') {
@@ -4618,6 +4654,40 @@ export class Driving3DModule {
           </div>
         </div>
       </section>
+
+      <section class="driving-modal is-hidden" id="driving-char-select-modal" role="dialog" aria-modal="true" aria-label="Online Character Selection">
+        <div class="driving-modal-card char-select-modal-card">
+          <header class="char-select-head">
+            <div>
+              <span class="emote-drawer-kicker">CITY HOPE SHELTER · ONLINE CHARACTER</span>
+              <h2 class="char-select-title">Choose Your Online Character</h2>
+              <p class="char-select-sub">You begin Online Mode at City Hope Shelter as your own character — only Anthony is unlocked right now.</p>
+            </div>
+            <button type="button" class="driving-btn driving-btn-sm is-hidden" id="btn-char-select-close">Close (Esc)</button>
+          </header>
+          <div class="char-select-handle-row">
+            <label for="input-online-handle">Online Citizen Name</label>
+            <input type="text" id="input-online-handle" maxlength="24" placeholder="Anthony">
+          </div>
+          <div class="char-select-grid" id="char-select-grid"></div>
+          <footer class="char-select-foot">
+            <span class="char-select-note" id="char-select-status">Anthony selected · Unlocked for Online Free Drive</span>
+            <button type="button" class="driving-btn driving-btn-primary" id="btn-char-select-confirm">Start as Anthony</button>
+          </footer>
+        </div>
+      </section>
+
+      <section class="driving-modal is-hidden" id="driving-phonebooth-modal" role="dialog" aria-modal="true" aria-label="Street Telephone Booth">
+        <div class="driving-modal-card phonebooth-modal-card">
+          <span class="emote-drawer-kicker" id="phonebooth-kicker">CITY PAYPHONE NETWORK</span>
+          <h2 class="char-select-title" id="phonebooth-title">Street Telephone Booth</h2>
+          <p class="char-select-sub" id="phonebooth-desc"></p>
+          <div class="phonebooth-actions">
+            <button type="button" class="driving-btn driving-btn-primary" id="btn-phonebooth-switch">Switch Mode</button>
+            <button type="button" class="driving-btn" id="btn-phonebooth-cancel">Hang Up (Esc)</button>
+          </div>
+        </div>
+      </section>
     `;
 
     this.canvasWrapEl = document.getElementById('driving-canvas-wrap');
@@ -6104,6 +6174,29 @@ export class Driving3DModule {
         const key = btn.dataset.emoteKey;
         if (key) void this.triggerEmoteAction(key);
       });
+    });
+
+    this.charSelectModalEl = document.getElementById('driving-char-select-modal');
+    this.charSelectGridEl = document.getElementById('char-select-grid');
+    this.charSelectHandleEl = document.getElementById('input-online-handle');
+    this.charSelectStatusEl = document.getElementById('char-select-status');
+    this.charSelectCloseBtnEl = document.getElementById('btn-char-select-close');
+    document.getElementById('btn-char-select-confirm')?.addEventListener('click', () => {
+      void this.applyOnlineCharacterSelection();
+    });
+    this.charSelectCloseBtnEl?.addEventListener('click', () => {
+      this.closeOnlineCharacterSelectModal();
+    });
+
+    this.phoneBoothModalEl = document.getElementById('driving-phonebooth-modal');
+    this.phoneBoothTitleEl = document.getElementById('phonebooth-title');
+    this.phoneBoothDescEl = document.getElementById('phonebooth-desc');
+    this.phoneBoothSwitchBtnEl = document.getElementById('btn-phonebooth-switch');
+    this.phoneBoothSwitchBtnEl?.addEventListener('click', () => {
+      this.confirmTelephoneBoothSwitch();
+    });
+    document.getElementById('btn-phonebooth-cancel')?.addEventListener('click', () => {
+      this.closeTelephoneBoothModal();
     });
 
     this.initCustomsPanelBindings();
@@ -8358,6 +8451,20 @@ export class Driving3DModule {
     this.phoneSystem = new DrivePhoneSystem(THREE, {
       getCash: () => this.cash,
       getWalletState: () => this.getWalletSnapshot(),
+      getPlayerIdentity: () => {
+        const isOnline = !this.isStoryInstance();
+        if (!isOnline) {
+          return { isOnline: false, characterId: 'taleel', name: 'Taleel', subtitle: 'Room 114 · Story' };
+        }
+        const profile = this.onlineProfile || loadOnlineProfile();
+        const spec = getOnlineCharacterSpec(profile.characterId);
+        return {
+          isOnline: true,
+          characterId: spec.id,
+          name: profile.handle || spec.name || 'Anthony',
+          subtitle: `${spec.name} · City Hope Shelter`
+        };
+      },
       onSetWalletMode: (mode) => this.setWalletMode(mode),
       onDepositJointSavings: (amt, src) => this.depositToJointSavings(amt, src),
       addCash: (amt, label = 'Night Courier') => {
@@ -20531,6 +20638,14 @@ export class Driving3DModule {
           'taleeldress.glb',
           'irisdress.glb',
           'rigged_arms.glb',
+          'zack.glb',
+          'anothony.glb',
+          'zachnew.glb',
+          'skylar.glb',
+          'dez.glb',
+          'promoter.glb',
+          'bad guy1.glb',
+          'bad guy2.glb',
           'dodge_charger_srt_police.glb',
           'police car1.glb'
         ]);
@@ -21960,13 +22075,17 @@ export class Driving3DModule {
   _appendMallStudioBoutique() {
     if (!this.interiorMenuEl) return;
     this.outfitState = loadSavedOutfitState();
-    const isPartner = this.boutiqueTarget === 'iris';
-    const targetState = this.outfitState?.[this.boutiqueTarget] || {
+    const fallbackTarget = this.isStoryInstance() ? 'taleel' : 'online';
+    if (!this.isStoryInstance()) this.boutiqueTarget = 'online';
+    const activeTarget = this.boutiqueTarget || fallbackTarget;
+    const isPartner = activeTarget === 'iris';
+    const targetState = this.outfitState?.[activeTarget] || {
       ownedStudioItems: [],
       equippedStudioItems: [],
       isBald: false
     };
-    this._renderStudioBoutiqueSections(this.interiorMenuEl, this.boutiqueTarget, targetState, isPartner, () => {
+    this._renderStudioBoutiqueSections(this.interiorMenuEl, activeTarget, targetState, isPartner, () => {
+      if (!this.isStoryInstance()) return;
       this.boutiqueTarget = this.boutiqueTarget === 'iris' ? 'taleel' : 'iris';
       this._gpMenuIndex = 0;
       this.renderInteriorMenu(DISTRICT_INTERIOR_CONFIGS.mall.sections);
@@ -21976,10 +22095,14 @@ export class Driving3DModule {
   }
 
   _getStudioItemsForTarget(targetKey = 'taleel') {
-    const t = targetKey === 'iris' ? 'iris' : 'taleel';
-    return (getCachedStudioDriveItems() || []).filter(
-      (it) => it && (it.targetCharacter === 'both' || it.targetCharacter === t || !it.targetCharacter)
-    );
+    const t = targetKey === 'iris' ? 'iris' : targetKey === 'online' ? 'online' : 'taleel';
+    return (getCachedStudioDriveItems() || []).filter((it) => {
+      if (!it) return false;
+      if (t === 'online') {
+        return !it.targetCharacter || it.targetCharacter === 'both' || it.targetCharacter === 'online' || it.targetCharacter === 'taleel';
+      }
+      return it.targetCharacter === 'both' || it.targetCharacter === t || !it.targetCharacter;
+    });
   }
 
   _formatStudioSlotLabel(slotId) {
@@ -22009,8 +22132,15 @@ export class Driving3DModule {
     this.outfitState = loadSavedOutfitState();
     this.interiorMenuEl.innerHTML = '';
 
+    const isStory = this.isStoryInstance();
+    if (!isStory) {
+      this.boutiqueTarget = 'online';
+    } else if (this.boutiqueTarget === 'online') {
+      this.boutiqueTarget = 'taleel';
+    }
     const isPartner = this.boutiqueTarget === 'iris';
-    const targetName = isPartner ? 'Iris ♥' : 'Taleel';
+    const onlineName = this.getLocalDriverDisplayName() || 'Anthony';
+    const targetName = isPartner ? 'Iris ♥' : (this.boutiqueTarget === 'online' ? onlineName : 'Taleel');
     const targetState = this.outfitState?.[this.boutiqueTarget] || {
       owned: ['original_fit'],
       equipped: 'original_fit',
@@ -22034,10 +22164,14 @@ export class Driving3DModule {
     const pills = document.createElement('div');
     pills.className = 'boutique-recipient-pills';
 
-    [
-      { id: 'taleel', label: 'Me (Taleel)', heart: false },
-      { id: 'iris', label: 'Partner (Iris)', heart: true }
-    ].forEach((opt) => {
+    const targetTabs = isStory
+      ? [
+          { id: 'taleel', label: 'Me (Taleel)', heart: false },
+          { id: 'iris', label: 'Partner (Iris)', heart: true }
+        ]
+      : [{ id: 'online', label: `Me (${onlineName})`, heart: false }];
+
+    targetTabs.forEach((opt) => {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.dataset.gpTab = opt.id;
@@ -22075,6 +22209,7 @@ export class Driving3DModule {
 
     // Custom Outfit Studio Clothing & Individual Accessories FIRST (above scroll fold!)
     this._renderStudioBoutiqueSections(this.interiorMenuEl, this.boutiqueTarget, targetState, isPartner, () => {
+      if (!this.isStoryInstance()) return;
       this.boutiqueTarget = this.boutiqueTarget === 'iris' ? 'taleel' : 'iris';
       this._gpMenuIndex = 0;
       this.renderBoutiqueInterior();
@@ -22086,7 +22221,7 @@ export class Driving3DModule {
     modelTitle.className = 'driving-interior-section-title';
     modelTitle.innerHTML = isPartner
       ? 'Base Outfits &amp; Hair · Iris <span class="boutique-heart-icon">&#9829;</span>'
-      : 'Base Outfits &amp; Hair · Taleel';
+      : `Base Outfits &amp; Hair · ${targetName}`;
     modelSec.appendChild(modelTitle);
 
     const modelGrid = document.createElement('div');
@@ -22276,7 +22411,7 @@ export class Driving3DModule {
   }
 
   _ensureVisibleOutfitViewForTarget(target) {
-    if (target !== 'taleel') return '';
+    if (target === 'iris') return '';
     if (this.isOnFoot && !this.footThirdPerson) {
       this.footThirdPerson = true;
       this.footCamYaw = this.playerYaw;
@@ -22299,23 +22434,32 @@ export class Driving3DModule {
 
   async toggleCharacterBaldMode(targetKey = 'taleel', opts = {}) {
     this.outfitState = loadSavedOutfitState();
-    const target = targetKey === 'iris' ? 'iris' : 'taleel';
-    const entry = this.outfitState[target];
+    const target = targetKey === 'iris' ? 'iris' : targetKey === 'online' ? 'online' : 'taleel';
+    const entry = this.outfitState[target] || (this.outfitState[target] = {
+      owned: ['original_fit'],
+      equipped: 'original_fit',
+      ownedModels: ['default_avatar'],
+      equippedModel: 'default_avatar',
+      ownedStudioItems: [],
+      equippedStudioItems: [],
+      isBald: false
+    });
     entry.isBald = !Boolean(entry.isBald);
     saveOutfitState(this.outfitState);
 
     const rig = target === 'iris' ? this.irisPassenger : this.firstPersonArms;
     if (rig) {
-      rig.activeTargetOutfitState = entry;
+      rig.activeTargetOutfitState = { ...entry, targetOverride: target };
       const studioCatalog = getCachedStudioDriveItems();
       await applyStudioItemsToCharacterRig(rig, studioCatalog, entry);
     }
 
+    const actorLabel = target === 'iris' ? 'Iris' : (target === 'online' ? (this.getLocalDriverDisplayName() || 'Anthony') : 'Taleel');
     const camNote = this._ensureVisibleOutfitViewForTarget(target);
     this.playInteractionAudio('choice');
     const msg = (entry.isBald
-      ? `${target === 'iris' ? 'Iris' : 'Taleel'} is now bald!`
-      : `Restored ${target === 'iris' ? 'Iris' : 'Taleel'}'s hair.`) + camNote;
+      ? `${actorLabel} is now bald!`
+      : `Restored ${actorLabel}'s hair.`) + camNote;
     if (opts.interior && this.interiorNoteEl) {
       this.interiorNoteEl.classList.remove('is-warn');
       this.interiorNoteEl.classList.add('is-success');
@@ -22330,8 +22474,16 @@ export class Driving3DModule {
   async buyOrToggleStudioItem(studioItem, targetKey = 'taleel', opts = {}) {
     if (!studioItem?.id) return;
     this.outfitState = loadSavedOutfitState();
-    const target = targetKey === 'iris' ? 'iris' : 'taleel';
-    const entry = this.outfitState[target];
+    const target = targetKey === 'iris' ? 'iris' : targetKey === 'online' ? 'online' : 'taleel';
+    const entry = this.outfitState[target] || (this.outfitState[target] = {
+      owned: ['original_fit'],
+      equipped: 'original_fit',
+      ownedModels: ['default_avatar'],
+      equippedModel: 'default_avatar',
+      ownedStudioItems: [],
+      equippedStudioItems: [],
+      isBald: false
+    });
     const ownedSet = new Set(entry.ownedStudioItems || []);
     const equippedList = Array.isArray(entry.equippedStudioItems) ? entry.equippedStudioItems.slice() : [];
     const wasEquipped = equippedList.includes(studioItem.id);
@@ -22382,7 +22534,7 @@ export class Driving3DModule {
     this.boutiquePreviewStudioItem = null;
     const rig = target === 'iris' ? this.irisPassenger : this.firstPersonArms;
     if (rig) {
-      rig.activeTargetOutfitState = entry;
+      rig.activeTargetOutfitState = { ...entry, targetOverride: target };
       await applyStudioItemsToCharacterRig(rig, catalog, entry);
       if (target === 'iris' && !wasEquipped) {
         this.showHeartPopup('Iris ♥');
@@ -22414,7 +22566,7 @@ export class Driving3DModule {
   async buyOrEquipAvatarModel(modelSpec, targetKey = 'taleel') {
     if (!modelSpec || !this.isInsideBuilding) return;
     if (!this.outfitState) this.outfitState = loadSavedOutfitState();
-    const target = targetKey === 'iris' ? 'iris' : 'taleel';
+    const target = targetKey === 'iris' ? 'iris' : targetKey === 'online' ? 'online' : 'taleel';
     const entry = this.outfitState[target] || (this.outfitState[target] = {
       owned: ['original_fit'],
       equipped: 'original_fit',
@@ -22448,23 +22600,24 @@ export class Driving3DModule {
     saveOutfitState(this.outfitState);
 
     const activeFit = getOutfitSpec(entry.equipped || 'original_fit');
-    if (target === 'taleel') {
-      await this.firstPersonArms?.applyOutfit?.(activeFit, modelSpec, entry);
-    } else {
+    if (target === 'iris') {
       await this.irisPassenger?.applyOutfit?.(activeFit, modelSpec, entry);
       this.showHeartPopup('Iris ♥');
       if (price > 0) {
         this.playIrisGiftExchange();
       }
+    } else {
+      await this.firstPersonArms?.applyOutfit?.(activeFit, modelSpec, { ...entry, targetOverride: target });
     }
 
     this.playInteractionAudio(price > 0 ? 'purchase' : 'choice');
     if (this.interiorNoteEl) {
       this.interiorNoteEl.classList.remove('is-warn');
       this.interiorNoteEl.classList.add('is-success');
+      const actorLabel = target === 'iris' ? 'Iris' : (target === 'online' ? (this.getLocalDriverDisplayName() || 'Anthony') : 'Taleel');
       const roleTitle = target === 'iris' ? modelSpec.irisLabel : modelSpec.taleelLabel;
       this.interiorNoteEl.textContent = alreadyOwned
-        ? `Swapped ${target === 'iris' ? 'Iris' : 'Taleel'} to ${roleTitle}`
+        ? `Swapped ${actorLabel} to ${roleTitle}`
         : `Bought & activated ${roleTitle} (-${this.formatCurrency(price)})!`;
     }
 
@@ -22476,7 +22629,7 @@ export class Driving3DModule {
   async buyOrEquipOutfit(outfit, targetKey = 'taleel') {
     if (!outfit || !this.isInsideBuilding) return;
     if (!this.outfitState) this.outfitState = loadSavedOutfitState();
-    const target = targetKey === 'iris' ? 'iris' : 'taleel';
+    const target = targetKey === 'iris' ? 'iris' : targetKey === 'online' ? 'online' : 'taleel';
     const entry = this.outfitState[target] || (this.outfitState[target] = {
       owned: ['original_fit'],
       equipped: 'original_fit',
@@ -22510,14 +22663,14 @@ export class Driving3DModule {
     saveOutfitState(this.outfitState);
 
     const activeModelSpec = getAvatarModelSpec(entry.equippedModel || 'default_avatar');
-    if (target === 'taleel') {
-      await this.firstPersonArms?.applyOutfit?.(outfit, activeModelSpec, entry);
-    } else {
+    if (target === 'iris') {
       await this.irisPassenger?.applyOutfit?.(outfit, activeModelSpec, entry);
       this.showHeartPopup('Iris ♥');
       if (price > 0) {
         this.playIrisGiftExchange();
       }
+    } else {
+      await this.firstPersonArms?.applyOutfit?.(outfit, activeModelSpec, { ...entry, targetOverride: target });
     }
 
     this.playInteractionAudio(price > 0 ? 'purchase' : 'choice');
@@ -22801,7 +22954,9 @@ export class Driving3DModule {
     this.boutiquePreviewStudioItem = null;
     this._gpMenuIndex = 0;
 
-    if (chosenTarget === 'taleel' || chosenTarget === 'iris') {
+    if (!this.isStoryInstance()) {
+      this.enterLockedBoutiquePreview('online');
+    } else if (chosenTarget === 'taleel' || chosenTarget === 'iris') {
       this.enterLockedBoutiquePreview(chosenTarget);
     } else {
       // Ask which character to view BEFORE loading into the 3D fitting preview
@@ -22815,7 +22970,7 @@ export class Driving3DModule {
   }
 
   enterLockedBoutiquePreview(targetKey = 'taleel') {
-    const target = targetKey === 'iris' ? 'iris' : 'taleel';
+    const target = targetKey === 'iris' ? 'iris' : (targetKey === 'online' || !this.isStoryInstance()) ? 'online' : 'taleel';
     this.outfitState = loadSavedOutfitState();
     const entry = this.outfitState?.[target] || {};
     const equippedModelId = entry.equippedModel || 'default_avatar';
@@ -22868,7 +23023,7 @@ export class Driving3DModule {
     const panel = this.boutiqueStandPanelEl;
     if (!panel || this.activeShopMode !== 'boutique') return;
     this.outfitState = loadSavedOutfitState();
-    const target = this.boutiqueStandTarget === 'iris' ? 'iris' : 'taleel';
+    const target = this.boutiqueStandTarget === 'iris' ? 'iris' : this.boutiqueStandTarget === 'online' ? 'online' : 'taleel';
     const entry = this.outfitState[target] || {
       owned: ['original_fit'],
       equipped: 'original_fit',
@@ -22989,9 +23144,9 @@ export class Driving3DModule {
   async previewBoutiqueModel(modelId, opts = {}) {
     const modelSpec = getAvatarModelSpec(modelId);
     if (!modelSpec || this.activeShopMode !== 'boutique') return;
-    const target = this.boutiqueStandTarget === 'iris' ? 'iris' : 'taleel';
+    const target = this.boutiqueStandTarget === 'iris' ? 'iris' : this.boutiqueStandTarget === 'online' ? 'online' : 'taleel';
     const rig = target === 'iris' ? this.irisPassenger : this.firstPersonArms;
-    const expectedUrl = resolveAvatarModelUrl(modelSpec, target === 'iris');
+    const expectedUrl = resolveAvatarModelUrl(modelSpec, target === 'online' ? 'online' : target === 'iris');
     if (
       this._boutiqueLastPreviewModelId === modelSpec.id &&
       rig?.activeModelUrl === expectedUrl
@@ -23004,7 +23159,7 @@ export class Driving3DModule {
     this._boutiqueLastPreviewModelId = modelSpec.id;
     this._updateBoutiqueOptionStates();
 
-    await rig?.applyOutfit?.(fitSpec, modelSpec, entry);
+    await rig?.applyOutfit?.(fitSpec, modelSpec, { ...entry, targetOverride: target });
     if (this.activeShopMode !== 'boutique') return;
     rig?.triggerExpression?.('smile', 2.2);
     rig?.triggerTalk?.(1.1, 0.72);
@@ -23017,7 +23172,7 @@ export class Driving3DModule {
     const modelSpec = getAvatarModelSpec(modelId);
     if (!modelSpec) return;
     if (!this.outfitState) this.outfitState = loadSavedOutfitState();
-    const target = this.boutiqueStandTarget === 'iris' ? 'iris' : 'taleel';
+    const target = this.boutiqueStandTarget === 'iris' ? 'iris' : this.boutiqueStandTarget === 'online' ? 'online' : 'taleel';
     const entry = this.outfitState[target] || (this.outfitState[target] = {
       owned: ['original_fit'],
       equipped: 'original_fit',
@@ -23047,11 +23202,7 @@ export class Driving3DModule {
     this._updateBoutiqueOptionStates();
 
     const fitSpec = getOutfitSpec(entry.equipped || 'original_fit');
-    if (target === 'taleel') {
-      await this.firstPersonArms?.applyOutfit?.(fitSpec, modelSpec, entry);
-      this.firstPersonArms?.triggerExpression?.('smile', 2.6);
-      this.firstPersonArms?.triggerTalk?.(1.7, 0.85);
-    } else {
+    if (target === 'iris') {
       await this.irisPassenger?.applyOutfit?.(fitSpec, modelSpec, entry);
       this.irisPassenger?.triggerExpression?.('smile', 2.8);
       if (!(price > 0)) {
@@ -23063,6 +23214,10 @@ export class Driving3DModule {
       if (price > 0) {
         this.playIrisGiftExchange();
       }
+    } else {
+      await this.firstPersonArms?.applyOutfit?.(fitSpec, modelSpec, { ...entry, targetOverride: target });
+      this.firstPersonArms?.triggerExpression?.('smile', 2.6);
+      this.firstPersonArms?.triggerTalk?.(1.7, 0.85);
     }
     this.context?.engine?.moduleManager?.getModule?.('audio')?.playSfx?.('choice');
     const roleTitle = target === 'iris' ? modelSpec.irisLabel : modelSpec.taleelLabel;
@@ -23080,14 +23235,14 @@ export class Driving3DModule {
   async previewBoutiqueOutfit(outfitId) {
     const spec = getOutfitSpec(outfitId);
     if (!spec) return;
-    const target = this.boutiqueStandTarget === 'iris' ? 'iris' : 'taleel';
+    const target = this.boutiqueStandTarget === 'iris' ? 'iris' : this.boutiqueStandTarget === 'online' ? 'online' : 'taleel';
     const entry = this.outfitState?.[target] || {};
     const activeModelSpec = getAvatarModelSpec(this.boutiquePreviewModelId || entry.equippedModel || 'default_avatar');
     this.boutiquePreviewOutfitId = outfitId;
     if (target === 'iris') {
       await this.irisPassenger?.applyOutfit?.(spec, activeModelSpec, entry);
     } else {
-      await this.firstPersonArms?.applyOutfit?.(spec, activeModelSpec, entry);
+      await this.firstPersonArms?.applyOutfit?.(spec, activeModelSpec, { ...entry, targetOverride: target });
     }
     this.showPickupToast(`Trying on ${spec.name}`, 'info');
     this._updateBoutiqueOptionStates();
@@ -23095,7 +23250,7 @@ export class Driving3DModule {
 
   async previewBoutiqueStudioItem(studioItemId, opts = {}) {
     if (this.activeShopMode !== 'boutique') return;
-    const target = this.boutiqueStandTarget === 'iris' ? 'iris' : 'taleel';
+    const target = this.boutiqueStandTarget === 'iris' ? 'iris' : this.boutiqueStandTarget === 'online' ? 'online' : 'taleel';
     const rig = target === 'iris' ? this.irisPassenger : this.firstPersonArms;
     if (!rig || !rig.ready) return;
     const catalog = getCachedStudioDriveItems();
@@ -23112,7 +23267,7 @@ export class Driving3DModule {
       previewEq = previewEq.filter((id) => slotById.get(id) !== sItem.slotId);
     }
     previewEq.push(studioItemId);
-    const previewState = { ...baseEntry, equippedStudioItems: previewEq };
+    const previewState = { ...baseEntry, equippedStudioItems: previewEq, targetOverride: target };
 
     await applyStudioItemsToCharacterRig(rig, catalog, previewState);
     if (!opts.quiet) {
@@ -23124,7 +23279,7 @@ export class Driving3DModule {
     const outfit = getOutfitSpec(outfitId);
     if (!outfit) return;
     this.outfitState = loadSavedOutfitState();
-    const target = this.boutiqueStandTarget === 'iris' ? 'iris' : 'taleel';
+    const target = this.boutiqueStandTarget === 'iris' ? 'iris' : this.boutiqueStandTarget === 'online' ? 'online' : 'taleel';
     const entry = this.outfitState[target] || (this.outfitState[target] = {
       owned: ['original_fit'],
       equipped: 'original_fit',
@@ -23154,19 +23309,20 @@ export class Driving3DModule {
     this.boutiquePreviewOutfitId = null;
 
     const activeModelSpec = getAvatarModelSpec(entry.equippedModel || 'default_avatar');
-    if (target === 'taleel') {
-      await this.firstPersonArms?.applyOutfit?.(outfit, activeModelSpec, entry);
-    } else {
+    if (target === 'iris') {
       await this.irisPassenger?.applyOutfit?.(outfit, activeModelSpec, entry);
       this.showHeartPopup('Iris ♥');
       if (price > 0) {
         this.playIrisGiftExchange();
       }
+    } else {
+      await this.firstPersonArms?.applyOutfit?.(outfit, activeModelSpec, { ...entry, targetOverride: target });
     }
     this.context?.engine?.moduleManager?.getModule?.('audio')?.playSfx?.('choice');
+    const actorLabel = target === 'iris' ? 'Iris ♥' : target === 'online' ? (this.getLocalDriverDisplayName() || 'Anthony') : 'Taleel';
     this.showPickupToast(
       alreadyOwned
-        ? `Equipped ${outfit.name} on ${target === 'iris' ? 'Iris ♥' : 'Taleel'}`
+        ? `Equipped ${outfit.name} on ${actorLabel}`
         : `Bought & equipped ${outfit.name}!`,
       'cash'
     );
@@ -23177,7 +23333,8 @@ export class Driving3DModule {
     const panel = this.boutiqueStandPanelEl;
     if (!panel) return;
     this.outfitState = loadSavedOutfitState();
-    const target = this.boutiqueStandTarget === 'iris' ? 'iris' : 'taleel';
+    const target = this.boutiqueStandTarget === 'iris' ? 'iris' : this.boutiqueStandTarget === 'online' ? 'online' : 'taleel';
+    const targetLabel = target === 'iris' ? 'Iris ♥' : target === 'online' ? (this.getLocalDriverDisplayName() || 'Anthony') : 'Taleel';
     const entry = this.outfitState[target] || {
       owned: ['original_fit'],
       equipped: 'original_fit',
@@ -23241,7 +23398,7 @@ export class Driving3DModule {
     panel.innerHTML = `
       <div class="shop-overlay-head">
         <div>
-          <span class="shop-overlay-kicker">3D Fitting Preview · ${target === 'iris' ? 'Iris ♥' : 'Taleel'}</span>
+          <span class="shop-overlay-kicker">3D Fitting Preview · ${targetLabel}</span>
           <h2 class="shop-overlay-title">Neon Threads Boutique</h2>
         </div>
         <span class="shop-overlay-cash">${this.formatCurrency(this.cash)}</span>
@@ -23382,7 +23539,7 @@ export class Driving3DModule {
 
   async _restoreBoutiqueStandPreview() {
     if (!this.boutiquePreviewOutfitId && !this.boutiquePreviewModelId && !this.boutiquePreviewStudioItem) return;
-    const target = this.boutiqueStandTarget === 'iris' ? 'iris' : 'taleel';
+    const target = this.boutiqueStandTarget === 'iris' ? 'iris' : this.boutiqueStandTarget === 'online' ? 'online' : 'taleel';
     const entry = this.outfitState?.[target] || {};
     const eqSpec = getOutfitSpec(entry.equipped || 'original_fit');
     const eqModelSpec = getAvatarModelSpec(entry.equippedModel || 'default_avatar');
@@ -23393,7 +23550,7 @@ export class Driving3DModule {
     if (target === 'iris') {
       await this.irisPassenger?.applyOutfit?.(eqSpec, eqModelSpec, entry);
     } else {
-      await this.firstPersonArms?.applyOutfit?.(eqSpec, eqModelSpec, entry);
+      await this.firstPersonArms?.applyOutfit?.(eqSpec, eqModelSpec, { ...entry, targetOverride: target });
     }
   }
 
@@ -25984,6 +26141,22 @@ export class Driving3DModule {
       if (e.code === 'KeyE' || e.code === 'Escape') {
         e.preventDefault();
         this.exitCustomsGarage();
+      }
+      return;
+    }
+
+    if (this._charSelectModalOpen) {
+      if (e.code === 'Escape' && !this._charSelectFirstEntry) {
+        e.preventDefault();
+        this.closeOnlineCharacterSelectModal();
+      }
+      return;
+    }
+
+    if (this._phoneBoothModalOpen) {
+      if (e.code === 'Escape') {
+        e.preventDefault();
+        this.closeTelephoneBoothModal();
       }
       return;
     }
@@ -32668,9 +32841,13 @@ export class Driving3DModule {
   // SHARED-SERVER & CLOUD P2P 3D DRIVE MULTIPLAYER
   // ==========================================================================
   getLocalDriverDisplayName() {
+    if (!this.isStoryInstance()) {
+      const profile = this.onlineProfile || loadOnlineProfile();
+      if (profile?.handle) return profile.handle;
+    }
     const acc = AccountService.getState?.();
     const raw = acc?.profile?.displayName || acc?.user?.displayName || '';
-    return raw.trim() || this.assignedDriverName || '';
+    return raw.trim() || this.assignedDriverName || (this.isStoryInstance() ? 'Taleel' : 'Anthony');
   }
 
   getLocalVehicleSyncProps() {
@@ -33073,7 +33250,7 @@ export class Driving3DModule {
           this.assignedDriverName = msg.name.trim();
         }
 
-        if (!this.hasMovedFromSpawn && msg.spawn) {
+        if (!this.hasMovedFromSpawn && msg.spawn && this.isStoryInstance(config)) {
           this.carX = Number.isFinite(Number(msg.spawn.x)) ? Number(msg.spawn.x) : this.carX;
           this.carZ = Number.isFinite(Number(msg.spawn.z)) ? Number(msg.spawn.z) : this.carZ;
           const spawnYaw = Number.isFinite(Number(msg.spawn.yaw)) ? Number(msg.spawn.yaw) : 0;
@@ -35599,6 +35776,10 @@ export class Driving3DModule {
     pushPoi('Everglades Mud Trailhead', 'Swamp Trail Entrance', -534, 224, '#47d98c');
     DEALERSHIP_BRANDS.forEach((d) => {
       pushPoi(d.name, `Brand Dealership · ${d.brandTag}`, d.x, d.apronZ || d.z, d.accentHex);
+    });
+    const shelterPois = this.interiorsController?.shelterAndBooths?.getPoiList?.() || [];
+    shelterPois.forEach((sp) => {
+      pushPoi(sp.label, sp.category, sp.x, sp.z, sp.color || '#52ecff');
     });
 
     const curX = this.isOnFoot ? this.playerX : this.carX;
@@ -39047,5 +39228,188 @@ export class Driving3DModule {
 
       ctx.restore();
     }
+  }
+
+  handleShelterMealAction() {
+    if (!this.isActive) return;
+    this.hunger = 100;
+    this.thirst = 100;
+    this.saveVitals({ hunger: 100, thirst: 100 }, true);
+    this.updateFuelAndStatusUI();
+    this.syncInteriorStats();
+    this.playInteractionAudio('choice');
+    this.showPickupToast('Hot Shelter Soup & Coffee · Hunger & Thirst restored to 100%!', 'info');
+    if (this.statusBadgeEl) {
+      this.statusBadgeEl.textContent = 'City Hope Shelter Kitchen · Hunger & Thirst restored for free!';
+    }
+  }
+
+  handleShelterRestAction() {
+    if (!this.isActive) return;
+    this.hunger = Math.min(100, (Number(this.hunger) || 80) + 12);
+    this.thirst = Math.min(100, (Number(this.thirst) || 80) + 12);
+    this.saveVitals({ hunger: this.hunger, thirst: this.thirst }, true);
+    this.firstPersonArms?.setDrunkMode?.(false);
+    this.updateFuelAndStatusUI();
+    this.playInteractionAudio('choice');
+    this.showPickupToast('Rested on Shelter Bunk · Refreshed & ready for the streets!', 'info');
+    if (this.statusBadgeEl) {
+      this.statusBadgeEl.textContent = 'City Hope Shelter Bunks · Rested and ready.';
+    }
+  }
+
+  openOnlineCharacterSelectModal({ firstEntry = false } = {}) {
+    if (!this.charSelectModalEl) return;
+    if (document.pointerLockElement && typeof document.exitPointerLock === 'function') {
+      try { document.exitPointerLock(); } catch (_err) {}
+    }
+    this.isPointerLocked = false;
+    this.footDragging = false;
+    this._charSelectModalOpen = true;
+    this._charSelectFirstEntry = Boolean(firstEntry);
+
+    const profile = loadOnlineProfile();
+    this._charSelectChoiceId = profile.characterId || 'anthony';
+    if (this.charSelectHandleEl) {
+      this.charSelectHandleEl.value = profile.handle || 'Anthony';
+    }
+    if (this.charSelectCloseBtnEl) {
+      this.charSelectCloseBtnEl.classList.toggle('is-hidden', Boolean(firstEntry));
+    }
+
+    if (this.charSelectGridEl) {
+      this.charSelectGridEl.innerHTML = ONLINE_CHARACTER_ROSTER.map((charSpec) => {
+        const isUnlocked = Boolean(charSpec.unlocked);
+        const isSelected = isUnlocked && charSpec.id === this._charSelectChoiceId;
+        return `
+          <button type="button"
+            class="char-select-card${isSelected ? ' is-selected' : ''}${isUnlocked ? '' : ' is-locked'}"
+            data-online-char="${charSpec.id}">
+            <span class="char-select-card-badge">${isUnlocked ? (isSelected ? 'SELECTED' : 'UNLOCKED') : 'LOCKED'}</span>
+            <strong class="char-select-card-name">${charSpec.name}</strong>
+            <span class="char-select-card-role">${charSpec.role}</span>
+            <span class="char-select-card-desc">${charSpec.description}</span>
+          </button>
+        `;
+      }).join('');
+
+      this.charSelectGridEl.querySelectorAll('[data-online-char]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const cid = btn.dataset.onlineChar;
+          const spec = ONLINE_CHARACTER_ROSTER.find((item) => item.id === cid);
+          if (!spec) return;
+          if (!spec.unlocked) {
+            if (this.charSelectStatusEl) {
+              this.charSelectStatusEl.textContent = `${spec.name} is locked right now — only Anthony is available in Online.`;
+            }
+            this.playInteractionAudio('back');
+            return;
+          }
+          this._charSelectChoiceId = spec.id;
+          this.charSelectGridEl.querySelectorAll('[data-online-char]').forEach((el) => {
+            el.classList.toggle('is-selected', el.dataset.onlineChar === spec.id);
+          });
+          if (this.charSelectStatusEl) {
+            this.charSelectStatusEl.textContent = `${spec.name} selected · Ready to spawn at City Hope Shelter.`;
+          }
+        });
+      });
+    }
+
+    if (this.charSelectStatusEl) {
+      this.charSelectStatusEl.textContent = 'Anthony is unlocked · Additional roster characters locked for now.';
+    }
+    this.charSelectModalEl.classList.remove('is-hidden');
+    this.syncTouchControlsVisibility();
+  }
+
+  closeOnlineCharacterSelectModal() {
+    if (!this._charSelectModalOpen || this._charSelectFirstEntry) return;
+    this._charSelectModalOpen = false;
+    this.charSelectModalEl?.classList.add('is-hidden');
+    this.syncTouchControlsVisibility();
+  }
+
+  async applyOnlineCharacterSelection() {
+    const rawHandle = String(this.charSelectHandleEl?.value || '').trim();
+    const spec = getOnlineCharacterSpec(this._charSelectChoiceId || 'anthony');
+    const saved = saveOnlineProfile({
+      characterId: spec.id,
+      handle: rawHandle || spec.name,
+      hasSelectedCharacter: true
+    });
+    this.onlineProfile = saved;
+    this._charSelectModalOpen = false;
+    const wasFirstEntry = Boolean(this._charSelectFirstEntry);
+    this._charSelectFirstEntry = false;
+    this.charSelectModalEl?.classList.add('is-hidden');
+
+    if (!this.isStoryInstance() && this.firstPersonArms) {
+      this.outfitState = loadSavedOutfitState();
+      const onlineEntry = this.outfitState?.online || {};
+      const modelSpec = getAvatarModelSpec(onlineEntry.equippedModel || 'default_avatar');
+      const fitSpec = getOutfitSpec(onlineEntry.equipped || 'original_fit');
+      await this.firstPersonArms.applyOutfit(fitSpec, modelSpec, {
+        ...onlineEntry,
+        targetOverride: 'online'
+      }).catch(() => false);
+    }
+
+    this.phoneSystem?.render?.(true);
+    this.syncDriveMultiplayer(performance.now(), true);
+    this.syncTouchControlsVisibility();
+    this.playInteractionAudio('choice');
+    this.showPickupToast(
+      wasFirstEntry
+        ? `Welcome to City Hope Shelter, ${saved.handle}! Your car is parked right outside.`
+        : `Updated Online character profile: ${saved.handle} (${spec.name})`,
+      'info'
+    );
+  }
+
+  openTelephoneBoothModal(boothSpot) {
+    if (!this.phoneBoothModalEl || !this.isActive) return;
+    if (document.pointerLockElement && typeof document.exitPointerLock === 'function') {
+      try { document.exitPointerLock(); } catch (_err) {}
+    }
+    this.isPointerLocked = false;
+    this.footDragging = false;
+    this._phoneBoothModalOpen = true;
+
+    const isStory = this.isStoryInstance();
+    const boothLabel = boothSpot?.name || 'Boulevard Payphone';
+    const targetModeLabel = isStory ? 'Online Free Drive (City Hope Shelter)' : 'Story Mode (Taleel & Iris)';
+    if (this.phoneBoothTitleEl) {
+      this.phoneBoothTitleEl.textContent = `Telephone Booth · ${boothLabel}`;
+    }
+    if (this.phoneBoothDescEl) {
+      this.phoneBoothDescEl.textContent = isStory
+        ? 'You are currently in Story Mode as Taleel with Iris. Place a call here to enter Online Mode at City Hope Shelter as your own character.'
+        : 'You are currently in Online Mode at Night Boulevard. Place a call here to transition into Story Mode (Taleel & Iris).';
+    }
+    if (this.phoneBoothSwitchBtnEl) {
+      this.phoneBoothSwitchBtnEl.textContent = `Switch to ${targetModeLabel}`;
+    }
+    this.phoneBoothModalEl.classList.remove('is-hidden');
+    this.playInteractionAudio('choice');
+    this.syncTouchControlsVisibility();
+  }
+
+  closeTelephoneBoothModal() {
+    if (!this._phoneBoothModalOpen) return;
+    this._phoneBoothModalOpen = false;
+    this.phoneBoothModalEl?.classList.add('is-hidden');
+    this.syncTouchControlsVisibility();
+  }
+
+  confirmTelephoneBoothSwitch() {
+    const isStory = this.isStoryInstance();
+    const targetScene = isStory ? 'free_night_drive' : 'restaurant_drive_mission';
+    this.closeTelephoneBoothModal();
+    if (!this.context?.engine?.story?.scenes?.[targetScene]) {
+      this.showPickupToast('Target mode scene is unavailable in this story package.', 'warning');
+      return;
+    }
+    this.stopDrive({ navigateNext: true, nextSceneOverride: targetScene });
   }
 }

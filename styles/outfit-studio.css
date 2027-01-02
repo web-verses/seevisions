@@ -1113,3 +1113,10 @@ body {
   max-height: 130px;
   overflow-y: auto;
 }
+
+.npc-outfits-box {
+  padding: 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(164, 114, 255, 0.32);
+  background: rgba(164, 114, 255, 0.05);
+}

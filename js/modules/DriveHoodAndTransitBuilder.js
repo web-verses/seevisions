@@ -1072,9 +1072,8 @@ export function buildLowIncomeHoodDistrict(THREE, moduleRef, root, mats) {
   // Chain-link yard fencing separating shotgun backyards from the vacant homeless lot (with entry gaps!)
   addChainLinkFenceRun(THREE, hoodSouthGrp, -144.8, -59.5, -144.8, -42.0, 1.85, ha);
   addChainLinkFenceRun(THREE, hoodSouthGrp, -144.8, -32.0, -144.8, -12.0, 1.85, ha);
-  // Broken corner lot perimeter fence along z = -9.5 with wide open drive/walk entrance
-  addChainLinkFenceRun(THREE, hoodSouthGrp, -186.5, -9.5, -171.0, -9.5, 1.65, ha);
-  addChainLinkFenceRun(THREE, hoodSouthGrp, -158.0, -9.5, -146.0, -9.5, 1.65, ha);
+  // Broken corner lot perimeter fence along west edge leaving wide open City Hope Shelter frontage (x = -175..-146)
+  addChainLinkFenceRun(THREE, hoodSouthGrp, -186.5, -9.5, -177.5, -9.5, 1.65, ha);
 
   // Tagged brick backstop wall at north rim of the vacant lot (just south of Utility Excavation z=-62)
   const lotWall = new THREE.Mesh(new THREE.BoxGeometry(16.0, 2.6, 0.45), ha.graffitiMat);
@@ -1263,30 +1262,30 @@ function buildEncampmentCluster(THREE, moduleRef, root, opts, ha) {
 export function buildHomelessEncampments(THREE, moduleRef, root, mats) {
   const ha = getHoodAndTransitAssets(THREE, moduleRef, mats);
 
-  // 1. Lower Westside Vacant Dirt Lot Camp (Block 0:1 SW, x = -184..-148, z = -56..-12)
+  // 1. Lower Westside Vacant Dirt Lot Camp (north of City Hope Shelter, z = -52..-32)
   buildEncampmentCluster(THREE, moduleRef, root, {
     cx: -166,
-    cz: -35,
+    cz: -42,
     radius: 175,
     tents: [
       { x: -176.5, z: -47.0, rotY: 0.42, color: 0, type: 'dome' },
       { x: -172.0, z: -38.5, rotY: 1.15, color: 1, type: 'aframe' },
       { x: -158.0, z: -45.5, rotY: -0.78, color: 2, type: 'dome' },
-      { x: -175.5, z: -22.5, rotY: 2.35, color: 3, type: 'dome' },
-      { x: -156.5, z: -24.0, rotY: -1.65, color: 4, type: 'aframe' }
+      { x: -177.0, z: -34.0, rotY: 2.35, color: 3, type: 'dome' },
+      { x: -156.5, z: -35.5, rotY: -1.65, color: 4, type: 'aframe' }
     ],
     tarps: [
       { x: -165.0, z: -50.5, rotY: 0.1 },
-      { x: -164.0, z: -18.5, rotY: Math.PI }
+      { x: -164.5, z: -33.5, rotY: Math.PI }
     ],
     barrels: [
-      { x: -166.5, z: -40.0, light: true },
-      { x: -163.5, z: -27.5, light: true }
+      { x: -166.5, z: -41.5, light: true },
+      { x: -163.0, z: -35.5, light: true }
     ],
     carts: [
       { x: -169.5, z: -44.0, rotY: 0.6 },
-      { x: -160.0, z: -31.0, rotY: -1.2 },
-      { x: -171.0, z: -16.5, rotY: 2.1 }
+      { x: -160.0, z: -37.0, rotY: -1.2 },
+      { x: -172.5, z: -32.5, rotY: 2.1 }
     ]
   }, ha);
 
